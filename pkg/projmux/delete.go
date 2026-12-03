@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/crevissepartners/projmux/internal/core/receipt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -58,7 +56,8 @@ func (c *Client) Delete(ctx context.Context, req core.DeleteRequest) (core.Delet
 	return c.deleteWithRunner(ctx, req, tmux.ExecRunner{})
 }
 
-// deleteAgentTmuxRunner retains captured execution while preserving the typed
+// deleteAgentTmuxRunner retains captured execution and reports a failed command
+// as tmux.ExecRunner does, so a refusal reads as the CLI's and keeps the typed
 // failure evidence used by deletion's exact-absence observers. Other frozen
 // runner consumers keep their existing error semantics.
 type deleteAgentTmuxRunner struct{ frozenTurnRunner }
@@ -71,40 +70,11 @@ func (r deleteAgentTmuxRunner) Run(ctx context.Context, name string, args ...str
 		extra = []string{"TMUX_TMPDIR=" + r.c.tmuxTmpdir}
 	}
 	output, err := r.run(ctx, extra, name, args...)
-	if err == nil {
-		return output, nil
+	if err != nil {
+		return output, tmux.NewCommandError(name, args, output, err)
 	}
-	kind := tmux.CommandFailureRunner
-	var exitErr *exec.ExitError
-	var execErr *exec.Error
-	switch {
-	case errors.As(err, &exitErr):
-		kind = tmux.CommandFailureExit
-	case errors.As(err, &execErr):
-		kind = tmux.CommandFailureNotFound
-	case errors.Is(err, os.ErrPermission):
-		kind = tmux.CommandFailurePermission
-	}
-	return output, &deleteAgentTmuxError{cause: err, failure: tmux.CommandFailure{
-		Kind: kind, Stderr: strings.TrimSpace(string(output)),
-	}}
+	return output, nil
 }
-
-type deleteAgentTmuxError struct {
-	cause   error
-	failure tmux.CommandFailure
-}
-
-func (e *deleteAgentTmuxError) Error() string {
-	if e.failure.Stderr != "" {
-		return fmt.Sprintf("%v: %s", e.cause, e.failure.Stderr)
-	}
-	return e.cause.Error()
-}
-
-func (e *deleteAgentTmuxError) Unwrap() error { return e.cause }
-
-func (e *deleteAgentTmuxError) CommandFailure() tmux.CommandFailure { return e.failure }
 
 func (c *Client) deleteWithRunner(ctx context.Context, req core.DeleteRequest, runner mutationruntime.TmuxCommandRunner) (core.DeleteResult, error) {
 	return c.deleteOnTransport(ctx, req, strings.TrimSpace(req.SocketName), runner)

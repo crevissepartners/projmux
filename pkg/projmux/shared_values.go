@@ -25,8 +25,10 @@ const (
 	CodeProcessResumeRefused Code = mutationruntime.ProcessResumeRefused
 )
 
-// ProcessObservationReadLimit is the time one process owner is given to answer
-// an observation read.
+// ProcessObservationReadLimit is the budget a Registry process inventory
+// observation gives each owner once its probe has a slot. The caller's deadline
+// or the one for the whole inventory can shorten it. ReadAgentProcess has its
+// own, separate budget.
 const ProcessObservationReadLimit = runtimeservice.ProcessObservationReadLimit
 
 const (

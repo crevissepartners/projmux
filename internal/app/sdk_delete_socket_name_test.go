@@ -12,6 +12,7 @@ import (
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/tmux"
 	"github.com/crevissepartners/projmux/internal/services/mutations"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"github.com/crevissepartners/projmux/internal/testutil/liveguard"
@@ -196,6 +197,50 @@ func TestDeleteSocketNameSDKCLIParityWithoutServer(t *testing.T) {
 				t.Fatal("refused delete wrote")
 			}
 		})
+	}
+}
+
+// With no tmux server, an Agent delete refusal of the SDK is the CLI's message
+// byte for byte, including the tmux command that failed, and it carries the
+// same typed no-server evidence.
+func TestDeleteAgentSDKRefusalEqualsCLIWithoutServer(t *testing.T) {
+	liveguard.RequireActive(t)
+	take, _ := absentServerTmux(t)
+	// The socket directory reaches tmux but is no part of either message.
+	t.Setenv("TMUX_TMPDIR", t.TempDir())
+	socket := filepath.Join(t.TempDir(), "s")
+	for _, tc := range []struct {
+		label, route, name, path string
+	}{
+		{"socket name", appSocketRoute, "projmux", ""},
+		{"socket path", "-S " + socket + " ", "", socket},
+	} {
+		reg, _ := deleteSDKFixture(t)
+		state, _, client := renameState(t, reg)
+		req := core.DeleteRequest{Kind: core.KindAgent, Ref: "uid:agt-alpha-codex", SocketName: tc.name, SocketPath: tc.path, Confirm: true}
+		before, _ := os.ReadFile(store.PathFor(state))
+		take()
+		_, _, cliErr := sdkDeleteCLI(t, state, req)
+		head := "tmux " + tc.route + "display-message -p -F #{socket_path}: exit status 1: "
+		if cliErr == nil || !strings.Contains(cliErr.Error(), head) {
+			t.Fatalf("%s: CLI: %v", tc.label, cliErr)
+		}
+		requireSocketReads(t, tc.route, take())
+		result, err := client.Delete(context.Background(), req)
+		var refusal *projmux.Refusal
+		if !errors.As(err, &refusal) || refusal.Code != projmux.CodeDeleteRuntimeRefused || result.Committed {
+			t.Fatalf("%s: SDK: %+v %v", tc.label, result, err)
+		}
+		if err.Error() != cliErr.Error() {
+			t.Fatalf("%s: refusal differs:\nSDK: %q\nCLI: %q", tc.label, err.Error(), cliErr.Error())
+		}
+		if !tmux.IsNoServerFailure(err) || !tmux.IsNoServerFailure(cliErr) {
+			t.Fatalf("%s: no-server evidence: SDK %t CLI %t", tc.label, tmux.IsNoServerFailure(err), tmux.IsNoServerFailure(cliErr))
+		}
+		requireSocketReads(t, tc.route, take())
+		if after, _ := os.ReadFile(store.PathFor(state)); !bytes.Equal(before, after) {
+			t.Fatalf("%s: refused delete wrote", tc.label)
+		}
 	}
 }
 
