@@ -101,13 +101,14 @@ func (e *deleteAgentTmuxError) Unwrap() error { return e.cause }
 func (e *deleteAgentTmuxError) CommandFailure() tmux.CommandFailure { return e.failure }
 
 func (c *Client) deleteWithRunner(ctx context.Context, req core.DeleteRequest, runner mutationruntime.TmuxCommandRunner) (core.DeleteResult, error) {
-	return c.deleteOnTransport(ctx, req, "", runner)
+	return c.deleteOnTransport(ctx, req, strings.TrimSpace(req.SocketName), runner)
 }
 
-// deleteOnTransport is deleteWithRunner with an internal logical tmux socket
-// name. A non-empty socketName routes the delete the way the CLI's --socket
-// <name> does and replaces the Client's explicit route; it is never part of
-// DeleteRequest, so the public request type is unchanged.
+// deleteOnTransport is deleteWithRunner with the logical tmux socket name given
+// apart from the request. A non-empty socketName routes the delete the way the
+// CLI's --socket <name> does and replaces the Client's explicit route.
+// deleteWithRunner takes it from DeleteRequest.SocketName; a persona change
+// supplies the app socket for a request that names no socket.
 func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, socketName string, runner mutationruntime.TmuxCommandRunner) (core.DeleteResult, error) {
 	out := core.DeleteResult{}
 	if err := ctx.Err(); err != nil {
@@ -118,6 +119,9 @@ func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, 
 	}
 	if strings.TrimSpace(req.Ref) == "" {
 		return out, &Refusal{Code: CodeSelectorInvalid, message: "DeleteRequest.Ref must name one resource"}
+	}
+	if strings.TrimSpace(req.SocketName) != "" && strings.TrimSpace(req.SocketPath) != "" {
+		return out, &Refusal{Code: CodeRuntimeRequestInvalid, message: "DeleteRequest.SocketName and SocketPath are mutually exclusive"}
 	}
 	query, err := deleteQuery(req)
 	if err != nil {
