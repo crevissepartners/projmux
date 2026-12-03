@@ -2,13 +2,11 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/resourcegraph"
 	"github.com/crevissepartners/projmux/internal/integrations/agentcontrol"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
-	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	runtime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"io"
 )
@@ -52,11 +50,7 @@ func (c *agentCommand) turnService() runtime.TurnService {
 			if err != nil {
 				return out, err
 			}
-			result, err := runtime.CallProcessTurn(ctx, intmetadata.PathFor(paths.StateDir), c.loadRegistry, reg, a, r)
-			if r.Action == "steer" && errors.Is(err, processhost.ErrBusy) {
-				err = fmt.Errorf("%w; next: `projmux agent turn start uid:%s -- <text>`", err, a.Metadata.UID)
-			}
-			return result, err
+			return runtime.CallProcessTurn(ctx, intmetadata.PathFor(paths.StateDir), c.loadRegistry, reg, a, r)
 		},
 		ClaudeInterrupt: func(ctx context.Context, reg coremetadata.Registry, a coremetadata.Agent, via string) (runtime.TurnResult, error) {
 			return c.claudeTurnInterrupter(ctx, reg, a, via)

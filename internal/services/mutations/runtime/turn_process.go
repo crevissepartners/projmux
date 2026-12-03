@@ -99,7 +99,12 @@ func CallProcessTurn(ctx context.Context, registryPath string, load func() (meta
 		out.OutcomeUnknown = true
 		return out, fmt.Errorf("process-host-unavailable: %w", err)
 	}
-	return ProjectProcessTurn(out, req, response)
+	out, err = ProjectProcessTurn(out, req, response)
+	// The command and the SDK print this refusal, so its next step is made here.
+	if req.Action == "steer" && errors.Is(err, processhost.ErrBusy) {
+		err = fmt.Errorf("%w; next: `projmux agent turn start uid:%s -- <text>`", err, a.Metadata.UID)
+	}
+	return out, err
 }
 func ProjectProcessTurn(out TurnResult, req TurnRequest, response ProcessTurnResponse) (TurnResult, error) {
 	if err := ProcessTurnAcceptance(response); err != nil {
