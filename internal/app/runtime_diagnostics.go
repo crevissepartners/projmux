@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/crevissepartners/projmux/internal/cli"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	runtimeservice "github.com/crevissepartners/projmux/internal/services/runtime"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -150,7 +151,7 @@ func (r *runtimeDiagnosticsReader) socketPath(ctx context.Context, transport res
 	if r.runner == nil || !transport.Present() {
 		return "", false
 	}
-	path, err := runtimeservice.SocketPath(ctx, r.runner, transport)
+	path, err := mutationruntime.SocketPath(ctx, r.runner, transport)
 	if err != nil {
 		return "", false
 	}

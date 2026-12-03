@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/crevissepartners/projmux/internal/core/resourcegraph"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	runtimeservice "github.com/crevissepartners/projmux/internal/services/runtime"
 )
 
@@ -38,7 +39,7 @@ func (c *Client) ReadRuntimeSocketPath(ctx context.Context, req RuntimeSocketPat
 		}
 		transport = named
 	}
-	path, err := runtimeservice.SocketPath(ctx, cliTmuxRunner{frozenTurnRunner{c}}, transport)
+	path, err := mutationruntime.SocketPath(ctx, cliTmuxRunner{frozenTurnRunner{c}}, transport)
 	if err == nil && path != "" {
 		return path, nil
 	}
@@ -46,7 +47,7 @@ func (c *Client) ReadRuntimeSocketPath(ctx context.Context, req RuntimeSocketPat
 		return "", ctx.Err()
 	}
 	if err == nil {
-		err = errors.New("tmux " + strings.Join(runtimeservice.SocketPathArgs(transport), " ") + ": empty socket path")
+		err = errors.New("tmux " + strings.Join(mutationruntime.SocketPathArgs(transport), " ") + ": empty socket path")
 	}
 	return "", &Refusal{Code: CodeRuntimeServerUnavailable, message: err.Error(), cause: err}
 }
