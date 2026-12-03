@@ -658,6 +658,9 @@ subprocesses, and rewrite Claude's credentials file after a token refresh.
 - Claude credentials and Codex rollouts are read below the Client's `HomeDir`.
   Codex subprocesses get only the `PATH`, `CODEX_HOME` and `HomeDir` captured by
   `NewClient`.
+- Claude HTTP requests follow the calling process's standard Go proxy
+  environment (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`), not an environment
+  captured by `NewClient`.
 - Without `Force` there is no collection throttle, only active backoff is
   honored. Calling it often can make a provider answer 429 and start a backoff;
   the caller owns the refresh period. `Force` also clears active backoff, as
