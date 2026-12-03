@@ -154,6 +154,8 @@ const (
 // matching Error text. Other filesystem errors and context cancellation remain
 // ordinary errors. Users names the profiles blocking a deletion.
 // Field and Reason optionally describe a link rule validation or confirmation refusal.
+// A SetConfig input refusal sets Field to the ConfigUpdate field, CLIInput to the
+// CLI route and flag, and Reason to the rest of the CLI message.
 // Reason also distinguishes CodeClaudeSettingsChanged refusals: since-plan for a
 // stale Base, while-writing for a file changed after the apply read it.
 // A CodeProcessOwnerUnreachable refusal of ReadAgentProcess sets Reason to
@@ -169,6 +171,9 @@ type Refusal struct {
 	Users    []string `json:"Users"`
 	Field    string   `json:"Field"`
 	Reason   string   `json:"Reason"`
+	// CLIInput is the CLI route and flag that a SetConfig refusal is about, such
+	// as "config providers --enable". It is empty on every other refusal.
+	CLIInput string `json:"cliInput,omitempty"`
 	message  string
 	cause    error
 }
