@@ -1032,9 +1032,20 @@ start, steer, deliver and interrupt; Claude process owners support start and
 interrupt. Claude tmux supports interrupt with explicit caller-reported `Via`,
 validated using the CLI's client-name rule. The durable audit precedes one Esc;
 `Delivery="sent"` means tmux accepted the key, with cancellation unconfirmed.
-Claude tmux input and Claude steer/deliver remain unsupported. SDK input refuses
-child-free deferred claims with `CodeTurnDeferredUnsupported`; use the existing
-CLI deferred start workflow separately.
+Claude tmux input and Claude steer/deliver remain unsupported.
+
+A child-free deferred claim changes only one call: `StartTurn` on a resumable
+Claude process Agent whose claim is live and not stopping. The CLI hands that
+first input to the waiting claimant; the SDK never does, and refuses it before
+effects with `CodeTurnDeferredUnsupported`, so use the CLI deferred start
+workflow for it. Every other call ignores the claim and returns what the CLI
+returns for the retired Agent, such as `CodeTurnStale` or
+`CodeTurnProviderUnsupported`, with the same message.
+
+A process Codex steer that finds no turn to join is refused with
+`CodeTurnBusy`. Its message is the CLI's error line, including the next step
+(``; next: `projmux agent turn start uid:... -- <text>` ``). Busy refusals of
+other actions carry no next step.
 
 For a promptless Claude created through the process CLI, `StartTurn` accepts the
 first input even when its verified `SessionStart` precedes the call. Stream
