@@ -74,7 +74,7 @@ func sdkEnvironmentReferences(filename string, source any) ([]string, error) {
 		}
 		aliases[name] = true
 	}
-	forbidden := map[string]bool{"Getenv": true, "LookupEnv": true, "UserHomeDir": true, "Environ": true}
+	forbidden := map[string]bool{"Getenv": true, "LookupEnv": true, "UserHomeDir": true, "Environ": true, "TempDir": true}
 	var found []string
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch n := node.(type) {
@@ -98,6 +98,7 @@ func TestSDKDoesNotReadProcessEnvironment(t *testing.T) {
 		`package sample; import environment "os"; var _ = environment.LookupEnv`,
 		`package sample; import "os"; var _ = os.UserHomeDir`,
 		`package sample; import . "os"; var _ = Environ`,
+		`package sample; import "os"; var _ = os.TempDir`,
 	} {
 		found, err := sdkEnvironmentReferences("positive.go", source)
 		if err != nil || len(found) != 1 {

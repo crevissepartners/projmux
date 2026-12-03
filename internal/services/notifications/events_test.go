@@ -1,4 +1,4 @@
-package app
+package notifications
 
 import (
 	"fmt"
@@ -15,18 +15,18 @@ import (
 // lands in the real /tmp. When the socket dir falls back outside stateDir
 // (t.TempDir() is too long for a unix socket path), that fallback dir is
 // removed on cleanup, whether it sits in os.TempDir() or the short root.
-func newTestNotifyQueueRefreshTransport(t *testing.T, stateDir string) notifyQueueRefreshTransport {
+func newTestNotifyQueueRefreshTransport(t *testing.T, stateDir string) EventTransport {
 	t.Helper()
 	transport := newNotifyQueueRefreshTransportAt(stateDir, os.TempDir(), shortTempDomain(t), os.Getuid())
 	if transport.err != nil {
 		t.Fatalf("resolve notify queue event dir: %v", transport.err)
 	}
-	if transport.dir != "" && !notifyQueueTestPathWithin(stateDir, transport.dir) {
+	if transport.Dir != "" && !notifyQueueTestPathWithin(stateDir, transport.Dir) {
 		// Runs after t.Context() is cancelled; a subscriber goroutine may be
 		// removing its socket concurrently, which RemoveAll tolerates.
 		t.Cleanup(func() {
-			if err := os.RemoveAll(transport.dir); err != nil {
-				t.Errorf("RemoveAll(%q) error = %v", transport.dir, err)
+			if err := os.RemoveAll(transport.Dir); err != nil {
+				t.Errorf("RemoveAll(%q) error = %v", transport.Dir, err)
 			}
 		})
 	}
@@ -73,11 +73,11 @@ func TestNotifyQueueRefreshTransportSweepsDeadPIDSocketAndPreservesLivePIDSocket
 
 	dir := t.TempDir()
 	transport := newTestNotifyQueueRefreshTransport(t, dir)
-	if err := os.MkdirAll(transport.dir, 0o700); err != nil {
+	if err := os.MkdirAll(transport.Dir, 0o700); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
 	}
-	deadPath := filepath.Join(transport.dir, "refresh-1001-1.sock")
-	livePath := filepath.Join(transport.dir, "refresh-1002-2.sock")
+	deadPath := filepath.Join(transport.Dir, "refresh-1001-1.sock")
+	livePath := filepath.Join(transport.Dir, "refresh-1002-2.sock")
 	for _, path := range []string{deadPath, livePath} {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatalf("WriteFile(%q) error = %v", path, err)
@@ -106,7 +106,7 @@ func TestNotifyQueueRefreshTransportTestHelperRemovesFallbackDir(t *testing.T) {
 	t.Run("fallback", func(t *testing.T) {
 		stateDir := filepath.Join(t.TempDir(), strings.Repeat("s", 64))
 		transport := newTestNotifyQueueRefreshTransport(t, stateDir)
-		dir = transport.dir
+		dir = transport.Dir
 		if notifyQueueTestPathWithin(stateDir, dir) || !transport.shared {
 			t.Fatalf("transport dir = %q (shared %v), want shared fallback outside %q", dir, transport.shared, stateDir)
 		}
@@ -261,7 +261,7 @@ func TestNotifyQueueEventDirReportsByteCountsWhenNoCandidateFits(t *testing.T) {
 	stateDir := notifyQueueTestPathOfLen(90)
 	transport := newNotifyQueueRefreshTransportAt(stateDir, notifyQueueTestPathOfLen(110), notifyQueueTestPathOfLen(70), 1000)
 	if transport.err == nil {
-		t.Fatalf("transport dir = %q, want resolution error", transport.dir)
+		t.Fatalf("transport dir = %q, want resolution error", transport.Dir)
 	}
 	_, subscribeErr := transport.Subscribe(t.Context())
 	publishErr := transport.Publish()
@@ -295,8 +295,8 @@ func TestNotifyQueueRefreshTransportLongStateDirDeliversThroughShortRoot(t *test
 
 			subscriber := newNotifyQueueRefreshTransportAt(stateDir, tempDir, shortRoot, uid)
 			want := filepath.Join(shortRoot, fmt.Sprintf("projmux-nq-%d-%s", uid, notifyQueueTestHash(stateDir)))
-			if subscriber.dir != want || !subscriber.shared {
-				t.Fatalf("transport dir = (%q, %v), want (%q, true)", subscriber.dir, subscriber.shared, want)
+			if subscriber.Dir != want || !subscriber.shared {
+				t.Fatalf("transport dir = (%q, %v), want (%q, true)", subscriber.Dir, subscriber.shared, want)
 			}
 			events, err := subscriber.Subscribe(t.Context())
 			if err != nil {
@@ -328,8 +328,8 @@ func TestNotifyQueueRefreshTransportPublishSkipsMissingSharedDir(t *testing.T) {
 	if err := transport.Publish(); err != nil {
 		t.Fatalf("Publish() error = %v", err)
 	}
-	if _, err := os.Lstat(transport.dir); !os.IsNotExist(err) {
-		t.Fatalf("Lstat(%q) error = %v, want Publish not to create the shared dir", transport.dir, err)
+	if _, err := os.Lstat(transport.Dir); !os.IsNotExist(err) {
+		t.Fatalf("Lstat(%q) error = %v, want Publish not to create the shared dir", transport.Dir, err)
 	}
 }
 
@@ -340,17 +340,17 @@ func TestNotifyQueueRefreshTransportPublishSkipsMissingSharedDir(t *testing.T) {
 func TestNotifyQueueRefreshTransportRejectsUntrustedSharedDir(t *testing.T) {
 	t.Parallel()
 
-	candidates := map[string]func(t *testing.T, uid int) notifyQueueRefreshTransport{
-		"temp dir": func(t *testing.T, uid int) notifyQueueRefreshTransport {
+	candidates := map[string]func(t *testing.T, uid int) EventTransport{
+		"temp dir": func(t *testing.T, uid int) EventTransport {
 			stateDir := notifyQueueTestLongStateDir(t)
-			return notifyQueueRefreshTransport{
-				dir:          filepath.Join(shortTempDomain(t), "projmux-notify-queue-events-"+notifyQueueTestHash(stateDir)),
+			return EventTransport{
+				Dir:          filepath.Join(shortTempDomain(t), "projmux-notify-queue-events-"+notifyQueueTestHash(stateDir)),
 				shared:       true,
 				uid:          uid,
-				processAlive: notifyQueueEventProcessAlive,
+				processAlive: ProcessAlive,
 			}
 		},
-		"short root": func(t *testing.T, uid int) notifyQueueRefreshTransport {
+		"short root": func(t *testing.T, uid int) EventTransport {
 			return newNotifyQueueRefreshTransportAt(notifyQueueTestLongStateDir(t), notifyQueueTestPathOfLen(110), shortTempDomain(t), uid)
 		},
 	}
@@ -410,13 +410,13 @@ func TestNotifyQueueRefreshTransportRejectsUntrustedSharedDir(t *testing.T) {
 				}
 				transport := build(t, uid)
 				if transport.err != nil || !transport.shared {
-					t.Fatalf("transport = (%q, shared %v, err %v), want shared candidate", transport.dir, transport.shared, transport.err)
+					t.Fatalf("transport = (%q, shared %v, err %v), want shared candidate", transport.Dir, transport.shared, transport.err)
 				}
-				socketDir := tc.setup(t, transport.dir)
+				socketDir := tc.setup(t, transport.Dir)
 
 				_, err := transport.Subscribe(t.Context())
-				if err == nil || !strings.Contains(err.Error(), transport.dir) || !strings.Contains(err.Error(), tc.want) {
-					t.Fatalf("Subscribe() error = %v, want it to name %q and %q", err, transport.dir, tc.want)
+				if err == nil || !strings.Contains(err.Error(), transport.Dir) || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("Subscribe() error = %v, want it to name %q and %q", err, transport.Dir, tc.want)
 				}
 				entries, err := os.ReadDir(socketDir)
 				if err != nil {
@@ -440,4 +440,20 @@ func TestNotifyQueueRefreshTransportRejectsUntrustedSharedDir(t *testing.T) {
 			})
 		}
 	}
+}
+
+// shortTempDomain returns a private plain socket root short enough that the
+// derived Unix socket path stays inside the platform bound.
+func shortTempDomain(t *testing.T) string {
+	t.Helper()
+	base := os.TempDir()
+	if info, err := os.Stat("/tmp"); err == nil && info.IsDir() {
+		base = "/tmp"
+	}
+	root, err := os.MkdirTemp(base, "pmxn")
+	if err != nil {
+		t.Fatalf("create state domain: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	return root
 }

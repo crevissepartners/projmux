@@ -1,19 +1,7 @@
 package app
 
-import (
-	"errors"
-	"os"
-	"syscall"
-)
+import notificationService "github.com/crevissepartners/projmux/internal/services/notifications"
 
 func notifyQueueEventProcessAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	err = process.Signal(syscall.Signal(0))
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return notificationService.ProcessAlive(pid)
 }

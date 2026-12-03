@@ -39,6 +39,7 @@ CaptureAgentEnvironment	Public v0 tmux Agent creation closure or preserved CLI c
 CaptureEnvironment	Captured project discovery environment retained for public SDK client construction and covered by captured-input parity.
 CaptureProcessCreateContext	Public detached SDK NewClient captures the frozen launch context once; exercised by explicit-domain and ambient-poison consumer fixtures.
 CaptureProjectDefaults	Captured defaults for the external v0 SDK NewClient; verified by explicit overrides, construction-time environment isolation and the SDK environment-reference guard.
+CaptureTempDir	Captured temp dir of the external v0 SDK NewClient, used by the notification change subscribe and publish; the binary does not import pkg/projmux, covered by TestNotificationEventsUseCapturedTempDir.
 CaptureTmuxTmpdir	Captured TMUX_TMPDIR for the external v0 SDK NewClient, passed by Client.Delete to the tmux of an Agent delete; the binary does not import pkg/projmux, covered by TestDeleteSocketNameSDKAgentSocketDirectory and TestSDKDoesNotReadProcessEnvironment.
 Catalog.Keys	Whole-catalog key enumeration retained as the test seam that pins the shipped default catalog key coverage.
 Catalog.LocaleKeys	Per-locale key enumeration retained as the test seam that pins the shipped catalog per-locale coverage.
@@ -111,6 +112,7 @@ Client.PrepareAgentResume	Public process Claude child-free preparation entrypoin
 Client.PrepareRegistrySnapshot	Public v0 prepared Registry snapshot SDK entrypoint or its adapter (PrepareRegistrySnapshot/PreparedRegistrySnapshot.Snapshot/IsVirtualWindow); reachable from external consumers rather than the CLI binary; covered by zero-decode reuse, failed-refresh preservation, state-root, clone ownership, virtual Window parity and GOWORK=off consumer tests.
 Client.PreviewClaudeHooks	Public v0 Claude hook integration SDK entrypoint or its adapter (PreviewClaudeHooks, ApplyClaudeHooks); reachable from external consumers rather than the CLI binary; covered by CLI plan and install parity, writes-nothing, stale-base refusal and GOWORK=off consumer tests.
 Client.PreviewProfile	Public write-free profile preview SDK entrypoint, covered by no-effects, cancellation, parity and external consumer tests.
+Client.PublishNotificationChange	Public v0 notification queue change publish for external frontends; the binary does not import pkg/projmux, covered by TestSDKPublishNotificationChangeReachesCLISubscriber and TestSDKNotificationEventsRefusal.
 Client.ReadAgentDisplaySettingsFromSnapshot	Public v0 snapshot display settings SDK entrypoint or its adapter (ReadAgentDisplaySettingsFromSnapshot); reachable from external consumers rather than the CLI binary; covered by ReadAgentSettings parity, zero Registry read, row/filter planner count, unrelated-input independence, Cacheable failure/recovery and GOWORK=off consumer tests.
 Client.ReadAgentGuidance	Public v0 global guidance editing SDK entrypoint or adapter; covered by CLI/SDK parity and GOWORK=off external consumer fixtures.
 Client.ReadAgentHostLostFromPrepared	Public read-only host-lost verdict over a caller-held PreparedRegistrySnapshot; external consumer, kernel-answer table, read-only and CLI parity tests preserve the caller contract.
@@ -154,6 +156,7 @@ Client.StartTurn	Public v0 exact turn SDK entrypoint or its external-only execut
 Client.SteerTurn	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
 Client.StopAgent	Public v0 process Stop API; exercised by exact-generation retirement, cancellation, explicit roots and external consumer tests.
 Client.StopProject	Public v0 Project stop SDK entrypoint; SDK/CLI parity, exact socket/PID/UID guards and external consumer tests.
+Client.SubscribeNotificationChanges	Public v0 notification queue change subscription for external frontends; the binary does not import pkg/projmux, covered by TestSDKSubscribeNotificationChangesReceivesCLIPublish, TestSDKNotificationChangeSocketEqualsCLI and TestSDKNotificationEventsRefusal.
 Client.UnregisterProject	Public v0 Project unregister entrypoint; verified by external consumer and CLI parity tests.
 Client.ValidateAgentGuidance	Public v0 global guidance editing SDK entrypoint or adapter; covered by CLI/SDK parity and GOWORK=off external consumer fixtures.
 Client.ValidateAgentResumePreparation	Public read-only prepared proof validator; external consumer, zero-effect and independent owner proof-fence tests preserve the caller contract.
@@ -197,6 +200,7 @@ Client.guidance	Public v0 global guidance editing SDK entrypoint or adapter; cov
 Client.linkRulesService	Public v0 Project link rules SDK entrypoint or its adapter; retained for external consumers and exercised by CLI/SDK parity, typed refusals, field coverage, and GOWORK=off consumer tests.
 Client.listResumeCandidates	Public v0 resume candidate SDK closure for external frontends: the CLI resume picker's service discovery and the catalog-free candidate check a Window create intent Resume revalidates with; covered by TestListResumeCandidatesMatchesPicker and TestResumeIntentChecksStartNoCodexProcess.
 Client.nativeResumeRoute	Public v0 Window create intent Resume closure for external frontends: the Codex app-server Resume's commit-time row and route check and the native resume engine; covered by TestSDKNativeCatalogResumeMatchesCLI and TestResumeCandidateSelectionStaleBeforeEffects.
+Client.notificationEvents	Captured transport inputs of the public notification change calls; the binary does not import pkg/projmux, covered by TestNotificationEventsUseCapturedTempDir.
 Client.onceIdentityReader	Public ReadAgentHostLostFromPrepared closure: one kernel read per recorded pid so the verdict's reasons and candidate come from one observation.
 Client.ownerGoneRead	Public v0 process observation SDK closure for external frontends (ReadAgentProcess and ReadAgentProcessEvents); the binary does not import pkg/projmux, covered by TestPublicProcessObserverGenerationGapAndTerminal, TestPublicProcessObserverCancelDoesNotStop, TestPublicProcessFailureCodesAndCauses, TestPublicProcessOwnerGoneReasons, TestPublicProcessSnapshotInterruptParity and TestPublicProcessObserverSettlesAndBoundsReads.
 Client.peerMessages	Client.SendMessage and Client.MessageStatus construct the same frozen-path execution service through this adapter.
@@ -929,6 +933,7 @@ nonEmpty	Original app rendering adapter retained for independent generated-confi
 normalizeProviderToken	Public v0 tmux Agent creation closure or preserved CLI catalog proof; covered by SDK/CLI parity, boundary and external consumer tests.
 notPreparedCause.Is	Public ErrResumeNotPrepared match through the Refusal chain, reached by errors.Is; covered by TestPrepareAgentResumeRefusalTellsNotPreparedApart.
 notPreparedCause.Unwrap	Public not-prepared cause keeps errors.As of ResumeProcessError and the wrapped failure; covered by TestPrepareAgentResumeRefusalTellsNotPreparedApart.
+notificationEventsRefusal	Typed refusal of the public notification change calls; the binary does not import pkg/projmux, covered by TestSDKNotificationEventsRefusal.
 notificationRefusal	Public v0 settings, stored usage or notification SDK entrypoint or its adapter; exercised by CLI/statusbar parity, field coverage and GOWORK=off external consumer tests.
 notifyCommand.buildNotifyLiveReport	Fallback-locale entry point of buildNotifyLiveReportLocale retained as the notify row classification seam.
 notifySidebarEntriesWithLive	Fallback-locale collapsed-entry projection of the live notify sidebar read model retained as the classification seam.
