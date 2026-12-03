@@ -167,12 +167,13 @@ func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, 
 		socket = c.runtimeSocketPath
 	}
 	// KindAgent runs tmux in the captured environment, which does not carry
-	// TMUX_TMPDIR. Turn its socket name into the path tmux -L reaches from this
-	// process, so all three kinds address the same server: TMUX_TMPDIR, or /tmp
-	// when that is empty or cannot be resolved, then tmux-<uid>/<name>.
+	// TMUX_TMPDIR. Turn its socket name into the path tmux -L reaches with the
+	// TMUX_TMPDIR captured by NewClient, so all three kinds address the same
+	// server: that directory, or /tmp when it is empty or cannot be resolved,
+	// then tmux-<uid>/<name>.
 	if req.Kind == core.KindAgent && socketName != "" && socket == "" {
 		dir := "/tmp"
-		for _, candidate := range []string{os.Getenv("TMUX_TMPDIR"), dir} {
+		for _, candidate := range []string{c.tmuxTmpdir, dir} {
 			if candidate == "" {
 				continue
 			}

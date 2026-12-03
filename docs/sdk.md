@@ -227,12 +227,14 @@ Registry only, with no tmux target, and a Pane or Agent is refused with
 `delete-runtime-refused` because an absent server is no deletion authority for
 it.
 
-All three kinds resolve a `SocketName` in the socket directory of the calling
-process, as `tmux -L` does: `$TMUX_TMPDIR/tmux-<uid>`, or `/tmp/tmux-<uid>` when
-`TMUX_TMPDIR` is empty or cannot be resolved. `KindAgent` runs tmux in the
-captured environment described above, so `Client.Delete` reads `TMUX_TMPDIR`
-when called and addresses that socket by its absolute path. A `KindAgent` name
-that is not a clean path below that directory, such as `../x`, is refused with
+All three kinds resolve a `SocketName` as `tmux -L` does: below
+`$TMUX_TMPDIR/tmux-<uid>`, or `/tmp/tmux-<uid>` when `TMUX_TMPDIR` is empty or
+cannot be resolved. `KindAgent` runs tmux in the captured environment described
+above, so the Client captures `TMUX_TMPDIR` together with PATH when it is
+created and addresses that socket by its absolute path. For Window and Pane,
+tmux inherits the environment at call time; they differ from Agent only if the
+process changes `TMUX_TMPDIR` after `NewClient`. A `KindAgent` name that is not
+a clean path below that directory, such as `../x`, is refused with
 `delete-runtime-refused` before tmux runs.
 
 Instruction/profile metadata, process input UI descriptors, question session

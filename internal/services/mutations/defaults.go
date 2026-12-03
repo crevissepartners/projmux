@@ -24,6 +24,10 @@ func CaptureProjectDefaults(shell, home string) ProjectDefaults {
 	return ProjectDefaults{Shell: strings.TrimSpace(shell), HomeDir: home}
 }
 
+// CaptureTmuxTmpdir captures the directory tmux resolves a socket name below.
+// It is not part of the Agent launch environment.
+func CaptureTmuxTmpdir() string { return os.Getenv("TMUX_TMPDIR") }
+
 // CaptureAgentEnvironment captures provider launch defaults without reading credentials.
 func CaptureAgentEnvironment() map[string]string {
 	out := map[string]string{}

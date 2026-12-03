@@ -39,6 +39,7 @@ CaptureAgentEnvironment	Public v0 tmux Agent creation closure or preserved CLI c
 CaptureEnvironment	Captured project discovery environment retained for public SDK client construction and covered by captured-input parity.
 CaptureProcessCreateContext	Public detached SDK NewClient captures the frozen launch context once; exercised by explicit-domain and ambient-poison consumer fixtures.
 CaptureProjectDefaults	Captured defaults for the external v0 SDK NewClient; verified by explicit overrides, construction-time environment isolation and the SDK environment-reference guard.
+CaptureTmuxTmpdir	Captured TMUX_TMPDIR for the external v0 SDK NewClient, used by Client.Delete to resolve an Agent delete socket name; the binary does not import pkg/projmux, covered by TestDeleteSocketNameSDKAgentSocketDirectory and TestSDKDoesNotReadProcessEnvironment.
 Catalog.Keys	Whole-catalog key enumeration retained as the test seam that pins the shipped default catalog key coverage.
 Catalog.LocaleKeys	Per-locale key enumeration retained as the test seam that pins the shipped catalog per-locale coverage.
 Catalog.MissingFallbackKeys	Fallback-locale projection of MissingLocaleKeys retained as the test seam that pins required-key coverage of the shipped catalog.

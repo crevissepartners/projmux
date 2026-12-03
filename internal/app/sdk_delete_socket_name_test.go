@@ -245,13 +245,13 @@ func TestDeleteSocketNameSDKRouteRefusals(t *testing.T) {
 	}
 }
 
-// An Agent delete finds a socket name where tmux -L would from the calling
-// process, whatever directory the Client's captured environment would give.
+// An Agent delete finds a socket name where tmux -L would with the TMUX_TMPDIR
+// the Client captured, though it runs tmux without that variable.
 func TestDeleteSocketNameSDKAgentSocketDirectory(t *testing.T) {
 	liveguard.RequireActive(t)
 	take := absentServerTmux(t)
 	reg, _ := deleteSDKFixture(t)
-	state, _, client := renameState(t, reg)
+	state, _, _ := renameState(t, reg)
 	before, _ := os.ReadFile(store.PathFor(state))
 	base := t.TempDir()
 	link := filepath.Join(t.TempDir(), "link")
@@ -275,6 +275,7 @@ func TestDeleteSocketNameSDKAgentSocketDirectory(t *testing.T) {
 			t.Fatalf("%s: CLI: %v", tc.label, cliErr)
 		}
 		requireSocketReads(t, "-L "+tc.name+" ", take())
+		client := projectClient(t, state)
 		_, err := client.Delete(context.Background(), request(tc.name))
 		var refusal *projmux.Refusal
 		if !errors.As(err, &refusal) || refusal.Code != projmux.CodeDeleteRuntimeRefused || !strings.Contains(err.Error(), absent) {
@@ -283,13 +284,22 @@ func TestDeleteSocketNameSDKAgentSocketDirectory(t *testing.T) {
 		requireSocketReads(t, socketPathRoute(t, tc.dir, tc.name), take())
 	}
 
+	// A change after NewClient does not move the Client's socket directory.
+	t.Setenv("TMUX_TMPDIR", base)
+	captured := projectClient(t, state)
+	t.Setenv("TMUX_TMPDIR", t.TempDir())
+	if _, err := captured.Delete(context.Background(), request("projmux")); err == nil || !strings.Contains(err.Error(), absent) {
+		t.Fatalf("captured TMUX_TMPDIR: %v", err)
+	}
+	requireSocketReads(t, socketPathRoute(t, base, "projmux"), take())
+
 	// The CLI refuses this name too, since no server answers there.
 	t.Setenv("TMUX_TMPDIR", base)
 	if _, _, cliErr := sdkDeleteCLI(t, state, request("../projmux")); cliErr == nil {
 		t.Fatal("CLI accepted ../projmux")
 	}
 	take()
-	_, err := client.Delete(context.Background(), request("../projmux"))
+	_, err := captured.Delete(context.Background(), request("../projmux"))
 	var refusal *projmux.Refusal
 	if !errors.As(err, &refusal) || refusal.Code != projmux.CodeDeleteRuntimeRefused || err.Error() != "DeleteRequest.SocketName does not name a socket in the tmux socket directory" {
 		t.Fatalf("SDK: %v", err)
