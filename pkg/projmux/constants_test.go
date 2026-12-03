@@ -3,6 +3,7 @@ package projmux_test
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/crevissepartners/projmux/internal/config"
 	"github.com/crevissepartners/projmux/internal/core/agentmessage"
@@ -10,6 +11,8 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/notify"
 	"github.com/crevissepartners/projmux/internal/core/persona"
 	"github.com/crevissepartners/projmux/internal/core/profile"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
+	runtimeservice "github.com/crevissepartners/projmux/internal/services/runtime"
 	"github.com/crevissepartners/projmux/pkg/projmux"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
@@ -46,6 +49,28 @@ func TestPublicConstantsEqualInternal(t *testing.T) {
 	// core value changes this one in the same build.
 	if projmux.MaxMessagePayloadBytes != agentmessage.MaxPayloadBytes {
 		t.Fatalf("message payload limit %d != %d", projmux.MaxMessagePayloadBytes, agentmessage.MaxPayloadBytes)
+	}
+}
+
+// The literals are the consumer contract: a changed internal value must fail
+// here and not only move the public constant with it.
+func TestPublicProcessCodesAndRuntimeNamesEqualInternal(t *testing.T) {
+	for name, values := range map[string][3]string{
+		"delete stop unconfirmed": {string(projmux.CodeProcessDeleteStopUnconfirmed), mutationruntime.ProcessDeleteStopUnconfirmed, "process-delete-stop-unconfirmed"},
+		"stop agents running":     {string(projmux.CodeProjectStopAgentsStillRunning), mutationruntime.ProjectStopAgentsStillRunning, "project-stop-agents-still-running"},
+		"resume not resumable":    {string(projmux.CodeProcessResumeNotResumable), mutationruntime.ProcessResumeNotResumable, "process-resume-not-resumable"},
+		"resume owned":            {string(projmux.CodeProcessResumeOwned), mutationruntime.ProcessResumeOwned, "process-resume-owned"},
+		"resume refused":          {string(projmux.CodeProcessResumeRefused), mutationruntime.ProcessResumeRefused, "process-resume-refused"},
+		"app socket name":         {projmux.DefaultAppSocketName, mutationruntime.DefaultAppSocket, "projmux"},
+		"anchor pane env":         {projmux.RuntimeAnchorPaneEnv, mutationruntime.RuntimeMutationAnchorPaneEnv, "__PROJMUX_RUNTIME_ANCHOR_PANE"},
+	} {
+		if values[0] != values[1] || values[0] != values[2] {
+			t.Fatalf("%s: public %q internal %q want %q", name, values[0], values[1], values[2])
+		}
+	}
+	if projmux.ProcessObservationReadLimit != runtimeservice.ProcessObservationReadLimit ||
+		projmux.ProcessObservationReadLimit != 250*time.Millisecond {
+		t.Fatalf("process observation read limit: public %v internal %v", projmux.ProcessObservationReadLimit, runtimeservice.ProcessObservationReadLimit)
 	}
 }
 
