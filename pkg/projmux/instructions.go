@@ -78,6 +78,7 @@ type Client struct {
 	projmuxExecutable    string
 	agentEnvironment     map[string]string
 	tmuxTmpdir           string
+	tempDir              string
 
 	discoveryHome      string
 	discoveryEnv       map[string]string

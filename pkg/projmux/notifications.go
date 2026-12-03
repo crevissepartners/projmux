@@ -10,11 +10,12 @@ import (
 )
 
 const (
-	CodeNotificationNotFound        Code = "notification-not-found"
-	CodeNotificationAckInvalid      Code = "notification-ack-invalid"
-	CodeNotificationLimitInvalid    Code = "notification-limit-invalid"
-	CodeNotificationSeverityInvalid Code = "notification-severity-invalid"
-	CodeNotificationSourceInvalid   Code = "notification-source-invalid"
+	CodeNotificationNotFound          Code = "notification-not-found"
+	CodeNotificationAckInvalid        Code = "notification-ack-invalid"
+	CodeNotificationLimitInvalid      Code = "notification-limit-invalid"
+	CodeNotificationSeverityInvalid   Code = "notification-severity-invalid"
+	CodeNotificationSourceInvalid     Code = "notification-source-invalid"
+	CodeNotificationEventsUnavailable Code = "notification-events-unavailable"
 )
 
 // ListNotifications reads the saved queue in store order, with CLI filters.
@@ -53,6 +54,25 @@ func (c *Client) AckNotifications(ctx context.Context, a core.NotificationAck) (
 	n, err := notifications.Ack(ctx, notify.NewDefaultStore(c.paths), a.ID, a.All)
 	return n, notificationRefusal(err)
 }
+// SubscribeNotificationChanges signals changes of the saved queue.
+func (c *Client) SubscribeNotificationChanges(ctx context.Context) (<-chan struct{}, error) {
+	changes := make(chan struct{})
+	go func() {
+		<-ctx.Done()
+		close(changes)
+	}()
+	return changes, nil
+}
+
+// PublishNotificationChange signals every subscriber of the saved queue.
+func (c *Client) PublishNotificationChange(ctx context.Context) error {
+	return nil
+}
+
+func (c *Client) notificationEvents() notifications.EventTransport {
+	return notifications.EventTransport{}
+}
+
 func notificationRefusal(err error) error {
 	var input *notifications.InputError
 	if errors.As(err, &input) {

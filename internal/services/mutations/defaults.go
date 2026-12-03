@@ -28,6 +28,9 @@ func CaptureProjectDefaults(shell, home string) ProjectDefaults {
 // It is not part of the Agent launch environment.
 func CaptureTmuxTmpdir() string { return os.Getenv("TMUX_TMPDIR") }
 
+// CaptureTempDir captures the temp dir a queue change transport can fall back to.
+func CaptureTempDir() string { return os.TempDir() }
+
 // CaptureAgentEnvironment captures provider launch defaults without reading credentials.
 func CaptureAgentEnvironment() map[string]string {
 	out := map[string]string{}
