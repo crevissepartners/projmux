@@ -68,9 +68,11 @@ func TestPublicProcessCodesAndRuntimeNamesEqualInternal(t *testing.T) {
 			t.Fatalf("%s: public %q internal %q want %q", name, values[0], values[1], values[2])
 		}
 	}
-	if projmux.ProcessObservationReadLimit != runtimeservice.ProcessObservationReadLimit ||
-		projmux.ProcessObservationReadLimit != 250*time.Millisecond {
+	if projmux.ProcessObservationReadLimit != runtimeservice.ProcessObservationReadLimit {
 		t.Fatalf("process observation read limit: public %v internal %v", projmux.ProcessObservationReadLimit, runtimeservice.ProcessObservationReadLimit)
+	}
+	if want := 250 * time.Millisecond; projmux.ProcessObservationReadLimit != want {
+		t.Fatalf("process observation read limit: public %v want %v", projmux.ProcessObservationReadLimit, want)
 	}
 }
 
