@@ -19,7 +19,7 @@ const (
 func (c *Client) GetConfig(ctx context.Context, key core.ConfigKey) (core.ConfigValue, error) {
 	v, err := (settings.Service{Paths: c.instructions.Paths}).Get(ctx, string(key))
 	if err != nil {
-		return core.ConfigValue{}, settingsRefusal(err)
+		return core.ConfigValue{}, settingsRefusal(err, false)
 	}
 	return publicConfig(v), nil
 }
@@ -28,10 +28,13 @@ func (c *Client) GetConfig(ctx context.Context, key core.ConfigKey) (core.Config
 // agent-approvals/agent-host and the central resources, mode and visibility routes.
 // Cancellation before admission writes nothing. Policy writes
 // finish once admitted; the two policy files are not a multi-file transaction.
+//
+// A rejected input is a *Refusal whose Field is the ConfigUpdate field, and
+// whose CLIInput followed by Reason is the CLI message for the same input.
 func (c *Client) SetConfig(ctx context.Context, u core.ConfigUpdate) (core.ConfigValue, error) {
 	v, err := (settings.Service{Paths: c.instructions.Paths}).Set(ctx, settings.Update{Key: string(u.Key), Provider: u.Provider, Enabled: u.Enabled, Locale: u.Locale, Answering: u.Answering, Window: u.Window, DefaultHost: u.DefaultHost, Resources: u.Resources, DefaultMode: u.DefaultMode, Visibility: u.Visibility})
 	if err != nil {
-		return core.ConfigValue{}, settingsRefusal(err)
+		return core.ConfigValue{}, settingsRefusal(err, true)
 	}
 	return publicConfig(v), nil
 }
@@ -55,16 +58,30 @@ func publicConfig(v settings.Value) core.ConfigValue {
 	}
 	return out
 }
-func settingsRefusal(err error) error {
+// settingsRefusal renders a rejected input in SDK words. Only a write reports
+// Field, CLIInput and Reason.
+func settingsRefusal(err error, write bool) error {
 	var input *settings.InputError
-	if errors.As(err, &input) {
-		return &Refusal{Code: Code(input.Code), message: settingsInputMessage(err.Error())}
+	if !errors.As(err, &input) {
+		return err
 	}
-	return err
+	field, cliInput, reason := settingsInputMessage(err.Error())
+	message := reason
+	if cliInput != "" {
+		message = field + reason
+	}
+	refusal := &Refusal{Code: Code(input.Code), message: message}
+	if write {
+		refusal.Field, refusal.CLIInput, refusal.Reason = field, cliInput, reason
+	}
+	return refusal
 }
 
-// Translate only generated input prefixes; quoted caller values stay intact.
-func settingsInputMessage(message string) string {
+// settingsInputMessage splits a generated input message into the ConfigUpdate
+// field, the CLI route and flag it starts with, and the rest. Quoted caller
+// values stay intact. A message without a route keeps all of its text as the
+// reason, and an unlisted one has no field either.
+func settingsInputMessage(message string) (field, cliInput, reason string) {
 	for _, p := range []struct{ cli, sdk string }{
 		{"config resources --set", "ConfigUpdate.Resources"},
 		{"config ai-default-mode --set", "ConfigUpdate.DefaultMode"},
@@ -79,8 +96,17 @@ func settingsInputMessage(message string) string {
 		{"config agent-approvals --window", "ConfigUpdate.Window"},
 	} {
 		if detail, ok := strings.CutPrefix(message, p.cli); ok {
-			return p.sdk + detail
+			return p.sdk, p.cli, detail
 		}
 	}
-	return message
+	for _, p := range []struct{ prefix, sdk string }{
+		{"unsupported locale setting: ", "ConfigUpdate.Locale"},
+		{"unknown central visibility leaf: ", "ConfigUpdate.Visibility"},
+		{"unknown config key: ", "ConfigUpdate.Key"},
+	} {
+		if strings.HasPrefix(message, p.prefix) {
+			return p.sdk, "", message
+		}
+	}
+	return "", "", message
 }

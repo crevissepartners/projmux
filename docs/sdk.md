@@ -636,6 +636,40 @@ meaning: it reports which of these providers are enabled, not their names.
 Both functions read nothing and need no Client. The caller owns every returned
 value; changing it affects no later call.
 
+## SetConfig refusal fields
+
+An input that `SetConfig` rejects is a `*Refusal` for every key. Besides `Code`
+and the unchanged `Error()` text it carries:
+
+- `Field`: the `ConfigUpdate` field that was rejected;
+- `CLIInput`: the CLI route and flag of that field, empty when the CLI message
+  does not start with one;
+- `Reason`: the rest of the CLI message.
+
+`CLIInput + Reason` is byte for byte the message the CLI prints for the same
+input. `Reason` is not trimmed, so after a `CLIInput` it starts with the
+separator, for example ` requires a provider id: ...` (leading space) or
+`: invalid window "0"; want ...` (leading colon). A caller with its own label
+for the field can write the label followed by `Reason`. When `CLIInput` is
+empty, `Reason` is the whole message; an unknown key, which no CLI route
+accepts, is one such case.
+
+| `Field` | `CLIInput` |
+| --- | --- |
+| `ConfigUpdate.Provider` | `config providers --enable` or `config providers --disable`, following `Enabled` |
+| `ConfigUpdate.Locale` | `config locale --set` for an empty value; empty for an unsupported one |
+| `ConfigUpdate.Answering` | `config agent-questions --answering` or `config agent-approvals --answering`, following `Key` |
+| `ConfigUpdate.Window` | `config agent-questions --window` or `config agent-approvals --window`, following `Key` |
+| `ConfigUpdate.DefaultHost` | `config agent-host --default` |
+| `ConfigUpdate.Resources` | `config resources --set` |
+| `ConfigUpdate.DefaultMode` | `config ai-default-mode --set` |
+| `ConfigUpdate.Visibility` | `config statusbar-visibility --set` for a value; empty for an unknown leaf |
+| `ConfigUpdate.Key` | empty |
+
+A visibility patch reports the first rejected leaf in sorted order. A
+`GetConfig` refusal leaves all three empty, and no other operation sets
+`CLIInput`.
+
 ## Refresh account usage and append usage history
 
 ```go
