@@ -77,7 +77,7 @@ type Client struct {
 	agentEnvironment     map[string]string
 	tmuxTmpdir           string
 
-	discoveryHome     string
+	discoveryHome      string
 	discoveryEnv       map[string]string
 	projectShell       string
 	projectSessionName func(string) string
