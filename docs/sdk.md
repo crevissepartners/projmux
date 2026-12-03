@@ -236,6 +236,9 @@ operation, passes it to tmux; an empty value is not passed. For Window and Pane,
 tmux inherits the environment at call time; they differ from Agent only if the
 process changes `TMUX_TMPDIR` after `NewClient`.
 
+When a tmux command of an Agent delete fails, the refusal message names that
+command and its arguments, as the CLI's does.
+
 Instruction/profile metadata, process input UI descriptors, question session
 metadata and running Agent aggregates that the corresponding CLI output does
 not expose are outside these result projections. Existing `ListProfiles.Valid`

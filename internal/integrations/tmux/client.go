@@ -112,13 +112,13 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte,
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
-			return nil, newCommandError(name, args, nil, err)
+			return nil, NewCommandError(name, args, nil, err)
 		}
 		return nil, nil
 	}
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		return output, newCommandError(name, args, output, err)
+		return output, NewCommandError(name, args, output, err)
 	}
 	return output, nil
 }
@@ -130,7 +130,10 @@ func tmuxInteractiveHandoff(args []string) bool {
 	return len(args) > 0 && (args[0] == "attach-session" || args[0] == "switch-client")
 }
 
-func newCommandError(name string, args []string, stderr []byte, cause error) error {
+// NewCommandError is the error ExecRunner returns for a failed command: its
+// text names the command and its arguments, and it carries the typed
+// CommandFailure. Other runners use it so their failures read the same.
+func NewCommandError(name string, args []string, stderr []byte, cause error) error {
 	kind := CommandFailureRunner
 	var exitErr *exec.ExitError
 	var execErr *exec.Error
