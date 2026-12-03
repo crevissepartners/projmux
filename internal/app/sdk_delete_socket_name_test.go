@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -21,14 +20,15 @@ import (
 )
 
 // absentServerTmux puts a tmux first on PATH that answers every call as an
-// absent server and records its argv, so no real tmux socket is ever
-// addressed. The returned function takes the calls recorded since the previous
-// take.
-func absentServerTmux(t *testing.T) func() []string {
+// absent server and records its argv and TMUX_TMPDIR, so no real tmux socket is
+// ever addressed. The returned functions take the argv lines, and the
+// TMUX_TMPDIR values ("unset" without the variable), recorded since their
+// previous take.
+func absentServerTmux(t *testing.T) (calls, tmpdirs func() []string) {
 	t.Helper()
 	dir := t.TempDir()
-	record := filepath.Join(dir, "calls")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >>'" + record + "'\necho 'no server running on /nonexistent/projmux' >&2\nexit 1\n"
+	record, environment := filepath.Join(dir, "calls"), filepath.Join(dir, "tmpdirs")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >>'" + record + "'\nprintf '%s\\n' \"${TMUX_TMPDIR-unset}\" >>'" + environment + "'\necho 'no server running on /nonexistent/projmux' >&2\nexit 1\n"
 	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -36,20 +36,24 @@ func absentServerTmux(t *testing.T) func() []string {
 	for _, key := range []string{"TMUX", "TMUX_PANE", runtimeMutationAnchorPaneEnv} {
 		t.Setenv(key, "")
 	}
-	taken := 0
-	return func() []string {
-		t.Helper()
-		data, err := os.ReadFile(record)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
+	taker := func(path string) func() []string {
+		taken := 0
+		return func() []string {
+			t.Helper()
+			data, err := os.ReadFile(path)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			fresh := strings.TrimSuffix(string(data[taken:]), "\n")
+			more := len(data) > taken
+			taken = len(data)
+			if !more {
+				return nil
+			}
+			return strings.Split(fresh, "\n")
 		}
-		fresh := strings.TrimSpace(string(data[taken:]))
-		taken = len(data)
-		if fresh == "" {
-			return nil
-		}
-		return strings.Split(fresh, "\n")
 	}
+	return taker(record), taker(environment)
 }
 
 // appSocketRoute is how a Window or Pane delete names the app socket.
@@ -68,23 +72,12 @@ func requireSocketReads(t *testing.T, route string, calls []string) {
 	}
 }
 
-// socketPathRoute is the -S route of a socket name below the tmux socket
-// directory of dir, which must exist.
-func socketPathRoute(t *testing.T, dir, name string) string {
-	t.Helper()
-	resolved, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return "-S " + resolved + "/tmux-" + strconv.Itoa(os.Getuid()) + "/" + name + " "
-}
-
 // With no tmux server, SocketName plans and executes what the CLI's
 // --socket projmux does: a Window is deleted from the Registry only, and a Pane
 // or Agent is refused because absence is no deletion authority for it.
 func TestDeleteSocketNameSDKCLIParityWithoutServer(t *testing.T) {
 	liveguard.RequireActive(t)
-	take := absentServerTmux(t)
+	take, _ := absentServerTmux(t)
 
 	t.Run("window", func(t *testing.T) {
 		reg, uid := deleteSDKFixture(t)
@@ -182,14 +175,6 @@ func TestDeleteSocketNameSDKCLIParityWithoutServer(t *testing.T) {
 		ref  string
 	}{{core.KindPane, "uid:pan-alpha-log"}, {core.KindAgent, "uid:agt-alpha-codex"}} {
 		t.Run(strings.ToLower(string(tc.kind)), func(t *testing.T) {
-			tmuxDir := t.TempDir()
-			t.Setenv("TMUX_TMPDIR", tmuxDir)
-			// The CLI names the socket; the SDK runs an Agent delete in its
-			// captured environment and so addresses the same socket by path.
-			sdkRoute := appSocketRoute
-			if tc.kind == core.KindAgent {
-				sdkRoute = socketPathRoute(t, tmuxDir, "projmux")
-			}
 			reg, _ := deleteSDKFixture(t)
 			state, _, client := renameState(t, reg)
 			req := core.DeleteRequest{Kind: tc.kind, Ref: tc.ref, SocketName: "projmux", Confirm: true}
@@ -206,7 +191,7 @@ func TestDeleteSocketNameSDKCLIParityWithoutServer(t *testing.T) {
 			if !errors.As(err, &refusal) || refusal.Code != projmux.CodeDeleteRuntimeRefused || !strings.Contains(err.Error(), absent) || result.Committed {
 				t.Fatalf("SDK: %+v %v", result, err)
 			}
-			requireSocketReads(t, sdkRoute, take())
+			requireSocketReads(t, appSocketRoute, take())
 			if after, _ := os.ReadFile(store.PathFor(state)); !bytes.Equal(before, after) {
 				t.Fatal("refused delete wrote")
 			}
@@ -216,7 +201,7 @@ func TestDeleteSocketNameSDKCLIParityWithoutServer(t *testing.T) {
 
 func TestDeleteSocketNameSDKRouteRefusals(t *testing.T) {
 	liveguard.RequireActive(t)
-	take := absentServerTmux(t)
+	take, _ := absentServerTmux(t)
 	reg, uid := deleteSDKFixture(t)
 	state, _, client := renameState(t, reg)
 	before, _ := os.ReadFile(store.PathFor(state))
@@ -245,68 +230,62 @@ func TestDeleteSocketNameSDKRouteRefusals(t *testing.T) {
 	}
 }
 
-// An Agent delete finds a socket name where tmux -L would with the TMUX_TMPDIR
-// the Client captured, though it runs tmux without that variable.
+// An Agent delete leaves the socket name to tmux -L, as the CLI does, and runs
+// tmux with the TMUX_TMPDIR the Client captured, or without the variable when
+// that is empty.
 func TestDeleteSocketNameSDKAgentSocketDirectory(t *testing.T) {
 	liveguard.RequireActive(t)
-	take := absentServerTmux(t)
+	take, takeTmpdirs := absentServerTmux(t)
 	reg, _ := deleteSDKFixture(t)
 	state, _, _ := renameState(t, reg)
 	before, _ := os.ReadFile(store.PathFor(state))
 	base := t.TempDir()
-	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(base, link); err != nil {
-		t.Fatal(err)
-	}
 	const absent = "delete pane: exact tmux socket is unavailable (no-server)"
 	request := func(name string) core.DeleteRequest {
 		return core.DeleteRequest{Kind: core.KindAgent, Ref: "uid:agt-alpha-codex", SocketName: name, Confirm: true}
 	}
-	for _, tc := range []struct{ label, tmpdir, dir, name string }{
+	requireSDK := func(label string, client *projmux.Client, name, tmpdir string) {
+		t.Helper()
+		take()
+		takeTmpdirs()
+		_, err := client.Delete(context.Background(), request(name))
+		var refusal *projmux.Refusal
+		if !errors.As(err, &refusal) || refusal.Code != projmux.CodeDeleteRuntimeRefused || !strings.Contains(err.Error(), absent) {
+			t.Fatalf("%s: SDK: %v", label, err)
+		}
+		calls := take()
+		requireSocketReads(t, "-L "+name+" ", calls)
+		got := takeTmpdirs()
+		if len(got) != len(calls) {
+			t.Fatalf("%s: TMUX_TMPDIR of %d calls: %q", label, len(calls), got)
+		}
+		for _, value := range got {
+			if value != tmpdir {
+				t.Fatalf("%s: TMUX_TMPDIR = %q, want %q", label, value, tmpdir)
+			}
+		}
+	}
+	for _, tc := range []struct{ label, tmpdir, want, name string }{
 		{"TMUX_TMPDIR", base, base, "projmux"},
-		{"symlinked TMUX_TMPDIR", link, base, "projmux"},
-		{"empty TMUX_TMPDIR", "", "/tmp", "projmux"},
-		{"absent TMUX_TMPDIR", filepath.Join(base, "absent"), "/tmp", "projmux"},
-		{"nested name", base, base, "a/b"},
+		{"empty TMUX_TMPDIR", "", "unset", "projmux"},
+		// tmux, not the SDK, judges a name as it does for the CLI.
+		{"name with a parent directory", base, base, "../projmux"},
 	} {
 		t.Setenv("TMUX_TMPDIR", tc.tmpdir)
+		take()
 		_, _, cliErr := sdkDeleteCLI(t, state, request(tc.name))
 		if cliErr == nil || !strings.Contains(cliErr.Error(), absent) {
 			t.Fatalf("%s: CLI: %v", tc.label, cliErr)
 		}
 		requireSocketReads(t, "-L "+tc.name+" ", take())
-		client := projectClient(t, state)
-		_, err := client.Delete(context.Background(), request(tc.name))
-		var refusal *projmux.Refusal
-		if !errors.As(err, &refusal) || refusal.Code != projmux.CodeDeleteRuntimeRefused || !strings.Contains(err.Error(), absent) {
-			t.Fatalf("%s: SDK: %v", tc.label, err)
-		}
-		requireSocketReads(t, socketPathRoute(t, tc.dir, tc.name), take())
+		requireSDK(tc.label, projectClient(t, state), tc.name, tc.want)
 	}
 
 	// A change after NewClient does not move the Client's socket directory.
 	t.Setenv("TMUX_TMPDIR", base)
 	captured := projectClient(t, state)
 	t.Setenv("TMUX_TMPDIR", t.TempDir())
-	if _, err := captured.Delete(context.Background(), request("projmux")); err == nil || !strings.Contains(err.Error(), absent) {
-		t.Fatalf("captured TMUX_TMPDIR: %v", err)
-	}
-	requireSocketReads(t, socketPathRoute(t, base, "projmux"), take())
-
-	// The CLI refuses this name too, since no server answers there.
-	t.Setenv("TMUX_TMPDIR", base)
-	if _, _, cliErr := sdkDeleteCLI(t, state, request("../projmux")); cliErr == nil {
-		t.Fatal("CLI accepted ../projmux")
-	}
-	take()
-	_, err := captured.Delete(context.Background(), request("../projmux"))
-	var refusal *projmux.Refusal
-	if !errors.As(err, &refusal) || refusal.Code != projmux.CodeDeleteRuntimeRefused || err.Error() != "DeleteRequest.SocketName does not name a socket in the tmux socket directory" {
-		t.Fatalf("SDK: %v", err)
-	}
-	if calls := take(); len(calls) != 0 {
-		t.Fatalf("refusal reached tmux: %q", calls)
-	}
+	requireSDK("captured TMUX_TMPDIR", captured, "projmux", base)
 	if after, _ := os.ReadFile(store.PathFor(state)); !bytes.Equal(before, after) {
 		t.Fatal("refused delete wrote")
 	}

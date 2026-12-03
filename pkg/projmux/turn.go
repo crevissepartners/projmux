@@ -141,6 +141,11 @@ func (r turnRunner) Run(ctx context.Context, name string, args ...string) ([]byt
 type frozenTurnRunner struct{ c *Client }
 
 func (r frozenTurnRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return r.run(ctx, nil, name, args...)
+}
+
+// run is Run with extra entries added to the captured environment.
+func (r frozenTurnRunner) run(ctx context.Context, extra []string, name string, args ...string) ([]byte, error) {
 	if name != "tmux" {
 		return nil, fmt.Errorf("unsupported turn transport %q", name)
 	}
@@ -159,7 +164,7 @@ func (r frozenTurnRunner) Run(ctx context.Context, name string, args ...string) 
 		return nil, errors.New("tmux unavailable on captured PATH")
 	}
 	cmd := tmuxexec.CommandContext(ctx, binary, args...)
-	cmd.Env = []string{"HOME=" + r.c.discoveryHome, "PATH=" + r.c.agentEnvironment["PATH"], "CODEX_HOME=" + r.c.agentEnvironment["CODEX_HOME"]}
+	cmd.Env = append([]string{"HOME=" + r.c.discoveryHome, "PATH=" + r.c.agentEnvironment["PATH"], "CODEX_HOME=" + r.c.agentEnvironment["CODEX_HOME"]}, extra...)
 	return cmd.CombinedOutput()
 }
 func turnRefusal(err error, out core.TurnResult) error {

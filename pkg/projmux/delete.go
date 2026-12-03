@@ -64,7 +64,13 @@ func (c *Client) Delete(ctx context.Context, req core.DeleteRequest) (core.Delet
 type deleteAgentTmuxRunner struct{ frozenTurnRunner }
 
 func (r deleteAgentTmuxRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	output, err := r.frozenTurnRunner.Run(ctx, name, args...)
+	// tmux -L resolves a socket name below TMUX_TMPDIR, so an Agent delete, and
+	// no other captured runner, passes on the value NewClient captured.
+	var extra []string
+	if r.c.tmuxTmpdir != "" {
+		extra = []string{"TMUX_TMPDIR=" + r.c.tmuxTmpdir}
+	}
+	output, err := r.run(ctx, extra, name, args...)
 	if err == nil {
 		return output, nil
 	}
@@ -165,33 +171,6 @@ func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, 
 	socket := req.SocketPath
 	if socket == "" && socketName == "" {
 		socket = c.runtimeSocketPath
-	}
-	// KindAgent runs tmux in the captured environment, which does not carry
-	// TMUX_TMPDIR. Turn its socket name into the path tmux -L reaches with the
-	// TMUX_TMPDIR captured by NewClient, so all three kinds address the same
-	// server: that directory, or /tmp when it is empty or cannot be resolved,
-	// then tmux-<uid>/<name>.
-	if req.Kind == core.KindAgent && socketName != "" && socket == "" {
-		dir := "/tmp"
-		for _, candidate := range []string{c.tmuxTmpdir, dir} {
-			if candidate == "" {
-				continue
-			}
-			if resolved, err := filepath.EvalSymlinks(candidate); err == nil {
-				dir = resolved
-				break
-			}
-		}
-		if absolute, err := filepath.Abs(dir); err == nil {
-			dir = absolute
-		}
-		socket = filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid())) + "/" + socketName
-		// A name such as ../x would be cleaned into a path other than the one
-		// tmux -L opens.
-		if filepath.Clean(socket) != socket {
-			return out, &Refusal{Code: CodeDeleteRuntimeRefused, message: "DeleteRequest.SocketName does not name a socket in the tmux socket directory"}
-		}
-		socketName = ""
 	}
 	target, err := mutationruntime.ResolveDeleteTarget("delete "+strings.ToLower(string(req.Kind)), socketName, socket, nil)
 	if err != nil {
