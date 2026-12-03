@@ -1676,10 +1676,20 @@ choose a different directory. A shared directory must be a real directory owned
 by the user with mode `0700`.
 
 Publishing with no subscriber succeeds, and a socket that cannot be written is
-skipped. A canceled context returns its error. A directory that cannot be used or
-a socket that cannot be bound is a `Refusal` with
-`CodeNotificationEventsUnavailable` (`notification-events-unavailable`) whose
-`Unwrap` reaches the cause. Parity is pinned by
+skipped. A context already canceled returns its error. A publish checks it only
+before it starts: a started publish tries every socket, each write bounded by
+20ms, without stopping on cancel.
+
+A `Refusal` with `CodeNotificationEventsUnavailable`
+(`notification-events-unavailable`), whose `Unwrap` reaches the cause, reports:
+
+- for both calls, a socket path that is too long in every candidate directory;
+- for `SubscribeNotificationChanges`, a directory that cannot be prepared (an
+  untrusted shared directory included) or a socket that cannot be bound;
+- for `PublishNotificationChange`, a shared directory that fails the trust check.
+
+A directory below the state directory that cannot be used gives a publish no
+signal and a nil error, as in the CLI. Parity is pinned by
 `TestSDKSubscribeNotificationChangesReceivesCLIPublish`,
 `TestSDKPublishNotificationChangeReachesCLISubscriber`,
 `TestSDKNotificationChangeSocketEqualsCLI`,

@@ -75,9 +75,10 @@ func (c *Client) AckNotifications(ctx context.Context, a core.NotificationAck) (
 // The sockets live below the captured state dir. When that path is too long for
 // a Unix socket, the temp dir NewClient captured, then a short per-user path
 // below /tmp, is used instead; a later TMPDIR change is not seen, and a CLI run
-// with another TMPDIR can then pick another dir. A canceled ctx returns its
-// error. A dir that cannot be used or a socket that cannot be bound is a
-// Refusal with CodeNotificationEventsUnavailable, wrapping the cause.
+// with another TMPDIR can then pick another dir. A ctx already canceled returns
+// its error. A socket path too long everywhere, a dir that cannot be prepared or
+// a socket that cannot be bound is a Refusal with
+// CodeNotificationEventsUnavailable, wrapping the cause.
 func (c *Client) SubscribeNotificationChanges(ctx context.Context) (<-chan struct{}, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -98,8 +99,14 @@ func (c *Client) SubscribeNotificationChanges(ctx context.Context) (<-chan struc
 //
 // Having no subscriber is not an error, and a socket that cannot be written is
 // skipped as the CLI does. Sockets left by a process that no longer runs are
-// removed. A canceled ctx returns its error; a socket dir that cannot be used is
-// a Refusal with CodeNotificationEventsUnavailable, wrapping the cause.
+// removed.
+//
+// ctx is checked only before the publish starts: a ctx already canceled returns
+// its error, and a started publish tries every socket, each write bounded by
+// 20ms, without stopping on cancel. A socket path too long everywhere or a
+// shared dir that fails the trust check is a Refusal with
+// CodeNotificationEventsUnavailable, wrapping the cause. A dir below the state
+// dir that cannot be used gives no signal and a nil error, as in the CLI.
 func (c *Client) PublishNotificationChange(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
