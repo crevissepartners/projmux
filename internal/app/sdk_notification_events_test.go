@@ -51,8 +51,7 @@ func awaitNotificationChange(t *testing.T, changes <-chan struct{}) {
 
 func TestSDKSubscribeNotificationChangesReceivesCLIPublish(t *testing.T) {
 	_, client := newNotificationEventsFixture(t, "s")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	changes, err := client.SubscribeNotificationChanges(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -160,8 +159,7 @@ func TestSDKNotificationEventsRefusal(t *testing.T) {
 		if err := os.WriteFile(transport.Dir, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		ctx := t.Context()
 		_, cliErr := transport.Subscribe(ctx)
 		_, err := client.SubscribeNotificationChanges(ctx)
 		requireRefusal(t, err, cliErr, syscall.ENOTDIR)
