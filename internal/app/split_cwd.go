@@ -5,61 +5,36 @@ import (
 	"fmt"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"io"
-	"path/filepath"
 	"strings"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/hooks"
 )
 
-// splitCWDSource names where a new split's shell or Agent starts. It is launch
-// data only: it never selects the owner Project, Window, anchor, or session.
-type splitCWDSource string
+// The start source and tier vocabulary, and the resolution itself, live in the
+// shared services package so the public SDK resolves the same pair.
+type (
+	splitCWDSource     = mutationruntime.SplitCWDSource
+	splitCWDOrigin     = mutationruntime.SplitCWDOrigin
+	splitCWDResolution = mutationruntime.SplitCWDResolution
+)
 
 const (
-	// splitCWDFromProject starts every split in the owner Project root. It is
-	// the default, and it issues no tmux command of its own.
-	splitCWDFromProject splitCWDSource = "project"
-	// splitCWDFromPane starts a split in the active Pane's live directory while
-	// that directory is inside the owner Project root.
-	splitCWDFromPane splitCWDSource = "pane"
+	splitCWDFromProject = mutationruntime.SplitCWDFromProject
+	splitCWDFromPane    = mutationruntime.SplitCWDFromPane
 
 	// splitCWDFromFlag is the per-call spelling shared by every split create.
 	splitCWDFromFlag = "cwd-from"
+
+	splitCWDOriginFlag    = mutationruntime.SplitCWDOriginFlag
+	splitCWDOriginProject = mutationruntime.SplitCWDOriginProject
+	splitCWDOriginGlobal  = mutationruntime.SplitCWDOriginGlobal
+	splitCWDOriginDefault = mutationruntime.SplitCWDOriginDefault
 )
 
 // parseSplitCWDSource accepts exactly the two closed source names.
 func parseSplitCWDSource(raw string) (splitCWDSource, bool) {
-	switch source := splitCWDSource(strings.TrimSpace(raw)); source {
-	case splitCWDFromProject, splitCWDFromPane:
-		return source, true
-	default:
-		return "", false
-	}
-}
-
-// splitCWDOrigin names which tier decided a UI split's start source. It is a
-// display concern: only the UI surfaces (the Settings row) report it, and the
-// CLI has no tier to report.
-type splitCWDOrigin string
-
-const (
-	// splitCWDOriginFlag is an explicit per-call value.
-	splitCWDOriginFlag splitCWDOrigin = "flag"
-	// splitCWDOriginProject is `[ai] split_cwd_from` in the owner Project
-	// root's `.projmux/config.toml`.
-	splitCWDOriginProject splitCWDOrigin = "project"
-	// splitCWDOriginGlobal is `[ai] split_cwd_from` in the global config.
-	splitCWDOriginGlobal splitCWDOrigin = "global"
-	// splitCWDOriginDefault is the built-in fallback, `project`.
-	splitCWDOriginDefault splitCWDOrigin = "default"
-)
-
-// splitCWDResolution is a resolved UI split start source plus the tier that
-// decided it.
-type splitCWDResolution struct {
-	Source splitCWDSource
-	Origin splitCWDOrigin
+	return mutationruntime.ParseSplitCWDSource(raw)
 }
 
 // splitCWDConfigReaders is the pair of config seams the UI tier chain reads
@@ -90,30 +65,21 @@ var splitCWDConfigSeam = splitCWDConfigReaders{
 // and to the Settings row that shows the same resolved value. The CLI uses
 // cliSplitCWDSource instead and never consults it.
 func resolveUISplitCWDSource(flagValue, projectRoot string, homeDir func() (string, error), lookupEnv func(string) string) splitCWDResolution {
-	if source, ok := parseSplitCWDSource(flagValue); ok {
-		return splitCWDResolution{Source: source, Origin: splitCWDOriginFlag}
-	}
-	if root := strings.TrimSpace(projectRoot); root != "" {
-		if cfg, err := splitCWDConfigSeam.project(filepath.Join(root, ".projmux", "config.toml")); err == nil {
-			if source, ok := parseSplitCWDSource(cfg.AI.SplitCWDFrom); ok {
-				return splitCWDResolution{Source: source, Origin: splitCWDOriginProject}
-			}
-		}
-	}
+	var globalPath func() (string, error)
 	if homeDir != nil {
-		getenv := lookupEnv
-		if getenv == nil {
-			getenv = func(string) string { return "" }
-		}
-		if path, err := hooks.GlobalConfigPath(getenv, homeDir); err == nil {
-			if cfg, err := splitCWDConfigSeam.global(path); err == nil {
-				if source, ok := parseSplitCWDSource(cfg.AI.SplitCWDFrom); ok {
-					return splitCWDResolution{Source: source, Origin: splitCWDOriginGlobal}
-				}
+		globalPath = func() (string, error) {
+			getenv := lookupEnv
+			if getenv == nil {
+				getenv = func(string) string { return "" }
 			}
+			return hooks.GlobalConfigPath(getenv, homeDir)
 		}
 	}
-	return splitCWDResolution{Source: splitCWDFromProject, Origin: splitCWDOriginDefault}
+	return mutationruntime.ResolveSplitCWDSource(flagValue, projectRoot, mutationruntime.SplitCWDConfig{
+		Project:    splitCWDConfigSeam.project,
+		Global:     splitCWDConfigSeam.global,
+		GlobalPath: globalPath,
+	})
 }
 
 // uiSplitCWDSource resolves the UI split start source with this command's

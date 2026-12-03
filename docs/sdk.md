@@ -1582,6 +1582,68 @@ These constants carry the values the CLI uses, so a consumer needs no copy.
 The five `Code` values are the tokens the CLI starts these refusals with. Not
 every SDK call reports them in `Refusal.Code`.
 
+## Split start source, socket path and first-input claim
+
+These three reads give a consumer the values the CLI computes. None of them
+reads the process environment, writes tmux or Registry state, or starts a
+server or provider.
+
+### Where a UI split starts
+
+`ResolveSplitCWDSource(ctx, core.SplitCWDSourceRequest{From, ProjectRoot})`
+resolves the source of a UI split the way the keybinding split and the Settings
+row do. `From` decides first, then `[ai] split_cwd_from` in
+`<ProjectRoot>/.projmux/config.toml`, then the global `config.toml` of the
+config directory `NewClient` captured (`Options.ConfigDir` when set), then
+`project`. A missing, unknown or unreadable value skips its tier, so no config
+content is an error. The result is `Source` (`SplitCWDSourceProject` or
+`SplitCWDSourcePane`) and `Origin` (`SplitCWDOriginFlag`,
+`SplitCWDOriginProject`, `SplitCWDOriginGlobal` or `SplitCWDOriginDefault`).
+A blank `ProjectRoot` reads no Project config; a relative one is refused with
+`CodeRuntimeRequestInvalid`. Reading the global config applies the CLI's
+permission repair to that file and its directory; no content is written. The
+CLI's own `--cwd-from` flag does not use these tiers.
+
+### Tmux socket path
+
+`ReadRuntimeSocketPath(ctx, RuntimeSocketPathRequest{SocketName})` returns the
+`#{socket_path}` the server on that socket name reports, resolved below the
+`TMUX_TMPDIR` `NewClient` captured. A blank `SocketName` uses the Client's
+route: `Options.SocketPath`, else the app socket. With `Options.SocketPath` and
+no `SocketName`, that value is returned without asking any server, so it does
+not prove that a server runs.
+
+A read the server did not answer is a `Refusal` with
+`CodeRuntimeServerUnavailable`: no server on the socket, a failed tmux command
+or an empty answer. `Error()` is the tmux command's own failure as the CLI
+reports it, and the failure stays reachable through `errors.Unwrap`. A canceled
+or expired context returns the context error.
+
+### First-input claim of an Agent
+
+`ReadDeferredClaimState(ctx, DeferredClaimRequest{Ref, Project, Window, Prepared})`
+observes the claim a process Agent's owner holds while it waits for the first
+input. `Prepared` is optional: a handle from `PrepareRegistrySnapshot` of the
+same state root, so a caller reading many Agents decodes the Registry once. The
+claim itself is read on every call, with no claim guard.
+
+| Field | Meaning |
+| --- | --- |
+| `AgentUID` | The resolved Agent. |
+| `Present` | A claim is recorded. The fields below are zero without one. |
+| `Provider` | The provider the claim names. |
+| `StopRequested` | The claim carries a stop request. |
+| `Inflight` | A first input was selected and its provider write is not settled. |
+| `Live` | The claiming process still runs. |
+| `RegistryMatch` | The claim names the Agent's recorded process session. |
+| `Waiting` | Exactly `Present`, and `Provider` equal to the Agent's spec provider, and not `StopRequested`, and not `Inflight`, and `Live`, and `RegistryMatch`. It does not check the Agent's phase or whether a Pane is live. |
+
+An Agent without a claim, including a tmux Agent, is a state with `Present`
+false. A missing or ambiguous Agent refuses as the other exact Agent calls do.
+A damaged claim record is refused with `CodeProcessResumeRefused` and the CLI's
+message. A handle `PrepareRegistrySnapshot` did not make, or one of another
+state root, is refused with `CodePreparedSnapshotInvalid`.
+
 ## Peer messages and receipts
 
 `Client.SendMessage(ctx, projmux.SendMessageRequest{Source: "uid:agent-…",

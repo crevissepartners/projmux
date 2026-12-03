@@ -110,6 +110,14 @@ func WriteDeferredClaim(path string, record DeferredClaimRecord) error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
+// DeferredClaimWaiting is the conjunction of a recorded claim that names the
+// Agent's provider, has no stop request and no selected input, is live and
+// matches the Registry. live and match are the caller's DeferredClaimLive and
+// DeferredClaimMatches results, so one observation answers every part.
+func DeferredClaimWaiting(record DeferredClaimRecord, provider string, live, match bool) bool {
+	return record.Nonce != "" && record.Provider == provider && !record.StopRequested && record.Inflight == "" && live && match
+}
+
 func DeferredClaimLive(record DeferredClaimRecord) bool {
 	if record.Nonce == "" {
 		return false

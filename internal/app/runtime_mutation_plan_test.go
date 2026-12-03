@@ -3545,7 +3545,7 @@ func TestPlanOnlyMutationNegativeAuditHasZeroBypass(t *testing.T) {
 		"hook_trust_popup.go:runTmuxHookTrustPopup:variable-argv":                                           "popup.display",
 		"claude_question_popup.go:Open:variable-argv":                                                       "popup.display",
 		"notify.go:focusNotification:variable-argv":                                                         "notification.focus",
-		"runtime_diagnostics.go:socketPath:variable-argv":                                                   "runtime.observation",
+		"../services/mutations/runtime/socket_path.go:SocketPath:variable-argv":                             "runtime.observation",
 		"status.go:readTrimmed:variable-argv":                                                               "runtime.observation",
 		"status.go:Run:variable-argv":                                                                       "runtime.observation",
 		"statusbar.go:handlePopupToggleWithClient:variable-argv":                                            "popup.display",
