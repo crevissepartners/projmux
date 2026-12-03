@@ -2,13 +2,23 @@ package projmux
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 
+	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/core/selector"
+	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"github.com/crevissepartners/projmux/internal/services/mutations/runtime"
+	"github.com/crevissepartners/projmux/internal/services/resources"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
 // DeferredClaimRequest selects one Agent. Ref is a name or uid:<uid>; Project
 // and Window scope it. Prepared, when set, is the Registry the Agent is
-// resolved in, so a caller reading many Agents decodes it once.
+// resolved in, so a caller reading many Agents decodes the file once; it must
+// come from a Client with the same state root. The claim is always read now.
 type DeferredClaimRequest struct {
 	Ref      string
 	Project  string
@@ -16,7 +26,75 @@ type DeferredClaimRequest struct {
 	Prepared *PreparedRegistrySnapshot
 }
 
-// ReadDeferredClaimState observes one Agent's deferred first-input claim.
+// ReadDeferredClaimState observes one Agent's deferred first-input claim with
+// the command's own claim reads. It takes no claim guard and writes nothing.
+//
+// An Agent without a recorded claim, including a tmux Agent, is a state with
+// Present false, not a refusal. Selection failures refuse as the other exact
+// Agent calls do. A damaged claim record is refused with
+// CodeProcessResumeRefused and the command's message. Waiting is exactly
+// Present, and Provider equal to the Agent's spec provider, and not
+// StopRequested, and not Inflight, and Live, and RegistryMatch.
 func (c *Client) ReadDeferredClaimState(ctx context.Context, req DeferredClaimRequest) (core.DeferredClaimState, error) {
-	return core.DeferredClaimState{}, ctx.Err()
+	var out core.DeferredClaimState
+	if err := ctx.Err(); err != nil {
+		return out, err
+	}
+	if strings.TrimSpace(req.Ref) == "" {
+		return out, &Refusal{Code: CodeSelectorInvalid, message: "DeferredClaimRequest.Ref must name one Agent"}
+	}
+	query, err := mutationQuery(core.KindAgent, req.Ref, req.Project, req.Window, "DeferredClaimRequest")
+	if err != nil {
+		return out, resourceRefusal(err)
+	}
+	if c.pathsErr != nil {
+		return out, resourceRefusal(c.pathsErr)
+	}
+	var reg metadata.Registry
+	switch {
+	case req.Prepared == nil:
+		if reg, err = resources.Load(c.paths); err != nil {
+			return out, resourceRefusal(err)
+		}
+	case !req.Prepared.valid():
+		return out, &Refusal{Code: CodePreparedSnapshotInvalid, message: "prepared Registry snapshot was not prepared by PrepareRegistrySnapshot"}
+	case req.Prepared.root != c.preparedRoot():
+		return out, &Refusal{Code: CodePreparedSnapshotInvalid, message: "prepared Registry snapshot belongs to a different state root"}
+	default:
+		// Selection clones the Registry, so the shared handle is never written.
+		reg = req.Prepared.registry
+	}
+	resolution, err := resources.Resolve(reg, metadata.RuntimeObservation{}, nil, metadata.KindAgent, query)
+	if err == nil {
+		err = resources.Enforce(selector.Target{Verb: selector.VerbReview, Kind: metadata.KindAgent}, query, resolution)
+	}
+	if err != nil {
+		return out, resourceRefusal(err)
+	}
+	uid := resolution.Matches[0].UID
+	agent, found := reg.Agent(uid)
+	if !found {
+		return out, fmt.Errorf("resolved uid %q is no longer in the registry", uid)
+	}
+	record, err := runtime.ReadDeferredClaim(runtime.DeferredClaimPath(store.PathFor(c.paths.StateDir), uid))
+	if errors.Is(err, processhost.ErrResumeRefused) {
+		return out, &Refusal{Code: CodeProcessResumeRefused, AgentUID: uid, message: err.Error(), cause: err}
+	}
+	if err != nil {
+		return out, err
+	}
+	out.AgentUID = uid
+	if record.Nonce != "" {
+		out.Present = true
+		out.Provider = record.Provider
+		out.StopRequested = record.StopRequested
+		out.Inflight = record.Inflight != ""
+		out.Live = runtime.DeferredClaimLive(record)
+		out.RegistryMatch = runtime.DeferredClaimMatches(record, reg, uid)
+		out.Waiting = runtime.DeferredClaimWaiting(record, agent.Spec.Provider, out.Live, out.RegistryMatch)
+	}
+	if err := ctx.Err(); err != nil {
+		return core.DeferredClaimState{}, err
+	}
+	return out, nil
 }
