@@ -1518,6 +1518,24 @@ values are unchanged.
 root as well as under a Project. It uses the same Registry transaction and
 runtime mirror checks as CLI rename, without deriving an active target.
 
+## Shared refusal codes and runtime names
+
+These constants carry the values the CLI uses, so a consumer needs no copy.
+
+| Constant | Meaning |
+| --- | --- |
+| `CodeProcessDeleteStopUnconfirmed` | `process-delete-stop-unconfirmed`: a delete whose process Agent Stop has no exact Wait receipt. |
+| `CodeProjectStopAgentsStillRunning` | `project-stop-agents-still-running`: a Project stop that names process Agents which did not stop. |
+| `CodeProcessResumeNotResumable` | `process-resume-not-resumable`: a process Agent with nothing to resume. |
+| `CodeProcessResumeOwned` | `process-resume-owned`: a process Agent that already has a live owner. |
+| `CodeProcessResumeRefused` | `process-resume-refused`: a process resume the recorded state does not admit. |
+| `ProcessObservationReadLimit` | The time one process owner is given to answer an observation read. |
+| `DefaultAppSocketName` | The tmux socket name of the projmux app server. |
+| `RuntimeAnchorPaneEnv` | The name of the environment variable that carries the runtime mutation anchor Pane. The SDK does not read it. |
+
+The five `Code` values are the tokens the CLI starts these refusals with. Not
+every SDK call reports them in `Refusal.Code`.
+
 ## Peer messages and receipts
 
 `Client.SendMessage(ctx, projmux.SendMessageRequest{Source: "uid:agent-…",

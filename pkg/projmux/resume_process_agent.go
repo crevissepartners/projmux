@@ -135,7 +135,7 @@ func restoreRecipeDetail(err error, detail json.RawMessage) error {
 		return err
 	}
 	var recipe core.ResumeRecipeChangedError
-	if json.Unmarshal(detail, &recipe) != nil || recipe.Code != "process-resume-refused" {
+	if json.Unmarshal(detail, &recipe) != nil || recipe.Code != string(CodeProcessResumeRefused) {
 		return err
 	}
 	return errors.Join(err, &recipe)
