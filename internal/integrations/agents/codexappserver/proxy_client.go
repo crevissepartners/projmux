@@ -16,6 +16,16 @@ func OpenDefaultProxy(ctx context.Context, timeout time.Duration, projmuxVersion
 	return openDefaultProxy(ctx, timeout, projmuxVersion, false)
 }
 
+// OpenProxyWithEnvironment is OpenDefaultProxy with the proxy command run in a
+// captured environment instead of the calling process's. environment must not
+// be nil.
+func OpenProxyWithEnvironment(ctx context.Context, timeout time.Duration, projmuxVersion string, environment *ProxyEnvironment) (*Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return openDefaultProxyWithEnvironment(ctx, timeout, projmuxVersion, false, environment)
+}
+
 // openDefaultProxy is the single stdio-proxy opener. experimental selects the
 // explicit experimental initialize handshake; everything else, including the
 // zero daemon lifecycle mutation contract, is identical on both paths.

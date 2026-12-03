@@ -79,6 +79,12 @@ type UsageHistoryFilter struct {
 	Now                      time.Time
 }
 
+// UsageRefreshRequest selects how Client.RefreshUsage collects. Force ignores
+// the collection throttle and clears active backoff, as --force does.
+type UsageRefreshRequest struct {
+	Force bool
+}
+
 // UsageHUDWindow is one account window the usage HUD can show for a provider.
 // Key is the stable window key and Label its display text. DefaultVisibility
 // is the built-in value used when nothing is saved.

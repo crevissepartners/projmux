@@ -26,6 +26,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/crevissepartners/projmux/internal/core/usage"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/codexappserver"
+	"github.com/crevissepartners/projmux/internal/version"
 )
 
 // Name is the adapter's registered identifier.
@@ -66,6 +68,32 @@ func NewReadOnly() *Adapter {
 		now:     time.Now,
 		native:  defaultNativeTransportForTrigger(codexappserver.TriggerDoctor),
 	}
+}
+
+// NewReadOnlyWithEnvironment is NewReadOnly for a caller that does not read the
+// process environment: rollouts are read below environment.HomeDir, and the
+// app-server probe and proxy run only in the captured environment. It never
+// starts the daemon. environment must not be nil.
+func NewReadOnlyWithEnvironment(environment *codexappserver.ProxyEnvironment) *Adapter {
+	home := func() (string, error) {
+		if environment.HomeDir == "" {
+			return "", errors.New("codex: no home directory")
+		}
+		return environment.HomeDir, nil
+	}
+	return &Adapter{homeDir: home, now: time.Now, native: nativeTransport{
+		enabled: true,
+		ensure: func(ctx context.Context) (codexappserver.Health, error) {
+			if err := ctx.Err(); err != nil {
+				return codexappserver.Health{}, err
+			}
+			health := codexappserver.ProbeDefaultProxyWithEnvironment(ctx, codexappserver.DefaultProbeTimeout, version.String(), true, environment)
+			return health, ctx.Err()
+		},
+		open: func(ctx context.Context) (nativeClient, error) {
+			return codexappserver.OpenProxyWithEnvironment(ctx, codexappserver.DefaultProbeTimeout, version.String(), environment)
+		},
+	}}
 }
 
 // NewWithRoot is intended for rollout-parser tests. It deliberately disables

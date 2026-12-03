@@ -7,7 +7,7 @@
 // and Agent resource lists and descriptions, runtime inventories, Agent capabilities,
 // provider model suggestions, stored profile list/read/write/delete, Project link rule
 // read/write (including dry-run)/delete, central settings,
-// saved usage snapshots/history, notification list/ack, and Agent question list/answer. Public resource types live in
+// saved usage snapshots/history, usage refresh and history append, notification list/ack, and Agent question list/answer. Public resource types live in
 // pkg/projmux/core and mirror CLI JSON, including list-only context. The CLI and SDK execute
 // the same internal service and retain the existing personas/<name>.md format,
 // case-sensitive names, 64 KiB limit and private filesystem permissions.
@@ -148,6 +148,12 @@
 // UsageCache includes sorted snapshots, per-provider timestamps/backoff,
 // unsupported providers and cache mtime. Encode history with a plain JSON
 // Encoder (without indent) to match agent usage --history --json.
+//
+// RefreshUsage collects into that same state with the status line's authority:
+// it may reach provider APIs and run codex, never starts a Codex daemon, and
+// has no collection throttle of its own, so the caller owns the period.
+// Provider failures are not errors. AppendUsageHistory appends metric points
+// under the history store's existing lock, deduplication and retention.
 //
 // ListNotifications applies the saved queue's severity/source/limit filters;
 // AckNotifications removes one id or all entries under the existing store lock.
