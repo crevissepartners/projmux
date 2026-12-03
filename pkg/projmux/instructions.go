@@ -169,6 +169,9 @@ type Refusal struct {
 	Users    []string `json:"Users"`
 	Field    string   `json:"Field"`
 	Reason   string   `json:"Reason"`
+	// CLIInput is the CLI route and flag that a SetConfig refusal is about, such
+	// as "config providers --enable". It is empty on every other refusal.
+	CLIInput string `json:"cliInput,omitempty"`
 	message  string
 	cause    error
 }
