@@ -141,7 +141,8 @@ func TestDeleteSocketNameSDKCLIParityWithoutServer(t *testing.T) {
 		if sdkJSON(t, result.Receipt) != sdkJSON(t, mutationruntime.ChildDeleteReceipt(metadata.KindWindow, plan, windowLiveDeletePlan{}, paneLiveDeletePlan{}, false)) {
 			t.Fatal("receipts differ")
 		}
-		if _, ok := projectRegistry(t, sdkState).Window(uid); ok {
+		saved := projectRegistry(t, sdkState)
+		if _, ok := saved.Window(uid); ok {
 			t.Fatal("Window remains")
 		}
 		var snapshots []string
