@@ -4,13 +4,17 @@ package core
 // One Ref may select multiple resources, returned in Plan.Targets. Confirm uses
 // the CLI rule, including the exemption for one named leaf Pane. Ref is a name
 // or uid:<uid>; selection never infers an active Pane. Window scopes only Pane
-// and Agent targets. SocketPath overrides Options.SocketPath; empty routing
-// refuses like a CLI delete outside tmux with no socket flags.
+// and Agent targets. SocketName is a tmux socket name, as CLI --socket;
+// SocketPath is an absolute socket path, as CLI --socket-path. Setting both is
+// refused. Either one replaces Options.SocketPath, and a blank SocketName is
+// unset. Empty routing refuses like a CLI delete outside tmux with no socket
+// flags: no app or default socket is assumed.
 type DeleteRequest struct {
 	Kind       Kind
 	Ref        string
 	Project    string
 	Window     string
+	SocketName string
 	SocketPath string
 	DryRun     bool
 	Confirm    bool

@@ -39,6 +39,7 @@ CaptureAgentEnvironment	Public v0 tmux Agent creation closure or preserved CLI c
 CaptureEnvironment	Captured project discovery environment retained for public SDK client construction and covered by captured-input parity.
 CaptureProcessCreateContext	Public detached SDK NewClient captures the frozen launch context once; exercised by explicit-domain and ambient-poison consumer fixtures.
 CaptureProjectDefaults	Captured defaults for the external v0 SDK NewClient; verified by explicit overrides, construction-time environment isolation and the SDK environment-reference guard.
+CaptureTmuxTmpdir	Captured TMUX_TMPDIR for the external v0 SDK NewClient, passed by Client.Delete to the tmux of an Agent delete; the binary does not import pkg/projmux, covered by TestDeleteSocketNameSDKAgentSocketDirectory and TestSDKDoesNotReadProcessEnvironment.
 Catalog.Keys	Whole-catalog key enumeration retained as the test seam that pins the shipped default catalog key coverage.
 Catalog.LocaleKeys	Per-locale key enumeration retained as the test seam that pins the shipped catalog per-locale coverage.
 Catalog.MissingFallbackKeys	Fallback-locale projection of MissingLocaleKeys retained as the test seam that pins required-key coverage of the shipped catalog.
@@ -839,6 +840,7 @@ finishOwnedChild	Owned-child signals precede actual Wait only after successful e
 formatRelativeAge	Fallback-locale entry point of formatRelativeAgeLocale retained as the status notify age bucket seam.
 formatStatusNotify	Fallback-locale entry point of formatStatusNotifyWithLiveLocale retained as the status notify width tier seam.
 frozenTurnRunner.Run	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
+frozenTurnRunner.run	Body of the external-only frozenTurnRunner.Run, with the extra environment deleteAgentTmuxRunner.Run adds; the binary does not import pkg/projmux, covered by TestDeleteSocketNameSDKAgentSocketDirectory and TestDeleteAgentTmuxTmpdirStaysWithDelete.
 genericTeardownRefusal	The generic refusal constructor is retained inside the pure teardown authority proof surface.
 guardAuditRoot	Test-only guard helper retained behind the shared guard API that every test package linking the Registry store, a tmux runner, or provider exec code runs behind.
 guardInstallProviderStandIns	Test-only guard helper retained behind the shared guard API that every test package linking the Registry store, a tmux runner, or provider exec code runs behind.

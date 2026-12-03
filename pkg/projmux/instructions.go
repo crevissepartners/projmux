@@ -75,6 +75,7 @@ type Client struct {
 	createRecorder       CreateRecorder
 	projmuxExecutable    string
 	agentEnvironment     map[string]string
+	tmuxTmpdir           string
 
 	discoveryHome      string
 	discoveryEnv       map[string]string
@@ -128,7 +129,7 @@ func NewClient(options Options) (*Client, error) {
 	defaults := mutations.CaptureProjectDefaults(options.DefaultShell, options.HomeDir)
 	namer := sessions.NewNamer(defaults.HomeDir)
 	discoveryEnv := projectcandidates.CaptureEnvironment()
-	return &Client{processCreateContext: mutationruntime.CaptureProcessCreateContext(paths, defaults.HomeDir, options.ProjmuxExecutable, defaults.Shell), createRecorder: options.CreateRecorder, agentEnvironment: mutations.CaptureAgentEnvironment(), projmuxExecutable: options.ProjmuxExecutable, discoveryHome: defaults.HomeDir, discoveryEnv: discoveryEnv, projectShell: defaults.Shell, projectSessionName: namer.SessionName, approvalControl: options.ApprovalControl, questionDispatcher: dispatcher, usageDir: defaultUsageDir(paths.StateDir, options.UsageStateDir), instructions: instructions.Service{Paths: func() (config.Paths, error) {
+	return &Client{processCreateContext: mutationruntime.CaptureProcessCreateContext(paths, defaults.HomeDir, options.ProjmuxExecutable, defaults.Shell), createRecorder: options.CreateRecorder, agentEnvironment: mutations.CaptureAgentEnvironment(), tmuxTmpdir: mutations.CaptureTmuxTmpdir(), projmuxExecutable: options.ProjmuxExecutable, discoveryHome: defaults.HomeDir, discoveryEnv: discoveryEnv, projectShell: defaults.Shell, projectSessionName: namer.SessionName, approvalControl: options.ApprovalControl, questionDispatcher: dispatcher, usageDir: defaultUsageDir(paths.StateDir, options.UsageStateDir), instructions: instructions.Service{Paths: func() (config.Paths, error) {
 		if paths.ConfigDir == "" {
 			return config.Paths{}, err
 		}

@@ -37,6 +37,9 @@ func sdkDeleteCLI(t *testing.T, state string, req core.DeleteRequest) (string, s
 	if req.Window != "" {
 		args = append(args, "--window", req.Window)
 	}
+	if req.SocketName != "" {
+		args = append(args, "--socket", req.SocketName)
+	}
 	if req.SocketPath != "" {
 		args = append(args, "--socket-path", req.SocketPath)
 	}

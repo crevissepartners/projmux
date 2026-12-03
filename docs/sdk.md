@@ -213,6 +213,28 @@ tmux on their captured PATH are not supported by this guarantee. No tmux
 executable option is added: `Options.ProjmuxExecutable` names projmux, not
 tmux. CLI behavior and SDK Window/Pane deletion are unchanged.
 
+`Client.Delete` addresses tmux through `DeleteRequest.SocketName`, a socket name
+as the CLI's `--socket`, or `DeleteRequest.SocketPath`, an absolute path as
+`--socket-path`. Setting both is refused with `runtime-request-invalid`. Either
+one replaces `Options.SocketPath`, and a blank `SocketName` is unset. When all
+three are empty a tmux plan is refused with `delete-transport-required`: no app
+or default socket is assumed.
+
+A name reaches a server that is not running, which a path known only from a
+running server cannot. With `SocketName: "projmux"` and no server, the result is
+the CLI's for `--socket projmux`: a Window is planned and deleted from the
+Registry only, with no tmux target, and a Pane or Agent is refused with
+`delete-runtime-refused` because an absent server is no deletion authority for
+it.
+
+For all three kinds the name is passed to tmux as `-L`, so tmux itself resolves
+it below `TMUX_TMPDIR` and applies its own socket directory checks. `KindAgent`
+runs tmux in the captured environment described above, so the Client captures
+`TMUX_TMPDIR` together with PATH when it is created and Agent deletion, no other
+operation, passes it to tmux; an empty value is not passed. For Window and Pane,
+tmux inherits the environment at call time; they differ from Agent only if the
+process changes `TMUX_TMPDIR` after `NewClient`.
+
 Instruction/profile metadata, process input UI descriptors, question session
 metadata and running Agent aggregates that the corresponding CLI output does
 not expose are outside these result projections. Existing `ListProfiles.Valid`
@@ -894,7 +916,7 @@ DryRun: true})` previews one exact process Agent without stopping its provider
 or claimant. Set `Confirm: true` and clear `DryRun` to execute the reviewed
 request. Project and Window can scope the exact UID. Process Agent deletion
 requires no tmux socket; an explicitly supplied SocketPath must still be
-absolute.
+absolute, and `SocketName` with `SocketPath` is refused.
 
 `Kind: core.KindWindow` on a virtual process Window, and `Kind: core.KindPane`
 on a process Pane, delete through the same executor and admission as the CLI.
@@ -905,8 +927,8 @@ Pane needs none, every other plan does.
 
 An Offline or Failed Agent of a virtual process Window that has no Pane is
 deleted from the Registry only, when `Ref` is its exact `uid:`, exactly as the
-CLI does; the live tmux server on `SocketPath` must still answer. The same Agent
-Pending or Running, or addressed by name, is refused with the CLI's text.
+CLI does; the live tmux server the request routes to must still answer. The same
+Agent Pending or Running, or addressed by name, is refused with the CLI's text.
 
 A Pane or Agent plan that mixes tmux and process resources (for example one
 `Ref` that names a tmux Pane and a process Pane) is refused with
