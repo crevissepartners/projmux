@@ -24,11 +24,14 @@ const (
 	processDeleteRuntimeStopped = "stopped"
 )
 
+// ProcessDeleteStopUnconfirmed is the refusal token of a process Agent delete
+// whose Stop has no exact Wait receipt.
+const ProcessDeleteStopUnconfirmed = "process-delete-stop-unconfirmed"
+
 // Refusal tokens. process-host-unavailable is the existing control token and
 // is reused when a live owner cannot be reached.
 const (
 	processDeleteRefusedToken         = "process-delete-refused"
-	processDeleteStopUnconfirmedToken = "process-delete-stop-unconfirmed"
 	processDeleteHostUnavailableToken = "process-host-unavailable"
 )
 
@@ -476,7 +479,7 @@ func (d *ProcessAgentDeleter) stopTargets(ctx context.Context, plan DeletePlan, 
 		}
 		if stopped[final[i].Agent] && !claims[final[i].Agent] {
 			if final[i].Runtime != processDeleteRuntimeOffline && !claims[final[i].Agent] {
-				return nil, ProcessDeleteRefusal(processDeleteStopUnconfirmedToken, final[i].Runtime,
+				return nil, ProcessDeleteRefusal(ProcessDeleteStopUnconfirmed, final[i].Runtime,
 					"process Agent uid %q did not keep its exact Wait receipt after Stop; nothing was deleted", final[i].Agent)
 			}
 			final[i].Runtime = processDeleteRuntimeStopped
@@ -641,7 +644,7 @@ func (d *ProcessAgentDeleter) StopAndWait(ctx context.Context, target ProcessDel
 		}
 		select {
 		case <-ctx.Done():
-			refused := ProcessDeleteRefusal(processDeleteStopUnconfirmedToken, processDeleteRuntimeRunning,
+			refused := ProcessDeleteRefusal(ProcessDeleteStopUnconfirmed, processDeleteRuntimeRunning,
 				"owner host pid %d accepted Stop for process Agent uid %q but no exact Wait receipt was recorded within %s; the Registry is unchanged, retry once the owner exits",
 				target.HostPID, target.Agent, d.WaitLimit)
 			refused.message = refused.Error()
@@ -726,7 +729,7 @@ func processDeleteEvidenceFailure(t ProcessDeleteTarget, cause error) *ProcessDe
 	return &ProcessDeleteError{Token: processDeleteRefusedToken, Runtime: t.Runtime, message: processDeleteRefusedToken + ": delete agent: process Agent evidence changed between preflight and deletion; nothing was deleted", Cause: fmt.Errorf("expected Agent uid:%s Pane uid:%s binding %+v: %w", t.Agent, t.Pane, t.Binding, cause)}
 }
 func processDeleteUnconfirmedFailure(t ProcessDeleteTarget, cause error) *ProcessDeleteError {
-	return &ProcessDeleteError{Token: processDeleteStopUnconfirmedToken, Runtime: t.Runtime, message: fmt.Sprintf("%s: process Agent uid %q did not keep its exact Wait receipt after Stop; nothing was deleted", processDeleteStopUnconfirmedToken, t.Agent), Cause: cause}
+	return &ProcessDeleteError{Token: ProcessDeleteStopUnconfirmed, Runtime: t.Runtime, message: fmt.Sprintf("%s: process Agent uid %q did not keep its exact Wait receipt after Stop; nothing was deleted", ProcessDeleteStopUnconfirmed, t.Agent), Cause: cause}
 }
 
 func processDeleteUnobservedFailure(t ProcessDeleteTarget, cause error) *ProcessDeleteError {

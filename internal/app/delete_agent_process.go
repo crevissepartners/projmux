@@ -48,7 +48,7 @@ const (
 // is reused when a live owner cannot be reached.
 const (
 	processDeleteRefusedToken         = "process-delete-refused"
-	processDeleteStopUnconfirmedToken = "process-delete-stop-unconfirmed"
+	processDeleteStopUnconfirmedToken = mutationruntime.ProcessDeleteStopUnconfirmed
 	processDeleteHostUnavailableToken = "process-host-unavailable"
 )
 

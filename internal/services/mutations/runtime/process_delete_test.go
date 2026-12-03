@@ -113,7 +113,7 @@ func TestProcessDeleteActualWaitKernelRetirementAndAdmission(t *testing.T) {
 				}
 				if mode == "metadata-only" || mode == "no-wait" {
 					var f *ProcessDeleteError
-					if !errors.As(err, &f) || f.Token != processDeleteStopUnconfirmedToken || mutationsCount != 0 {
+					if !errors.As(err, &f) || f.Token != ProcessDeleteStopUnconfirmed || mutationsCount != 0 {
 						t.Fatalf("unconfirmed %v", err)
 					}
 				}
