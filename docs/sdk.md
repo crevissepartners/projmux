@@ -1636,7 +1636,7 @@ claim itself is read on every call, with no claim guard.
 | `Inflight` | A first input was selected and its provider write is not settled. |
 | `Live` | The claiming process still runs. |
 | `RegistryMatch` | The claim names the Agent's recorded process session. |
-| `Waiting` | Exactly `Present`, and `Provider` equal to the Agent's spec provider, and not `StopRequested`, and not `Inflight`, and `Live`, and `RegistryMatch`. It does not consider the Agent's phase or its Panes. |
+| `Waiting` | Exactly `Present`, and `Provider` equal to the Agent's spec provider, and not `StopRequested`, and not `Inflight`, and `Live`, and `RegistryMatch`. It does not check the Agent's phase or whether a Pane is live. |
 
 An Agent without a claim, including a tmux Agent, is a state with `Present`
 false. A missing or ambiguous Agent refuses as the other exact Agent calls do.

@@ -21,6 +21,7 @@ type DeferredClaimState struct {
 	RegistryMatch bool
 	// Waiting is exactly Present, and Provider equal to the Agent's spec
 	// provider, and not StopRequested, and not Inflight, and Live, and
-	// RegistryMatch. It does not consider the Agent's phase or its Panes.
+	// RegistryMatch. It does not check the Agent's phase or whether a Pane is
+	// live.
 	Waiting bool
 }
