@@ -58,6 +58,7 @@ func publicConfig(v settings.Value) core.ConfigValue {
 	}
 	return out
 }
+
 // settingsRefusal renders a rejected input in SDK words. Only a write reports
 // Field, CLIInput and Reason.
 func settingsRefusal(err error, write bool) error {
