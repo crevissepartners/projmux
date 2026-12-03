@@ -173,6 +173,7 @@ Client.checkCreateAgent	Public v0 pre-Window Agent create preflight closure for 
 Client.checkResumeCandidate	Public v0 Window create intent Resume closure for external frontends: commit-time candidate revalidation and the service resume-picker create; covered by TestResumeCandidateSelectionStaleBeforeEffects and TestWindowIntentCLIParity.
 Client.checkWindowIntent	Public v0 Window create intent SDK closure for external frontends: one transaction for a Window and its new Agent with CreateAgent's validator; covered by TestWindowIntentCLIParity, TestWindowIntentCreatorProvenance, TestWindowIntentRollbackAndActivationUnknown and TestWindowIntentPublicPreflight.
 Client.claudeHookInstallEvents	Public v0 Claude hook integration SDK entrypoint or its adapter (PreviewClaudeHooks, ApplyClaudeHooks); reachable from external consumers rather than the CLI binary; covered by CLI plan and install parity, writes-nothing, stale-base refusal and GOWORK=off consumer tests.
+Client.claudeTurnInterrupt	External-only Client.InterruptTurn tmux Claude closure with the CLI route and deadline; the binary does not import pkg/projmux, covered by TestSDKClaudeInterruptRouteEqualsCLI, TestSDKClaudeInterruptSocketPathSkipsRouteProof and TestSDKClaudeInterruptCapturesTmuxTmpdir.
 Client.confirmActivations	Public v0 tmux Agent creation closure shared by CreateAgent and CreateWindowFromIntent; covered by SDK/CLI parity, boundary and the Window intent tests.
 Client.createAgent	Public v0 tmux Agent creation closure or preserved CLI catalog proof; covered by SDK/CLI parity, boundary and external consumer tests.
 Client.createDiscoveryRoots	Public v0 shell Window/Pane creation SDK entrypoint or its external-only adapter; verified by real tmux SDK/CLI Registry, receipt, hook and rollback parity and GOWORK=off consumer tests.
@@ -1110,7 +1111,6 @@ tmuxStyledVisiblePaneLabelFormatFor	Original app rendering adapter retained for 
 tmuxVisiblePaneLabelFormat	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.
 tmuxWindowStatusFormats	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.
 turnRefusal	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
-turnRunner.Run	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
 unregisterCopy	Public v0 Project unregister JSON projection conversion; verified by Registry, receipt and record parity.
 unsupportedRootsError	The default-endpoint roots refusal helper remains part of the retained installed protocol qualification contract.
 validOwnerChain	Owner-chain validation is retained inside the pure teardown decision authority.

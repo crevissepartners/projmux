@@ -1038,6 +1038,15 @@ start, steer, deliver and interrupt; Claude process owners support start and
 interrupt. Claude tmux supports interrupt with explicit caller-reported `Via`,
 validated using the CLI's client-name rule. The durable audit precedes one Esc;
 `Delivery="sent"` means tmux accepted the key, with cancellation unconfirmed.
+
+A Claude tmux interrupt has the CLI's 10-second deadline and reports a failed
+tmux command in the CLI's words. Without `SocketPath`, it first resolves the app
+socket as `agent turn interrupt` does outside tmux, under the `TMUX_TMPDIR`
+captured by `NewClient`: a running server that is not proven app-owned is
+refused with `claude turn interrupt unavailable: resolve exact tmux socket: ...`.
+An explicit `SocketPath` names the exact server and skips that proof. The
+inherited `TMUX` is never read.
+
 Claude tmux input and Claude steer/deliver remain unsupported.
 
 A child-free deferred claim changes only one call: `StartTurn` on a resumable

@@ -187,7 +187,7 @@ func TestSDKClaudeInterruptRouteEqualsCLI(t *testing.T) {
 				}
 			} else {
 				var refusal *projmux.Refusal
-				if !errors.As(sdkErr, &refusal) || refusal.Code != projmux.CodeTurnControlUnavailable {
+				if !errors.As(sdkErr, &refusal) || refusal.Code != projmux.CodeTurnControlUnavailable || refusal.AgentUID != "agt-alpha-codex" {
 					t.Fatalf("SDK refusal %v", sdkErr)
 				}
 				if sdkErr.Error() != cliErr.Error() {

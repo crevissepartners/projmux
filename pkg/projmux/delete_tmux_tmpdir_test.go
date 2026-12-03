@@ -9,8 +9,9 @@ import (
 	"github.com/crevissepartners/projmux/internal/testutil/liveguard"
 )
 
-// Only the runner of an Agent delete adds the captured TMUX_TMPDIR; the other
-// captured runners and the Agent launch environment do not carry it.
+// Only the runner shared by an Agent delete and a Claude interrupt adds the
+// captured TMUX_TMPDIR; the frozen turn runner and the Agent launch environment
+// do not carry it.
 func TestDeleteAgentTmuxTmpdirStaysWithDelete(t *testing.T) {
 	liveguard.RequireActive(t)
 	dir := t.TempDir()
@@ -35,7 +36,6 @@ func TestDeleteAgentTmuxTmpdirStaysWithDelete(t *testing.T) {
 	}{
 		{"agent delete", cliTmuxRunner{frozenTurnRunner{c}}, "/captured"},
 		{"frozen", frozenTurnRunner{c}, "unset"},
-		{"turn", turnRunner{c}, "unset"},
 	} {
 		output, err := tc.runner.Run(context.Background(), "tmux", "display-message")
 		if err != nil || string(output) != tc.want {
