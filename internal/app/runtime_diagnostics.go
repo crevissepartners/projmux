@@ -150,15 +150,10 @@ func (r *runtimeDiagnosticsReader) socketPath(ctx context.Context, transport res
 	if r.runner == nil || !transport.Present() {
 		return "", false
 	}
-	if transport.Kind == resourcegraph.TransportSocketPath {
-		return transport.Value, true
-	}
-	args := append(transport.Args(), "display-message", "-p", "#{socket_path}")
-	out, err := r.runner.Run(ctx, "tmux", args...)
+	path, err := runtimeservice.SocketPath(ctx, r.runner, transport)
 	if err != nil {
 		return "", false
 	}
-	path := strings.TrimSpace(string(out))
 	return path, path != ""
 }
 
