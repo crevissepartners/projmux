@@ -1644,6 +1644,48 @@ A damaged claim record is refused with `CodeProcessResumeRefused` and the CLI's
 message. A handle `PrepareRegistrySnapshot` did not make, or one of another
 state root, is refused with `CodePreparedSnapshotInvalid`.
 
+## Notification queue change signals
+
+`SubscribeNotificationChanges(ctx)` returns a `<-chan struct{}` that signals
+changes of the saved notification queue, and `PublishNotificationChange(ctx)`
+signals them. Both use the Unix datagram sockets the CLI uses, so an SDK
+subscriber receives what the notify sidebar receives, and a sidebar receives an
+SDK publish.
+
+Subscribe first, then call `ListNotifications`, and list again after every
+signal:
+
+- There is no initial signal and a signal carries no value.
+- The channel holds one pending signal. Several publishes may be merged into
+  one, and a slow receiver never blocks a publisher. Delivery is best effort.
+- Only publishing paths send a signal: `create notification` and
+  `notification push`, the Agent attention and hook producers,
+  `notification reconcile`, and `PublishNotificationChange`. `notification ack`,
+  `delete notification`, sidebar and focus acknowledgements, the process Agent
+  attention projection and `AckNotifications` change the queue without a signal;
+  call `PublishNotificationChange` when others should reload.
+- Canceling `ctx` closes the channel and removes the socket. A subscription that
+  is never canceled keeps its socket until the process exits. A later publish
+  removes the sockets of processes that no longer run.
+
+The sockets live in `notify-queue-events` below the captured state directory.
+When that path is too long for a Unix socket, the temp directory `NewClient`
+captured is used, then a short per-user path below `/tmp`. A `TMPDIR` change
+after `NewClient` is not seen, and a CLI run with a different `TMPDIR` can then
+choose a different directory. A shared directory must be a real directory owned
+by the user with mode `0700`.
+
+Publishing with no subscriber succeeds, and a socket that cannot be written is
+skipped. A canceled context returns its error. A directory that cannot be used or
+a socket that cannot be bound is a `Refusal` with
+`CodeNotificationEventsUnavailable` (`notification-events-unavailable`) whose
+`Unwrap` reaches the cause. Parity is pinned by
+`TestSDKSubscribeNotificationChangesReceivesCLIPublish`,
+`TestSDKPublishNotificationChangeReachesCLISubscriber`,
+`TestSDKNotificationChangeSocketEqualsCLI`,
+`TestSDKNotificationEventsRefusal` and
+`TestNotificationEventsUseCapturedTempDir`.
+
 ## Peer messages and receipts
 
 `Client.SendMessage(ctx, projmux.SendMessageRequest{Source: "uid:agent-…",

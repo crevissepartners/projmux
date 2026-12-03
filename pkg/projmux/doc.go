@@ -162,6 +162,9 @@
 // Invalid filters, invalid ack inputs and missing ids are typed Refusal values;
 // filesystem and cancellation errors remain ordinary errors.
 //
+// SubscribeNotificationChanges and PublishNotificationChange use the queue
+// change sockets of the CLI. No other SDK call publishes.
+//
 // ListQuestions requires an explicit Agent name or uid: reference and returns
 // agent question list -o json's stored and exact process question display data.
 // Encode it with a plain JSON Encoder with SetEscapeHTML(false), without indent.
