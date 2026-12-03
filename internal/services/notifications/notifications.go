@@ -1,4 +1,5 @@
-// Package notifications shares saved queue reads and explicit acknowledgements.
+// Package notifications shares saved queue reads, explicit acknowledgements and
+// the queue change signals.
 package notifications
 
 import (
