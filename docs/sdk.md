@@ -22,8 +22,9 @@ settingsPath := filepath.Join(paths.ConfigDir, "web.toml")
 `HomeDir func() (string, error)` and `LookupEnv func(string) string` callbacks
 allow explicit inputs. Each nil callback independently uses `os.UserHomeDir`
 or `os.Getenv`; a callback returning an empty string does not request a fallback.
-`ResolvePathsOptions.HomeDir` is unrelated to `Options.HomeDir`, which controls
-session naming only.
+`ResolvePathsOptions.HomeDir` is unrelated to `Options.HomeDir`, which selects
+the home for session naming and for the Client's provider files and processes.
+It changes neither config nor state directories.
 
 Resolution calls HomeDir first. If it fails, the error is wrapped as
 `resolve home directory: %w` and no environment callback runs. Otherwise it
@@ -631,6 +632,50 @@ meaning: it reports which of these providers are enabled, not their names.
 
 Both functions read nothing and need no Client. The caller owns every returned
 value; changing it affects no later call.
+
+## Refresh account usage and append usage history
+
+```go
+cache, err := client.RefreshUsage(ctx, core.UsageRefreshRequest{Force: false})
+err = client.AppendUsageHistory(ctx, []core.UsageMetricPoint{{
+    Name: "agent.live.count", Provider: "codex", Value: 2, ObservedAt: time.Now(),
+}})
+```
+
+Both use the usage directory `GetUsage` reads: `Options.UsageStateDir`, or
+`StateDir/usage`. `PROJMUX_USAGE_STATE_DIR` is a CLI override the SDK never
+reads, so a caller that shares the CLI's overridden directory passes it as
+`UsageStateDir`.
+
+`RefreshUsage` collects from the providers enabled for the Client, writes the
+snapshots, backoff and `usage.percent` history as the CLI does, and returns what
+`GetUsage` reads afterwards. This can make network requests, run `codex`
+subprocesses, and rewrite Claude's credentials file after a token refresh.
+
+- It collects with the status line's authority, not `agent usage`'s: it never
+  starts a Codex daemon. Without a running app-server, Codex usage comes from
+  the newest rollout instead of the native account lane.
+- Claude credentials and Codex rollouts are read below the Client's `HomeDir`.
+  Codex subprocesses get only the `PATH`, `CODEX_HOME` and `HomeDir` captured by
+  `NewClient`.
+- Without `Force` there is no collection throttle, only active backoff is
+  honored. Calling it often can make a provider answer 429 and start a backoff;
+  the caller owns the refresh period. `Force` also clears active backoff, as
+  `--force` does.
+- A provider failure, a state lock timeout or a failed save is not an error, as
+  the command only warns about it. The failure text is dropped, so no credential
+  path or account value is returned; read `StaleReason` and `Backoff`. When
+  saving failed, the result is the previously saved state, whereas the command
+  prints the rows it holds in memory.
+- Errors are: an already canceled context (no effect), a context canceled during
+  collection (what was saved stays saved), unresolved paths, and, unlike the
+  command, a saved state that cannot be read afterwards.
+
+`AppendUsageHistory` appends to the history `GetUsageHistory` and
+`agent usage --history` read, with the store's lock, one-minute deduplication per
+series and 30-day retention; points in the future or past retention are
+dropped. An empty batch does nothing. A point without `Name` or `ObservedAt`, or
+with a non-finite `Value`, refuses the whole batch.
 
 ## Legacy AI split mode
 

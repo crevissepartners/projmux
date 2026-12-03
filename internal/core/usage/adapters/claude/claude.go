@@ -120,13 +120,23 @@ type Adapter struct {
 // New returns an Adapter that reads credentials from
 // `~/.claude/.credentials.json` and calls the production endpoints.
 func New() *Adapter {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	return NewForHome(home)
+}
+
+// NewForHome is New for an explicit home directory, for a caller that does not
+// read the process environment. An empty home resolves no credentials.
+func NewForHome(home string) *Adapter {
 	a := &Adapter{
 		usageURL:   defaultUsageURL,
 		refreshURL: defaultRefreshURL,
 		httpClient: &http.Client{Timeout: httpTimeout},
 		now:        time.Now,
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	if home != "" {
 		a.credentialsPath = filepath.Join(home, ".claude", ".credentials.json")
 	}
 	return a

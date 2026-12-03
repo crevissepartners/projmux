@@ -39,8 +39,10 @@ type Options struct {
 	// DefaultShell overrides the captured, whitespace-trimmed SHELL value used
 	// as the CLI-compatible registration input. Empty captures the default.
 	DefaultShell string
-	// HomeDir overrides the captured home used for session naming. It must be
-	// absolute; it does not change ConfigDir or StateDir defaults.
+	// HomeDir overrides the captured home used for session naming and for the
+	// provider files and processes of this Client, including the credentials and
+	// rollouts RefreshUsage reads. It must be absolute; it does not change
+	// ConfigDir or StateDir defaults.
 	HomeDir string
 
 	ConfigDir string

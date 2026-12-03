@@ -51,6 +51,7 @@ CleanupLegacyArtifacts	Persisted usage-state cleanup must remain available acros
 Client.AckNotifications	Public v0 settings, stored usage or notification SDK entrypoint or its adapter; exercised by CLI/statusbar parity, field coverage and GOWORK=off external consumer tests.
 Client.AnswerApproval	Public v0 approval SDK entrypoint or native transport adapter; external consumers use these paths, verified by approval SDK/CLI parity, boundary and field-coverage fixtures.
 Client.AnswerQuestion	Public v0 Agent question SDK entrypoint/adapter or preserved CLI question adapter for private consumers; exercised by fixture SDK/CLI parity, field coverage and GOWORK=off consumer tests.
+Client.AppendUsageHistory	Public v0 usage history SDK entrypoint (Backlog 856); the binary does not import pkg/projmux, covered by TestAppendUsageHistorySDKCLIParity and TestAppendUsageHistoryRules.
 Client.ApplyClaudeHooks	Public v0 Claude hook integration SDK entrypoint or its adapter (PreviewClaudeHooks, ApplyClaudeHooks); reachable from external consumers rather than the CLI binary; covered by CLI plan and install parity, writes-nothing, stale-base refusal and GOWORK=off consumer tests.
 Client.AttachAgentPersona	Public exact Claude persona attach facade; shared persona service and SDK/CLI execution parity preserve provenance and conversation.
 Client.Bind	Public v0 approval SDK entrypoint or native transport adapter; external consumers use these paths, verified by approval SDK/CLI parity, boundary and field-coverage fixtures.
@@ -127,6 +128,7 @@ Client.ReadProjectLinkRulesWithOptions	Public per-call degraded Registry link ru
 Client.ReadRegistrySnapshot	Public v0 effect-free Registry snapshot entrypoint; covered by duplicate-row parity, ownership, zero-effect, single-read and external consumer tests.
 Client.ReadRegistrySnapshotCached	Public v0 cached Registry snapshot SDK entrypoint or its adapter (ReadRegistrySnapshotCached/RegistrySnapshot.Clone); reachable from external consumers rather than the CLI binary; covered by same-read identity, zero-decode reuse, cause-preserving refusal, nested Clone ownership and GOWORK=off consumer tests.
 Client.RecreateProfile	Public v0 bounded profile replacement entrypoint; retained for external consumers and covered by original restoration, admission and error-cause tests.
+Client.RefreshUsage	Public v0 usage refresh SDK entrypoint (Backlog 850); the binary does not import pkg/projmux, covered by TestRefreshUsageSDKCLIParity, TestRefreshUsageUsesCapturedEnvironment and TestRefreshUsageHidesCredentialValues.
 Client.RegisterAccount	Public v0 provider account catalog SDK entrypoint or refusal adapter retained for external consumers; covered by CLI/SDK parity, public field coverage, and GOWORK=off consumer fixtures.
 Client.RelaunchAgent	Public v0 exact tmux Agent relaunch entrypoint; shared CLI/SDK plan, native fixture, failure recovery and external consumer tests cover this path.
 Client.RemoveAccount	Public v0 provider account catalog SDK entrypoint or refusal adapter retained for external consumers; covered by CLI/SDK parity, public field coverage, and GOWORK=off consumer fixtures.
@@ -220,6 +222,7 @@ Client.setStatusbarResources	Internal orchestration for public Client.SetStatusb
 Client.settleAgentProcess	Public v0 process observation SDK closure for external frontends (ReadAgentProcess and ReadAgentProcessEvents); the binary does not import pkg/projmux, covered by TestPublicProcessObserverGenerationGapAndTerminal, TestPublicProcessObserverCancelDoesNotStop, TestPublicProcessFailureCodesAndCauses and TestPublicProcessObserverSettlesAndBoundsReads.
 Client.stopProjectWithRunner	Public v0 Project stop implementation reached through the external SDK; verified by exact target guards, CLI parity and cancellation tests.
 Client.turn	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
+Client.usageCodexEnvironment	Captured Codex environment of the public Client.RefreshUsage; the binary does not import pkg/projmux, covered by TestRefreshUsageUsesCapturedEnvironment.
 Client.windowIntentProjection	Public v0 Window create intent SDK closure for external frontends: one transaction for a Window and its new Agent with CreateAgent's validator; covered by TestWindowIntentCLIParity, TestWindowIntentCreatorProvenance, TestWindowIntentRollbackAndActivationUnknown and TestWindowIntentPublicPreflight.
 CodexCommand	Owned processhost Codex preparation retained for dedicated stdio and typed fixture proof until public activation supplies an importer.
 CodexConfig.clone	Owned processhost Codex preparation retained for dedicated stdio and typed fixture proof until public activation supplies an importer.
@@ -422,6 +425,7 @@ New	agentmessages.New is reached from Client.SendMessage/MessageStatus to wire c
 NewClean	Test-only installed qualification API retained for canonical clean-root topology proof.
 NewClient	Public v0 instruction SDK entrypoint or its typed-refusal adapter, retained for external modules; exercised by test/sdk/consumer with GOWORK=off.
 NewExisting	Test-only installed qualification API retained for unchanged model-dependent broker smoke containment.
+NewForHome	Explicit-home Claude usage adapter shared by New and the public Client.RefreshUsage; covered by TestRefreshUsageSDKCLIParity.
 NewGraphReader	Public v0 coherent resource graph SDK entrypoint or its adapter (ObserveResourceGraph); reachable from external consumers rather than the CLI binary; covered by resourcegraph JSON parity, single-read, identity, field coverage and GOWORK=off consumer tests.
 NewMessageOperator	Public v0 operator message SDK closure for external frontends (Client.SendOperatorMessage); the binary does not import pkg/projmux; covered by TestPublicOperatorCoordinationParity, TestOperatorOriginCannotBeDecodedFromPeerInput and TestPublicOperatorMessageRefusals.
 NewMutationLockPolicy	Internal immutable acquisition-site policy constructor; verified by caller-copy, invalid-token and Store reader rejection tests.
@@ -429,6 +433,7 @@ NewMutationLockRecorder	Internal caller-declared mutation lock aggregation const
 NewOperatorCreator	Public CreateAgentRequest.Operator constructor for an in-process operator client; TestCreateAgentOperatorCreatorMatchesCLI and TestCreateAgentOperatorCreatorMatchesCLIProcess compare its record with the CLI operator seam.
 NewProcessAgentDeleter	Explicit Registry-root constructor retained for public SDK process Agent deletion without ambient environment reads.
 NewProcessClient	Owned process Codex notification bound follows the dormant host seam; retain until the Task 5 foreground consumer activates it.
+NewReadOnlyWithEnvironment	Captured-environment read-only Codex usage adapter of the public Client.RefreshUsage; the binary does not import pkg/projmux, covered by TestRefreshUsageUsesCapturedEnvironment.
 NewReader	Runtime SDK production reader wiring retained for external ObserveRuntime consumers; covered by CLI parity and external consumer tests.
 NewRenderThemeSource	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 NewResourceContextProjector	Public v0 resource context projector SDK entrypoint or its adapter (NewResourceContextProjector/ContextProjector.For); reachable from external consumers rather than the CLI binary; covered by registryview context parity, isolation and GOWORK=off consumer tests.
@@ -448,6 +453,7 @@ NormalizeProvider	Public pure provider spelling normalization SDK entrypoint; co
 Observe	Public v0 resource SDK entrypoint or its JSON/selection adapter; retained for external consumers and checked by SDK parity, field coverage, and boundary tests.
 ObserveFrontReads	Test hook of the settings layer seam; the settings layer guard installs it to count front-layer reads per public route, and production never installs an observer.
 OpenPrivateUnix	Test-only private Unix app-server dial is retained for fixed dual-version installed qualification only.
+OpenProxyWithEnvironment	Captured-environment Codex proxy opener of the public Client.RefreshUsage; the binary does not import pkg/projmux. The refresh tests run it without a live app-server, so a successful open is unproven.
 OperatorCreator.Client	Public accessor CreateAgent reads the in-process operator client through; the type has no exported field, which TestPublicOperatorCreatorIsOpaque pins.
 OperatorOrigin	The operator-origin constructor is the one sanctioned way to build operator input; no product path in this build calls it until an in-process operator client sender lands, and TestNoProductPathBuildsAnOperatorOrigin pins that its callers are only the listed producers.
 Pane.ResourceKind	Public v0 resource SDK entrypoint or its JSON/selection adapter; retained for external consumers and checked by SDK parity, field coverage, and boundary tests.
@@ -534,6 +540,7 @@ Refusal.Error	Public v0 instruction SDK entrypoint or its typed-refusal adapter,
 Refusal.Unwrap	Public v0 rename SDK entrypoint or exact-socket adapter; retained for external consumers and verified by SDK/CLI Registry, receipt, tmux parity and authority refusal tests.
 RefusalOf	Phase 0 bundle refusal classifier is retained for pre-commit drift and protocol gates.
 RegistrationLease	Public v0 Agent catalog SDK entrypoint or its read-only adapter; retained for external modules and exercised by catalog parity and GOWORK=off consumer tests.
+Registry	Provider adapter selection shared by the CLI usage manager and the public Client.RefreshUsage; covered by TestRefreshUsageSDKCLIParity.
 Registry.rebuildMissingReservations	v0-to-v1 name reservation rebuild retained as the migration proof for the live scopeFor reservation scoping.
 RegistrySnapshot.Clone	Public v0 cached Registry snapshot SDK entrypoint or its adapter (ReadRegistrySnapshotCached/RegistrySnapshot.Clone); reachable from external consumers rather than the CLI binary; covered by same-read identity, zero-decode reuse, cause-preserving refusal, nested Clone ownership and GOWORK=off consumer tests.
 RelaunchProcessError.Error	Public relaunch startup failure diagnostics preserve exact owner and binding for external recovery.
