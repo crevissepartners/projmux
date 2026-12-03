@@ -551,7 +551,7 @@ func (c *agentCommand) controlTimeoutValue() time.Duration {
 	if c.controlTimeout > 0 {
 		return c.controlTimeout
 	}
-	return 10 * time.Second
+	return mutationruntime.AgentControlTimeout
 }
 
 func (c *agentCommand) selectPendingApproval(pending []agentPendingApproval, requestID string, stderr io.Writer) (agentPendingApproval, error) {

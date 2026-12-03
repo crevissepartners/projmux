@@ -199,7 +199,7 @@ func TestDeleteAgentCapturedTmuxFailureClassification(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", t.TempDir())
-			runner := deleteAgentTmuxRunner{frozenTurnRunner{c}}
+			runner := cliTmuxRunner{frozenTurnRunner{c}}
 			output, runErr := runner.Run(context.Background(), "tmux", "-S", socket, "display-message", "-p", "-F", "#{socket_path}")
 			if runErr == nil {
 				t.Fatal("expected a captured executable failure")

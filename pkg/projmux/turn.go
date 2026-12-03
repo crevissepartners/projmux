@@ -123,7 +123,7 @@ func (c *Client) turn(ctx context.Context, req core.TurnRequest, action string) 
 			return runtime.CallProcessTurn(ctx, store.PathFor(c.paths.StateDir), storage.LoadReadOnly, reg, a, r)
 		},
 		ClaudeInterrupt: func(ctx context.Context, reg metadata.Registry, a metadata.Agent, via string) (runtime.TurnResult, error) {
-			return (runtime.ClaudeTurnInterrupter{StateDir: c.paths.StateDir, Load: storage.LoadReadOnly, Runner: turnRunner{c}}).Interrupt(ctx, reg, a, via)
+			return c.claudeTurnInterrupt(ctx, runtime.ClaudeTurnInterrupter{StateDir: c.paths.StateDir, Load: storage.LoadReadOnly}, reg, a, via)
 		},
 	}
 	result, err := service.Execute(ctx, reg, *a, runtime.TurnRequest{Action: action, Text: req.Text, Via: req.Via})
@@ -131,10 +131,24 @@ func (c *Client) turn(ctx context.Context, req core.TurnRequest, action string) 
 	return out, turnRefusal(err, out)
 }
 
-type turnRunner struct{ c *Client }
-
-func (r turnRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return frozenTurnRunner(r).Run(ctx, name, append(r.c.transport.Args(), args...)...)
+// claudeTurnInterrupt gives the tmux Claude interrupt the command's route and
+// deadline. The app socket is first proven as the command proves it outside
+// tmux. An explicit Options.SocketPath is the caller's exact server and is used
+// as it is.
+func (c *Client) claudeTurnInterrupt(ctx context.Context, interrupter runtime.ClaudeTurnInterrupter, reg metadata.Registry, a metadata.Agent, via string) (runtime.TurnResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, runtime.AgentControlTimeout)
+	defer cancel()
+	runner := cliTmuxRunner{frozenTurnRunner{c}}
+	target := c.transport
+	if c.runtimeSocketPath == "" {
+		route, err := runtime.ResolveDefaultAppRuntimeMutationRoute(ctx, runner, "")
+		if err != nil {
+			return runtime.TurnResult{AgentUID: a.Metadata.UID, PaneUID: a.Status.PaneRef, Mode: "interrupt"}, fmt.Errorf("claude turn interrupt unavailable: resolve exact tmux socket: %w", err)
+		}
+		target = route.Target
+	}
+	interrupter.Runner = runtime.ExplicitTmuxRunner{Runner: runner, Target: target}
+	return interrupter.Interrupt(ctx, reg, a, via)
 }
 
 type frozenTurnRunner struct{ c *Client }

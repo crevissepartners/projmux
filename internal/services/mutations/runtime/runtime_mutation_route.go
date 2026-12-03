@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	inttmux "github.com/crevissepartners/projmux/internal/integrations/tmux"
 	"github.com/crevissepartners/projmux/internal/integrations/tmuxopts"
 )
 
@@ -438,6 +439,107 @@ func SplitTmuxSequenceOutput(out string) []string {
 		current = append(current, line)
 	}
 	return append(sections, strings.Join(current, "\n"))
+}
+
+// ObserveExplicitAppAnchorAuthority binds a detached invocation's required
+// `%N` operand to the already-proven physical app socket and server generation.
+// Unlike the generic inherited path, it uses no TMUX_PANE or active-pane
+// inference: the typed operand must itself resolve to one exact $/@/% receipt.
+func ObserveExplicitAppAnchorAuthority(
+	ctx context.Context,
+	routed TmuxCommandRunner,
+	expectedSocketPath, serverPID, paneID string,
+) (*RuntimeMutationRouteAuthority, error) {
+	if ExactTmuxHandle(paneID, "%") == "" {
+		return nil, errors.New("runtime mutation route: detached invocation requires an exact --anchor %N")
+	}
+	sessionID, windowID, err := ObserveRuntimeMutationAnchorRow(
+		ctx, routed, ExplicitRuntimeMutationAnchorScope, expectedSocketPath, serverPID, paneID)
+	if err != nil {
+		return nil, err
+	}
+	return &RuntimeMutationRouteAuthority{
+		Class: RuntimeMutationRouteApp, ServerPID: serverPID,
+		SessionID: sessionID, WindowID: windowID, PaneID: paneID,
+	}, nil
+}
+
+// DefaultRuntimeMutationRoute names the app socket without observing it.
+func DefaultRuntimeMutationRoute() RuntimeMutationRoute {
+	return RuntimeMutationRoute{
+		Target:     TmuxTransport{Kind: TmuxSocketName, Value: DefaultAppSocket, Source: TmuxSocketNameSource},
+		SocketName: DefaultAppSocket,
+	}
+}
+
+// ResolveDefaultAppRuntimeMutationRoute is the route of an invocation outside
+// tmux: the app socket, proven app-owned when its server is running. It reads
+// no environment. A missing server is not a refusal unless paneID names an
+// anchor on it.
+func ResolveDefaultAppRuntimeMutationRoute(
+	ctx context.Context,
+	runner TmuxCommandRunner,
+	paneID string,
+) (RuntimeMutationRoute, error) {
+	route := DefaultRuntimeMutationRoute()
+	routed := ExplicitTmuxRunner{Runner: runner, Target: route.Target}
+	observed, err := routed.Run(ctx, "tmux", "display-message", "-p", "-F", "#{socket_path}")
+	if err != nil {
+		if inttmux.IsNoServerFailure(err) {
+			if paneID != "" {
+				return RuntimeMutationRoute{}, errors.New("runtime mutation route: explicit anchor server is unavailable")
+			}
+			return route, nil
+		}
+		return RuntimeMutationRoute{}, fmt.Errorf("runtime mutation route: probe default logical socket: %w", err)
+	}
+	route.ExpectedSocketPath = filepath.Clean(strings.TrimSpace(string(observed)))
+	if route.ExpectedSocketPath == "." {
+		return RuntimeMutationRoute{}, errors.New("runtime mutation route: default logical socket identity is empty")
+	}
+	appOwned, err := routed.Run(ctx, "tmux", "show-options", "-gqv", tmuxopts.AppGlobal)
+	if err != nil || strings.TrimSpace(string(appOwned)) != "1" {
+		return RuntimeMutationRoute{}, errors.New("runtime mutation route: default logical socket is not app-owned")
+	}
+	logical, err := routed.Run(ctx, "tmux", "show-options", "-gqv", RuntimeMutationSocketNameOption)
+	if err != nil {
+		return RuntimeMutationRoute{}, fmt.Errorf("runtime mutation route: read default server logical socket marker: %w", err)
+	}
+	logicalName := strings.TrimSpace(string(logical))
+	if logicalName == "" {
+		return RuntimeMutationRoute{}, MissingRuntimeMutationMarker(DefaultAppSocket)
+	}
+	nameTarget, err := TmuxSocketNameTarget(logicalName)
+	if err != nil {
+		return RuntimeMutationRoute{}, errors.New("runtime mutation route: default server logical marker is invalid")
+	}
+	nameRunner := ExplicitTmuxRunner{Runner: runner, Target: nameTarget}
+	byName, err := nameRunner.Run(ctx, "tmux", "display-message", "-p", "-F", "#{socket_path}")
+	if err != nil {
+		return RuntimeMutationRoute{}, fmt.Errorf("runtime mutation route: reobserve default server canonical -L %s: %w", nameTarget.Value, err)
+	}
+	byNamePath := filepath.Clean(strings.TrimSpace(string(byName)))
+	if byNamePath != route.ExpectedSocketPath {
+		return RuntimeMutationRoute{}, fmt.Errorf("runtime mutation route: canonical -L %s resolves to %q, default invocation is %q", nameTarget.Value, byNamePath, route.ExpectedSocketPath)
+	}
+	physical := ExplicitTmuxRunner{Runner: runner, Target: TmuxTransport{Kind: TmuxSocketPath, Value: route.ExpectedSocketPath, Source: TmuxSocketPathSource}}
+	pidOut, err := physical.Run(ctx, "tmux", "display-message", "-p", "-F", "#{pid}")
+	pid := strings.TrimSpace(string(pidOut))
+	parsedPID, pidErr := strconv.Atoi(pid)
+	if err != nil || pidErr != nil || parsedPID <= 0 {
+		return RuntimeMutationRoute{}, errors.New("runtime mutation route: default app server generation is unreadable")
+	}
+	authority := &RuntimeMutationRouteAuthority{Class: RuntimeMutationRouteApp, ServerPID: pid}
+	if paneID != "" {
+		authority, err = ObserveExplicitAppAnchorAuthority(ctx, physical, route.ExpectedSocketPath, pid, paneID)
+		if err != nil {
+			return RuntimeMutationRoute{}, err
+		}
+	}
+	return RuntimeMutationRoute{
+		Target: nameTarget, ExpectedSocketPath: route.ExpectedSocketPath, SocketName: nameTarget.Value,
+		Authority: authority,
+	}, nil
 }
 
 // observeMissingMarkerLogicalSocket finds a recovery-only logical name. It

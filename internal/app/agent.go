@@ -178,7 +178,7 @@ func newAgentCommand() *agentCommand {
 		controlCall:    callCodexControl,
 		controlPaths:   config.DefaultPathsFromEnv,
 		controlPicker:  intpicker.NativeRunner{In: os.Stdin, Out: os.Stdout},
-		controlTimeout: 10 * time.Second,
+		controlTimeout: mutationruntime.AgentControlTimeout,
 		messageNow:     time.Now,
 		messageSleep:   waitAgentMessagePoll,
 		messageNewRef:  newCoordinationRef,

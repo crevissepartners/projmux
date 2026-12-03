@@ -51,20 +51,20 @@ const (
 // The SDK has no current Pane and never queues a deferred self-kill.
 func (c *Client) Delete(ctx context.Context, req core.DeleteRequest) (core.DeleteResult, error) {
 	if req.Kind == core.KindAgent {
-		return c.deleteWithRunner(ctx, req, deleteAgentTmuxRunner{frozenTurnRunner{c}})
+		return c.deleteWithRunner(ctx, req, cliTmuxRunner{frozenTurnRunner{c}})
 	}
 	return c.deleteWithRunner(ctx, req, tmux.ExecRunner{})
 }
 
-// deleteAgentTmuxRunner retains captured execution and reports a failed command
-// as tmux.ExecRunner does, so a refusal reads as the CLI's and keeps the typed
+// cliTmuxRunner retains captured execution and reports a failed command as
+// tmux.ExecRunner does, so a refusal reads as the CLI's and keeps the typed
 // failure evidence used by deletion's exact-absence observers. Other frozen
 // runner consumers keep their existing error semantics.
-type deleteAgentTmuxRunner struct{ frozenTurnRunner }
+type cliTmuxRunner struct{ frozenTurnRunner }
 
-func (r deleteAgentTmuxRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	// tmux -L resolves a socket name below TMUX_TMPDIR, so an Agent delete, and
-	// no other captured runner, passes on the value NewClient captured.
+func (r cliTmuxRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	// tmux -L resolves a socket name below TMUX_TMPDIR, so this runner, and no
+	// other captured runner, passes on the value NewClient captured.
 	var extra []string
 	if r.c.tmuxTmpdir != "" {
 		extra = []string{"TMUX_TMPDIR=" + r.c.tmuxTmpdir}

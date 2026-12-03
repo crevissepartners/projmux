@@ -25,6 +25,10 @@ type ClaudeTurnInterrupter struct {
 
 const ClaudeTurnInterruptAuditName = "agent-turn-interrupt-audit.jsonl"
 
+// AgentControlTimeout bounds one exact Agent control call, from route
+// resolution on, for the command and the SDK alike.
+const AgentControlTimeout = 10 * time.Second
+
 // The audit records a durable intent before the one allowed key delivery, then
 // its outcome. A delivered result means tmux accepted the key, not that Claude
 // completed cancellation. Via is deliberately a caller declaration.
