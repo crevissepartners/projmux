@@ -166,6 +166,32 @@ func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, 
 	if socket == "" && socketName == "" {
 		socket = c.runtimeSocketPath
 	}
+	// KindAgent runs tmux in the captured environment, which does not carry
+	// TMUX_TMPDIR. Turn its socket name into the path tmux -L reaches from this
+	// process, so all three kinds address the same server: TMUX_TMPDIR, or /tmp
+	// when that is empty or cannot be resolved, then tmux-<uid>/<name>.
+	if req.Kind == core.KindAgent && socketName != "" && socket == "" {
+		dir := "/tmp"
+		for _, candidate := range []string{os.Getenv("TMUX_TMPDIR"), dir} {
+			if candidate == "" {
+				continue
+			}
+			if resolved, err := filepath.EvalSymlinks(candidate); err == nil {
+				dir = resolved
+				break
+			}
+		}
+		if absolute, err := filepath.Abs(dir); err == nil {
+			dir = absolute
+		}
+		socket = filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid())) + "/" + socketName
+		// A name such as ../x would be cleaned into a path other than the one
+		// tmux -L opens.
+		if filepath.Clean(socket) != socket {
+			return out, &Refusal{Code: CodeDeleteRuntimeRefused, message: "DeleteRequest.SocketName does not name a socket in the tmux socket directory"}
+		}
+		socketName = ""
+	}
 	target, err := mutationruntime.ResolveDeleteTarget("delete "+strings.ToLower(string(req.Kind)), socketName, socket, nil)
 	if err != nil {
 		if mixed := deleteTmuxOnly(reg, plan, true); mixed != nil {

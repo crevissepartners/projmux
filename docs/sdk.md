@@ -225,9 +225,15 @@ running server cannot. With `SocketName: "projmux"` and no server, the result is
 the CLI's for `--socket projmux`: a Window is planned and deleted from the
 Registry only, with no tmux target, and a Pane or Agent is refused with
 `delete-runtime-refused` because an absent server is no deletion authority for
-it. For `KindAgent`, tmux runs in the captured environment described above,
-which does not carry `TMUX_TMPDIR`, so a socket name resolves in tmux's default
-socket directory.
+it.
+
+All three kinds resolve a `SocketName` in the socket directory of the calling
+process, as `tmux -L` does: `$TMUX_TMPDIR/tmux-<uid>`, or `/tmp/tmux-<uid>` when
+`TMUX_TMPDIR` is empty or cannot be resolved. `KindAgent` runs tmux in the
+captured environment described above, so `Client.Delete` reads `TMUX_TMPDIR`
+when called and addresses that socket by its absolute path. A `KindAgent` name
+that is not a clean path below that directory, such as `../x`, is refused with
+`delete-runtime-refused` before tmux runs.
 
 Instruction/profile metadata, process input UI descriptors, question session
 metadata and running Agent aggregates that the corresponding CLI output does
