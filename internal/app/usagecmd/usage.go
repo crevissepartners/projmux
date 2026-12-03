@@ -28,6 +28,7 @@ import (
 	codexadapter "github.com/crevissepartners/projmux/internal/core/usage/adapters/codex"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	usageService "github.com/crevissepartners/projmux/internal/services/usage"
+	"github.com/crevissepartners/projmux/internal/services/usagecollect"
 	"github.com/crevissepartners/projmux/internal/theme"
 	intrender "github.com/crevissepartners/projmux/internal/ui/render"
 )
@@ -471,26 +472,16 @@ func (c *Command) defaultManager(modelScope []string, readOnly bool) (*usage.Man
 	if err != nil {
 		return nil, err
 	}
-	registry := usage.NewRegistry()
-	for _, model := range normalizeUsageModelScope(modelScope) {
-		provider, ok := aiprovider.Lookup(model)
-		if !ok || !provider.UsageSupported || provider.UsageModel != model {
-			continue
-		}
-		switch provider.ID {
-		case aiprovider.Claude:
-			if err := registry.Register(claudeadapter.New()); err != nil {
-				return nil, fmt.Errorf("usage: register claude adapter: %w", err)
-			}
-		case aiprovider.Codex:
-			adapter := codexadapter.New()
+	registry, err := usagecollect.Registry(normalizeUsageModelScope(modelScope),
+		func() usage.Adapter { return claudeadapter.New() },
+		func() usage.Adapter {
 			if readOnly {
-				adapter = codexadapter.NewReadOnly()
+				return codexadapter.NewReadOnly()
 			}
-			if err := registry.Register(adapter); err != nil {
-				return nil, fmt.Errorf("usage: register codex adapter: %w", err)
-			}
-		}
+			return codexadapter.New()
+		})
+	if err != nil {
+		return nil, err
 	}
 	// PROJMUX_USAGE_LIMITS_PATH is deprecated in schema v2 — observe it
 	// here purely so users who set it don't see a "permission denied" or
