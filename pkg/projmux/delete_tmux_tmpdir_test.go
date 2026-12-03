@@ -33,7 +33,7 @@ func TestDeleteAgentTmuxTmpdirStaysWithDelete(t *testing.T) {
 		}
 		want string
 	}{
-		{"agent delete", deleteAgentTmuxRunner{frozenTurnRunner{c}}, "/captured"},
+		{"agent delete", cliTmuxRunner{frozenTurnRunner{c}}, "/captured"},
 		{"frozen", frozenTurnRunner{c}, "unset"},
 		{"turn", turnRunner{c}, "unset"},
 	} {

@@ -790,6 +790,7 @@ classifyCodexCommand	Test-only installed qualification helper retained for seman
 classifyPeerPush	Client.SendMessage classifies native peer-context acceptance, known refusals and uncertain transport without replay.
 claudeCoordinationCallOutcome	Existing CLI projection/probe test seam retained across shared SDK service extraction; existing capability and bounded helper fixture tests verify unchanged behavior.
 claudeProbeWaitOutcome	Existing CLI projection/probe test seam retained across shared SDK service extraction; existing capability and bounded helper fixture tests verify unchanged behavior.
+cliTmuxRunner.Run	External Client.Delete(KindAgent) and InterruptTurn captured tmux closure; verified by TestDeleteAgentCapturedTmuxPATH (four public conditions) and TestDeleteAgentCapturedTmuxFailureClassification (four typed failure/observer conditions).
 cloneRequest	Internal processhost implementation retained for owned-process and bounded Claude protocol fixture proof before public activation.
 codexAdapter.attach	Owned processhost Codex preparation retained for dedicated stdio and typed fixture proof until public activation supplies an importer.
 codexAdapter.consume	Owned processhost Codex preparation retained for dedicated stdio and typed fixture proof until public activation supplies an importer.
@@ -828,7 +829,6 @@ defaultInteractiveShell	Original app rendering adapter retained for independent 
 defaultStatusbarHUDVisibilitySet	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.
 defaultStatusbarRowOneVisibilitySet	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.
 defaultUsageDir	Public v0 settings, stored usage or notification SDK entrypoint or its adapter; exercised by CLI/statusbar parity, field coverage and GOWORK=off external consumer tests.
-deleteAgentTmuxRunner.Run	External Client.Delete(KindAgent) captured tmux cleanup closure; verified by TestDeleteAgentCapturedTmuxPATH (four public conditions) and TestDeleteAgentCapturedTmuxFailureClassification (four typed failure/observer conditions).
 deleteQuery	Public v0 Window, Pane and Agent deletion SDK entrypoint or its exact selection/refusal adapter; verified by SDK/CLI parity, injected guards/rollback, public field coverage and external consumer tests.
 deleteRefusal	Public v0 Window, Pane and Agent deletion SDK entrypoint or its exact selection/refusal adapter; verified by SDK/CLI parity, injected guards/rollback, public field coverage and external consumer tests.
 deleteTmuxOnly	Public v0 Window, Pane and Agent deletion SDK entrypoint or its exact selection/refusal adapter; verified by SDK/CLI parity, injected guards/rollback, public field coverage and external consumer tests.
@@ -844,7 +844,7 @@ finishOwnedChild	Owned-child signals precede actual Wait only after successful e
 formatRelativeAge	Fallback-locale entry point of formatRelativeAgeLocale retained as the status notify age bucket seam.
 formatStatusNotify	Fallback-locale entry point of formatStatusNotifyWithLiveLocale retained as the status notify width tier seam.
 frozenTurnRunner.Run	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
-frozenTurnRunner.run	Body of the external-only frozenTurnRunner.Run, with the extra environment deleteAgentTmuxRunner.Run adds; the binary does not import pkg/projmux, covered by TestDeleteSocketNameSDKAgentSocketDirectory and TestDeleteAgentTmuxTmpdirStaysWithDelete.
+frozenTurnRunner.run	Body of the external-only frozenTurnRunner.Run, with the extra environment cliTmuxRunner.Run adds; the binary does not import pkg/projmux, covered by TestDeleteSocketNameSDKAgentSocketDirectory and TestDeleteAgentTmuxTmpdirStaysWithDelete.
 genericTeardownRefusal	The generic refusal constructor is retained inside the pure teardown authority proof surface.
 guardAuditRoot	Test-only guard helper retained behind the shared guard API that every test package linking the Registry store, a tmux runner, or provider exec code runs behind.
 guardInstallProviderStandIns	Test-only guard helper retained behind the shared guard API that every test package linking the Registry store, a tmux runner, or provider exec code runs behind.
