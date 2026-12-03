@@ -1532,7 +1532,7 @@ These constants carry the values the CLI uses, so a consumer needs no copy.
 | `CodeProcessResumeNotResumable` | `process-resume-not-resumable`: a process Agent with nothing to resume. |
 | `CodeProcessResumeOwned` | `process-resume-owned`: a process Agent that already has a live owner. |
 | `CodeProcessResumeRefused` | `process-resume-refused`: a process resume the recorded state does not admit. |
-| `ProcessObservationReadLimit` | The time one process owner is given to answer an observation read. |
+| `ProcessObservationReadLimit` | The budget a Registry process inventory observation gives each owner once its probe has a slot. The caller's deadline or the one for the whole inventory can shorten it. `ReadAgentProcess` has its own, separate budget. |
 | `DefaultAppSocketName` | The tmux socket name of the projmux app server. |
 | `RuntimeAnchorPaneEnv` | The name of the environment variable that carries the runtime mutation anchor Pane. The SDK does not read it. |
 
