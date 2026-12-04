@@ -241,9 +241,6 @@ func fixtureProvider() {
 	case "malformed":
 		fmt.Println("{no")
 		time.Sleep(time.Hour)
-	case "oversized":
-		fmt.Println(strings.Repeat("x", 2<<20))
-		time.Sleep(time.Hour)
 	case "stdout-eof":
 		_ = os.Stdout.Close()
 		time.Sleep(time.Hour)
@@ -580,7 +577,7 @@ func TestRollbackAndActualWait(t *testing.T) {
 }
 
 func TestBoundedStreamsAndControl(t *testing.T) {
-	for _, mode := range []string{"malformed", "oversized", "session-drift"} {
+	for _, mode := range []string{"malformed", "session-drift"} {
 		t.Run(mode, func(t *testing.T) {
 			p := start(t, testHost(t, nil), mode)
 			if mode == "session-drift" {

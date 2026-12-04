@@ -130,6 +130,15 @@ task finishing, a message from another Claude Code session, or a scheduled
 wake-up. The host follows those turns instead of stopping the Agent. A
 permission or question inside one is answered the usual way.
 
+The host keeps at most 1 MiB of one Claude output line. A longer line, for
+example the result of reading a photo, does not stop the Agent. The host does
+not keep its content: process event readers, such as the Go SDK, get a small
+payload with the frame's `type`, the fields that carry turn state, and
+`projmux_dropped` with the `reason` (`frame-limit`), the line's `bytes` and the
+`limit`. The turn continues, and Claude itself still has the content. A tool
+permission request over the limit cannot be shown or approved, so the host
+denies it and tells Claude why. This covers Claude output only, not Codex.
+
 Peer messages join a visibly open, bound Claude turn through Claude's native
 peer socket. Claude folds the untrusted coordination envelope into its next
 tool boundary with a peer marker; the host does not write a user frame to
