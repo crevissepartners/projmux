@@ -415,8 +415,7 @@ func switchVerbFakeUsage(routes []cli.Route) func(string) ([]string, bool, bool)
 func TestSwitchVerbGuardsCatchAMissingCatalogNode(t *testing.T) {
 	t.Parallel()
 
-	pkgs := flagParseGuardLoadRepo(t, filepath.Join("..", ".."))
-	report := flagParseGuardAnalyze(pkgs)
+	pkgs, report := flagParseGuardRepo(t)
 	eval, problems := newFlagSetNameEval(pkgs)
 	if len(problems) != 0 {
 		t.Fatalf("flag set name evaluator: %q", problems)

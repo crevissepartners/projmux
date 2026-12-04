@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"go/types"
 	"io"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -1564,8 +1563,7 @@ func synopsisCatalogUsage(route string) ([]string, bool, bool) {
 // flags a helper registers on it.
 func TestPublicRouteSynopsisListsEveryParsedFlag(t *testing.T) {
 	t.Parallel()
-	pkgs := flagParseGuardLoadRepo(t, filepath.Join("..", ".."))
-	report := flagParseGuardAnalyze(pkgs)
+	pkgs, report := flagParseGuardRepo(t)
 	eval, problems := newFlagSetNameEval(pkgs)
 	problems = append(problems, report.problems...)
 	checked, counts := synopsisFlagProblems(newSynopsisFlagEngine(eval), report, synopsisFlagInputs{

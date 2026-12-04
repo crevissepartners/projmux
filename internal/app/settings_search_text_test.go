@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"unicode"
 
@@ -370,6 +371,36 @@ func settingsSearchWalk(t *testing.T, scenario settingsSearchScenario) *settings
 	return walker
 }
 
+// settingsSearchSharedWalks holds one walk per distinct scenario input.
+var settingsSearchSharedWalks sync.Map
+
+type settingsSearchSharedResult struct {
+	once   sync.Once
+	walker *settingsSearchWalker
+}
+
+// settingsSearchSharedWalk walks once for scenarios that differ only by name:
+// the same locale, seeded files, limits and injected Feedback. Each caller gets
+// the captured frames under its own name and only reads them.
+func settingsSearchSharedWalk(t *testing.T, scenario settingsSearchScenario) *settingsSearchWalker {
+	t.Helper()
+
+	input := scenario
+	input.name = ""
+	value, _ := settingsSearchSharedWalks.LoadOrStore(fmt.Sprintf("%#v", input), &settingsSearchSharedResult{})
+	shared := value.(*settingsSearchSharedResult)
+	shared.once.Do(func() { shared.walker = settingsSearchWalk(t, scenario) })
+	if shared.walker == nil {
+		t.Fatalf("%s: the shared settings walk failed in an earlier test", scenario.name)
+	}
+	if len(shared.walker.frames) == 0 {
+		t.Fatalf("%s: the shared settings walk captured no frames", scenario.name)
+	}
+	walker := *shared.walker
+	walker.t, walker.scenario = t, scenario
+	return &walker
+}
+
 func settingsSearchSearchable(options intpicker.Options) bool {
 	return !options.DisableSearch && options.Recorder == nil && !options.ColorGrid
 }
@@ -579,7 +610,7 @@ func TestSettingsSearchTextCoversLocalizedLabels(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
 
-			walker := settingsSearchWalk(t, scenario)
+			walker := settingsSearchSharedWalk(t, scenario)
 			if scenario.within == nil {
 				settingsSearchAssertCoverage(t, walker)
 			}
@@ -789,7 +820,7 @@ func TestSettingsSearchTextKeepsOptionNamesOnTheirRow(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
 
-			settingsSearchAssertOptionNamesKeepFirstRow(t, settingsSearchWalk(t, scenario))
+			settingsSearchAssertOptionNamesKeepFirstRow(t, settingsSearchSharedWalk(t, scenario))
 		})
 	}
 }

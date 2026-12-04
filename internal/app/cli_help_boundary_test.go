@@ -56,33 +56,10 @@ func helpBoundaryArgv() [][]string {
 // test. The App has no command handlers wired at all, so any attempt to dispatch
 // a handler would panic on a nil receiver. Every public, nested, and hidden
 // internal help invocation must instead exit 0 with help on stdout, no stderr
-// but the one notice line of a deprecated spelling, and zero runtime access.
+// but the one notice line of a deprecated spelling, and zero runtime access: in
+// an isolated home no help invocation may create config, state, cache, or
+// journal files.
 func TestAppRunHelpBoundaryReachesNoHandler(t *testing.T) {
-	t.Parallel()
-
-	app := &App{}
-	for _, argv := range helpBoundaryArgv() {
-		var stdout, stderr bytes.Buffer
-		if err := app.Run(argv, &stdout, &stderr); err != nil {
-			t.Fatalf("Run(%q) error = %v, want nil", argv, err)
-		}
-		if stdout.Len() == 0 {
-			t.Fatalf("Run(%q) wrote no help to stdout", argv)
-		}
-		wantStderr := ""
-		if notice, ok := cli.DeprecationNotice(argv); ok {
-			wantStderr = notice + "\n"
-		}
-		if stderr.String() != wantStderr {
-			t.Fatalf("Run(%q) stderr = %q, want %q", argv, stderr.String(), wantStderr)
-		}
-	}
-}
-
-// TestAppRunHelpDoesNotTouchTheFilesystemOrTmux backs the "runtime access 0"
-// half of the help contract with an isolated home: no help invocation may create
-// config, state, cache, or journal files.
-func TestAppRunHelpDoesNotTouchTheFilesystemOrTmux(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
@@ -99,7 +76,17 @@ func TestAppRunHelpDoesNotTouchTheFilesystemOrTmux(t *testing.T) {
 	for _, argv := range helpBoundaryArgv() {
 		var stdout, stderr bytes.Buffer
 		if err := app.Run(argv, &stdout, &stderr); err != nil {
-			t.Fatalf("Run(%q) error = %v", argv, err)
+			t.Fatalf("Run(%q) error = %v, want nil", argv, err)
+		}
+		if stdout.Len() == 0 {
+			t.Fatalf("Run(%q) wrote no help to stdout", argv)
+		}
+		wantStderr := ""
+		if notice, ok := cli.DeprecationNotice(argv); ok {
+			wantStderr = notice + "\n"
+		}
+		if stderr.String() != wantStderr {
+			t.Fatalf("Run(%q) stderr = %q, want %q", argv, stderr.String(), wantStderr)
 		}
 	}
 
