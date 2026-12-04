@@ -155,6 +155,12 @@
 // Provider failures are not errors. AppendUsageHistory appends metric points
 // under the history store's existing lock, deduplication and retention.
 //
+// RefreshUsageIfDue is the status line's periodic refresh: a fresh Codex native
+// event batch, then only the adapters past their throttle, without starting a
+// Codex daemon or the watcher. It reports refreshed and closed failure tokens,
+// and is the one entrance that writes the operations journal, below the
+// captured StateDir.
+//
 // ListNotifications applies the saved queue's severity/source/limit filters;
 // AckNotifications removes one id or all entries under the existing store lock.
 // Queue results own their maps. No attention read, reconcile, push, or sidebar

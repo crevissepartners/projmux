@@ -711,6 +711,42 @@ subprocesses, and rewrite Claude's credentials file after a token refresh.
   collection (what was saved stays saved), unresolved paths, and, unlike the
   command, a saved state that cannot be read afterwards.
 
+### Periodic refresh
+
+```go
+result, err := client.RefreshUsageIfDue(ctx)
+// result.Refreshed, result.Failures; read the rows with GetUsage
+```
+
+`RefreshUsageIfDue` is the status line's refresh without rendering, for a caller
+that refreshes on its own timer. It differs from `RefreshUsage`:
+
+- It collects only the adapters past the status line's throttle (30 seconds,
+  and longer for a provider that asks for it), so it is safe to call often.
+  Active backoff is kept.
+- It first applies the Codex native event batch a running watcher published, if
+  the watcher heartbeat and the batch are fresh; Codex is then not collected in
+  that call. It starts neither a Codex daemon nor the watcher.
+- `Refreshed` reports that a batch was applied or an adapter was walked. With no
+  usage provider enabled nothing happens.
+- `Failures` is empty exactly when the refresh had no error. Each entry has a
+  `Provider` (a usage provider, or `projmux` for its own state) and a `Reason`
+  token as the operations journal spells it, or `refresh-failed` for a failure
+  the journal does not classify, such as a failed save. No error text, path or
+  account value is returned.
+- It writes the same operations journal rows as the status line, to
+  `StateDir/logs/operations.jsonl`; `Options.UsageStateDir` does not move them.
+  One Client journals each provider, source and failure once, so keep one
+  Client for the lifetime of the timer. While appending a row the journal also
+  reads the calling process's home directory, only to abbreviate message text,
+  which usage rows do not carry.
+- Environment, network and credential behavior are those described for
+  `RefreshUsage` above.
+- Errors are: an already canceled context (no effect), unresolved paths, and a
+  context canceled during collection, which returns the result with the error.
+
+### Append usage history
+
 `AppendUsageHistory` appends to the history `GetUsageHistory` and
 `agent usage --history` read, with the store's lock, one-minute deduplication per
 series and 30-day retention; points in the future or past retention are
@@ -2235,7 +2271,9 @@ the owner process is alive and grants no control authority. The label is ordinar
 Agent metadata: the generic label command and other label writers can also set or
 remove `process-owner`.
 
-The SDK writes no diagnostics journal; recording a refusal is the caller's job.
+The SDK writes no diagnostics journal for refusals; recording a refusal is the
+caller's job. The one SDK entrance that writes the operations journal is
+`RefreshUsageIfDue`, which records usage collection outcomes only.
 `ResumeAgent`, `RelaunchAgent` and `StartReservedAgent` still leave labels
 unchanged. Cancellation before the locked write preserves
 `errors.Is(err, context.Canceled)`.

@@ -4,15 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/core/usage"
 	claudeadapter "github.com/crevissepartners/projmux/internal/core/usage/adapters/claude"
 	codexadapter "github.com/crevissepartners/projmux/internal/core/usage/adapters/codex"
+	"github.com/crevissepartners/projmux/internal/diagnostics"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/codexappserver"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	savedusage "github.com/crevissepartners/projmux/internal/services/usage"
 	"github.com/crevissepartners/projmux/internal/services/usagecollect"
+	"github.com/crevissepartners/projmux/internal/version"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
@@ -72,9 +76,7 @@ func (c *Client) RefreshUsage(ctx context.Context, request core.UsageRefreshRequ
 		return core.UsageCache{}, err
 	}
 	if models, _ := savedusage.ProviderScope(paths); len(models) > 0 {
-		registry, err := usagecollect.Registry(models,
-			func() usage.Adapter { return claudeadapter.NewForHome(c.discoveryHome) },
-			func() usage.Adapter { return codexadapter.NewReadOnlyWithEnvironment(c.usageCodexEnvironment()) })
+		registry, err := c.usageRegistry(models)
 		if err != nil {
 			return core.UsageCache{}, err
 		}
@@ -90,9 +92,83 @@ func (c *Client) RefreshUsage(ctx context.Context, request core.UsageRefreshRequ
 	return c.GetUsage(ctx)
 }
 
-// RefreshUsageIfDue is the status line's periodic refresh.
+// RefreshUsageIfDue is the status line's periodic refresh without rendering,
+// for a caller that refreshes on its own timer. Over the providers enabled for
+// this Client it applies a fresh Codex native event batch a running watcher
+// published, then collects every adapter past the status line's collection
+// throttle, keeping active backoff. It starts neither a Codex daemon nor the
+// watcher. A refresh that collected or failed is journaled in the operations
+// journal below the captured StateDir, as the status line does; one Client
+// journals each provider failure once.
+//
+// A provider, state lock or save failure is not an error: it is reported in
+// Failures as closed tokens. Read the rows with GetUsage. An error means the
+// refresh did not run, except that ctx canceled during the collection returns
+// the result with its error.
 func (c *Client) RefreshUsageIfDue(ctx context.Context) (core.UsageDueRefresh, error) {
-	return core.UsageDueRefresh{}, nil
+	if err := ctx.Err(); err != nil {
+		return core.UsageDueRefresh{}, err
+	}
+	if c.pathsErr != nil {
+		return core.UsageDueRefresh{}, c.pathsErr
+	}
+	paths, err := c.instructions.Paths()
+	if err != nil {
+		return core.UsageDueRefresh{}, err
+	}
+	models, _ := savedusage.ProviderScope(paths)
+	if len(models) == 0 {
+		return core.UsageDueRefresh{}, nil
+	}
+	registry, err := c.usageRegistry(models)
+	if err != nil {
+		return core.UsageDueRefresh{}, err
+	}
+	nativeStateDir := ""
+	if slices.Contains(models, codexadapter.Name) {
+		nativeStateDir = c.usageDir
+	}
+	refresher := savedusage.StatusRefresher{
+		Now: time.Now, HeartbeatFresh: savedusage.NativeWatcherHeartbeatFresh,
+		BatchMaxAge: savedusage.NativeEventBatchMaxAge, Journal: c.usageJournal,
+	}
+	manager := usage.NewManager(registry, usage.NewStore(c.usageDir), time.Now)
+	refreshed, snapshots, refreshErr := refresher.Background(ctx, manager, nativeStateDir, models)
+	out := core.UsageDueRefresh{Refreshed: refreshed, Failures: usageRefreshFailures(refreshErr, snapshots)}
+	return out, ctx.Err()
+}
+
+// usageRefreshFailures names a refresh error with the operations journal's
+// tokens. The error text is dropped: it can name credential paths.
+func usageRefreshFailures(refreshErr error, snapshots []usage.Snapshot) []core.UsageRefreshFailure {
+	if refreshErr == nil {
+		return nil
+	}
+	var failures []core.UsageRefreshFailure
+	for _, outcome := range savedusage.CollectErrorOutcomes(refreshErr, snapshots) {
+		failures = append(failures, core.UsageRefreshFailure{Provider: string(outcome.Provider), Reason: string(outcome.Failure)})
+	}
+	if len(failures) == 0 {
+		failures = []core.UsageRefreshFailure{{Provider: string(diagnostics.ProviderProjmux), Reason: "refresh-failed"}}
+	}
+	return failures
+}
+
+// usageRegistry holds the collection adapters of models on this Client's
+// captured home and environment.
+func (c *Client) usageRegistry(models []string) (*usage.Registry, error) {
+	return usagecollect.Registry(models,
+		func() usage.Adapter { return claudeadapter.NewForHome(c.discoveryHome) },
+		func() usage.Adapter { return codexadapter.NewReadOnlyWithEnvironment(c.usageCodexEnvironment()) })
+}
+
+// newUsageJournal resolves one recorder on first use, so one Client journals a
+// failure once and a healthy refresh never touches the journal.
+func newUsageJournal(stateDir string) func() *diagnostics.UsageRecorder {
+	return sync.OnceValue(func() *diagnostics.UsageRecorder {
+		store := diagnostics.NewStore(filepath.Join(stateDir, diagnostics.LogDirName, diagnostics.LogFileName))
+		return diagnostics.NewUsageRecorder(store, diagnostics.NewRunID(), version.String(), diagnostics.MuxBackend())
+	})
 }
 
 // usageCodexEnvironment is the captured environment a usage collection gives
