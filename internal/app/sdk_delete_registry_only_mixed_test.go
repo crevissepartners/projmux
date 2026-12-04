@@ -71,9 +71,11 @@ func recordedDeleteTmux(t *testing.T, mirror string) (string, func()) {
 	if err := os.WriteFile(rows, []byte(row+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// One invocation may join several commands with a ";" argument; the format
-	// or option name is each command's last argument.
+	// Client flags may precede -S. One invocation may join several commands with
+	// a ";" argument; the format or option name is each command's last argument.
 	script := `#!/bin/sh
+while [ $# -gt 0 ] && [ "$1" != -S ]; do shift; done
+[ $# -ge 2 ] || exit 1
 socket=$2
 shift 2
 while [ $# -gt 0 ]; do
