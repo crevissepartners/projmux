@@ -47,7 +47,7 @@ func largeLineFixture(encoder *json.Encoder, prompt string, result func()) bool 
 	return true
 }
 
-type droppedLine struct {
+type droppedPayload struct {
 	Type    string `json:"type"`
 	Subtype string `json:"subtype"`
 	IsError *bool  `json:"is_error"`
@@ -58,16 +58,16 @@ type droppedLine struct {
 	} `json:"projmux_dropped"`
 }
 
-func droppedEvent(t *testing.T, p *Handle, kind string) (droppedLine, []byte) {
+func droppedEvent(t *testing.T, p *Handle, kind string) (droppedPayload, []byte) {
 	t.Helper()
 	for _, event := range eventsOf(p, kind) {
-		var line droppedLine
+		var line droppedPayload
 		if json.Unmarshal(event.Raw, &line) == nil && line.Dropped.Reason != "" {
 			return line, event.Raw
 		}
 	}
 	t.Fatalf("no %s event marks a dropped line", kind)
-	return droppedLine{}, nil
+	return droppedPayload{}, nil
 }
 
 // settle waits for the turn to close and fails if the line cost the process.
