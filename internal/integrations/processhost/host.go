@@ -206,8 +206,9 @@ type Snapshot struct {
 }
 
 // Event carries host-local sequence and exact binding; Raw is bounded by the
-// frame limit, and a longer Claude line leaves only its dropped marker. A gap forces snapshot resynchronization rather than pretending
-// output or a control transition was observed.
+// frame limit, and a longer Claude line leaves only its dropped marker. A gap
+// forces snapshot resynchronization rather than pretending output or a control
+// transition was observed.
 type Event struct {
 	Binding                   Binding
 	Session, Connection, Turn string
