@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,14 +25,43 @@ import (
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
+// sdkProductBinary is the product binary the SDK tests run. The first caller
+// builds it, and TestMain removes it after the run. Callers only execute and
+// read it.
+var sdkProductBinary struct {
+	once sync.Once
+	dir  string
+	path string
+	err  error
+}
+
 func sdkCreateBinary(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "projmux")
-	cmd := exec.Command("go", "build", "-o", path, "../../cmd/projmux")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build supervisor: %v %s", err, out)
+	sdkProductBinary.once.Do(func() {
+		dir, err := os.MkdirTemp("", "pmx-sdk-binary-")
+		if err != nil {
+			sdkProductBinary.err = err
+			return
+		}
+		sdkProductBinary.dir = dir
+		path := filepath.Join(dir, "projmux")
+		cmd := exec.Command("go", "build", "-o", path, "../../cmd/projmux")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			sdkProductBinary.err = fmt.Errorf("%w %s", err, out)
+			return
+		}
+		sdkProductBinary.path = path
+	})
+	if sdkProductBinary.err != nil {
+		t.Fatalf("build supervisor: %v", sdkProductBinary.err)
 	}
-	return path
+	return sdkProductBinary.path
+}
+
+func removeSDKProductBinary() {
+	if sdkProductBinary.dir != "" {
+		_ = os.RemoveAll(sdkProductBinary.dir)
+	}
 }
 func sdkCreateSocket(t *testing.T) (string, func(...string) string) {
 	t.Helper()

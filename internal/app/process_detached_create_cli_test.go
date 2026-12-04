@@ -1059,25 +1059,28 @@ func exerciseClaudeHostReadDeadlineCLI(t *testing.T, ctx context.Context, f proc
 // a registration writer. This endpoint sends no response; the real unchanged
 // five-second read deadline supplies the error (no injected timeout result).
 func TestClaudeHostReadDeadlineRemainsNotReadyAndStartsNoWriter(t *testing.T) {
-	// Keep this Unix endpoint within the platform bound even when the unit
-	// shard supplies a deeply nested private TMPDIR. Do not change TMPDIR.
-	root, err := os.MkdirTemp("/tmp", "pc-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(root)
-	listener, err := localipc.Listen(filepath.Join(root, "host.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
 	self, _, err := localipc.Process(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof := claudeProcessProof{Socket: listener.Path, HostSocket: listener.Identity(), HostProcess: self, Process: self, Session: "fixture"}
+	// Each subtest waits out the same native deadline on its own endpoint, so
+	// they wait together.
 	for _, action := range []string{"observe", "ready", "register", "route"} {
 		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			// Keep this Unix endpoint within the platform bound even when the unit
+			// shard supplies a deeply nested private TMPDIR. Do not change TMPDIR.
+			root, err := os.MkdirTemp("/tmp", "pc-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.RemoveAll(root)
+			listener, err := localipc.Listen(filepath.Join(root, "host.sock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			proof := claudeProcessProof{Socket: listener.Path, HostSocket: listener.Identity(), HostProcess: self, Process: self, Session: "fixture"}
 			accepted, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			go func() {
 				defer close(finished)
@@ -1097,7 +1100,6 @@ func TestClaudeHostReadDeadlineRemainsNotReadyAndStartsNoWriter(t *testing.T) {
 				close(release)
 				listener.Unix.SetDeadline(time.Now())
 				<-finished
-				listener.Unix.SetDeadline(time.Time{})
 			}()
 			switch action {
 			case "observe":
