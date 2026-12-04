@@ -13,7 +13,7 @@ type Waits struct {
 	ActivationStartup time.Duration
 	// NativeCodex replaces nativeCodexTimeout while a fresh native create is
 	// prepared.
-	NativeCodex       time.Duration
+	NativeCodex time.Duration
 }
 
 // WaitsKey is the Context key of a Waits value.
