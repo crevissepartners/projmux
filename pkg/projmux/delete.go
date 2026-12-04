@@ -216,7 +216,9 @@ func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, 
 	}
 	s := mutations.NewStore(store.PathFor(c.paths.StateDir))
 	var warnings bytes.Buffer
-	e := mutationruntime.DeleteExecutor{Windows: windows, Panes: mutationruntime.PaneDeleteRuntime{Preflight: panes.Preflight, PrepareReplacements: panes.PrepareReplacements, RollbackReplacements: panes.RollbackReplacements, Kill: panes.Kill, KillAll: panes.KillAll}, Update: s.Update, Mutator: s.Mutator, Via: mutations.DeletionViaSDK, StateDir: func() (string, error) { return c.paths.StateDir, nil }, Warnings: &warnings, Allow: func(r metadata.Registry, p mutationruntime.DeletePlan) error { return deleteTmuxOnly(r, p, false, paneLive.RegistryOnly) }}
+	e := mutationruntime.DeleteExecutor{Windows: windows, Panes: mutationruntime.PaneDeleteRuntime{Preflight: panes.Preflight, PrepareReplacements: panes.PrepareReplacements, RollbackReplacements: panes.RollbackReplacements, Kill: panes.Kill, KillAll: panes.KillAll}, Update: s.Update, Mutator: s.Mutator, Via: mutations.DeletionViaSDK, StateDir: func() (string, error) { return c.paths.StateDir, nil }, Warnings: &warnings, Allow: func(r metadata.Registry, p mutationruntime.DeletePlan) error {
+		return deleteTmuxOnly(r, p, false, paneLive.RegistryOnly)
+	}}
 	if req.Kind == core.KindWindow {
 		e.Process = mutationruntime.NewProcessAgentDeleter(store.PathFor(c.paths.StateDir))
 	}

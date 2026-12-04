@@ -125,7 +125,7 @@ done
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, call := range strings.Fields(string(data)) {
+		for call := range strings.FieldsSeq(string(data)) {
 			if call != "display-message" && call != "show-options" && call != "list-panes" {
 				t.Fatalf("tmux ran %q", call)
 			}
