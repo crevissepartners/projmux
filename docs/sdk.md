@@ -2679,6 +2679,46 @@ methods take no Client, so a handle from another state root is not detected
 here; use it with the Client that prepared it. They read no file and are safe
 for concurrent use.
 
+`Client.GetResourceViewFromPrepared(ctx, handle, kind, uid, contexts)` and
+`Client.ListResourceViewsFromPrepared(ctx, handle, kind, uids, contexts)` read
+resources with their context from the handle: a `core.ProjectView`,
+`core.WindowView`, `core.PaneView` or `core.AgentView`, and the
+`core.ResourceList` envelope of them. For the same Registry and the same
+context observation a view encodes to the bytes of its item in
+`get <kind> -o json`, and the embedded resource is the one `GetResource`
+returns (the bytes `get pane -o json` prints). `uid` is an exact uid; no name,
+scope or label selector is resolved. `contexts` is a `ContextProjector`,
+normally `NewResourceContextProjector` of a graph resolved from the same handle;
+an unknown resource, or the zero projector, gives the zero context.
+
+```go
+view, err := client.GetResourceViewFromPrepared(ctx, handle, core.KindAgent, agentUID, contexts)
+list, err := client.ListResourceViewsFromPrepared(ctx, handle, core.KindAgent, agentUIDs, contexts)
+```
+
+A list keeps the order of `uids`, so the bytes of a CLI list need that list's
+order. A uid with no row of the kind is left out of a list without an error and
+a repeated uid repeats its item; no match gives empty, non-nil `Items`. The
+single read refuses an unknown uid with `CodeResourceNotFound`. An unsupported
+kind is `CodeSelectorInvalid`, and a nil or zero handle, or one prepared from a
+different state root, is `CodePreparedSnapshotInvalid`. Neither call reads the
+Registry file again or observes a runtime, so a Registry rewritten or removed
+after the handle was prepared changes nothing. As in the CLI, an Agent's
+interaction is aged against the current time. The caller owns the result
+(`TestPreparedResourceViewsSDKCLIParity`,
+`TestPreparedResourceViewsReadOnlyTheHandle`,
+`TestPreparedResourceViewsOrderAndUnknownUIDs` and
+`TestPreparedResourceViewsRefusals`).
+
+`projmux.MatchesProcessWait(binding, receipt)` reports whether `receipt`, a
+`*core.TerminationEvidence` such as a Pane's `status.lastTermination`, is the
+supervisor Wait of exactly the generation `binding` names: supervisor source
+with an observation time, the same Pane, Agent, generation and operation, and a
+coherent exit status and classification. It is the rule the CLI applies to
+decide that a generation has ended, from the same definition. A nil receipt is
+false. It reads nothing, grants no authority and does not check that the
+binding is current (`TestMatchesProcessWaitEqualsInternal`).
+
 `projmux.ParseLabelCondition(raw)` parses one `key=value` label condition the way
 the CLI parses one `--selector`: key and value lose surrounding space, the value
 may be empty (it matches a label set to the empty string) and the key may not.

@@ -78,16 +78,7 @@ func (c *Client) ListResources(ctx context.Context, kind core.Kind, input Resour
 			return core.ResourceList{}, err
 		}
 		context := core.Context{Value: match.Context.Value, Source: string(match.Context.Source), Observed: match.Context.Observed}
-		switch r := r.(type) {
-		case core.Project:
-			out.Items = append(out.Items, core.ProjectView{Project: r, Context: context})
-		case core.Window:
-			out.Items = append(out.Items, core.WindowView{Window: r, Context: context})
-		case core.Pane:
-			out.Items = append(out.Items, core.PaneView{Pane: r, Context: context})
-		case core.Agent:
-			out.Items = append(out.Items, core.AgentView{Agent: r, Context: context})
-		}
+		out.Items = append(out.Items, resourceView(r, context))
 	}
 	return out, nil
 }
@@ -177,14 +168,39 @@ func resourceRefusal(err error) error {
 	}
 	return err
 }
+// resourceView pairs one public resource with its context, as a list item.
+func resourceView(resource core.Resource, context core.Context) core.Resource {
+	switch r := resource.(type) {
+	case core.Project:
+		return core.ProjectView{Project: r, Context: context}
+	case core.Window:
+		return core.WindowView{Window: r, Context: context}
+	case core.Pane:
+		return core.PaneView{Pane: r, Context: context}
+	case core.Agent:
+		return core.AgentView{Agent: r, Context: context}
+	}
+	return nil
+}
+
 func publicResource(registry metadata.Registry, kind metadata.Kind, uid string) (core.Resource, error) {
+	resource, found, err := lookupPublicResource(registry, kind, uid)
+	if err == nil && !found {
+		err = fmt.Errorf("resolved uid %q is no longer in the registry", uid)
+	}
+	return resource, err
+}
+
+// lookupPublicResource converts the row of uid with the CLI's projection
+// defaults. found is false when there is no such row.
+func lookupPublicResource(registry metadata.Registry, kind metadata.Kind, uid string) (resource core.Resource, found bool, err error) {
 	value, _, ok := resources.ResourceFor(registry, kind, uid)
 	if !ok {
-		return nil, fmt.Errorf("resolved uid %q is no longer in the registry", uid)
+		return nil, false, nil
 	}
 	bytes, err := json.Marshal(value)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// Explicit definitions rather than aliases keep internal types out of the
 	// public API. JSON conversion also isolates every nested map/slice/pointer.
@@ -192,21 +208,21 @@ func publicResource(registry metadata.Registry, kind metadata.Kind, uid string) 
 	case metadata.KindProject:
 		var v core.Project
 		err = json.Unmarshal(bytes, &v)
-		return v, err
+		return v, err == nil, err
 	case metadata.KindWindow:
 		var v core.Window
 		err = json.Unmarshal(bytes, &v)
-		return v, err
+		return v, err == nil, err
 	case metadata.KindPane:
 		var v core.Pane
 		err = json.Unmarshal(bytes, &v)
-		return v, err
+		return v, err == nil, err
 	case metadata.KindAgent:
 		var v core.Agent
 		err = json.Unmarshal(bytes, &v)
-		return v, err
+		return v, err == nil, err
 	}
-	return nil, fmt.Errorf("unsupported resource kind %q", kind)
+	return nil, false, fmt.Errorf("unsupported resource kind %q", kind)
 }
 
 func readKind(k core.Kind) bool {
