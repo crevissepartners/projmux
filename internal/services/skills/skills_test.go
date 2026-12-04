@@ -126,10 +126,6 @@ func TestListEveryScope(t *testing.T) {
 	write(t, filepath.Join(claude, "skills", "notes.txt"), "x")
 	write(t, filepath.Join(claude, "skills", "empty", "other.md"), "x")
 	add(t, filepath.Join(claude, "skills", ".trash"), "old")
-	// A location that is a file, not a folder, holds nothing.
-	write(t, filepath.Join(f.project, ".codex-file"), "x")
-	write(t, filepath.Join(f.at.CodexHome, "plugins", "cache"+"-note"), "x")
-	write(t, filepath.Join(f.at.ClaudeManaged, ".claude", "commands"), "x")
 
 	got := list(t, f, Query{Project: "uid:" + f.projectUID})
 	uid := f.projectUID
@@ -174,6 +170,17 @@ func TestListEveryScope(t *testing.T) {
 	}
 	if byName := list(t, f, Query{Scope: ScopeProject, Project: "sample"}); len(byName) != 2 {
 		t.Errorf("project scope: %v", byName)
+	}
+}
+
+func TestLocationThatIsAFile(t *testing.T) {
+	f := newFixture(t)
+	add(t, filepath.Join(f.at.Home, ".claude", "skills"), "mine")
+	write(t, filepath.Join(f.at.Home, ".claude", "commands"), "x")
+	write(t, filepath.Join(f.at.Home, ".agents", "skills"), "x")
+	write(t, filepath.Join(f.at.CodexHome, "plugins", "cache"), "x")
+	if got := list(t, f, Query{}); len(got) != 1 {
+		t.Errorf("listed %v, want only claude/user/mine", got)
 	}
 }
 
