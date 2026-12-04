@@ -85,6 +85,23 @@ type UsageRefreshRequest struct {
 	Force bool
 }
 
+// UsageDueRefresh is what Client.RefreshUsageIfDue did. Refreshed reports that
+// a fresh native event batch was applied or an adapter past its floor was
+// walked. Failures is empty exactly when the refresh had no error.
+type UsageDueRefresh struct {
+	Refreshed bool
+	Failures  []UsageRefreshFailure
+}
+
+// UsageRefreshFailure is one closed failure of a refresh: the provider (a
+// usage model, or "projmux" for its own state) and a reason token as the
+// operations journal spells it, or "refresh-failed" for a failure the journal
+// does not classify. It never carries error text.
+type UsageRefreshFailure struct {
+	Provider string
+	Reason   string
+}
+
 // UsageHUDWindow is one account window the usage HUD can show for a provider.
 // Key is the stable window key and Label its display text. DefaultVisibility
 // is the built-in value used when nothing is saved.

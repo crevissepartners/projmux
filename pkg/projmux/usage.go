@@ -90,6 +90,11 @@ func (c *Client) RefreshUsage(ctx context.Context, request core.UsageRefreshRequ
 	return c.GetUsage(ctx)
 }
 
+// RefreshUsageIfDue is the status line's periodic refresh.
+func (c *Client) RefreshUsageIfDue(ctx context.Context) (core.UsageDueRefresh, error) {
+	return core.UsageDueRefresh{}, nil
+}
+
 // usageCodexEnvironment is the captured environment a usage collection gives
 // its Codex subprocesses: PATH, CODEX_HOME and the captured home.
 func (c *Client) usageCodexEnvironment() *codexappserver.ProxyEnvironment {
