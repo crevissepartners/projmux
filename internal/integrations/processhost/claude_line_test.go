@@ -68,20 +68,33 @@ func TestClaudeDroppedLineKeepsOnlySmallFields(t *testing.T) {
 	for _, tc := range []struct {
 		name, line string
 		want       map[string]any
+		unreadable string
 	}{
 		{"fields after the large value", `{"message":{"type":"nested","content":["` + large + `",{"session_id":"nested"},-1.5e3,null,true,{},[]]},"request_id":"r1","session_id":"s","is_error":true,"parent_tool_use_id":null,"type":"user"}`,
-			map[string]any{"type": "user", "session_id": "s", "request_id": "r1", "is_error": true}},
+			map[string]any{"type": "user", "session_id": "s", "request_id": "r1", "is_error": true}, ""},
 		{"request and response members", " {\"request\" : {\"input\":{\"tool_name\":\"nested\",\"content\":\"\\\"" + large + "\\\\\"},\"subtype\":\"can_use_tool\",\"tool_name\":\"Write\"},\"response\":{\"subtype\":\"success\",\"request_id\":\"i\"},\"type\":\"control_request\"}\r",
-			map[string]any{"type": "control_request", "request": map[string]any{"subtype": "can_use_tool", "tool_name": "Write"}, "response": map[string]any{"subtype": "success", "request_id": "i"}}},
+			map[string]any{"type": "control_request", "request": map[string]any{"subtype": "can_use_tool", "tool_name": "Write"}, "response": map[string]any{"subtype": "success", "request_id": "i"}}, ""},
 		{"oversize and mistyped fields", `{"type":"result","subtype":"` + large + `","session_id":7,"is_error":"yes","request.tool_name":"dotted","` + large + `":"key"}`,
-			map[string]any{"type": "result"}},
-		{"unterminated string", `{"type":"user","message":"` + large, nil},
-		{"unclosed object", `{"type":"user","message":"` + large + `"`, nil},
-		{"trailing data", `{"type":"user","message":"` + large + `"} {}`, nil},
-		{"bad escape", `{"type":"user","message":"\q` + large + `"}`, nil},
-		{"bad literal", `{"type":"user","count":1x,"message":"` + large + `"}`, nil},
-		{"not an object", `["` + large + `"]`, nil},
-		{"too deep", `{"a":` + strings.Repeat("[", droppedDepth+8) + strings.Repeat("]", droppedDepth+8) + `}`, nil},
+			map[string]any{"type": "result"}, "session_id"},
+		{"null is absent", `{"type":"result","session_id":null,"request":null,"message":"` + large + `"}`,
+			map[string]any{"type": "result"}, ""},
+		{"container of the wrong kind", `{"type":"control_request","request":["` + large + `"]}`,
+			map[string]any{"type": "control_request"}, "request"},
+		{"root message start", `{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"content":"` + large + `","id":"m"}}}`,
+			map[string]any{"type": "stream_event", "event": map[string]any{"type": "message_start", "message": map[string]any{"id": "m"}}}, ""},
+		{"unreadable parent", `{"type":"stream_event","event":{"type":"message_start","message":{"id":"m"}},"parent_tool_use_id":"` + large + `"}`,
+			map[string]any{"type": "stream_event"}, ""},
+		{"deep and long skipped values", `{"a":` + strings.Repeat("[", 4096) + strings.Repeat("]", 4096) + `,"n":-` + strings.Repeat("7", 4096) + `.5e+12,"type":"result"}`,
+			map[string]any{"type": "result"}, ""},
+		{"no retained field", `{"a":"` + large + `"}`, map[string]any{}, ""},
+		{"unterminated string", `{"type":"user","message":"` + large, nil, ""},
+		{"unclosed object", `{"type":"user","message":"` + large + `"`, nil, ""},
+		{"unclosed nesting", `{"type":"user","message":[{"a":"` + large + `"}`, nil, ""},
+		{"trailing data", `{"type":"user","message":"` + large + `"} {}`, nil, ""},
+		{"bad escape", `{"type":"user","message":"\q` + large + `"}`, nil, ""},
+		{"bad literal", `{"type":"user","count":1x,"message":"` + large + `"}`, nil, ""},
+		{"leading zero", `{"type":"user","count":0` + strings.Repeat("1", 4096) + `}`, nil, ""},
+		{"not an object", `["` + large + `"]`, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := linesOf(strings.NewReader(tc.line+"\nnext\n"), 64)
@@ -89,8 +102,8 @@ func TestClaudeDroppedLineKeepsOnlySmallFields(t *testing.T) {
 			if err != nil || dropped == nil || dropped.size != len(tc.line) {
 				t.Fatalf("%+v %v", dropped, err)
 			}
-			if !reflect.DeepEqual(dropped.fields, tc.want) {
-				t.Fatalf("fields = %v, want %v", dropped.fields, tc.want)
+			if !reflect.DeepEqual(dropped.fields, tc.want) || dropped.unreadable != tc.unreadable {
+				t.Fatalf("fields = %v unreadable %q, want %v %q", dropped.fields, dropped.unreadable, tc.want, tc.unreadable)
 			}
 			if line, _, err := lines.next(); err != nil || string(line) != "next" {
 				t.Fatalf("framing lost: %q %v", line, err)

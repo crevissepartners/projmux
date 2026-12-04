@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strings"
 )
 
@@ -19,8 +20,8 @@ const (
 	droppedLineReason = "frame-limit"
 	// droppedFieldBytes bounds one retained field as encoded on the wire.
 	droppedFieldBytes = 1024
-	// droppedDepth bounds the nesting followed while looking for fields.
-	droppedDepth = 1000
+	// droppedLiteralBytes bounds a number or literal once its digit runs are cut.
+	droppedLiteralBytes = 64
 )
 
 // claudeLines splits provider stdout into lines in bounded memory.
@@ -31,10 +32,12 @@ type claudeLines struct {
 }
 
 // droppedLine replaces a line of limit bytes or more. Fields is empty when the
-// line was not one readable JSON object.
+// line was not one readable JSON object. Unreadable names a field the protocol
+// reads that was present but could not be retained.
 type droppedLine struct {
-	size   int
-	fields map[string]any
+	size       int
+	fields     map[string]any
+	unreadable string
 }
 
 func (d droppedLine) text(path string) string {
@@ -47,9 +50,36 @@ func (d droppedLine) text(path string) string {
 	return value
 }
 
+// marker is the frame the host reads in place of the line.
 func (d droppedLine) marker(limit int) ([]byte, error) {
+	return d.encode(limit, d.fields)
+}
+
+// payload is the marker an event retains. Like any frame it stays below limit,
+// giving up identifying fields before the error state of a result.
+func (d droppedLine) payload(limit int) ([]byte, error) {
+	var encoded []byte
+	for _, keys := range [][]string{nil, {"type", "subtype", "status", "is_error"}, {"is_error"}, {}} {
+		fields := d.fields
+		if keys != nil {
+			fields = make(map[string]any)
+			for _, key := range keys {
+				if value, ok := d.fields[key]; ok {
+					fields[key] = value
+				}
+			}
+		}
+		var err error
+		if encoded, err = d.encode(limit, fields); err != nil || len(encoded) < limit {
+			return encoded, err
+		}
+	}
+	return encoded, nil
+}
+
+func (d droppedLine) encode(limit int, fields map[string]any) ([]byte, error) {
 	marker := map[string]any{"projmux_dropped": map[string]any{"reason": droppedLineReason, "bytes": d.size, "limit": limit}}
-	maps.Copy(marker, d.fields)
+	maps.Copy(marker, fields)
 	return json.Marshal(marker)
 }
 
@@ -88,7 +118,7 @@ func (r *claudeLines) next() ([]byte, *droppedLine, error) {
 // drop reads the rest of an oversize line, keeping only its small fields.
 func (r *claudeLines) drop(complete bool) (*droppedLine, error) {
 	source := &lineSource{reader: r.reader, chunk: r.line, size: len(r.line), end: complete}
-	fields, ok := skimFrame(source)
+	skim, ok := skimFrame(source)
 	for {
 		source.chunk = nil
 		if _, more := source.peek(); !more {
@@ -98,10 +128,11 @@ func (r *claudeLines) drop(complete bool) (*droppedLine, error) {
 	if source.err != nil {
 		return nil, source.err
 	}
-	if !ok {
-		fields = nil
+	dropped := &droppedLine{size: source.size}
+	if ok {
+		dropped.fields, dropped.unreadable = skim.result()
 	}
-	return &droppedLine{size: source.size, fields: fields}, nil
+	return dropped, nil
 }
 
 // lineSource yields the bytes of one line, chunk by chunk, and counts them.
@@ -161,122 +192,221 @@ func (s *lineSource) expect(want byte) bool {
 	return false
 }
 
-// skimFrame walks one JSON object and returns only the fields the Claude
-// stream protocol reads: never a message, a result text or a tool input.
-func skimFrame(s *lineSource) (map[string]any, bool) {
-	fields := make(map[string]any)
-	if c, ok := s.token(); !ok || c != '{' || !skimValue(s, fields, "", 0) {
-		return nil, false
+// skimKind says what a retained path must hold.
+type skimKind int
+
+const (
+	// skimControl is a string the protocol reads for identity or control. A
+	// value that cannot be retained makes the frame malformed.
+	skimControl skimKind = iota + 1
+	// skimHint is a string whose unreadable value is ignored.
+	skimHint
+	skimBool
+	// skimControlObject and skimHintObject are followed into their members.
+	skimControlObject
+	skimHintObject
+)
+
+// skimPaths names the retained fields: never a message, a result text or a
+// tool input.
+var skimPaths = map[string]skimKind{
+	"type": skimControl, "subtype": skimControl, "session_id": skimControl, "request_id": skimControl,
+	"status": skimHint, "is_error": skimBool, "parent_tool_use_id": skimHint,
+	"request": skimControlObject, "request.subtype": skimControl, "request.tool_name": skimControl,
+	"response": skimControlObject, "response.subtype": skimControl, "response.request_id": skimControl,
+	"event": skimHintObject, "event.type": skimHint, "event.message": skimHintObject, "event.message.id": skimHint,
+}
+
+type frameSkim struct {
+	fields map[string]any
+	// rejected holds the paths whose present value was not retained.
+	rejected map[string]bool
+}
+
+// skimFrame walks one JSON object and keeps only the fields in skimPaths.
+func skimFrame(s *lineSource) (frameSkim, bool) {
+	skim := frameSkim{fields: make(map[string]any), rejected: make(map[string]bool)}
+	if c, ok := s.token(); !ok || c != '{' || !skim.object(s, "") {
+		return skim, false
 	}
 	_, trailing := s.token()
-	return fields, !trailing
+	return skim, !trailing
 }
 
-// skimPaths names the retained fields and the JSON kind each must have.
-var skimPaths = map[string]string{
-	"type": "string", "subtype": "string", "session_id": "string", "request_id": "string",
-	"status": "string", "is_error": "bool", "parent_tool_use_id": "string",
-	"request.subtype": "string", "request.tool_name": "string",
-	"response.subtype": "string", "response.request_id": "string",
-}
-
-func skimValue(s *lineSource, fields map[string]any, path string, depth int) bool {
-	c, ok := s.token()
-	if !ok || depth > droppedDepth {
-		return false
+func (k frameSkim) result() (map[string]any, string) {
+	// An unreadable parent is not a root frame: forget the root-only event.
+	if k.rejected["parent_tool_use_id"] {
+		delete(k.fields, "event")
 	}
-	switch c {
-	case '{':
-		s.chunk = s.chunk[1:]
-		if s.expect('}') {
-			return true
+	var unreadable []string
+	for path := range k.rejected {
+		if kind := skimPaths[path]; kind == skimControl || kind == skimControlObject {
+			unreadable = append(unreadable, path)
 		}
-		for {
-			if c, ok := s.token(); !ok || c != '"' {
-				return false
-			}
-			raw, ok := skimString(s, true)
-			if !ok || !s.expect(':') {
-				return false
-			}
-			if !skimValue(s, fields, skimPath(path, depth, raw), depth+1) {
-				return false
-			}
-			if !s.expect(',') {
-				return s.expect('}')
-			}
-		}
-	case '[':
-		s.chunk = s.chunk[1:]
-		if s.expect(']') {
-			return true
-		}
-		for {
-			if !skimValue(s, fields, "-", depth+1) {
-				return false
-			}
-			if !s.expect(',') {
-				return s.expect(']')
-			}
-		}
-	case '"':
-		wanted := skimPaths[path] == "string"
-		raw, ok := skimString(s, wanted)
-		var value string
-		if ok && wanted && raw != nil && json.Unmarshal(raw, &value) == nil {
-			skimKeep(fields, path, value)
-		}
-		return ok
-	default:
-		var literal []byte
-		for {
-			c, ok := s.peek()
-			if !ok || !strings.ContainsRune("+-.0123456789Eaeflnrstu", rune(c)) {
-				break
-			}
-			s.chunk = s.chunk[1:]
-			if len(literal) == droppedFieldBytes {
-				return false
-			}
-			literal = append(literal, c)
-		}
-		if !json.Valid(literal) {
-			return false
-		}
-		if value := string(literal); skimPaths[path] == "bool" && (value == "true" || value == "false") {
-			skimKeep(fields, path, value == "true")
-		}
+	}
+	if len(unreadable) == 0 {
+		return k.fields, ""
+	}
+	return k.fields, slices.Min(unreadable)
+}
+
+// object follows the object at path, which is the top level or a known
+// container; its depth is therefore bounded by skimPaths.
+func (k frameSkim) object(s *lineSource, path string) bool {
+	s.chunk = s.chunk[1:]
+	if s.expect('}') {
 		return true
 	}
+	for {
+		if c, ok := s.token(); !ok || c != '"' {
+			return false
+		}
+		raw, ok := skimString(s, true)
+		if !ok || !s.expect(':') || !k.member(s, skimMember(path, raw)) {
+			return false
+		}
+		if !s.expect(',') {
+			return s.expect('}')
+		}
+	}
 }
 
-// skimPath names a member by the two levels skimPaths uses; "-" is never kept.
-func skimPath(parent string, depth int, raw []byte) string {
+// skimMember names a member; "-" is never retained.
+func skimMember(parent string, raw []byte) string {
 	var key string
-	if raw == nil || json.Unmarshal(raw, &key) != nil || strings.Contains(key, ".") {
+	if raw == nil || parent == "-" || json.Unmarshal(raw, &key) != nil || strings.Contains(key, ".") {
 		return "-"
 	}
-	switch {
-	case depth == 0:
+	if parent == "" {
 		return key
-	case depth == 1 && (parent == "request" || parent == "response"):
-		return parent + "." + key
 	}
-	return "-"
+	return parent + "." + key
 }
 
-func skimKeep(fields map[string]any, path string, value any) {
-	parent, child, nested := strings.Cut(path, ".")
-	if !nested {
-		fields[path] = value
+func (k frameSkim) member(s *lineSource, path string) bool {
+	c, ok := s.token()
+	if !ok {
+		return false
+	}
+	kind := skimPaths[path]
+	switch c {
+	case '{', '[':
+		if c == '{' && (kind == skimControlObject || kind == skimHintObject) {
+			return k.object(s, path)
+		}
+		k.reject(path)
+		return skipNested(s)
+	case '"':
+		wanted := kind == skimControl || kind == skimHint
+		raw, ok := skimString(s, wanted)
+		var value string
+		if wanted && raw != nil && json.Unmarshal(raw, &value) == nil {
+			k.keep(path, value)
+		} else {
+			k.reject(path)
+		}
+		return ok
+	}
+	literal, ok := skimLiteral(s)
+	switch {
+	case !ok:
+		return false
+	case literal == "null": // absent, as in a decoded frame
+	case kind == skimBool && (literal == "true" || literal == "false"):
+		k.keep(path, literal == "true")
+	default:
+		k.reject(path)
+	}
+	return true
+}
+
+// skimLiteral consumes a number or literal of any length. Only the first two
+// digits of each run are held, which leaves its validity unchanged.
+func skimLiteral(s *lineSource) (string, bool) {
+	digit := func(c byte) bool { return c >= '0' && c <= '9' }
+	var literal []byte
+	for {
+		c, ok := s.peek()
+		if !ok || !strings.ContainsRune("+-.0123456789Eaeflnrstu", rune(c)) {
+			break
+		}
+		s.chunk = s.chunk[1:]
+		n := len(literal)
+		if n >= 2 && digit(c) && digit(literal[n-1]) && digit(literal[n-2]) {
+			continue
+		}
+		if n == droppedLiteralBytes {
+			return "", false
+		}
+		literal = append(literal, c)
+	}
+	return string(literal), json.Valid(literal)
+}
+
+// skipNested passes an object or array nothing is retained from, at any depth
+// and in constant memory. It checks its strings and that its brackets close.
+func skipNested(s *lineSource) bool {
+	depth := 0
+	for {
+		c, ok := s.peek()
+		if !ok {
+			return false
+		}
+		if c == '"' {
+			if _, ok := skimString(s, false); !ok {
+				return false
+			}
+			continue
+		}
+		s.chunk = s.chunk[1:]
+		switch c {
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
+			if depth == 0 {
+				return true
+			}
+		}
+	}
+}
+
+func (k frameSkim) reject(path string) {
+	if _, known := skimPaths[path]; !known {
 		return
 	}
-	object, ok := fields[parent].(map[string]any)
-	if !ok {
-		object = make(map[string]any)
-		fields[parent] = object
+	k.rejected[path] = true
+	k.put(path, nil)
+}
+
+func (k frameSkim) keep(path string, value any) {
+	delete(k.rejected, path)
+	k.put(path, value)
+}
+
+// put sets or, for a nil value, removes the field at path.
+func (k frameSkim) put(path string, value any) {
+	object := k.fields
+	for {
+		parent, rest, nested := strings.Cut(path, ".")
+		if !nested {
+			break
+		}
+		child, ok := object[parent].(map[string]any)
+		if !ok {
+			if value == nil {
+				return
+			}
+			child = make(map[string]any)
+			object[parent] = child
+		}
+		object, path = child, rest
 	}
-	object[child] = value
+	if value == nil {
+		delete(object, path)
+		return
+	}
+	object[path] = value
 }
 
 // skimString consumes one string. It returns the encoded string only when keep
@@ -343,27 +473,36 @@ func (p *Handle) consumeDropped(line droppedLine) error {
 	if err != nil {
 		return err
 	}
+	payload, err := line.payload(limit)
+	if err != nil {
+		return err
+	}
 	kind := line.text("type")
 	p.mu.Lock()
 	p.appendDiagnosticLocked(fmt.Appendf(nil, "\nprojmux: dropped provider output line over the %d byte frame limit: type=%.64q bytes=%d\n", limit, kind, line.size))
-	switch kind {
-	case "":
+	switch {
+	case line.unreadable != "":
+		p.mu.Unlock()
+		return fmt.Errorf("malformed Claude frame: unreadable %s", line.unreadable)
+	case kind == "":
 		defer p.mu.Unlock()
 		if p.state == "starting" || p.state == "ready" {
-			p.emitLocked("provider-event", marker, nil)
+			p.emitLocked("provider-event", payload, nil)
 		}
 		return nil
-	case "control_request":
+	case kind == "control_request":
 		defer p.mu.Unlock()
-		return p.denyDroppedLocked(line, marker)
+		return p.denyDroppedLocked(line, payload)
 	}
 	p.mu.Unlock()
-	return p.consume(marker)
+	return p.consumeFrame(marker, payload)
 }
 
 // denyDroppedLocked answers a permission request whose tool input was dropped.
 // An allow answer returns the stored input to Claude as the input to run, so a
-// request without its whole input is never offered and can only be denied.
+// request without its whole input is never offered and can only be denied. A
+// deny that cannot be sent would leave Claude waiting on a request nobody can
+// answer, so it stops the provider; nothing is retried.
 func (p *Handle) denyDroppedLocked(line droppedLine, marker []byte) error {
 	// The first user frame is written outside mu; no other writer may overlap.
 	for p.firstInputWriting {
@@ -399,13 +538,15 @@ func (p *Handle) denyDroppedLocked(line droppedLine, marker []byte) error {
 	p.emitLocked("provider-event", marker, nil)
 	message := fmt.Sprintf("projmux denied this tool call: its request was %d bytes, over the host's %d byte frame limit, so it could not be shown or approved. Send a smaller input.", line.size, p.host.limits.FrameBytes)
 	response := map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": id, "response": map[string]any{"behavior": "deny", "message": message}}}
-	err := p.admitOwnershipLocked(context.Background(), p.launch.Binding)
-	if err == nil {
-		// A failed write already moved the lifetime to stopping.
-		err = p.writeLocked(context.Background(), response)
+	if err := p.admitOwnershipLocked(context.Background(), p.launch.Binding); err != nil {
+		return fmt.Errorf("oversize control request not denied: %w", err)
 	}
-	if err != nil {
+	if err := p.writeLocked(context.Background(), response); err != nil {
 		p.appendDiagnosticLocked(fmt.Appendf(nil, "\nprojmux: dropped control_request was not answered: %v\n", err))
+		// A failed or uncertain write already moved the lifetime to stopping.
+		if p.state == "starting" || p.state == "ready" {
+			return fmt.Errorf("oversize control request not denied: %w", err)
+		}
 	}
 	return nil
 }

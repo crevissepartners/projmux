@@ -167,23 +167,31 @@ rejection and two subsequent turns. User settings remain untouched.
 
 A Claude stdout line of `FrameBytes` or more is read to its newline in bounded
 memory and is not retained. A skim keeps only `type`, `subtype`, `session_id`,
-`request_id`, `status`, `is_error`, `parent_tool_use_id`, and the subtype, tool
-name and request ID under `request` and `response`, each at most 1 KiB on the
-wire. These fields plus `projmux_dropped` (`reason`, `bytes`, `limit`) form a
-marker that takes the same branch as the frame it replaces, so a dropped
-`result` still closes its turn with the same error state. The marker is the
-`Raw` of the resulting event, and each dropped line adds one diagnostic line. A
-line that is not one readable JSON object is dropped the same way and reported
-as a `provider-event` with `projmux_dropped` alone.
+`request_id`, `status`, `is_error`, `parent_tool_use_id`, the subtype, tool name
+and request ID under `request` and `response`, and a stream event's `type` and
+message ID, each at most 1 KiB on the wire. Other values are passed at any depth
+or length. These fields plus `projmux_dropped` (`reason`, `bytes`, `limit`) form
+a marker that takes the same branch as the frame it replaces, so a dropped
+`result` still closes its turn with the same error state and a dropped
+`message_start` still releases joined input. The marker is the `Raw` of the
+resulting event, cut to fewer fields when it would not stay below `FrameBytes`.
+Each dropped line adds one diagnostic line.
+
+A line that is not one readable JSON object is dropped too and reported as a
+`provider-event` with `projmux_dropped` alone. A field the protocol reads for
+identity or control that is present but cannot be retained makes the frame
+malformed, which is a protocol failure as for any other frame.
 
 A `control_request` over the limit is never offered as a pending request: an
 allow answer returns the stored input to Claude, so a cut input would change the
 tool call. The host checks ownership, writes a deny with the reason, and records
 a `provider-event`. This is the one control response `Respond` does not write.
+If the deny cannot be sent, the host stops the provider rather than leave it
+waiting; it never retries.
 
-Retained output stays within the former bounds: every event's `Raw` is below
-`FrameBytes`, and reading a line costs one buffer of about `FrameBytes`
-whatever the line's length.
+Retained output stays within the former bounds: every event's `Raw` from a
+provider frame is below `FrameBytes`, and reading a line costs one buffer of
+about `FrameBytes` whatever the line's length.
 
 ## Dedicated Codex stdio adapter
 

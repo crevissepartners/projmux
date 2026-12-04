@@ -137,7 +137,8 @@ payload with the frame's `type`, the fields that carry turn state, and
 `projmux_dropped` with the `reason` (`frame-limit`), the line's `bytes` and the
 `limit`. The turn continues, and Claude itself still has the content. A tool
 permission request over the limit cannot be shown or approved, so the host
-denies it and tells Claude why. This covers Claude output only, not Codex.
+denies it and tells Claude why; if that answer cannot be sent, the Agent is
+stopped. This covers Claude output only, not Codex.
 
 Peer messages join a visibly open, bound Claude turn through Claude's native
 peer socket. Claude folds the untrusted coordination envelope into its next
