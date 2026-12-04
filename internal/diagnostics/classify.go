@@ -3,7 +3,6 @@ package diagnostics
 import (
 	"strconv"
 	"strings"
-
 )
 
 // CommandClass is the privacy-safe outcome classification. Only values in the
