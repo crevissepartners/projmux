@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -57,18 +58,22 @@ func registryOnlyMixedRegistry(t *testing.T) (metadata.Registry, string) {
 
 // recordedDeleteTmux puts a tmux on PATH that answers the reads a delete
 // preflight makes and fails everything else, so no tmux server is contacted. It
-// answers as an app server whose inventory is one Pane that carries mirror as its
-// Pane uid. It returns the socket path and a check that nothing but reads ran.
-func recordedDeleteTmux(t *testing.T, mirror string) (string, func()) {
+// answers as an app server whose inventory is one Pane per mirror, each carrying
+// that mirror as its Pane uid. It returns the socket path and a check that nothing but reads ran.
+func recordedDeleteTmux(t *testing.T, mirrors ...string) (string, func()) {
 	t.Helper()
 	dir := t.TempDir()
 	record, rows := filepath.Join(dir, "calls"), filepath.Join(dir, "rows")
-	window, project := "", ""
-	if mirror != "" {
-		window, project = "win-alpha-main", "prj-alpha"
+	var inventory strings.Builder
+	for i, mirror := range mirrors {
+		window, project := "", ""
+		if mirror != "" {
+			window, project = "win-alpha-main", "prj-alpha"
+		}
+		row := []string{"$0", "alpha", "@0", "%" + strconv.Itoa(i), project, window, mirror}
+		inventory.WriteString(strings.Join(row, mutationruntime.TmuxRowSep) + "\n")
 	}
-	row := strings.Join([]string{"$0", "alpha", "@0", "%0", project, window, mirror}, mutationruntime.TmuxRowSep)
-	if err := os.WriteFile(rows, []byte(row+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(rows, []byte(inventory.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// The client is run as "-S <socket> -u <command>". One invocation may join
@@ -278,4 +283,31 @@ func TestDeleteRegistryOnlyMixedAgentSDKCLIParity(t *testing.T) {
 			readOnly()
 		})
 	}
+
+	// Both Panes are live in tmux, so the preflight picks them to be killed
+	// rather than the Registry-only delete. The CLI plans that; the SDK keeps
+	// refusing the mix, so it gains no way to kill.
+	t.Run("refused-both-panes-live", func(t *testing.T) {
+		reg, processUID := registryOnlyMixedRegistry(t)
+		socket, readOnly := recordedDeleteTmux(t, "pan-alpha-codex", processUID)
+		req := core.DeleteRequest{Kind: core.KindAgent, Ref: "uid:" + registryOnlyMixedAgent, SocketPath: socket, DryRun: true}
+		state, _, client := renameState(t, reg)
+		before, _ := os.ReadFile(store.PathFor(state))
+		if _, _, err := sdkDeleteCLI(t, state, req); err != nil {
+			t.Fatalf("CLI dry run: %v", err)
+		}
+		for _, dry := range []bool{true, false} {
+			req.DryRun, req.Confirm = dry, !dry
+			result, err := client.Delete(context.Background(), req)
+			var refusal *projmux.Refusal
+			if !errors.As(err, &refusal) || refusal.Code != projmux.CodeDeleteProcessUnsupported || result.Committed ||
+				!strings.Contains(err.Error(), "mixes tmux and process resources") {
+				t.Fatalf("dry=%v sdk=%+v %v", dry, result, err)
+			}
+			if after, _ := os.ReadFile(store.PathFor(state)); !bytes.Equal(before, after) {
+				t.Fatal("a refused delete changed the Registry")
+			}
+		}
+		readOnly()
+	})
 }
