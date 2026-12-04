@@ -1,9 +1,6 @@
 package lifecycle
 
-import (
-	"errors"
-	"os/exec"
-)
+import "errors"
 
 // FailureKind names the class a command error falls into for the diagnostics
 // journal. The journal owns the kind strings; this package owns the judgement.
@@ -52,6 +49,14 @@ type reportedFailure interface {
 	FailureReported() bool
 }
 
+// processExit is the shape of a subprocess *exec.ExitError: the process state
+// it embeds reports system data an app-defined exit coder does not. Core reads
+// the shape so it does not import os/exec.
+type processExit interface {
+	Sys() any
+	SysUsage() any
+}
+
 // ClassifyFailure decides the verdict for err. usage reports whether err is a
 // usage error; the caller supplies it because the usage predicate lives above
 // this package.
@@ -75,8 +80,8 @@ func ClassifyFailure(err error, usage bool) Failure {
 	if errors.As(err, &coded) {
 		// Only the wrapping context is new to the user; a bare ExitError's
 		// child already spoke for itself.
-		exitErr, ok := coded.(*exec.ExitError)
-		f.Print = ok && error(exitErr) != err
+		_, subprocess := coded.(processExit)
+		f.Print = subprocess && error(coded) != err
 		f.ExitCode = coded.ExitCode()
 		if !f.Print {
 			f.Kind = FailureExit

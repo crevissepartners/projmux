@@ -1,4 +1,6 @@
-// Package usage reads saved account usage without linking provider adapters.
+// Package usage holds the saved account usage reads and the status line's
+// periodic refresh, with its operations journal rows, shared by the CLI and the
+// public SDK. The refresh uses the Claude and Codex usage adapters.
 package usage
 
 import (
