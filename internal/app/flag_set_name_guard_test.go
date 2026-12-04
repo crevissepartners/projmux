@@ -5,7 +5,6 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -357,8 +356,7 @@ func flagSetNameProblems(eval *flagSetNameEval, report flagParseGuardReport, hid
 // `Usage of <name>:` header of a flag error names a real route.
 func TestPublicFlagSetNamesAreCatalogRoutes(t *testing.T) {
 	t.Parallel()
-	pkgs := flagParseGuardLoadRepo(t, filepath.Join("..", ".."))
-	report := flagParseGuardAnalyze(pkgs)
+	pkgs, report := flagParseGuardRepo(t)
 	eval, problems := newFlagSetNameEval(pkgs)
 	problems = append(problems, report.problems...)
 	checked, used := flagSetNameProblems(eval, report, flagParseGuardExceptions, flagSetNameExceptions)

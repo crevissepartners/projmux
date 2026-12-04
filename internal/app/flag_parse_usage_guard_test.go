@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -1469,6 +1470,37 @@ func flagParseGuardLoadRepo(t *testing.T, repoRoot string) []flagParseGuardPacka
 	return pkgs
 }
 
+// flagParseGuardRepoCache is this repository, loaded and analyzed once per test
+// process.
+var flagParseGuardRepoCache struct {
+	once   sync.Once
+	loaded bool
+	pkgs   []flagParseGuardPackage
+	report flagParseGuardReport
+}
+
+// flagParseGuardRepo returns the shared load and its report. Callers only read
+// them; a test that changes the package list loads its own with
+// flagParseGuardLoadRepo.
+func flagParseGuardRepo(t *testing.T) ([]flagParseGuardPackage, flagParseGuardReport) {
+	t.Helper()
+	cache := &flagParseGuardRepoCache
+	cache.once.Do(func() {
+		cache.pkgs = flagParseGuardLoadRepo(t, filepath.Join("..", ".."))
+		cache.report = flagParseGuardAnalyze(cache.pkgs)
+		// A caller that appends to problems must get its own array.
+		cache.report.problems = slices.Clip(cache.report.problems)
+		cache.loaded = true
+	})
+	if !cache.loaded {
+		t.Fatal("the shared repository load failed in an earlier test")
+	}
+	if len(cache.pkgs) == 0 || len(cache.report.sites) == 0 {
+		t.Fatalf("the shared repository load found %d packages and %d parse sites", len(cache.pkgs), len(cache.report.sites))
+	}
+	return slices.Clone(cache.pkgs), cache.report
+}
+
 // flagParseGuardFindings applies the guard policy to a report: every site must
 // be usage-marked on its non-help path, must pass flag.ErrHelp through, or be
 // an exception row. An exception row admits any non-usage verdict (bare,
@@ -1501,7 +1533,7 @@ func flagParseGuardFindings(report flagParseGuardReport, exceptions map[string]f
 func TestFlagParseUsageGuardEveryParserMarksUsage(t *testing.T) {
 	t.Parallel()
 	start := time.Now()
-	report := flagParseGuardAnalyze(flagParseGuardLoadRepo(t, filepath.Join("..", "..")))
+	_, report := flagParseGuardRepo(t)
 
 	failures, used := flagParseGuardFindings(report, flagParseGuardExceptions)
 	for _, failure := range failures {
@@ -1620,7 +1652,7 @@ func flagParseOutputFindings(report flagParseGuardReport, exceptions map[string]
 // public route is cmd/projmux TestPublicFlagParseErrorsPrintReasonThenCatalogUsage.
 func TestFlagParseOutputGuardPrintsReasonThenCatalogUsage(t *testing.T) {
 	t.Parallel()
-	report := flagParseGuardAnalyze(flagParseGuardLoadRepo(t, filepath.Join("..", "..")))
+	_, report := flagParseGuardRepo(t)
 	findings, examined := flagParseOutputFindings(report, flagParseGuardExceptions)
 	for _, failure := range append(report.problems, findings...) {
 		t.Error(failure)

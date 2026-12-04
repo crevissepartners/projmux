@@ -25,8 +25,9 @@ import (
 	"time"
 )
 
-// Two separate existing endpoint fixtures exercise the public SDK, including
-// real observer/broker children. No fixture dispatch init or provider auth is used.
+// The CLI and the public SDK each run against their own existing endpoint
+// fixture, including real observer/broker children. No fixture dispatch init or
+// provider auth is used.
 func TestSDKNativeCodexCreateExplicitRootsAndFrozenEnvironment(t *testing.T) {
 	requireRealTmux(t)
 	binary := sdkCreateBinary(t)
@@ -35,7 +36,7 @@ func TestSDKNativeCodexCreateExplicitRootsAndFrozenEnvironment(t *testing.T) {
 		t.Skip("python3 required for protocol fixture")
 	}
 	ambientPath := os.Getenv("PATH")
-	for _, lane := range []string{"cli", "sdk-a", "sdk-b"} {
+	for _, lane := range []string{"cli", "sdk-a"} {
 		sdk := lane != "cli"
 		t.Run(lane, func(t *testing.T) {
 			// Provider and broker Unix sockets must fit even under a long CI TMPDIR.

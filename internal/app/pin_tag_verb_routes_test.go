@@ -306,8 +306,7 @@ func pinTagVerbFakeRoutes(parent, verb string, dropLine bool) []cli.Route {
 func TestPinAndTagVerbGuardsCatchAMissingCatalogNode(t *testing.T) {
 	t.Parallel()
 
-	pkgs := flagParseGuardLoadRepo(t, filepath.Join("..", ".."))
-	report := flagParseGuardAnalyze(pkgs)
+	pkgs, report := flagParseGuardRepo(t)
 	eval, problems := newFlagSetNameEval(pkgs)
 	if len(problems) != 0 {
 		t.Fatalf("flag set name evaluator: %q", problems)
