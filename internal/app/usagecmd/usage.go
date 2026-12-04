@@ -256,7 +256,7 @@ func (c *Command) Run(args []string, stdout, stderr io.Writer) error {
 // breathing room while keeping the displayed numbers fresh on a human
 // timescale. Adapters that implement ThrottleHinter (e.g. Claude → 60s)
 // override this floor on a per-adapter basis inside the Manager.
-const statusRefreshThrottle = 30 * time.Second
+const statusRefreshThrottle = usageService.StatusRefreshThrottle
 
 // usageDebugEnvVar gates whether MaybeCollect's swallowed adapter error is
 // echoed to stderr. Off by default — the status segment must stay silent on
@@ -306,11 +306,7 @@ func (c *Command) BackgroundRefresh(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	started := time.Now()
-	refreshed, refreshErr := c.statusRefresh(ctx, mgr, stateDir)
-	if snaps, loadErr := mgr.LoadAll(); loadErr == nil {
-		c.recordStatusRefreshDiagnostics(refreshed, refreshErr, filterSnapshotsByModels(snaps, modelScope), started)
-	}
+	refreshed, _, refreshErr := c.statusRefresher().Background(ctx, mgr, stateDir, modelScope)
 	return refreshed, refreshErr
 }
 
@@ -328,35 +324,14 @@ func (c *Command) nativeBatchStateDir(modelScope []string) string {
 	return stateDir
 }
 
-// statusRefresh is the throttled refresh shared by RunStatus and
-// BackgroundRefresh: apply a fresh native event batch from stateDir, then walk
-// every adapter past its floor.
-func (c *Command) statusRefresh(ctx context.Context, mgr *usage.Manager, stateDir string) (bool, error) {
-	var refreshErr error
-	accepted := false
-	if stateDir != "" {
-		accepted, refreshErr = c.applyFreshNativeEventBatch(mgr, stateDir)
-	}
-	// Accepting a batch refreshes Codex and only Codex, so it stands in
-	// for the Codex source decision on this tick — not for the adapter
-	// walk. Any other adapter past its own floor is still due and is
-	// collected here; otherwise a watcher that publishes on every tick
-	// starves the 5-minute Claude adapter indefinitely.
-	var exclude []string
-	if accepted {
-		exclude = append(exclude, codexadapter.Name)
-	}
-	collected, collectErr := mgr.MaybeCollectExcept(ctx, statusRefreshThrottle, exclude...)
-	return accepted || collected, errors.Join(refreshErr, collectErr)
-}
-
-// recordStatusRefreshDiagnostics journals a status refresh that refreshed
-// something or failed. The status segment stays silent by contract, so the
-// journal is the only place a repeated collection failure on this path
-// becomes visible.
-func (c *Command) recordStatusRefreshDiagnostics(refreshed bool, refreshErr error, snaps []usage.Snapshot, started time.Time) {
-	if refreshed || refreshErr != nil {
-		c.recordCollectDiagnostics(refreshErr, snaps, started)
+// statusRefresher is the throttled refresh shared by RunStatus,
+// BackgroundRefresh and the public SDK, on this Command's clock, watcher
+// timings and journal.
+func (c *Command) statusRefresher() usageService.StatusRefresher {
+	timings := c.nativeWatcherTimings()
+	return usageService.StatusRefresher{
+		Now: c.now, HeartbeatFresh: timings.heartbeatFresh, BatchMaxAge: timings.batchMaxAge,
+		Journal: c.usageJournal,
 	}
 }
 
@@ -417,7 +392,7 @@ func (c *Command) RunStatus(args []string, stdout, stderr io.Writer) error {
 		_, refreshErr = mgr.ForceCollect(context.Background())
 		refreshed = true
 	} else {
-		refreshed, refreshErr = c.statusRefresh(context.Background(), mgr, stateDir)
+		refreshed, refreshErr = c.statusRefresher().Refresh(context.Background(), mgr, stateDir)
 	}
 	if refreshErr != nil && c.env(usageDebugEnvVar) != "" {
 		fmt.Fprintf(stderr, "usage: refresh: %v\n", refreshErr)
@@ -429,7 +404,7 @@ func (c *Command) RunStatus(args []string, stdout, stderr io.Writer) error {
 	}
 	snaps = filterSnapshotsByModels(snaps, modelScope)
 	// Best-effort; the segment still renders from cache.
-	c.recordStatusRefreshDiagnostics(refreshed, refreshErr, snaps, started)
+	c.statusRefresher().Record(refreshed, refreshErr, snaps, started)
 
 	out := formatStatusUsageWithVisibility(snaps, *maxWidth, c.now(), c.loadHUDVisibilityPreferences())
 	if out == "" {

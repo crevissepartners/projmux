@@ -56,6 +56,10 @@ func DefaultPath(lookupEnv func(string) string, homeDir func() (string, error)) 
 
 // Store owns append, bounded retention, and record reading for one log path.
 type Store struct {
+	// HelpRequested is the CLI help boundary's verdict on a raw argv, read by
+	// Classify and so by RecordOutcome. The command entrypoint sets it; nil
+	// applies no help correction. Journal reads and other appends ignore it.
+	HelpRequested      func([]string) bool
 	mutationLockPolicy *MutationLockPolicy
 	path               string
 	lockBudget         time.Duration

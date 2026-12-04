@@ -13,6 +13,7 @@ import (
 
 	"github.com/crevissepartners/projmux/internal/core/usage"
 	codexadapter "github.com/crevissepartners/projmux/internal/core/usage/adapters/codex"
+	usageService "github.com/crevissepartners/projmux/internal/services/usage"
 	localstate "github.com/crevissepartners/projmux/internal/state"
 )
 
@@ -28,17 +29,19 @@ const NativeWatcherInternalFlag = "--watch-codex-rate-limits"
 const (
 	nativeWatcherLeaseName     = ".codex-native-rate-limit-watcher.lock"
 	nativeWatcherDemandName    = ".codex-native-rate-limit-watcher.demand"
-	nativeWatcherHeartbeatName = ".codex-native-rate-limit-watcher.heartbeat"
+	nativeWatcherHeartbeatName = usageService.NativeWatcherHeartbeatName
 	nativeWatcherFailureName   = ".codex-native-rate-limit-watcher.failure"
 
 	nativeWatcherHeartbeatEvery = time.Second
-	nativeWatcherHeartbeatFresh = 4 * time.Second
+	nativeWatcherHeartbeatFresh = usageService.NativeWatcherHeartbeatFresh
 	nativeWatcherDemandTTL      = 15 * time.Second
-	nativeEventBatchMaxAge      = 30 * time.Second
+	nativeEventBatchMaxAge      = usageService.NativeEventBatchMaxAge
 	nativeWatcherFailureBackoff = 30 * time.Second
 )
 
 var errNativeWatcherGoTestExecutable = errors.New("codex native watcher cannot launch a Go test executable")
+
+var nativeWatcherMarkerFresh = usageService.NativeWatcherMarkerFresh
 
 type nativeWatcherTimings struct {
 	heartbeatEvery time.Duration
@@ -82,18 +85,6 @@ func touchNativeWatcherMarker(path string, now time.Time) error {
 	}
 	localstate.RepairPrivateFile(path)
 	return os.Chtimes(path, now, now)
-}
-
-func nativeWatcherMarkerFresh(path string, now time.Time, maxAge time.Duration) bool {
-	if maxAge <= 0 {
-		return false
-	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return false
-	}
-	age := now.UTC().Sub(info.ModTime().UTC())
-	return age >= -time.Second && age <= maxAge
 }
 
 func startNativeWatcherProcess(executable string) error {
@@ -264,42 +255,4 @@ func (c *Command) nativeWatcherTimings() nativeWatcherTimings {
 		timings.failureBackoff = defaults.failureBackoff
 	}
 	return timings
-}
-
-// applyFreshNativeEventBatch returns accepted=true only after a live watcher
-// produced a valid, newer native-only batch. Once accepted, the caller must
-// not invoke Codex's native-read/rollout source decision in that refresh even
-// if the public store write fails.
-func (c *Command) applyFreshNativeEventBatch(manager *usage.Manager, stateDir string) (accepted bool, err error) {
-	if manager == nil {
-		return false, nil
-	}
-	now := c.now().UTC()
-	timings := c.nativeWatcherTimings()
-	if !nativeWatcherMarkerFresh(nativeWatcherPath(stateDir, nativeWatcherHeartbeatName), now, timings.heartbeatFresh) {
-		return false, nil
-	}
-	batch, err := codexadapter.NewNativeEventCache(stateDir, c.now).Load()
-	if err != nil {
-		return false, nil
-	}
-	age := now.Sub(batch.ObservedAt)
-	if age < -time.Second || age > timings.batchMaxAge {
-		return false, nil
-	}
-	state, err := manager.LoadState()
-	if err != nil {
-		return false, nil
-	}
-	latest := time.Time{}
-	for _, snapshot := range state.Snapshots {
-		if strings.EqualFold(strings.TrimSpace(snapshot.Model), codexadapter.Name) && snapshot.UpdatedAt.After(latest) {
-			latest = snapshot.UpdatedAt
-		}
-	}
-	if !batch.ObservedAt.After(latest) {
-		return false, nil
-	}
-	_, err = manager.ApplySnapshots(codexadapter.Name, batch.Snapshots)
-	return true, err
 }

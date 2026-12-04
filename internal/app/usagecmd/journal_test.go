@@ -11,6 +11,7 @@ import (
 
 	"github.com/crevissepartners/projmux/internal/core/usage"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
+	usageService "github.com/crevissepartners/projmux/internal/services/usage"
 )
 
 // journalHarness wires a Command to a private operations journal under a temp
@@ -331,7 +332,7 @@ func TestUsageDiagnosticsProviderProjection(t *testing.T) {
 		"":                  diagnostics.ProviderOther,
 	}
 	for model, want := range cases {
-		if got := usageDiagnosticsProvider(model); got != want {
+		if got := usageService.DiagnosticsProvider(model); got != want {
 			t.Fatalf("usageDiagnosticsProvider(%q) = %q, want %q", model, got, want)
 		}
 	}

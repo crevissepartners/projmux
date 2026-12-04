@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/crevissepartners/projmux/internal/cli"
+	"github.com/crevissepartners/projmux/internal/core/lifecycle"
 )
 
 // RecordOutcome appends the single top-level outcome selected by policy.
@@ -19,7 +19,7 @@ func RecordOutcome(store *Store, args []string, runID, version, muxBackend strin
 	if JournalForbidden(args) {
 		return nil
 	}
-	class := Classify(args)
+	class := store.Classify(args)
 	if commandErr == nil && !class.StateChanging {
 		return nil
 	}
@@ -41,11 +41,11 @@ func RecordOutcome(store *Store, args []string, runID, version, muxBackend strin
 		event.Result = "error"
 		// The kind follows the entrypoint's own verdict, so a failure the
 		// entrypoint prints is never journaled as a silent coded exit.
-		switch cli.ClassifyFailure(commandErr, usageError).Kind {
-		case cli.FailureUsage:
+		switch lifecycle.ClassifyFailure(commandErr, usageError).Kind {
+		case lifecycle.FailureUsage:
 			event.Kind = "usage"
 			event.Message = "invalid command usage"
-		case cli.FailureExit:
+		case lifecycle.FailureExit:
 			event.Kind = "exit"
 			event.Message = "command completed with a non-success status"
 		default:

@@ -428,3 +428,28 @@ func TestFlagValueRefusalsExitTwoAndJournalAsUsage(t *testing.T) {
 		})
 	}
 }
+
+// The store main records outcomes through answers help as the CLI help boundary
+// does; the same request through a Store without it is journaled.
+func TestJournalStoreRecordsNoStateChangeForHelp(t *testing.T) {
+	t.Parallel()
+	argv := []string{"update", "apply", "--yes", "--help"}
+	for _, test := range []struct {
+		store *diagnostics.Store
+		want  int
+	}{
+		{journalStore(filepath.Join(t.TempDir(), "operations.jsonl")), 0},
+		{diagnostics.NewStore(filepath.Join(t.TempDir(), "operations.jsonl")), 1},
+	} {
+		if err := diagnostics.RecordOutcome(test.store, argv, "run-help", "test", "tmux", time.Now(), nil, false, false); err != nil {
+			t.Fatal(err)
+		}
+		events, err := test.store.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(events) != test.want {
+			t.Fatalf("events = %+v, want %d", events, test.want)
+		}
+	}
+}

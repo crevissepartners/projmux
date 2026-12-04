@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/crevissepartners/projmux/internal/cli"
 )
 
 func fixtureEvent(id string) Event {
@@ -419,6 +421,7 @@ func TestRecordOutcomePolicyAndBestEffort(t *testing.T) {
 	if err := RecordOutcome(store, []string{"diagnostics", "log"}, "viewer-ok", "0.8.4", "tmux", start, nil, false, false); err != nil {
 		t.Fatal(err)
 	}
+	store.HelpRequested = cli.HelpRequested
 	readOnlySuccesses := []struct {
 		args  []string
 		runID string

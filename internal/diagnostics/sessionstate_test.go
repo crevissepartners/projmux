@@ -73,8 +73,8 @@ func TestHistoricalSessionStateCommandOutcomesStayReadableButLiveArgvIsUnclassif
 		{"session-state", "save"},
 		{"restore", "snapshot"},
 	} {
-		if got := Classify(args); got.Command != "" || got.Subcommand != "" || got.StateChanging {
-			t.Fatalf("Classify(%q) = %+v, want the removed route unclassified", args, got)
+		if got := helpBoundary.Classify(args); got.Command != "" || got.Subcommand != "" || got.StateChanging {
+			t.Fatalf("helpBoundary.Classify(%q) = %+v, want the removed route unclassified", args, got)
 		}
 	}
 	// `create`, `get`, and `delete` are live catalog roots, so an error names
@@ -84,13 +84,13 @@ func TestHistoricalSessionStateCommandOutcomesStayReadableButLiveArgvIsUnclassif
 		{"get", "snapshots"},
 		{"delete", "snapshot"},
 	} {
-		if got := Classify(args); got.Command != args[0] || got.Subcommand != "" || got.StateChanging {
-			t.Fatalf("Classify(%q) = %+v, want only the live root, no removed subcommand or mutation", args, got)
+		if got := helpBoundary.Classify(args); got.Command != args[0] || got.Subcommand != "" || got.StateChanging {
+			t.Fatalf("helpBoundary.Classify(%q) = %+v, want only the live root, no removed subcommand or mutation", args, got)
 		}
 	}
 	for _, args := range [][]string{{"prune", "snapshot", "--apply"}, {"prune", "session-state", "delete"}} {
-		if got := Classify(args); got.Subcommand != "" || got.StateChanging {
-			t.Fatalf("Classify(%q) = %+v, want no retired subcommand or mutation", args, got)
+		if got := helpBoundary.Classify(args); got.Subcommand != "" || got.StateChanging {
+			t.Fatalf("helpBoundary.Classify(%q) = %+v, want no retired subcommand or mutation", args, got)
 		}
 	}
 }

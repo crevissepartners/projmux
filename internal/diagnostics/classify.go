@@ -4,7 +4,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/crevissepartners/projmux/internal/cli"
 )
 
 // CommandClass is the privacy-safe outcome classification. Only values in the
@@ -159,24 +158,27 @@ func stripInternalNamespace(args []string) []string {
 // Classify discards every non-allowlisted argv value. It may inspect known
 // flags to decide whether a command mutates state, but it never returns them.
 //
-// The shared CLI help boundary owns the help verdict. When it answers the raw
-// argv as help, no handler runs, so the class keeps its command and subcommand
-// but is never state-changing, whatever flags precede the help flag
-// (`update apply --yes --help`). The check runs on the argv exactly as the
-// boundary sees it, before compatibility or internal-namespace rewriting.
+// It does not know the CLI help boundary: Store.Classify applies that verdict.
 // directHelpIntent only adds the help spellings the boundary leaves to
 // handlers or declines.
 func Classify(args []string) CommandClass {
-	class := classify(args, false)
-	if boundaryHelpRequested(args) {
+	return classify(args, false)
+}
+
+// Classify is the package Classify with the CLI help boundary's verdict, which
+// this Store carries in HelpRequested. When the boundary answers the raw argv as
+// help, no handler runs, so the class keeps its command and subcommand but is
+// never state-changing, whatever flags precede the help flag
+// (`update apply --yes --help`). The check runs on the argv exactly as the
+// boundary sees it, before compatibility or internal-namespace rewriting.
+// A nil Store or nil HelpRequested applies no help correction.
+func (s *Store) Classify(args []string) CommandClass {
+	class := Classify(args)
+	if s != nil && s.HelpRequested != nil && s.HelpRequested(args) {
 		class.StateChanging = false
 	}
 	return class
 }
-
-// boundaryHelpRequested is the CLI help boundary's verdict. It is a variable
-// only so the catalog guard's negative control can disable it.
-var boundaryHelpRequested = cli.HelpRequested
 
 // classifyRecorded is Classify for a command class read back from an existing
 // log. It also accepts the classes of retired routes, so historical records
@@ -303,7 +305,7 @@ func normalizeCanonicalCompatibility(args []string) []string {
 // directHelpIntent reports whether the arguments after the top-level command
 // express a direct help intent the CLI help boundary does not answer itself.
 //
-// The boundary (cli.HelpRequested, applied by Classify) owns every help flag
+// The boundary (cli.HelpRequested, applied by Store.Classify) owns every help flag
 // under a route graph root, wherever it sits before `--`. This scan is the
 // conservative fallback for the rest: the bare `help` word that handlers
 // answer (`settings help`, `update help extra`) and help
