@@ -58,10 +58,11 @@ func sdkCreateBinary(t *testing.T) string {
 	return sdkProductBinary.path
 }
 
-func removeSDKProductBinary() {
-	if sdkProductBinary.dir != "" {
-		_ = os.RemoveAll(sdkProductBinary.dir)
+func removeSDKProductBinary() error {
+	if sdkProductBinary.dir == "" {
+		return nil
 	}
+	return os.RemoveAll(sdkProductBinary.dir)
 }
 func sdkCreateSocket(t *testing.T) (string, func(...string) string) {
 	t.Helper()
