@@ -67,6 +67,7 @@ var commandRules = map[string]commandRule{
 	"persona":         {subcommands: stringSet("list", "show", "edit", "set", "delete")},
 	"profile":         {subcommands: stringSet("list", "show", "parse", "preview", "set", "delete")},
 	"link-rules":      {subcommands: stringSet("show", "set", "delete"), changing: stringSet("set", "delete")},
+	"skill":           {subcommands: stringSet("list", "show")},
 	"rebind":          {subcommands: stringSet("project")},
 	"reconcile":       {subcommands: stringSet("resources", "registry")},
 	"rename":          {subcommands: stringSet("project", "window", "pane", "agent"), aliases: pluralAliases("project", "window", "pane", "agent")},

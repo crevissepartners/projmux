@@ -171,6 +171,7 @@ type App struct {
 	instructions *personacmd.Command
 	profile      *profileCommand
 	linkRules    *linkRulesCommand
+	skill *skillCommand
 	internal     *internalCommand
 	rebind       *rebindCommand
 	reconcile    *resourceReconcileCommand
@@ -460,6 +461,7 @@ func NewWithLifecycleDiagnostics(recorder *diagnostics.LifecycleRecorder) *App {
 		instructions:       newPersonaCommand("instructions", os.UserHomeDir, os.Getenv, os.Stdin, hookcmd.DefaultEditorRunner),
 		profile:            newProfileCommand(),
 		linkRules:          newLinkRulesCommand(),
+		skill: newSkillCommand(),
 		internal:           internalCmd,
 		rebind:             newRebindCommand(),
 		reconcile:          reconcileCmd,
@@ -595,6 +597,7 @@ func (a *App) routeHandlers() map[string]cli.Handler {
 		"instructions": a.instructions,
 		"profile":      a.profile,
 		"link-rules":   a.linkRules,
+		"skill": a.skill,
 		"pin": legacyRouteGate{
 			name: "pin", target: a.pin, allowedFirst: []string{"project"},
 			replacement: func([]string) string { return "`projmux pin project ...`" },
@@ -729,7 +732,8 @@ func shouldRunLegacyHookMigrations(args []string) bool {
 		if len(args) >= 2 && (args[1] == "parse" || args[1] == "preview") {
 			return false
 		}
-	case "ai":
+	case "ai", "skill":
+		// skill only reads provider files.
 		return false
 	case "agent":
 		if len(args) >= 2 && (args[1] == "capabilities" || args[1] == "models" || args[1] == "message" || args[1] == "question" || args[1] == "sessions" ||

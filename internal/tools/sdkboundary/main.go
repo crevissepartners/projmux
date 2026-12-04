@@ -174,6 +174,8 @@ func allowedImplementation(p packageData) bool {
 		module + "/internal/services/profiles",
 		module + "/internal/services/provideraccounts",
 		module + "/internal/services/projectlinks",
+		module + "/internal/services/skills",
+		module + "/internal/core/skill",
 		module + "/internal/services/projectcandidates",
 		module + "/internal/core/pins",
 		module + "/internal/core/candidates",

@@ -31,6 +31,7 @@ runtime hidden=false disableFlagParsing=true args=true children=0
 settings hidden=false disableFlagParsing=true args=true children=0
 setup hidden=false disableFlagParsing=true args=true children=0
 shell hidden=false disableFlagParsing=true args=true children=0
+skill hidden=false disableFlagParsing=true args=true children=0
 start hidden=false disableFlagParsing=true args=true children=0
 stop hidden=false disableFlagParsing=true args=true children=0
 switch hidden=false disableFlagParsing=true args=true children=0

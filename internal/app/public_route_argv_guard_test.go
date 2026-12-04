@@ -197,6 +197,7 @@ var publicRouteArgvOperandRoutes = []string{
 	"link-rules show",
 	"link-rules set",
 	"link-rules delete",
+	"skill show",
 	"profile show",
 	"profile preview",
 	"profile set",
