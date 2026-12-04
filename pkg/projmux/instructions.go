@@ -12,6 +12,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/persona"
 	"github.com/crevissepartners/projmux/internal/core/profile"
 	"github.com/crevissepartners/projmux/internal/core/resourcegraph"
+	"github.com/crevissepartners/projmux/internal/diagnostics"
 	"github.com/crevissepartners/projmux/internal/services/instructions"
 	"github.com/crevissepartners/projmux/internal/services/mutations"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
@@ -87,6 +88,7 @@ type Client struct {
 	approvalControl    ApprovalControl
 	questionDispatcher questions.Dispatcher
 	usageDir           string
+	usageJournal       func() *diagnostics.UsageRecorder
 	instructions       instructions.Service
 	paths              config.Paths
 	pathsErr           error
@@ -132,7 +134,7 @@ func NewClient(options Options) (*Client, error) {
 	defaults := mutations.CaptureProjectDefaults(options.DefaultShell, options.HomeDir)
 	namer := sessions.NewNamer(defaults.HomeDir)
 	discoveryEnv := projectcandidates.CaptureEnvironment()
-	return &Client{processCreateContext: mutationruntime.CaptureProcessCreateContext(paths, defaults.HomeDir, options.ProjmuxExecutable, defaults.Shell), createRecorder: options.CreateRecorder, agentEnvironment: mutations.CaptureAgentEnvironment(), tmuxTmpdir: mutations.CaptureTmuxTmpdir(), tempDir: mutations.CaptureTempDir(), projmuxExecutable: options.ProjmuxExecutable, discoveryHome: defaults.HomeDir, discoveryEnv: discoveryEnv, projectShell: defaults.Shell, projectSessionName: namer.SessionName, approvalControl: options.ApprovalControl, questionDispatcher: dispatcher, usageDir: defaultUsageDir(paths.StateDir, options.UsageStateDir), instructions: instructions.Service{Paths: func() (config.Paths, error) {
+	return &Client{processCreateContext: mutationruntime.CaptureProcessCreateContext(paths, defaults.HomeDir, options.ProjmuxExecutable, defaults.Shell), createRecorder: options.CreateRecorder, agentEnvironment: mutations.CaptureAgentEnvironment(), tmuxTmpdir: mutations.CaptureTmuxTmpdir(), tempDir: mutations.CaptureTempDir(), projmuxExecutable: options.ProjmuxExecutable, discoveryHome: defaults.HomeDir, discoveryEnv: discoveryEnv, projectShell: defaults.Shell, projectSessionName: namer.SessionName, approvalControl: options.ApprovalControl, questionDispatcher: dispatcher, usageDir: defaultUsageDir(paths.StateDir, options.UsageStateDir), usageJournal: newUsageJournal(paths.StateDir), instructions: instructions.Service{Paths: func() (config.Paths, error) {
 		if paths.ConfigDir == "" {
 			return config.Paths{}, err
 		}

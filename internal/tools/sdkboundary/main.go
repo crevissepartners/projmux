@@ -138,6 +138,7 @@ func allowedImplementation(p packageData) bool {
 		module + "/internal/core/usage",
 		module + "/internal/core/notify",
 		module + "/internal/core/storelock",
+		module + "/internal/diagnostics",
 		module + "/internal/i18n",
 		module + "/internal/services/agentcatalog",
 		module + "/internal/integrations/agents/claude",

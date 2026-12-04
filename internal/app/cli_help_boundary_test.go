@@ -125,6 +125,7 @@ func TestHelpBoundaryRecordsZeroOperationalErrors(t *testing.T) {
 	t.Parallel()
 
 	store := diagnostics.NewStore(filepath.Join(t.TempDir(), "operations.jsonl"))
+	store.HelpRequested = cli.HelpRequested
 	app := New()
 	for _, argv := range helpBoundaryArgv() {
 		var stdout, stderr bytes.Buffer
@@ -163,6 +164,8 @@ func TestHelpBoundaryRecordsZeroOperationalErrors(t *testing.T) {
 func TestHelpBoundaryAndDiagnosticsClassifierAgree(t *testing.T) {
 	t.Parallel()
 
+	boundary := &diagnostics.Store{HelpRequested: cli.HelpRequested}
+
 	// `switch` is alwaysChanging in the classifier, so a spelling the classifier
 	// fails to recognize as help shows up as StateChanging.
 	for _, spelling := range helpFlagSpellings() {
@@ -170,7 +173,7 @@ func TestHelpBoundaryAndDiagnosticsClassifierAgree(t *testing.T) {
 		if !cli.HelpRequested(argv) {
 			t.Fatalf("cli.HelpRequested(%q) = false; the boundary must own every help spelling", argv)
 		}
-		if class := diagnostics.Classify(argv); class.StateChanging {
+		if class := boundary.Classify(argv); class.StateChanging {
 			t.Fatalf("diagnostics.Classify(%q) = %#v, want a read-only help classification", argv, class)
 		}
 	}
@@ -180,7 +183,7 @@ func TestHelpBoundaryAndDiagnosticsClassifierAgree(t *testing.T) {
 	if !cli.HelpRequested([]string{"pin", "help"}) {
 		t.Fatal("cli.HelpRequested(pin help) = false; the boundary owns the parent help verb")
 	}
-	if diagnostics.Classify([]string{"pin", "help"}).StateChanging {
+	if boundary.Classify([]string{"pin", "help"}).StateChanging {
 		t.Fatal("diagnostics.Classify(pin help) is state-changing")
 	}
 }

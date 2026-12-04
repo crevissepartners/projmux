@@ -77,7 +77,7 @@ func TestClassifyAllowlistAndStatePolicy(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := Classify(tt.args); got != tt.want {
+			if got := helpBoundary.Classify(tt.args); got != tt.want {
 				t.Fatalf("Classify() = %#v, want %#v", got, tt.want)
 			}
 		})
@@ -100,8 +100,8 @@ func TestClassifyAutomaticHookAndPollSuccessesAreReadOnly(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := Classify(tt.args); got != tt.want {
-				t.Fatalf("Classify(%q) = %#v, want %#v", tt.args, got, tt.want)
+			if got := helpBoundary.Classify(tt.args); got != tt.want {
+				t.Fatalf("helpBoundary.Classify(%q) = %#v, want %#v", tt.args, got, tt.want)
 			}
 		})
 	}
@@ -178,13 +178,13 @@ func TestClassifyCoversEveryTopLevelRule(t *testing.T) {
 	}
 	seen := make(map[string]bool, len(tests))
 	for _, tt := range tests {
-		class := Classify(tt.args)
+		class := helpBoundary.Classify(tt.args)
 		command := tt.args[0]
 		if command == internalNamespaceToken {
 			command = tt.args[1] // internal-only rules are reached only this way
 		}
 		if class.Command != command || class.StateChanging != tt.changing {
-			t.Errorf("Classify(%q) = %#v, changing want %v", tt.args, class, tt.changing)
+			t.Errorf("helpBoundary.Classify(%q) = %#v, changing want %v", tt.args, class, tt.changing)
 		}
 		seen[command] = true
 	}
@@ -229,8 +229,8 @@ func TestClassifyMultiModeCommands(t *testing.T) {
 		{args: []string{"window", "recent"}, changing: true},
 	}
 	for _, tt := range tests {
-		if got := Classify(tt.args).StateChanging; got != tt.changing {
-			t.Errorf("Classify(%q).StateChanging = %v, want %v", tt.args, got, tt.changing)
+		if got := helpBoundary.Classify(tt.args).StateChanging; got != tt.changing {
+			t.Errorf("helpBoundary.Classify(%q).StateChanging = %v, want %v", tt.args, got, tt.changing)
 		}
 	}
 }
@@ -257,16 +257,16 @@ func TestClassifyDirectHelpIsReadOnly(t *testing.T) {
 		{"sessions", "-h="},
 	}
 	for _, args := range tests {
-		class := Classify(args)
+		class := helpBoundary.Classify(args)
 		if class.Command != args[0] || class.StateChanging {
-			t.Errorf("Classify(%q) = %#v, want known read-only help", args, class)
+			t.Errorf("helpBoundary.Classify(%q) = %#v, want known read-only help", args, class)
 		}
 	}
 
 	// A later help-looking token can be a flag value. Only direct top-level
 	// help is excluded, so this remains conservatively mutation-capable.
-	if got := Classify([]string{"upgrade", "--ref", "--help"}); !got.StateChanging {
-		t.Fatalf("Classify(upgrade --ref --help) = %#v, want conservative changing classification", got)
+	if got := helpBoundary.Classify([]string{"upgrade", "--ref", "--help"}); !got.StateChanging {
+		t.Fatalf("helpBoundary.Classify(upgrade --ref --help) = %#v, want conservative changing classification", got)
 	}
 
 	// Near-miss spellings are ordinary flags, not help, so they stay
@@ -276,8 +276,8 @@ func TestClassifyDirectHelpIsReadOnly(t *testing.T) {
 		{"upgrade", "--section=help"},
 		{"upgrade", "-h5"},
 	} {
-		if got := Classify(args); !got.StateChanging {
-			t.Errorf("Classify(%q) = %#v, want changing: this is not a help spelling", args, got)
+		if got := helpBoundary.Classify(args); !got.StateChanging {
+			t.Errorf("helpBoundary.Classify(%q) = %#v, want changing: this is not a help spelling", args, got)
 		}
 	}
 
@@ -300,8 +300,8 @@ func TestClassifyDirectHelpIsReadOnly(t *testing.T) {
 		{"hook", "trust", "--help"},
 		{"pin", "add", "--help"},
 	} {
-		if got := Classify(args); got.StateChanging {
-			t.Errorf("Classify(%q) = %#v, want read-only nested help", args, got)
+		if got := helpBoundary.Classify(args); got.StateChanging {
+			t.Errorf("helpBoundary.Classify(%q) = %#v, want read-only nested help", args, got)
 		}
 	}
 
@@ -316,8 +316,8 @@ func TestClassifyDirectHelpIsReadOnly(t *testing.T) {
 		// Payload after `--` is never help.
 		{"ai", "split", "--", "--help"},
 	} {
-		if got := Classify(args); !got.StateChanging {
-			t.Errorf("Classify(%q) = %#v, want conservative changing classification", args, got)
+		if got := helpBoundary.Classify(args); !got.StateChanging {
+			t.Errorf("helpBoundary.Classify(%q) = %#v, want conservative changing classification", args, got)
 		}
 	}
 }
@@ -327,15 +327,15 @@ func TestClassifyPreviewOnlyIntegrationIntents(t *testing.T) {
 	providers := []string{"codex", "claude", "antigravity", "tmux-bell"}
 	for _, provider := range providers {
 		args := []string{"ai", "integrate", provider, "--remove", "--dry-run"}
-		if got := Classify(args); got.StateChanging {
-			t.Errorf("Classify(%q) = %#v, want read-only dry-run", args, got)
+		if got := helpBoundary.Classify(args); got.StateChanging {
+			t.Errorf("helpBoundary.Classify(%q) = %#v, want read-only dry-run", args, got)
 		}
 	}
-	if got := Classify([]string{"ai", "integrate", "codex", "--dry-run=false"}); !got.StateChanging {
-		t.Fatalf("Classify(ai integrate codex --dry-run=false) = %#v, want changing", got)
+	if got := helpBoundary.Classify([]string{"ai", "integrate", "codex", "--dry-run=false"}); !got.StateChanging {
+		t.Fatalf("helpBoundary.Classify(ai integrate codex --dry-run=false) = %#v, want changing", got)
 	}
-	if got := Classify([]string{"ai", "integrate", "unknown", "--dry-run"}); !got.StateChanging {
-		t.Fatalf("Classify(ai integrate unknown --dry-run) = %#v, want conservative changing", got)
+	if got := helpBoundary.Classify([]string{"ai", "integrate", "unknown", "--dry-run"}); !got.StateChanging {
+		t.Fatalf("helpBoundary.Classify(ai integrate unknown --dry-run) = %#v, want conservative changing", got)
 	}
 }
 
@@ -465,13 +465,13 @@ func TestClassifyInternalNamespaceMatchesThePreNamespaceSpelling(t *testing.T) {
 		// Direct help stays read-only through the namespace too.
 		{relocated: []string{"internal", "statusbar", "--help"}, current: []string{"statusbar", "--help"}},
 	} {
-		got := Classify(tt.relocated)
-		want := Classify(tt.current)
+		got := helpBoundary.Classify(tt.relocated)
+		want := helpBoundary.Classify(tt.current)
 		if got != want {
-			t.Errorf("Classify(%q) = %#v, want the %q classification %#v", tt.relocated, got, tt.current, want)
+			t.Errorf("helpBoundary.Classify(%q) = %#v, want the %q classification %#v", tt.relocated, got, tt.current, want)
 		}
 		if want.Command == "" {
-			t.Errorf("Classify(%q) is unclassified; the audit row proves nothing", tt.current)
+			t.Errorf("helpBoundary.Classify(%q) is unclassified; the audit row proves nothing", tt.current)
 		}
 	}
 	for _, tt := range []struct {
@@ -481,16 +481,16 @@ func TestClassifyInternalNamespaceMatchesThePreNamespaceSpelling(t *testing.T) {
 		{argv: []string{"internal", "agent-hook", "ingest", "codex-hook"}, want: CommandClass{Command: "ai", Subcommand: "ingest"}},
 		{argv: []string{"internal", "agent-hook", "watch-title", "%9"}, want: CommandClass{Command: "ai", Subcommand: "watch-title", StateChanging: true}},
 	} {
-		if got := Classify(tt.argv); got != tt.want {
-			t.Errorf("Classify(%q) = %#v, want %#v", tt.argv, got, tt.want)
+		if got := helpBoundary.Classify(tt.argv); got != tt.want {
+			t.Errorf("helpBoundary.Classify(%q) = %#v, want %#v", tt.argv, got, tt.want)
 		}
 	}
 
 	// A bare or unknown namespace is not a recorded operation, exactly like any
 	// other unknown argv.
 	for _, argv := range [][]string{{"internal"}, {"internal", "nosuchthing"}} {
-		if got := Classify(argv); got != (CommandClass{}) {
-			t.Errorf("Classify(%q) = %#v, want the empty class", argv, got)
+		if got := helpBoundary.Classify(argv); got != (CommandClass{}) {
+			t.Errorf("helpBoundary.Classify(%q) = %#v, want the empty class", argv, got)
 		}
 	}
 }

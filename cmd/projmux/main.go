@@ -19,10 +19,10 @@ func main() {
 	var store *diagnostics.Store
 	if stateDir, explicit, err := app.NativeObservationStateDir(os.Args[1:]); explicit {
 		if err == nil {
-			store = diagnostics.NewStore(filepath.Join(stateDir, diagnostics.LogDirName, diagnostics.LogFileName))
+			store = journalStore(filepath.Join(stateDir, diagnostics.LogDirName, diagnostics.LogFileName))
 		}
 	} else if path, err := diagnostics.DefaultPath(os.Getenv, os.UserHomeDir); err == nil {
-		store = diagnostics.NewStore(path)
+		store = journalStore(path)
 	}
 	var lifecycle *diagnostics.LifecycleRecorder
 	if store != nil {
@@ -44,6 +44,14 @@ func main() {
 	if code != 0 {
 		os.Exit(code)
 	}
+}
+
+// journalStore is the operations journal of this invocation. It carries the CLI
+// help boundary, so a help request is never journaled as a state change.
+func journalStore(path string) *diagnostics.Store {
+	store := diagnostics.NewStore(path)
+	store.HelpRequested = cli.HelpRequested
+	return store
 }
 
 func executeCLI(invoke func() error, record func(error), stderr io.Writer) int {

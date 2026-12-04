@@ -17,6 +17,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/usage"
 	claudeadapter "github.com/crevissepartners/projmux/internal/core/usage/adapters/claude"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
+	usageService "github.com/crevissepartners/projmux/internal/services/usage"
 )
 
 // Fixture values that must never reach the journal. They are obviously fake
@@ -383,13 +384,13 @@ func TestClaudeFailureClassMappingIsClosedAndDistinct(t *testing.T) {
 		claudeadapter.ErrAuthRejected, claudeadapter.ErrRateLimited, claudeadapter.ErrHTTPStatus,
 		claudeadapter.ErrNetwork, claudeadapter.ErrResponseInvalid,
 	}
-	if len(claudeCollectFailures) != len(classes) {
-		t.Fatalf("mapping has %d entries, want %d", len(claudeCollectFailures), len(classes))
+	if len(usageService.ClaudeCollectFailures) != len(classes) {
+		t.Fatalf("mapping has %d entries, want %d", len(usageService.ClaudeCollectFailures), len(classes))
 	}
 	seen := map[diagnostics.UsageFailure]error{}
 	for _, class := range classes {
 		wrapped := &usage.AdapterError{Model: "claude", Err: fmt.Errorf("outer: %w", class)}
-		failure := claudeCollectFailure(wrapped)
+		failure := usageService.ClaudeCollectFailure(wrapped)
 		if failure == diagnostics.UsageFailureCollect {
 			t.Fatalf("class %v falls back to collect-failed", class)
 		}
@@ -398,7 +399,7 @@ func TestClaudeFailureClassMappingIsClosedAndDistinct(t *testing.T) {
 		}
 		seen[failure] = class
 	}
-	if got := claudeCollectFailure(errors.New("claude: empty access token")); got != diagnostics.UsageFailureCollect {
+	if got := usageService.ClaudeCollectFailure(errors.New("claude: empty access token")); got != diagnostics.UsageFailureCollect {
 		t.Fatalf("unclassified error = %q, want collect-failed", got)
 	}
 }

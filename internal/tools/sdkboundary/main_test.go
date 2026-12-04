@@ -78,7 +78,7 @@ func TestImplementationAllowlist(t *testing.T) {
 		{"golang.org/x/sys/unix", false, true},
 		{module + "/internal/app", false, false},
 		{module + "/internal/cli", false, false},
-		{module + "/internal/diagnostics", false, false},
+		{module + "/internal/diagnostics", false, true},
 		{"github.com/spf13/cobra", false, false},
 		{"github.com/spf13/pflag", false, false},
 		{"golang.org/x/term", false, true},
