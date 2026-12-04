@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/pkg/projmux"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
@@ -15,8 +18,18 @@ import (
 // from the handle and the contexts from a projector of the same Registry with
 // the same empty observation the CLI is given here.
 func TestPreparedResourceViewsSDKCLIParity(t *testing.T) {
-	_, c := sdkResourceFixture(t)
+	reg, c := sdkResourceFixture(t)
 	ctx := context.Background()
+	// A Pane has a context only from its command, a title or its Agent's topic;
+	// give one a command so every kind compares a non-empty context.
+	reg.Panes[0].Spec.Command = "/bin/zsh -l"
+	raw, err := json.Marshal(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store.PathFor(filepath.Join(os.Getenv("XDG_STATE_HOME"), "projmux")), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	prepared, _, err := c.PrepareRegistrySnapshot(ctx, nil)
 	if err != nil {
 		t.Fatal(err)

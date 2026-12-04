@@ -168,6 +168,7 @@ func resourceRefusal(err error) error {
 	}
 	return err
 }
+
 // resourceView pairs one public resource with its context, as a list item.
 func resourceView(resource core.Resource, context core.Context) core.Resource {
 	switch r := resource.(type) {

@@ -73,7 +73,7 @@ func TestInternalTerminationEvidenceCopiesEveryField(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != string(want) || reflect.TypeOf(metadata.TerminationEvidence{}).NumField() != value.NumField() {
+	if string(got) != string(want) || reflect.TypeFor[metadata.TerminationEvidence]().NumField() != value.NumField() {
 		t.Fatalf("receipt fields differ:\n%s\n%s", want, got)
 	}
 }
