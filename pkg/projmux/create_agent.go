@@ -112,7 +112,7 @@ func (c *Client) createAgent(ctx context.Context, req core.CreateAgentRequest, r
 	if native != nil {
 		observerNotices = native.Observe(out)
 	}
-	activationErr := c.confirmActivations(ctx, checked, out.ActivationTargets)
+	activationErr := c.confirmActivations(checked, out.ActivationTargets)
 	projection, err := c.createProjection(socket, core.KindAgent, first)
 	if err != nil {
 		return result, err
@@ -292,11 +292,9 @@ func (checked createAgentChecks) agentCreation(native *mutationruntime.SDKNative
 }
 
 // confirmActivations waits for the provider hooks of a committed tmux create
-// and records each outcome, as CreateAgent does. ctx carries only values here:
-// the committed activation is awaited whether or not ctx has ended.
-func (c *Client) confirmActivations(ctx context.Context, checked createAgentChecks, targets []mutationruntime.AgentActivationTarget) error {
-	waits, _ := ctx.Value(mutationruntime.WaitsKey{}).(mutationruntime.Waits)
-	activation := mutationruntime.AgentActivationService{Store: checked.transaction.Store, Runner: checked.execution.Runtime.Runner, Await: checked.planner.Launch.AwaitAgentActivation, StartupDeadline: waits.ActivationStartup}
+// and records each outcome, as CreateAgent does.
+func (c *Client) confirmActivations(checked createAgentChecks, targets []mutationruntime.AgentActivationTarget) error {
+	activation := mutationruntime.AgentActivationService{Store: checked.transaction.Store, Runner: checked.execution.Runtime.Runner, Await: checked.planner.Launch.AwaitAgentActivation}
 	if c.activationAwait != nil {
 		activation.Await = c.activationAwait
 	}

@@ -284,7 +284,7 @@ func (c *Client) createTmuxWindowFromIntent(ctx context.Context, intent core.Win
 			}
 		}
 	}
-	activationErr := c.confirmActivations(ctx, agent, out.Agent.ActivationTargets)
+	activationErr := c.confirmActivations(agent, out.Agent.ActivationTargets)
 	agentRow, err := createFirstResult(out.Agent.Results)
 	if err != nil {
 		return result, err

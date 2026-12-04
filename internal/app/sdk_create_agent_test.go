@@ -357,9 +357,6 @@ func TestCreateAgentSDKCLIFailureParity(t *testing.T) {
 					observed := make(chan struct{})
 					stop := make(chan struct{})
 					if scenario == "activation-timeout" {
-						// The fixture provider sends no hook, so the startup wait
-						// ends at this limit with nothing to finish inside it.
-						ctx = context.WithValue(ctx, mutationruntime.WaitsKey{}, mutationruntime.Waits{ActivationStartup: 2 * time.Second})
 						// Options own the Registry even when the caller environment differs.
 						t.Setenv("XDG_STATE_HOME", t.TempDir())
 						t.Setenv("XDG_CONFIG_HOME", t.TempDir())

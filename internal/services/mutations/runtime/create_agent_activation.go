@@ -18,20 +18,13 @@ type AgentActivationService struct {
 	Store  *CreateStore
 	Runner TmuxCommandRunner
 	Await  func(context.Context, TmuxCommandRunner, string, time.Duration, time.Duration) (bool, string, error)
-
-	// StartupDeadline replaces AgentActivationStartupDeadline; zero keeps it.
-	StartupDeadline time.Duration
 }
 
 func (c *AgentActivationService) Confirm(targets []AgentActivationTarget) error {
 	var diagnostics []error
-	startup := c.StartupDeadline
-	if startup <= 0 {
-		startup = AgentActivationStartupDeadline
-	}
 	for _, target := range targets {
 		acknowledged, _, err := c.Await(context.Background(), c.Runner, target.PaneID,
-			startup, AgentActivationAcknowledgementDeadline)
+			AgentActivationStartupDeadline, AgentActivationAcknowledgementDeadline)
 		source := string(coremetadata.InteractionSourceProviderHook)
 		state := coremetadata.ActivationAcknowledged
 		reason := ""
