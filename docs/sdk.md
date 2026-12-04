@@ -1053,11 +1053,16 @@ Agent Pending or Running, or addressed by name, is refused with the CLI's text.
 
 A Pane or Agent plan that mixes tmux and process resources (for example one
 `Ref` that names a tmux Pane and a process Pane) is refused with
-`delete-process-unsupported`. The message is the CLI's own refusal text, byte
-for byte, and nothing is changed. The one exception is an Agent addressed by
-exact `uid:` that the live preflight deletes from the Registry only (Offline or
-Failed, no pane reference, every Pane marked `MissingRuntime` and none live in
-tmux): it is deleted as the CLI does, and as with the CLI no provider is stopped.
+`delete-process-unsupported`, and nothing is changed. When the live preflight
+shared with the CLI refuses the plan, the message is the CLI's own refusal text,
+byte for byte. When that preflight plans a live kill for a mixed plan, the CLI
+goes ahead but the SDK refuses with its own message.
+
+The one exception is an Agent addressed by exact `uid:` that the preflight
+deletes from the Registry only. Such an Agent is Offline or Failed, has no pane
+reference, and every one of its Panes is marked `MissingRuntime` and none is live
+in tmux. It is deleted as the CLI does, and as with the CLI no provider is
+stopped.
 
 A Window plan that mixes a tmux Window with a process Window, or whose tmux
 Window holds a process Pane, is deleted like the CLI does. The shared executor

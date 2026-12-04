@@ -35,10 +35,14 @@ const (
 // the Registry only, exactly as the CLI does, when addressed by exact uid.
 //
 // A Pane or Agent plan that mixes tmux and process resources is refused with
-// CodeDeleteProcessUnsupported; the refusal text is the CLI's own, byte for
-// byte, because the same live preflight produces it. The exception is an Agent
-// addressed by exact uid that this preflight deletes from the Registry only:
-// it is deleted as the CLI does, and no provider is stopped.
+// CodeDeleteProcessUnsupported. When the live preflight shared with the CLI
+// refuses the plan, the refusal text is the CLI's own, byte for byte. When that
+// preflight plans a live kill for a mixed plan, the CLI goes ahead but the SDK
+// refuses with its own text.
+//
+// The exception is an Agent addressed by exact uid that the preflight deletes
+// from the Registry only. It is deleted as the CLI does, and no provider is
+// stopped.
 //
 // A Window plan that picks a tmux Window together with a process Window, or a
 // tmux Window that holds a process Pane, is deleted like the CLI does: the

@@ -135,8 +135,9 @@ done
 
 // An Offline or Failed Agent with no paneRef whose tmux and process Panes all
 // carry MissingRuntime is deleted from the Registry only, by exact uid: the SDK
-// plans and leaves what the CLI does. Every other mixed shape stays refused with
-// the CLI's own text.
+// plans and leaves what the CLI does. Every other mixed shape stays refused: with
+// the CLI's own text where the shared preflight refuses it, and with the SDK's
+// own where the preflight plans a live kill that the CLI would carry out.
 func TestDeleteRegistryOnlyMixedAgentSDKCLIParity(t *testing.T) {
 	liveguard.RequireActive(t)
 	t.Setenv("HOME", t.TempDir())
