@@ -280,6 +280,8 @@ const claudeApprovalLockBuckets = 64
 type claudeApprovalLockHooks struct {
 	contended func()
 	afterRead func()
+	// waitLimit replaces claudeApprovalLockWaitLimit; zero keeps it.
+	waitLimit time.Duration
 }
 
 // claudeApprovalLockPath names the lock of the exact Pane the hook writes: the
@@ -310,10 +312,14 @@ func (c *aiCommand) withClaudeApprovalLock(paneID string, fn func(aiHookPaneMark
 		return err
 	}
 	var contended func()
-	if c.claudeApprovalLockHooks != nil {
-		contended = c.claudeApprovalLockHooks.contended
+	limit := claudeApprovalLockWaitLimit
+	if hooks := c.claudeApprovalLockHooks; hooks != nil {
+		contended = hooks.contended
+		if hooks.waitLimit > 0 {
+			limit = hooks.waitLimit
+		}
 	}
-	lock, err := localstate.AcquireFileLock(path, claudeApprovalLockWaitLimit, contended)
+	lock, err := localstate.AcquireFileLock(path, limit, contended)
 	if err != nil {
 		return err
 	}

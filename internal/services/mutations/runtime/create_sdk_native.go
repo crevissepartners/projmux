@@ -51,7 +51,7 @@ func (p *SDKAgentPlanner) PrepareNative(ctx context.Context) (*SDKNativeCreation
 	if !exact {
 		return nil, refusal(&NativeCodexRouteError{Reason: "unsupported-create-shape"})
 	}
-	nativeCtx, cancel := context.WithTimeout(ctx, nativeCodexTimeout)
+	nativeCtx, cancel := context.WithTimeout(ctx, nativeCodexWait(ctx))
 	route, err := base.Current(nativeCtx)
 	cancel()
 	if err != nil {
@@ -170,7 +170,7 @@ func (p *SDKAgentPlanner) NativeSession() (*SDKNativeSession, error) {
 	}
 	n.Current = func(ctx context.Context) (NativeCodexRoute, error) {
 		return CurrentNativeCodexRoute(ctx, func(ctx context.Context) codexappserver.Health {
-			return codexappserver.ProbeDefaultProxyWithEnvironment(ctx, nativeCodexTimeout, version.String(), true, env)
+			return codexappserver.ProbeDefaultProxyWithEnvironment(ctx, nativeCodexWait(ctx), version.String(), true, env)
 		}, func(string) (string, error) {
 			if env.Executable == "" {
 				return "", exec.ErrNotFound

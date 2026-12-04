@@ -37,6 +37,7 @@ func assertPromptContent(t *testing.T, args []string, want []byte) {
 }
 
 func TestProjectGuidanceCreateIsScopedAndAbsentBytesAreUnchanged(t *testing.T) {
+	shortClaudeRegistrationGrace(t)
 	for _, text := range [][]byte{nil, []byte(" \t\n"), []byte("Project-specific policy.\n")} {
 		t.Run(string(text), func(t *testing.T) {
 			f := newAgentGuidanceCreate(t)
@@ -353,6 +354,7 @@ func TestProjectGuidanceResumePickerUsesNewProjectSnapshot(t *testing.T) {
 }
 
 func TestProjectGuidanceUnavailableCreateKeepsPersonaGlobalAndRules(t *testing.T) {
+	shortClaudeRegistrationGrace(t)
 	for _, failure := range []string{"directory", "oversized"} {
 		t.Run(failure, func(t *testing.T) {
 			f := newAgentGuidanceCreate(t)

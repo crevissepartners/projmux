@@ -288,6 +288,7 @@ func TestResumeRepassesEffortWhereCreatePutsItBesideThePersona(t *testing.T) {
 // to both resume consumers: the annotations the create stored put --effort low
 // on `agent resume` and on Continue/topology replay, with no disclosure.
 func TestEffortRecordedAtCreateReachesEveryResumeConsumer(t *testing.T) {
+	shortClaudeRegistrationGrace(t)
 	store := newFakeResourceStore(t)
 	create, _ := newTestAgentCreateCommand(t, store, newFakeTmux())
 	if _, _, err := runRoute(t, create,

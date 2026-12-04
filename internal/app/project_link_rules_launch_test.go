@@ -433,6 +433,7 @@ func TestResumeWithRemovedProjectLinkRulesPassesNoFileAndRemovesTheDigest(t *tes
 // pins the failure rule on resume and create: the Agent still launches,
 // without rules, one notice names the reason, and nothing is recorded.
 func TestCorruptProjectLinkRulesLaunchWithoutThemWithOneNoticeAndRecordNothing(t *testing.T) {
+	shortClaudeRegistrationGrace(t)
 	planner := agentLaunchArgvTestCommand(t)
 	paths := linkRulesPaths(t, planner)
 	store := newFakeResourceStore(t)
@@ -493,6 +494,7 @@ func TestCorruptProjectLinkRulesLaunchWithoutThemWithOneNoticeAndRecordNothing(t
 // gets beta's rules -- its Window's Project in the Registry -- and never
 // alpha's.
 func TestProjectLinkRulesComeFromTheRegistryOwnerProjectNotTheWorkingDirectory(t *testing.T) {
+	shortClaudeRegistrationGrace(t)
 	planner := agentLaunchArgvTestCommand(t)
 	paths := linkRulesPaths(t, planner)
 	store := newFakeResourceStore(t)
@@ -728,6 +730,7 @@ var linkRulesProjectName = projectlinks.Rules{
 // changes nothing, and a resume after the Project is renamed in the Registry
 // passes a new rendering, records its digest and turns the snapshot off.
 func TestProjectLinkRulesRenderTheRegistryProjectNameAndARenameIsARulesChange(t *testing.T) {
+	shortClaudeRegistrationGrace(t)
 	create, launcher, createStore, planner, alpha, beta := newLinkRulesCreate(t)
 	paths := linkRulesPaths(t, planner)
 	writeLinkRules(t, paths, beta, linkRulesProjectName)

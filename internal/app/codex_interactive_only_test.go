@@ -574,6 +574,7 @@ func TestPayloadFreeCodexPlainLaunchFailureRollsBackWithoutProviderMutation(t *t
 // fan-out, and both keep the exact hook activation source and Pane-binding
 // contract they had, whatever the Codex app-server endpoint is doing.
 func TestClaudeAndAntigravityLifecycleAndHookContractAreUnchangedByTheNativeGate(t *testing.T) {
+	shortClaudeRegistrationGrace(t)
 	for _, provider := range []string{"claude", "antigravity"} {
 		t.Run(provider, func(t *testing.T) {
 			create, store, tmux, legacy, native, panes := newInteractiveOnlyCodexCreate(t)
