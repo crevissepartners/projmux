@@ -784,7 +784,10 @@ func (p *Handle) expireLocked() {
 	}
 }
 
-func (p *Handle) consume(raw []byte) error {
+func (p *Handle) consume(raw []byte) error { return p.consumeFrame(raw, raw) }
+
+// consumeFrame reads the frame in raw; events retain payload.
+func (p *Handle) consumeFrame(raw, payload []byte) error {
 	var frame struct {
 		Type          string          `json:"type"`
 		Subtype       string          `json:"subtype"`
@@ -819,7 +822,7 @@ func (p *Handle) consume(raw []byte) error {
 	switch frame.Type {
 	case "system":
 		if frame.Subtype != "init" {
-			p.emitLocked("provider-event", raw, nil)
+			p.emitLocked("provider-event", payload, nil)
 			return nil
 		}
 		// After binding, a later init on the same session with no admitted turn
@@ -884,7 +887,7 @@ func (p *Handle) consume(raw []byte) error {
 		if request, ok := p.requests[frame.RequestID]; ok {
 			delete(p.requests, frame.RequestID)
 			req := cloneRequest(request)
-			p.emitLocked("control-expired", raw, &req)
+			p.emitLocked("control-expired", payload, &req)
 		}
 	case "control_response":
 		if p.interrupt == "" || frame.Response.RequestID != p.interrupt {
@@ -910,7 +913,7 @@ func (p *Handle) consume(raw []byte) error {
 		if p.turnOrigin == TurnOriginProvider {
 			p.emitLocked("provider-turn-ended", nil, nil)
 		}
-		p.emitLocked("turn-result", raw, nil)
+		p.emitLocked("turn-result", payload, nil)
 		p.endTurnLocked()
 		p.interrupt = ""
 		p.clearMessageReservationLocked()
@@ -920,7 +923,7 @@ func (p *Handle) consume(raw []byte) error {
 			go completed.Notify(p.launch.Binding)
 		}
 	case "rate_limit_event":
-		p.emitLocked("provider-event", raw, nil)
+		p.emitLocked("provider-event", payload, nil)
 	case "stream_event", "assistant", "user", "tool_progress", "tool_use_summary":
 		p.providerTurnFrameLocked()
 		if frame.Type == "stream_event" && frame.Session != "" && frame.Session == p.session &&
@@ -935,9 +938,9 @@ func (p *Handle) consume(raw []byte) error {
 				p.consumeClaudeJoinsLocked(event.Message.ID)
 			}
 		}
-		p.emitLocked("output", raw, nil)
+		p.emitLocked("output", payload, nil)
 	default:
-		p.emitLocked("provider-event", raw, nil)
+		p.emitLocked("provider-event", payload, nil)
 		return nil
 	}
 	return nil

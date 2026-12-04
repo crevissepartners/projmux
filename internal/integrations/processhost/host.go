@@ -206,8 +206,9 @@ type Snapshot struct {
 }
 
 // Event carries host-local sequence and exact binding; Raw is bounded by the
-// frame limit. A gap forces snapshot resynchronization rather than pretending
-// output or a control transition was observed.
+// frame limit, and a longer Claude line leaves only its dropped marker. A gap
+// forces snapshot resynchronization rather than pretending output or a control
+// transition was observed.
 type Event struct {
 	Binding                   Binding
 	Session, Connection, Turn string
@@ -589,11 +590,7 @@ func (p *Handle) finish() {
 		cancel()
 		if cleanupErr != nil {
 			p.mu.Lock()
-			p.diagnostics = append(p.diagnostics, fmt.Appendf(nil, "\nowned completion cleanup: %v\n", cleanupErr)...)
-			if len(p.diagnostics) > p.host.limits.DiagnosticBytes {
-				p.diagnostics = bytes.Clone(p.diagnostics[len(p.diagnostics)-p.host.limits.DiagnosticBytes:])
-			}
-			p.changedLocked()
+			p.appendDiagnosticLocked(fmt.Appendf(nil, "\nowned completion cleanup: %v\n", cleanupErr))
 			p.mu.Unlock()
 		}
 	}
@@ -909,6 +906,15 @@ func (p *Handle) emitTurnLocked(kind string, raw []byte, request *Request, turn 
 	p.events = append(p.events, event)
 }
 
+// appendDiagnosticLocked keeps the last DiagnosticBytes of diagnostic text.
+func (p *Handle) appendDiagnosticLocked(text []byte) {
+	p.diagnostics = append(p.diagnostics, text...)
+	if len(p.diagnostics) > p.host.limits.DiagnosticBytes {
+		p.diagnostics = bytes.Clone(p.diagnostics[len(p.diagnostics)-p.host.limits.DiagnosticBytes:])
+	}
+	p.changedLocked()
+}
+
 func (p *Handle) readDiagnostics(r *os.File) {
 	defer r.Close()
 	buf := make([]byte, 4096)
@@ -916,11 +922,7 @@ func (p *Handle) readDiagnostics(r *os.File) {
 		n, err := r.Read(buf)
 		if n > 0 {
 			p.mu.Lock()
-			p.diagnostics = append(p.diagnostics, buf[:n]...)
-			if len(p.diagnostics) > p.host.limits.DiagnosticBytes {
-				p.diagnostics = bytes.Clone(p.diagnostics[len(p.diagnostics)-p.host.limits.DiagnosticBytes:])
-			}
-			p.changedLocked()
+			p.appendDiagnosticLocked(buf[:n])
 			p.mu.Unlock()
 		}
 		if err != nil {
@@ -931,15 +933,24 @@ func (p *Handle) readDiagnostics(r *os.File) {
 
 func (p *Handle) readOutput(r *os.File) {
 	defer r.Close()
-	reader := bufio.NewScanner(r)
-	reader.Buffer(make([]byte, min(4096, p.host.limits.FrameBytes)), p.host.limits.FrameBytes)
-	for reader.Scan() {
-		if err := p.consume(reader.Bytes()); err != nil {
-			p.protocolFailure(err)
-			return
+	lines := &claudeLines{reader: bufio.NewReaderSize(r, 4096), limit: p.host.limits.FrameBytes}
+	for {
+		line, dropped, err := lines.next()
+		if errors.Is(err, io.EOF) {
+			break
 		}
-	}
-	if err := reader.Err(); err != nil {
+		if err == nil {
+			if dropped != nil {
+				err = p.consumeDropped(*dropped)
+			} else {
+				err = p.consume(line)
+			}
+			if err != nil {
+				p.protocolFailure(err)
+				return
+			}
+			continue
+		}
 		select {
 		case <-p.statusDone:
 			return // closing a bounded drain is reported as a gap by readStatus

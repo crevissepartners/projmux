@@ -94,7 +94,9 @@ type AgentProcessSnapshot struct {
 // as the provider's own frame. The owner's answer frame re-encodes it, which
 // compacts whitespace and may escape HTML characters such as < > &, so compare
 // it as a JSON value, never byte for byte. An event without a provider frame
-// (stream-gap, exit and the like) has no Payload. It never carries projmux
+// (stream-gap, exit and the like) has no Payload. A Claude frame over the host's
+// line limit is not kept: its Payload holds only the frame's small identifying
+// fields and a "projmux_dropped" object. It never carries projmux
 // control requests. Exit is set on a provider exit event.
 type AgentProcessEvent struct {
 	Sequence uint64            `json:"sequence"`

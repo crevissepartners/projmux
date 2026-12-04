@@ -241,9 +241,6 @@ func fixtureProvider() {
 	case "malformed":
 		fmt.Println("{no")
 		time.Sleep(time.Hour)
-	case "oversized":
-		fmt.Println(strings.Repeat("x", 2<<20))
-		time.Sleep(time.Hour)
 	case "stdout-eof":
 		_ = os.Stdout.Close()
 		time.Sleep(time.Hour)
@@ -327,7 +324,9 @@ func fixtureProvider() {
 				_ = writer.Encode(map[string]any{"type": "system", "subtype": "init", "session_id": "foreign"})
 			case "hold":
 			default:
-				result()
+				if !largeLineFixture(writer, prompt, result) {
+					result()
+				}
 			}
 		case "control_response":
 			// Echo the exact response through a bounded protocol event to assert wire
@@ -343,6 +342,8 @@ func fixtureProvider() {
 			_ = writer.Encode(map[string]any{"type": "result", "subtype": "error_during_execution", "session_id": "session"})
 		case "fixture-result":
 			result()
+		case "fixture-large":
+			largeFrameFixture(writer, frame)
 		case "fixture-provider-turn":
 			// A turn Claude opens itself (measured: background task completion):
 			// idle notifications, then a second init on the same session.
@@ -578,7 +579,7 @@ func TestRollbackAndActualWait(t *testing.T) {
 }
 
 func TestBoundedStreamsAndControl(t *testing.T) {
-	for _, mode := range []string{"malformed", "oversized", "session-drift"} {
+	for _, mode := range []string{"malformed", "session-drift"} {
 		t.Run(mode, func(t *testing.T) {
 			p := start(t, testHost(t, nil), mode)
 			if mode == "session-drift" {
