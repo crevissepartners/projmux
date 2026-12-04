@@ -295,7 +295,8 @@ func (checked createAgentChecks) agentCreation(native *mutationruntime.SDKNative
 // and records each outcome, as CreateAgent does. ctx carries only values here:
 // the committed activation is awaited whether or not ctx has ended.
 func (c *Client) confirmActivations(ctx context.Context, checked createAgentChecks, targets []mutationruntime.AgentActivationTarget) error {
-	activation := mutationruntime.AgentActivationService{Store: checked.transaction.Store, Runner: checked.execution.Runtime.Runner, Await: checked.planner.Launch.AwaitAgentActivation, StartupDeadline: mutationruntime.ActivationStartupWait(ctx)}
+	waits, _ := ctx.Value(mutationruntime.WaitsKey{}).(mutationruntime.Waits)
+	activation := mutationruntime.AgentActivationService{Store: checked.transaction.Store, Runner: checked.execution.Runtime.Runner, Await: checked.planner.Launch.AwaitAgentActivation, StartupDeadline: waits.ActivationStartup}
 	if c.activationAwait != nil {
 		activation.Await = c.activationAwait
 	}
