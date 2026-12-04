@@ -327,7 +327,9 @@ func fixtureProvider() {
 				_ = writer.Encode(map[string]any{"type": "system", "subtype": "init", "session_id": "foreign"})
 			case "hold":
 			default:
-				result()
+				if !largeLineFixture(writer, prompt, result) {
+					result()
+				}
 			}
 		case "control_response":
 			// Echo the exact response through a bounded protocol event to assert wire
