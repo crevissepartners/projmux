@@ -98,6 +98,7 @@ Client.ListRecordedSessions	Public v0 complete recorded session history SDK, con
 Client.ListResourceViewsFromPrepared	Public v0 prepared Registry snapshot resource view SDK entrypoint or its adapter for external frontends (Backlog 865 Task 4); the binary does not import pkg/projmux, covered by TestPreparedResourceViewsSDKCLIParity, TestPreparedResourceViewsReadOnlyTheHandle, TestPreparedResourceViewsOrderAndUnknownUIDs and TestPreparedResourceViewsRefusals.
 Client.ListResources	Public v0 resource SDK entrypoint or its JSON/selection adapter; retained for external consumers and checked by SDK parity, field coverage, and boundary tests.
 Client.ListResumeCandidates	Public v0 resume candidate SDK closure for external frontends: the CLI resume picker's service discovery with its depth, limit, budgets and Codex catalog; covered by TestListResumeCandidatesMatchesPicker.
+Client.ListSkills	Public v0 skill read SDK entrypoint or its adapter; retained for external consumers and exercised by CLI/SDK parity, typed refusals, field coverage and boundary tests.
 Client.MarkAgentOffline	Public v0 lost-host process retirement API; exercised by SDK/CLI parity, kernel absence refusal, no-op and external consumer tests.
 Client.MarkProcessOwner	Public v0 activation-fenced process-owner label write; verified by SDK stale-binding, foreign-owner and idempotence tests.
 Client.MessageStatus	Public SDK Client.MessageStatus entrypoint; external consumers follow original receipts without replay.
@@ -133,6 +134,8 @@ Client.ReadProjectLinkRulesWithOptions	Public per-call degraded Registry link ru
 Client.ReadRegistrySnapshot	Public v0 effect-free Registry snapshot entrypoint; covered by duplicate-row parity, ownership, zero-effect, single-read and external consumer tests.
 Client.ReadRegistrySnapshotCached	Public v0 cached Registry snapshot SDK entrypoint or its adapter (ReadRegistrySnapshotCached/RegistrySnapshot.Clone); reachable from external consumers rather than the CLI binary; covered by same-read identity, zero-decode reuse, cause-preserving refusal, nested Clone ownership and GOWORK=off consumer tests.
 Client.ReadRuntimeSocketPath	Public v0 tmux socket path read for external frontends; the binary does not import pkg/projmux, covered by TestSDKRuntimeSocketPathEqualsCLI and TestSDKRuntimeSocketPathCapturesTmuxTmpdir.
+Client.ReadSkill	Public v0 skill read SDK entrypoint or its adapter; retained for external consumers and exercised by CLI/SDK parity, typed refusals, field coverage and boundary tests.
+Client.ReadSkillFile	Public v0 skill read SDK entrypoint or its adapter; retained for external consumers and exercised by CLI/SDK parity, typed refusals, field coverage and boundary tests.
 Client.RecreateProfile	Public v0 bounded profile replacement entrypoint; retained for external consumers and covered by original restoration, admission and error-cause tests.
 Client.RefreshUsage	Public v0 usage refresh SDK entrypoint (Backlog 850); the binary does not import pkg/projmux, covered by TestRefreshUsageSDKCLIParity, TestRefreshUsageUsesCapturedEnvironment and TestRefreshUsageHidesCredentialValues.
 Client.RefreshUsageIfDue	Public v0 periodic usage refresh SDK entrypoint (Backlog 859); the binary does not import pkg/projmux, covered by TestRefreshUsageIfDueEqualsBackgroundRefresh, TestRefreshUsageIfDueDedupsJournalPerClient and TestRefreshUsageIfDueUsesTheCapturedDirectories.
@@ -232,6 +235,7 @@ Client.runtimeTransport	Public v0 coherent resource graph SDK entrypoint or its 
 Client.sampleSystem	Implementation of the public host system sampler facade, preserving the existing sampler and captured CPU cache destination.
 Client.setStatusbarResources	Internal orchestration for public Client.SetStatusbarResources and its typed partial results; proof fixtures: TestStatusbarResourcesSDKStrictBeforeEffects and TestStatusbarResourcesSDKUsesCapturedInputs.
 Client.settleAgentProcess	Public v0 process observation SDK closure for external frontends (ReadAgentProcess and ReadAgentProcessEvents); the binary does not import pkg/projmux, covered by TestPublicProcessObserverGenerationGapAndTerminal, TestPublicProcessObserverCancelDoesNotStop, TestPublicProcessFailureCodesAndCauses and TestPublicProcessObserverSettlesAndBoundsReads.
+Client.skillService	Public v0 skill read SDK entrypoint or its adapter; retained for external consumers and exercised by CLI/SDK parity, typed refusals, field coverage and boundary tests.
 Client.stopProjectWithRunner	Public v0 Project stop implementation reached through the external SDK; verified by exact target guards, CLI parity and cancellation tests.
 Client.turn	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
 Client.usageCodexEnvironment	Captured Codex environment of the public Client.RefreshUsage; the binary does not import pkg/projmux, covered by TestRefreshUsageUsesCapturedEnvironment.
@@ -1009,6 +1013,7 @@ publicRelaunchSettings	Public RelaunchAgent settings projection closure; TestRel
 publicResource	Public v0 resource SDK entrypoint or its JSON/selection adapter; retained for external consumers and checked by SDK parity, field coverage, and boundary tests.
 publicResourceGraph	Public v0 coherent resource graph SDK entrypoint or its adapter (ObserveResourceGraph); reachable from external consumers rather than the CLI binary; covered by resourcegraph JSON parity, single-read, identity, field coverage and GOWORK=off consumer tests.
 publicSettingsApplication	Public RelaunchAgent settings application projection closure; TestRelaunchAgentSettingsApplicationMatchesCLI and TestPublicRelaunchSettingsApplicationCoverage check it against CLI and runtime fields.
+publicSkill	Public v0 skill read SDK entrypoint or its adapter; retained for external consumers and exercised by CLI/SDK parity, typed refusals, field coverage and boundary tests.
 questionClosedAsking	Public v0 Agent question SDK entrypoint/adapter or preserved CLI question adapter for private consumers; exercised by fixture SDK/CLI parity, field coverage and GOWORK=off consumer tests.
 questionRecordRefusal	Public v0 Agent question SDK entrypoint/adapter or preserved CLI question adapter for private consumers; exercised by fixture SDK/CLI parity, field coverage and GOWORK=off consumer tests.
 questionRefusal	Public v0 Agent question SDK entrypoint/adapter or preserved CLI question adapter for private consumers; exercised by fixture SDK/CLI parity, field coverage and GOWORK=off consumer tests.
@@ -1078,6 +1083,7 @@ settingsRefusal	Public v0 settings, stored usage or notification SDK entrypoint 
 shellCommand.defaultShell	Original shell theme and default-shell projection retained for the existing shell-generation regression assertions.
 shellJoin	Shell argv joiner behind the retained ResumeAdapter.ResumeCommand renderer.
 shellQuote	Shell quoting helper behind the retained ResumeAdapter.ResumeCommand renderer.
+skillRefusal	Public v0 skill read SDK entrypoint or its adapter; retained for external consumers and exercised by CLI/SDK parity, typed refusals, field coverage and boundary tests.
 socketReplaced	Public v0 process observation SDK closure for external frontends (ReadAgentProcess and ReadAgentProcessEvents); the binary does not import pkg/projmux, covered by TestPublicProcessObserverGenerationGapAndTerminal, TestPublicProcessObserverCancelDoesNotStop, TestPublicProcessFailureCodesAndCauses, TestPublicProcessOwnerGoneReasons, TestPublicProcessSnapshotInterruptParity and TestPublicProcessObserverSettlesAndBoundsReads.
 socketRunner.Run	Private runner of the public tmux mirror SDK entrypoints (Backlog 823 Task 2): pins every tmux call to the server the caller's $TMUX names; the binary does not import pkg/projmux, covered by TestTmuxMirrorPinsTheServerNamedByLookupEnv and TestTmuxMirrorEmptySocketRunsNoTmux.
 sortNameReservations	Stable reservation ordering used by the retained rebuildMissingReservations migration proof.
