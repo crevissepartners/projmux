@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/crevissepartners/projmux/internal/core/receipt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -34,14 +35,21 @@ const (
 // the Registry only, exactly as the CLI does, when addressed by exact uid.
 //
 // A Pane or Agent plan that mixes tmux and process resources is refused with
-// CodeDeleteProcessUnsupported; the refusal text is the CLI's own, byte for
-// byte, because the same live preflight produces it. A Window plan that picks a
-// tmux Window together with a process Window, or a tmux Window that holds a
-// process Pane, is deleted like the CLI does: the shared executor first stops
-// every running process Agent through its owner host, and refuses with the
-// existing process delete code when a stop cannot be confirmed, leaving tmux
-// and the Registry unchanged. A plan of process Windows alone, or of process
-// Panes alone, is deleted as described above.
+// CodeDeleteProcessUnsupported. When the live preflight shared with the CLI
+// refuses the plan, the refusal text is the CLI's own, byte for byte. When that
+// preflight plans a live kill for a mixed plan, the CLI goes ahead but the SDK
+// refuses with its own text.
+//
+// The exception is an Agent addressed by exact uid that the preflight deletes
+// from the Registry only. It is deleted as the CLI does, and no provider is
+// stopped.
+//
+// A Window plan that picks a tmux Window together with a process Window, or a
+// tmux Window that holds a process Pane, is deleted like the CLI does: the
+// shared executor first stops every running process Agent through its owner
+// host, and refuses with the existing process delete code when a stop cannot be
+// confirmed, leaving tmux and the Registry unchanged. A plan of process Windows
+// alone, or of process Panes alone, is deleted as described above.
 //
 // DryRun writes nothing. Confirm is required unless the CLI's leaf Pane rule
 // exempts the plan. Cancellation is effective before admission only; admitted
@@ -144,7 +152,7 @@ func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, 
 	}
 	target, err := mutationruntime.ResolveDeleteTarget("delete "+strings.ToLower(string(req.Kind)), socketName, socket, nil)
 	if err != nil {
-		if mixed := deleteTmuxOnly(reg, plan, true); mixed != nil {
+		if mixed := deleteTmuxOnly(reg, plan, true, nil); mixed != nil {
 			return out, mixed
 		}
 		code := CodeDeleteTransportRequired
@@ -174,13 +182,13 @@ func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, 
 		paneLive, err = panes.Preflight(ctx, reg, plan)
 	}
 	if err != nil {
-		if deleteTmuxOnly(reg, plan, true) != nil {
+		if deleteTmuxOnly(reg, plan, true, nil) != nil {
 			// The CLI refuses this plan with exactly this text.
 			return out, &Refusal{Code: CodeDeleteProcessUnsupported, message: err.Error(), cause: err}
 		}
 		return out, deleteRefusal(CodeDeleteRuntimeRefused, err)
 	}
-	if err := deleteTmuxOnly(reg, plan, false); err != nil {
+	if err := deleteTmuxOnly(reg, plan, false, paneLive.RegistryOnly); err != nil {
 		return out, err
 	}
 	if err := unregisterCopy(live.Targets, &out.Windows); err != nil {
@@ -212,7 +220,9 @@ func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, 
 	}
 	s := mutations.NewStore(store.PathFor(c.paths.StateDir))
 	var warnings bytes.Buffer
-	e := mutationruntime.DeleteExecutor{Windows: windows, Panes: mutationruntime.PaneDeleteRuntime{Preflight: panes.Preflight, PrepareReplacements: panes.PrepareReplacements, RollbackReplacements: panes.RollbackReplacements, Kill: panes.Kill, KillAll: panes.KillAll}, Update: s.Update, Mutator: s.Mutator, Via: mutations.DeletionViaSDK, StateDir: func() (string, error) { return c.paths.StateDir, nil }, Warnings: &warnings, Allow: func(r metadata.Registry, p mutationruntime.DeletePlan) error { return deleteTmuxOnly(r, p, false) }}
+	e := mutationruntime.DeleteExecutor{Windows: windows, Panes: mutationruntime.PaneDeleteRuntime{Preflight: panes.Preflight, PrepareReplacements: panes.PrepareReplacements, RollbackReplacements: panes.RollbackReplacements, Kill: panes.Kill, KillAll: panes.KillAll}, Update: s.Update, Mutator: s.Mutator, Via: mutations.DeletionViaSDK, StateDir: func() (string, error) { return c.paths.StateDir, nil }, Warnings: &warnings, Allow: func(r metadata.Registry, p mutationruntime.DeletePlan) error {
+		return deleteTmuxOnly(r, p, false, paneLive.RegistryOnly)
+	}}
 	if req.Kind == core.KindWindow {
 		e.Process = mutationruntime.NewProcessAgentDeleter(store.PathFor(c.paths.StateDir))
 	}
@@ -273,7 +283,10 @@ func deleteRefusal(code Code, err error) error {
 // classify a plan, or to refuse before the live preflight can run. Unset, such
 // an Agent is left to the live preflight, which as in the CLI deletes it from
 // the Registry only when it is Offline or Failed and addressed by exact uid.
-func deleteTmuxOnly(reg metadata.Registry, plan mutationruntime.DeletePlan, strict bool) error {
+//
+// registryOnly holds what that preflight chose to delete from the Registry only.
+// Such an Agent has no live Pane to kill, so its process Panes do not refuse it.
+func deleteTmuxOnly(reg metadata.Registry, plan mutationruntime.DeletePlan, strict bool, registryOnly []mutationruntime.PaneRegistryOnlyDeleteTarget) error {
 	// A Window plan may hold process Windows and process Panes below tmux
 	// Windows. The shared executor stops their running providers through the
 	// owner hosts before it kills or deletes anything, as the CLI does.
@@ -282,6 +295,11 @@ func deleteTmuxOnly(reg metadata.Registry, plan mutationruntime.DeletePlan, stri
 	}
 	for _, t := range plan.Targets {
 		uid := t.Match.UID
+		if plan.Kind == metadata.KindAgent && !strict && slices.ContainsFunc(registryOnly, func(r mutationruntime.PaneRegistryOnlyDeleteTarget) bool {
+			return r.ResourceUID == uid
+		}) {
+			continue
+		}
 		if plan.Kind == metadata.KindPane {
 			if p, ok := reg.Pane(uid); ok && p.Spec.Runtime.EffectiveKind() == metadata.RuntimeProcess {
 				return &Refusal{Code: CodeDeleteProcessUnsupported, message: fmt.Sprintf("Delete cannot remove process Pane uid:%s: the plan mixes tmux and process resources", uid)}
