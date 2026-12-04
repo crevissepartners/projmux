@@ -91,13 +91,13 @@ for a shorter critical path; runner time and wall time must be measured separate
   also cover partial frames, oversize precedence and unrelated timeout errors.
   The summary reports the additional tagged build and regression test seconds
   separately; test selection remains discovered from the current sources.
-  Build has a 180-second bound and precompilation has a 120-second bound.
+  Build has a 180-second bound and precompilation has a 240-second bound.
   The dynamically discovered, sorted test inventory is split by even/odd index
   into two disjoint batches, run sequentially with `-count=1 -cpu=1` and
   `GOMAXPROCS=1`. Each batch retains its own Go 420-second timeout and Python
   480-second subprocess bound to preserve Go timeout diagnostics. Both CLI
   builds and precompilation run once. The job watchdog is 30 minutes: the
-  command bounds total 1440 seconds, leaving 360 seconds for setup and cleanup.
+  command bounds total 1560 seconds, leaving 240 seconds for setup and cleanup.
   Each top-level test must produce exactly one RUN and PASS across the batches;
   duplicate, unexpected or missing evidence, any Skip (including a subtest),
   nonzero exit or failure rejects the target. A failed or timed-out first batch
