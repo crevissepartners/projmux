@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 )
 
@@ -48,9 +49,7 @@ func (d droppedLine) text(path string) string {
 
 func (d droppedLine) marker(limit int) ([]byte, error) {
 	marker := map[string]any{"projmux_dropped": map[string]any{"reason": droppedLineReason, "bytes": d.size, "limit": limit}}
-	for key, value := range d.fields {
-		marker[key] = value
-	}
+	maps.Copy(marker, d.fields)
 	return json.Marshal(marker)
 }
 
