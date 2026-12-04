@@ -33,6 +33,10 @@ type ResumeAgentRequest struct {
 	// ordinary Resume. Unknown values, require with WaitForPeer, and any value on a
 	// tmux Agent are refused with resume-request-invalid before effects.
 	HostLost ResumeHostLostPolicy
+	// DryRun previews a process resume with no effect: the result carries only
+	// Preview. It honors Binding and HostLost, accepts Detach, and refuses every
+	// other launch input. A tmux Agent is refused with resume-request-invalid.
+	DryRun bool
 }
 
 // ResumeAgentResult identifies the committed rebind. Resume returns immediately
@@ -59,4 +63,6 @@ type ResumeAgentResult struct {
 	// Preparation is nil on success. On failure it may acknowledge the unchanged
 	// plan or the same frozen plan readdressed after an exact failed child Wait.
 	Preparation *AgentResumePreparation
+	// Preview is set only for a successful DryRun, whose other fields are zero.
+	Preview *AgentResumePreview
 }

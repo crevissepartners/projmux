@@ -7,7 +7,6 @@ import (
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
-	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"github.com/crevissepartners/projmux/internal/services/mutations"
 )
@@ -23,13 +22,6 @@ type ProcessResumeCandidateRequest struct {
 	ReadIdentity ProcessIdentityReader
 	// CheckClaim replaces the read-only claim check for a claim holder.
 	CheckClaim func(uid string) error
-}
-
-func (r ProcessResumeCandidateRequest) identityReader() ProcessIdentityReader {
-	if r.ReadIdentity != nil {
-		return r.ReadIdentity
-	}
-	return localipc.Process
 }
 
 // ResumePreparationStaleError wraps ErrResumePreparationStale with its detail.
@@ -76,7 +68,7 @@ func ResolveProcessResumeCandidate(reg coremetadata.Registry, req ProcessResumeC
 	if err != nil {
 		return ProcessResumeCandidate{}, err
 	}
-	read := req.identityReader()
+	read := KernelProcessIdentity(req.ReadIdentity)
 	pane, _ := ProcessAgentPane(reg, uid)
 	alive := false
 	if pane != nil && pane.Status.Activation.Process != nil {

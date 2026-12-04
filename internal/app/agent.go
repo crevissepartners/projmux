@@ -306,6 +306,8 @@ func (c *agentCommand) Run(args []string, stdout, stderr io.Writer) error {
 // records it is resumed into it without the flag too (prepareResume), and a
 // --model or --effort, which that fixed launch cannot carry, is refused.
 //
+// --dry-run previews a process resume and writes nothing; see runResumeDryRun.
+//
 // Every refusal below happens against a read-only registry snapshot, so a failed
 // resume opens no transaction, creates no tmux object, and starts no
 // conversation of any kind.
@@ -323,6 +325,7 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error 
 	effort := fs.String("effort", "", "claude or codex: effort level, recorded on the Agent: "+strings.Join(claudeEffortLevels, "|"))
 	waitForPeer := fs.Bool("wait-for-peer", false, "process only: claim and wait for a peer first frame")
 	detach := fs.Bool("detach", false, "process only: resume under an independent owner")
+	dryRun := fs.Bool("dry-run", false, "process only: report whether this resume would be admitted, without changing anything")
 	head := args
 	var prompt []string
 	if boundary := slices.Index(args, argumentTerminator); boundary > 0 && processResumeHasReference(fs, args[:boundary]) {
@@ -355,6 +358,12 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error 
 	agent, ok := registry.Agent(match.UID)
 	if !ok {
 		return fmt.Errorf("%s: resolved uid %q is no longer in the registry", spelling, match.UID)
+	}
+	if *dryRun {
+		if *model != "" || *effort != "" || *dialogueReplyOnly || *waitForPeer || len(prompt) > 0 {
+			return usageError("agent resume: --dry-run takes no --model, --effort, --dialogue-reply-only, --wait-for-peer or prompt")
+		}
+		return c.runResumeDryRun(flags, registry, *agent, stdout)
 	}
 	notices := c.lifecycleNotices(fs, prompt)
 	if *detach {

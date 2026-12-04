@@ -72,8 +72,14 @@ func (c *Client) resumeAgent(ctx context.Context, req core.ResumeAgentRequest, r
 	agent, _ := reg.Agent(resolution.Matches[0].UID)
 	for _, pane := range reg.PanesOf(agent.Metadata.UID) {
 		if pane.Spec.Runtime.EffectiveKind() == metadata.RuntimeProcess {
+			if req.DryRun {
+				return c.previewProcessResume(ctx, req, agent.Metadata.UID, reg)
+			}
 			return c.resumeProcessAgent(ctx, req, *agent, reg)
 		}
+	}
+	if req.DryRun {
+		return result, &Refusal{Code: CodeResumeRequestInvalid, AgentUID: agent.Metadata.UID, message: "ResumeAgentRequest.DryRun requires a process Agent"}
 	}
 	if req.Detach || req.WaitForPeer || req.Prompt != "" || req.Binding != (core.ProcessBinding{}) || req.Preparation != nil || req.HostLost != "" {
 		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "ResumeAgentRequest process inputs require a process Agent"}

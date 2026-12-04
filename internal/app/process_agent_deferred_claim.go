@@ -47,26 +47,21 @@ func deferredClaimOwned() error {
 	return fmt.Errorf("%s: %w: deferred process Agent has a live claimant", processResumeOwned, processhost.ErrResumeRefused)
 }
 
-// Inflight and StopRequested are mutable witnesses, not claim identity.
-// Cleanup may clear an inflight witness after Stop, while birth stays refused.
 func deferredClaimIdentityEqual(a, b deferredClaimRecord) bool {
-	a.Inflight, b.Inflight = "", ""
-	a.StopRequested, b.StopRequested = false, false
-	return a == b
+	return mutationruntime.DeferredClaimIdentityEqual(a, b)
 }
 
+// checkDeferredClaim shares the claim gate with readers outside this package.
+// Only the in-memory ownership of a held claim is checked here.
 func (c *agentCommand) checkDeferredClaim(uid string, claim *deferredProcessClaim) error {
-	if claim == nil {
-		return mutationruntime.CheckDeferredClaimUnowned(c.messagePaths.registryPath, uid)
+	var held *deferredClaimRecord
+	if claim != nil {
+		if claim.command != c {
+			return fmt.Errorf("%s: %w: deferred claim changed", processResumeRefused, processhost.ErrResumeRefused)
+		}
+		held = &claim.record
 	}
-	record, err := readDeferredClaim(c.deferredClaimPath(uid))
-	if err != nil {
-		return err
-	}
-	if claim.command != c || claim.record.Agent != uid || !deferredClaimIdentityEqual(record, claim.record) || record.StopRequested || !deferredClaimLive(record) {
-		return fmt.Errorf("%s: %w: deferred claim changed", processResumeRefused, processhost.ErrResumeRefused)
-	}
-	return nil
+	return mutationruntime.CheckDeferredClaim(c.messagePaths.registryPath, uid, held)
 }
 
 func (c *agentCommand) claimDeferredProcessAgent(ctx context.Context, options processAgentResumeOptions, replacement ...bool) (*deferredProcessClaim, error) {

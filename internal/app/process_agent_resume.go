@@ -118,8 +118,10 @@ func (c *agentCommand) resumeProcessAgent(ctx context.Context, request processAg
 	if err != nil {
 		return result, err
 	}
-	if request.options.requireHostLost && candidate.HostLost == nil {
-		return result, fmt.Errorf("%s: %w: no lost owner", processResumeNotResumable, processhost.ErrResumeRefused)
+	if request.options.requireHostLost {
+		if err = mutationruntime.RequireHostLostCandidate(candidate); err != nil {
+			return result, err
+		}
 	}
 	if candidate.Record.Provider == aiModeClaude && request.options.Prompt.Kind == "" {
 		return result, fmt.Errorf("%s: %w: Claude stream resume requires an explicit first frame", processResumeRefused, processhost.ErrResumeRefused)

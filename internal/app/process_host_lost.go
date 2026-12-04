@@ -8,7 +8,6 @@ import (
 	"syscall"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
-	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
@@ -61,8 +60,5 @@ func reserveHostLostResume(reg *coremetadata.Registry, candidate processResumeCa
 
 // A private reader seam keeps kernel absence races deterministic in unit tests.
 func (c *agentCommand) readProcessIdentity() processIdentityReader {
-	if c.processIdentity != nil {
-		return c.processIdentity
-	}
-	return localipc.Process
+	return mutationruntime.KernelProcessIdentity(c.processIdentity)
 }
