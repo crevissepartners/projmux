@@ -204,6 +204,16 @@ var claudeCreateWarningTarget = agentActivationTarget{
 	paneUID: "pan-claude-shape", paneID: "%7", generation: "gen-1",
 }
 
+// shortClaudeRegistrationGrace shortens the create grace for a fixture whose
+// Claude Pane never registers, so no registration has to arrive within it. It
+// swaps a package variable: only a serial top-level test may call it.
+func shortClaudeRegistrationGrace(t *testing.T) {
+	t.Helper()
+	previous := claudeRegistrationCreateGrace
+	claudeRegistrationCreateGrace = 100 * time.Millisecond
+	t.Cleanup(func() { claudeRegistrationCreateGrace = previous })
+}
+
 // TestCreateWarnsWhenActivationFinishesWithNoRegistration covers the state that
 // used to be silent: the Pane is live and the Agent looks healthy in every
 // projection, but nothing can message it. The create still succeeds -- the

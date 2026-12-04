@@ -128,6 +128,7 @@ func TestCreateClaudeAgentWithPersonaLaunchesTheSnapshotAndAnnotatesTheAgent(t *
 }
 
 func TestCreateClaudeAgentWithInstructionsUsesLegacySnapshotAndAnnotations(t *testing.T) {
+	shortClaudeRegistrationGrace(t)
 	store := newFakeResourceStore(t)
 	tmux := newFakeTmux()
 	create, launcher := newTestAgentCreateCommand(t, store, tmux)

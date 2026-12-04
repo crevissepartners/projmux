@@ -493,6 +493,11 @@ func TestClaudeSubagentPermissionAnswersAtOnceEmptyTheSet(t *testing.T) {
 	}
 }
 
+// shortApprovalLockWait is the wait limit of a hook whose lock another side
+// already holds, and keeps until that hook has given up. Nothing has to finish
+// within it.
+const shortApprovalLockWait = 100 * time.Millisecond
+
 // A lock that cannot be taken never clears the badge, and the record says why.
 func TestClaudeSubagentPermissionAnswerWithoutTheLockKeepsTheBadge(t *testing.T) {
 	f := claudeSubagentApprovalFixture(t, "unbound")
@@ -509,6 +514,7 @@ func TestClaudeSubagentPermissionAnswerWithoutTheLockKeepsTheBadge(t *testing.T)
 		_ = unix.Flock(int(held.Fd()), unix.LOCK_UN)
 		_ = held.Close()
 	}()
+	f.cmd.claudeApprovalLockHooks = &claudeApprovalLockHooks{waitLimit: shortApprovalLockWait}
 	entry := claudeBackgroundIngest(t, f, "PostToolUse", map[string]any{"agent_id": "child-a", "tool_name": "Bash"})
 	if entry.Result != "quiet" || entry.Reason != aiIngestReasonSubagentApprovalLocked {
 		t.Fatalf("record = %+v, want the lock failure", entry)
@@ -554,10 +560,14 @@ func holdClaudeApprovalLock(t *testing.T, holder *claudeQuietHookFixture, data [
 
 // claudeApprovalRequestTimesOut runs a request while another hook holds the
 // Pane's approval lock: it gives up after the wait limit, sets the fence, and
-// projects its approval outside the lock.
+// projects its approval outside the lock. The caller holds the lock already, so
+// this request waits only the short limit; f keeps the product limit afterwards.
 func claudeApprovalRequestTimesOut(t *testing.T, f *claudeQuietHookFixture, pane *claudeSharedApprovalPane, agentID string) {
 	t.Helper()
-	if err := f.cmd.ingestClaudeHook(claudeApprovalHookPayload(t, "PermissionRequest", agentID), f.explicitPane); err != nil {
+	f.cmd.claudeApprovalLockHooks = &claudeApprovalLockHooks{waitLimit: shortApprovalLockWait}
+	err := f.cmd.ingestClaudeHook(claudeApprovalHookPayload(t, "PermissionRequest", agentID), f.explicitPane)
+	f.cmd.claudeApprovalLockHooks = nil
+	if err != nil {
 		t.Fatal(err)
 	}
 	if fence, _ := pane.option(aiPaneApprovalFenceOption); fence != claudeApprovalFenceSet {

@@ -94,6 +94,7 @@ func profileProjectRegistry(t *testing.T, registry coremetadata.Registry) coreme
 }
 
 func TestProjectProfileCreateScopeAndRoleMapping(t *testing.T) {
+	shortClaudeRegistrationGrace(t)
 	for _, explicit := range []bool{true, false} {
 		for _, target := range []string{"alpha", "beta"} {
 			t.Run(target+map[bool]string{true: "/flag", false: "/role"}[explicit], func(t *testing.T) {

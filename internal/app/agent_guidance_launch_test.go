@@ -515,6 +515,7 @@ var unreadableAgentGuidance = map[string]func(t *testing.T, path string){
 // create or a resume. The launch goes ahead without guidance, one notice
 // names the reason, and nothing is recorded.
 func TestUnreadableAgentGuidanceLaunchesWithoutItWithOneNoticeAndRecordsNothing(t *testing.T) {
+	shortClaudeRegistrationGrace(t)
 	for name, breakFile := range unreadableAgentGuidance {
 		t.Run(name, func(t *testing.T) {
 			f := newAgentGuidanceCreate(t)
@@ -624,6 +625,7 @@ func guidanceNoticeLines(stderr string) []string {
 }
 
 func TestCreateGuidanceFragmentsSnapshotAndUnavailableNotice(t *testing.T) {
+	shortClaudeRegistrationGrace(t)
 	t.Run("ordered snapshot", func(t *testing.T) {
 		f := newAgentGuidanceCreate(t)
 		dir := filepath.Join(f.paths.ConfigDir, agentguidance.FragmentsDirName)

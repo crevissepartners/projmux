@@ -17,6 +17,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/persona"
 	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/tmux"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"github.com/crevissepartners/projmux/pkg/projmux"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
@@ -259,8 +260,11 @@ func TestCreateAgentSDKRefusalsBeforeTransport(t *testing.T) {
 		{core.CreateAgentRequest{Project: "sample", Window: "w", Provider: "claude", Creator: "uid:missing"}, projmux.CodeCreateCreatorInvalid},
 		{core.CreateAgentRequest{Project: "sample", Window: "w", Provider: "claude", Effort: "bad"}, projmux.CodeCreateRequestInvalid},
 	}
+	// The fixture codex never answers, so the native probe case ends at this
+	// limit with nothing to finish inside it.
+	refusing := context.WithValue(context.Background(), mutationruntime.WaitsKey{}, mutationruntime.Waits{NativeCodex: 2 * time.Second})
 	for _, tc := range cases {
-		_, err := client.CreateAgent(context.Background(), tc.req)
+		_, err := client.CreateAgent(refusing, tc.req)
 		var refusal *projmux.Refusal
 		if !errors.As(err, &refusal) || refusal.Code != tc.code {
 			t.Fatalf("%+v: %T %v wanted %s", tc.req, err, err, tc.code)
