@@ -3,6 +3,7 @@ package diagnostics
 import (
 	"errors"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"sync"
 	"time"
@@ -41,7 +42,7 @@ func RecordOutcome(store *Store, args []string, runID, version, muxBackend strin
 		event.Result = "error"
 		// The kind follows the entrypoint's own verdict, so a failure the
 		// entrypoint prints is never journaled as a silent coded exit.
-		switch lifecycle.ClassifyFailure(commandErr, usageError).Kind {
+		switch lifecycle.ClassifyFailure(commandErr, usageError, isSubprocessExit).Kind {
 		case lifecycle.FailureUsage:
 			event.Kind = "usage"
 			event.Message = "invalid command usage"
@@ -182,4 +183,11 @@ func retiredCLINoWrite(args []string) bool {
 	default:
 		return false
 	}
+}
+
+// isSubprocessExit is the exit coder test lifecycle.ClassifyFailure asks its
+// caller for, the same one the entrypoint's verdict uses.
+func isSubprocessExit(err error) bool {
+	_, ok := err.(*exec.ExitError)
+	return ok
 }

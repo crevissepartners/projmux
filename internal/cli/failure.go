@@ -1,6 +1,10 @@
 package cli
 
-import "github.com/crevissepartners/projmux/internal/core/lifecycle"
+import (
+	"os/exec"
+
+	"github.com/crevissepartners/projmux/internal/core/lifecycle"
+)
 
 // The failure verdict lives in internal/core/lifecycle, which the diagnostics
 // journal also reads without linking this package; these keep its CLI names.
@@ -19,7 +23,14 @@ const (
 )
 
 // ClassifyFailure decides the verdict for err; see lifecycle.ClassifyFailure.
-func ClassifyFailure(err error, usage bool) Failure { return lifecycle.ClassifyFailure(err, usage) }
+func ClassifyFailure(err error, usage bool) Failure {
+	return lifecycle.ClassifyFailure(err, usage, isSubprocessExit)
+}
+
+func isSubprocessExit(err error) bool {
+	_, ok := err.(*exec.ExitError)
+	return ok
+}
 
 // FlagParseError is the usage error of a failed FlagSet.Parse when the FlagSet
 // writes to the user's stderr. The flag package has already printed the reason

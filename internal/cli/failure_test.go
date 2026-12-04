@@ -16,6 +16,16 @@ func (e testExitCoder) Error() string { return "already displayed" }
 func (e testExitCoder) ExitCode() int { return e.code }
 func (e testExitCoder) Unwrap() error { return e.cause }
 
+// testShapedExitCoder has the method set of a subprocess exit error without
+// being one.
+type testShapedExitCoder struct{ testExitCoder }
+
+func (testShapedExitCoder) Sys() any      { return nil }
+func (testShapedExitCoder) SysUsage() any { return nil }
+
+// testEmbeddedExitError wraps a real subprocess exit error by embedding it.
+type testEmbeddedExitError struct{ *exec.ExitError }
+
 type testReported struct{ reported bool }
 
 func (e testReported) Error() string         { return "flag provided but not defined: -zz" }
@@ -58,6 +68,9 @@ func TestClassifyFailureDecidesPrintExitCodeAndKind(t *testing.T) {
 		{name: "bare exit error", err: exitErr, want: Failure{ExitCode: 3, Kind: FailureExit}},
 		{name: "app coder", err: testExitCoder{code: 4}, want: Failure{ExitCode: 4, Kind: FailureExit}},
 		{name: "wrapped app coder", err: fmt.Errorf("outer: %w", testExitCoder{code: 4}), want: Failure{ExitCode: 4, Kind: FailureExit}},
+		// Only the concrete *exec.ExitError is a subprocess exit.
+		{name: "wrapped coder with the exit error methods", err: fmt.Errorf("outer: %w", testShapedExitCoder{testExitCoder{code: 7}}), want: Failure{ExitCode: 7, Kind: FailureExit}},
+		{name: "wrapped type embedding an exit error", err: fmt.Errorf("outer: %w", testEmbeddedExitError{exitErr}), want: Failure{ExitCode: 3, Kind: FailureExit}},
 		{name: "app coder wrapping exit error", err: testExitCoder{code: 5, cause: wrapped}, want: Failure{ExitCode: 5, Kind: FailureExit}},
 		// A coder's own code wins over the usage exit code, while the journal
 		// still names the usage; both halves predate the shared rule.

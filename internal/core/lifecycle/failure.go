@@ -49,17 +49,11 @@ type reportedFailure interface {
 	FailureReported() bool
 }
 
-// processExit is the shape of a subprocess *exec.ExitError: the process state
-// it embeds reports system data an app-defined exit coder does not. Core reads
-// the shape so it does not import os/exec.
-type processExit interface {
-	Sys() any
-	SysUsage() any
-}
-
 // ClassifyFailure decides the verdict for err. usage reports whether err is a
 // usage error; the caller supplies it because the usage predicate lives above
-// this package.
+// this package. isSubprocessExit reports whether the first exit coder in err's
+// chain is a subprocess *exec.ExitError itself; the caller supplies it because
+// core does not import os/exec. It must not be nil.
 //
 // An error with no exit coder in its chain is printed and exits 2 for usage, 1
 // otherwise. An app-defined coder or a bare subprocess *exec.ExitError is
@@ -71,7 +65,7 @@ type processExit interface {
 // its exit code and kind are decided as if it were printed, and the verdict is
 // marked Reported so a command that owes a silent coded exit its own line can
 // tell that nothing is owed here.
-func ClassifyFailure(err error, usage bool) Failure {
+func ClassifyFailure(err error, usage bool, isSubprocessExit func(error) bool) Failure {
 	if err == nil {
 		return Failure{}
 	}
@@ -80,8 +74,7 @@ func ClassifyFailure(err error, usage bool) Failure {
 	if errors.As(err, &coded) {
 		// Only the wrapping context is new to the user; a bare ExitError's
 		// child already spoke for itself.
-		_, subprocess := coded.(processExit)
-		f.Print = subprocess && error(coded) != err
+		f.Print = isSubprocessExit(coded) && error(coded) != err
 		f.ExitCode = coded.ExitCode()
 		if !f.Print {
 			f.Kind = FailureExit
