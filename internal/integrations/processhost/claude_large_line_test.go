@@ -3,9 +3,11 @@ package processhost
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -186,4 +188,144 @@ func TestClaudeLargeUnreadableLineIsDropped(t *testing.T) {
 		t.Fatalf("dropped marker: %+v diagnostic %q", line, s.Diagnostic)
 	}
 	usableAfter(t, p)
+}
+
+// largeFrameFixture writes one oversize frame on its own, for a
+// "fixture-large" request, without any other frame around it.
+func largeFrameFixture(encoder *json.Encoder, request map[string]any) {
+	large := strings.Repeat("A", 2<<20)
+	result := func() map[string]any {
+		return map[string]any{"type": "result", "subtype": "success", "session_id": "session", "result": large}
+	}
+	var frame map[string]any
+	switch request["kind"] {
+	case "message-start", "subagent-message-start":
+		frame = map[string]any{"type": "stream_event", "session_id": "session", "parent_tool_use_id": nil, "event": map[string]any{"type": "message_start", "message": map[string]any{"id": "large-model-message", "content": large}}}
+		if request["kind"] == "subagent-message-start" {
+			frame["parent_tool_use_id"] = "tool"
+		}
+	case "control":
+		frame = map[string]any{"type": "control_request", "request_id": "unsent", "request": map[string]any{"subtype": "can_use_tool", "tool_name": "Write", "input": map[string]any{"content": large}}}
+	case "number-session":
+		frame = result()
+		frame["session_id"] = 7
+	case "long-session":
+		frame = result()
+		frame["session_id"] = strings.Repeat("s", 4096)
+	case "object-request-id":
+		frame = map[string]any{"type": "control_cancel_request", "request_id": map[string]any{"id": "x"}, "detail": large}
+	case "deep-result":
+		frame = result()
+		frame["tool_use_result"] = json.RawMessage(strings.Repeat("[", 2000) + strings.Repeat("]", 2000))
+	case "long-number-result":
+		frame = result()
+		frame["duration"] = json.RawMessage(strings.Repeat("7", 4096))
+	case "wide-result":
+		frame = result()
+		frame["subtype"] = strings.Repeat("w", 300)
+		frame["is_error"] = true
+	default:
+		panic(request["kind"])
+	}
+	if err := encoder.Encode(frame); err != nil {
+		panic(err)
+	}
+}
+
+func largeFrame(t *testing.T, p *Handle, kind string) {
+	t.Helper()
+	fixtureFrame(t, p, map[string]any{"type": "fixture-large", "kind": kind})
+}
+
+// held opens a turn the fixture leaves running.
+func held(t *testing.T, p *Handle) {
+	t.Helper()
+	bound(t, p)
+	turn(t, p, "held", "hold")
+}
+
+func TestClaudeLargeMessageStartReleasesJoins(t *testing.T) {
+	p := start(t, testHost(t, nil), "normal")
+	held(t, p)
+	observeUntil(t, p, func(Snapshot) bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return p.turnOpen
+	})
+	if _, err := p.UserInput(context.Background(), authority(p), "join", "joined input"); err != nil {
+		t.Fatal(err)
+	}
+	largeFrame(t, p, "subagent-message-start")
+	observeUntil(t, p, func(Snapshot) bool { return len(eventsOf(p, "output")) == 1 })
+	if hasEvent(p, "joined-inputs-consumed") {
+		t.Fatal("a subagent message start released the join")
+	}
+	largeFrame(t, p, "message-start")
+	observeUntil(t, p, func(Snapshot) bool { return hasEvent(p, "joined-inputs-consumed") })
+}
+
+func TestClaudeLargeUnsentDenyStopsExplicitly(t *testing.T) {
+	var abandoned atomic.Bool
+	p := start(t, testHost(t, func(tx *Transactions, _ *Limits) {
+		tx.Current = func(context.Context, Binding) error {
+			if abandoned.Load() {
+				return errors.New("fixture ownership refused")
+			}
+			return nil
+		}
+	}), "normal")
+	bound(t, p)
+	abandoned.Store(true)
+	largeFrame(t, p, "control")
+	s := observeUntil(t, p, func(s Snapshot) bool { return s.State == "exited" })
+	if !strings.Contains(s.Failure, "fixture ownership refused") || len(s.Pending) != 0 {
+		t.Fatalf("unsent deny: %q %+v", s.Failure, s.Pending)
+	}
+}
+
+func TestClaudeLargeUnreadableIdentityIsMalformed(t *testing.T) {
+	for _, kind := range []string{"number-session", "long-session", "object-request-id"} {
+		t.Run(kind, func(t *testing.T) {
+			p := start(t, testHost(t, nil), "normal")
+			held(t, p)
+			before := len(eventsOf(p, "turn-result"))
+			largeFrame(t, p, kind)
+			s := observeUntil(t, p, func(s Snapshot) bool { return s.State == "exited" })
+			if !strings.Contains(s.Failure, "malformed Claude frame") || len(eventsOf(p, "turn-result")) != before {
+				t.Fatalf("unreadable identity: %q", s.Failure)
+			}
+		})
+	}
+}
+
+func TestClaudeLargeSkippedValuesKeepTheResult(t *testing.T) {
+	for _, kind := range []string{"deep-result", "long-number-result"} {
+		t.Run(kind, func(t *testing.T) {
+			p := start(t, testHost(t, nil), "normal")
+			held(t, p)
+			largeFrame(t, p, kind)
+			settle(t, p)
+			line, _ := droppedEvent(t, p, "turn-result")
+			if line.Type != "result" || line.Subtype != "success" {
+				t.Fatalf("dropped marker: %+v", line)
+			}
+		})
+	}
+}
+
+func TestClaudeLargeMarkerStaysUnderSmallLimit(t *testing.T) {
+	const limit = 256
+	p := start(t, testHost(t, func(_ *Transactions, l *Limits) { l.FrameBytes = limit }), "normal")
+	held(t, p)
+	largeFrame(t, p, "wide-result")
+	settle(t, p)
+	line, raw := droppedEvent(t, p, "turn-result")
+	if line.IsError == nil || !*line.IsError {
+		t.Fatalf("reduced marker lost its error state: %s", raw)
+	}
+	for _, event := range events(p) {
+		if len(event.Raw) >= limit {
+			t.Fatalf("%s event retained %d bytes under a %d byte limit", event.Kind, len(event.Raw), limit)
+		}
+	}
 }

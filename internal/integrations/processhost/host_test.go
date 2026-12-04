@@ -342,6 +342,8 @@ func fixtureProvider() {
 			_ = writer.Encode(map[string]any{"type": "result", "subtype": "error_during_execution", "session_id": "session"})
 		case "fixture-result":
 			result()
+		case "fixture-large":
+			largeFrameFixture(writer, frame)
 		case "fixture-provider-turn":
 			// A turn Claude opens itself (measured: background task completion):
 			// idle notifications, then a second init on the same session.
