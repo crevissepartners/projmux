@@ -1099,10 +1099,16 @@ func TestAgentMessageBusyHoldGapPreservesSendOrder(t *testing.T) {
 }
 
 // shortDispatchWaitStore keeps the real dispatch lock but waits only 1ms for it.
+// The send takes LockTargetDispatchContext when the store has it, and the
+// embedded Store does, so both entries must shorten the wait.
 type shortDispatchWaitStore struct{ *messagestore.Store }
 
 func (s shortDispatchWaitStore) LockTargetDispatch(agentUID string, _ time.Duration) (func(), error) {
 	return s.Store.LockTargetDispatch(agentUID, time.Millisecond)
+}
+
+func (s shortDispatchWaitStore) LockTargetDispatchContext(ctx context.Context, agentUID string, _ time.Duration) (func(), error) {
+	return s.Store.LockTargetDispatchContext(ctx, agentUID, time.Millisecond)
 }
 
 // A send that cannot take the dispatch lock called no helper. It ends failed

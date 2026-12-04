@@ -35,6 +35,7 @@ func TestMain(m *testing.M) {
 		os.Unsetenv("LC_ALL")
 		os.Unsetenv("LC_MESSAGES")
 		os.Setenv("LANG", "en_US.UTF-8")
+		defer removeSDKProductBinary()
 		return m.Run()
 	}, liveguard.ProviderOptIn(providerGuardOptInEnv...)))
 }

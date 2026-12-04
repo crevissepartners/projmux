@@ -69,6 +69,9 @@ func TestProcessOwnedAttentionFailureRetriesUnchangedSnapshot(t *testing.T) {
 	for _, provider := range []string{aiModeClaude, aiModeCodex} {
 		for _, fault := range []string{"attention-lock", "notify-push", "attention-io"} {
 			t.Run(provider+"/"+fault, func(t *testing.T) {
+				// Every case owns its Registry, attention file and queue, and
+				// mostly waits out retry intervals, so they wait together.
+				t.Parallel()
 				store, b := sessionBindingFixture(t, provider)
 				h := &attentionRetryHandle{newGenerationOwnedHandle(store, provider, b)}
 				h.ready.Sequence = 1
