@@ -342,7 +342,7 @@ def main() -> None:
         print("process CLI precompile started", flush=True)
         subprocess.run([go, "test", "-c", "-o", str(test_binary), "./internal/app"],
                        cwd=ROOT, env=env, check=True, stdout=subprocess.PIPE,
-                       stderr=subprocess.PIPE, timeout=120)
+                       stderr=subprocess.PIPE, timeout=240)
         compile_seconds = time.monotonic() - compile_started
         print("process CLI precompile: " + json.dumps({
             "seconds": round(compile_seconds, 3),

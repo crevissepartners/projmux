@@ -91,7 +91,7 @@ class ProcessHostCLIRunnerTest(unittest.TestCase):
                         Path(command[command.index("-o") + 1]).write_bytes(b"fixture-binary")
                         return subprocess.CompletedProcess(command, 0)
                     if "-c" in command:
-                        self.assertEqual(kwargs["timeout"], 120)
+                        self.assertEqual(kwargs["timeout"], 240)
                         self.assertTrue(kwargs["check"])
                         Path(command[command.index("-o") + 1]).write_bytes(b"fixture-test-binary")
                         return subprocess.CompletedProcess(command, 0)
