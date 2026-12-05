@@ -1133,10 +1133,29 @@ For a promptless Claude created through the process CLI, `StartTurn` accepts the
 first input even when its verified `SessionStart` precedes the call. Stream
 readiness still requires matching `system/init`; the hook alone is insufficient.
 `DeliverTurn` retains its existing Claude unsupported refusal with no input
-write. Remote process control has an existing 64 KiB JSON envelope limit,
-including escaped text and routing fields. This fix does not expand that limit;
-larger first frames can use the CLI's initial prompt creation path, subject to
-the existing provider frame and write budgets. SDK Agent creation remains tmux-only.
+write. Remote process control has a 64 KiB JSON envelope limit, including
+escaped text and routing fields.
+
+`handle.CheckTurnInput(agentUID, action, text)` on a prepared Registry snapshot
+reports, before anything is sent, whether `text` fits that envelope for one
+`"start"`, `"steer"` or `"deliver"` input to the process Agent as the handle
+records it. It builds the frame the send builds and measures it with the encoder
+that frames it. It judges size only and reads no file: nil does not mean that
+the input is admitted. An input over the limit is
+`CodeTurnInputTooLarge` (`turn-input-too-large`); sending it anyway fails as
+before. An unknown action is `CodeTurnInvalidInput`, an unknown Agent
+`CodeResourceNotFound`, an Agent without a current process activation
+`CodeTurnStale`, and a handle that was not prepared
+`CodePreparedSnapshotInvalid` (`TestSDKTurnInputSizeEqualsProcessSend`,
+`TestCheckTurnInputRefusals`).
+
+`projmux.CheckNewAgentTurnInput(text)` applies the same turn-envelope rule to a
+first turn start of a process Agent that does not exist yet, with the widest
+binding a create makes and the longest session id a host accepts. It does not
+judge the create itself: a create writes its first message to the provider
+without this envelope and accepts longer ones, up to the 1 MiB provider frame
+limit. It answers whether the text would fit a turn input after the create
+(`TestCheckNewAgentTurnInput`, `TestWidestNewProcessBindingCoversGenerators`).
 
 
 Deliver asks the native epoch or process owner to select idle start or busy
@@ -2609,6 +2628,14 @@ coherent exit status and classification. It is the rule the CLI applies to
 decide that a generation has ended, from the same definition. A nil receipt is
 false. It reads nothing, grants no authority and does not check that the
 binding is current (`TestMatchesProcessWaitEqualsInternal`).
+
+`projmux.SameConversation(a, b)` reports whether two `*core.AgentSessionRef`
+values, such as an Agent's `status.sessionRef` read at two times, point at the
+same conversation, by the rule the CLI applies from the same definition.
+`observedAt` does not take part, and neither do a Codex ref's
+`hasStartedTurn`, `lifecycle` and `handoverResume`. Two nil refs are the same;
+one nil ref is not. It reads nothing and grants no authority
+(`TestSameConversationEqualsInternal`).
 
 `projmux.ParseLabelCondition(raw)` parses one `key=value` label condition the way
 the CLI parses one `--selector`: key and value lose surrounding space, the value

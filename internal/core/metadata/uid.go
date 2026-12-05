@@ -43,6 +43,16 @@ func NewUID(kind Kind) (string, error) {
 	return prefix + "-" + strings.ToLower(uidEncoding.EncodeToString(buf)), nil
 }
 
+// UIDLen is the length of every uid NewUID mints for kind, 0 for a kind it
+// does not mint.
+func UIDLen(kind Kind) int {
+	prefix, ok := uidPrefixes[kind]
+	if !ok {
+		return 0
+	}
+	return len(prefix) + 1 + uidEncoding.EncodedLen(uidEntropyBytes)
+}
+
 // UIDKind reports the kind encoded in a uid prefix. It is a debugging aid;
 // ownership and lookups always go through the registry, never through the
 // prefix.
