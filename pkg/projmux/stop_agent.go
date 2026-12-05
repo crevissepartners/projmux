@@ -71,8 +71,11 @@ func (c *Client) StopAgent(ctx context.Context, req core.StopAgentRequest) (core
 		return result, stopAgentRefusal(processhost.ErrStale, result)
 	}
 	registryPath := store.PathFor(c.paths.StateDir)
-	storage := store.NewStore(registryPath)
-	stopper := mutationruntime.ProcessAgentStopper{RegistryPath: registryPath, Load: storage.LoadReadOnly, Update: storage.UpdateConvergentContext}
+	// The re-reads are degraded like the first read and CLI `agent stop`: a
+	// Registry that decodes but fails validation must not keep the provider
+	// running. Writes still validate.
+	load := func() (metadata.Registry, error) { return resources.Load(c.paths) }
+	stopper := mutationruntime.ProcessAgentStopper{RegistryPath: registryPath, Load: load, Update: store.NewStore(registryPath).UpdateConvergentContext}
 	err = stopper.StopExplicit(ctx, reg, agent.Clone(), pane.Clone())
 	if copyErr := unregisterCopy(stopper.Termination, &result.Termination); copyErr != nil {
 		return result, errors.Join(err, copyErr)
