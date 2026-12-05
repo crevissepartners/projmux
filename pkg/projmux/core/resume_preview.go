@@ -28,7 +28,7 @@ type AgentResumePreview struct {
 // PreviewResumeRequest asks for the resume preview of several process Agents.
 type PreviewResumeRequest struct {
 	// Refs follow ResumeAgentRequest.Ref, one Agent each.
-	Refs     []string
+	Refs []string
 	// HostLost applies to every Ref, as ResumeAgentRequest.HostLost does.
 	HostLost ResumeHostLostPolicy
 }
