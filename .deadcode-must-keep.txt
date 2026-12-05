@@ -790,6 +790,7 @@ agentSettingsReader.resolve	Public v0 admission-free Agent settings SDK entrypoi
 agentSettingsUnavailableReason	Shared refusal token of the public v0 Agent settings SDK entrypoints (ReadAgentSettings, ReadAgentDisplaySettingsFromSnapshot); reachable from external consumers rather than the CLI binary; covered by their CLI relaunch parity and display tests.
 aiCommand.withProcessTarget	Internal process terminal invocation binding through existing AI transport seams; retained until foreground activation supplies its caller.
 aiSummaryForKind	Fallback-locale entry point of aiSummaryForKindLocale retained as the AI notification label seam.
+answerKey	Saved answer key of the secret withholding in the public v0 stored question reads (ReadStoredQuestions, ReadStoredQuestion); reachable from external consumers rather than the CLI binary; covered by the stored read secret answer tests.
 applyCodexForeground	Internal foreground process control retained for exact per-user IPC and provider fixture proof before public activation.
 approvalRefusal	Public v0 approval SDK entrypoint or native transport adapter; external consumers use these paths, verified by approval SDK/CLI parity, boundary and field-coverage fixtures.
 archiveRoute	Client.ReadMessageArchive copies opaque routes to independent public values.

@@ -161,13 +161,44 @@ func TestSDKStoredQuestionsWithholdSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The CLI async store keys by question text whatever the provider. No
+	// current writer sets a provider or a secret there, so the file is edited.
+	plain := json.RawMessage(`[{"id":"Color?","question":"q2","options":[{"label":"hidden"}]},{"id":"q2","question":"Color?","options":[{"label":"cobalt"}]}]`)
+	cli, err := st.CLIAsyncStore().Create(uid, plain, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CLIAsyncStore().Resolve(cli.ID, uid, map[string]string{"q2": "hidden", "Color?": "cobalt"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	var disk map[string]any
+	b, err := os.ReadFile(st.CLIAsyncStore().Path())
+	if err == nil {
+		err = json.Unmarshal(b, &disk)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := disk["records"].([]any)[0].(map[string]any)
+	record["provider"], record["questions"] = "codex", crossed
+	if b, err = json.Marshal(disk); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(st.CLIAsyncStore().Path(), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	before, err := os.ReadFile(st.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliBefore, err := os.ReadFile(st.CLIAsyncStore().Path())
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, ref := context.Background(), "uid:"+uid
 	list, err := c.ReadStoredQuestions(ctx, ref)
-	if err != nil || len(list.Questions) != 6 {
+	if err != nil || len(list.Questions) != 7 {
 		t.Fatalf("%+v %v", list, err)
 	}
 	want := map[string]struct {
@@ -180,6 +211,7 @@ func TestSDKStoredQuestionsWithholdSecrets(t *testing.T) {
 		claudeWaiting.ID: {nil, true},
 		claudeCrossed.ID: {map[string]string{"Color?": "cobalt"}, false},
 		codexCrossed.ID:  {map[string]string{"q2": `["cobalt"]`}, false},
+		cli.ID:           {map[string]string{"Color?": "cobalt"}, false},
 	}
 	for _, got := range list.Questions {
 		w, ok := want[got.ID]
@@ -194,6 +226,9 @@ func TestSDKStoredQuestionsWithholdSecrets(t *testing.T) {
 	after, err := os.ReadFile(st.Path())
 	if err != nil || !bytes.Equal(before, after) || !bytes.Contains(after, []byte("hidden")) {
 		t.Fatalf("stored reads changed the store: %v", err)
+	}
+	if cliAfter, err := os.ReadFile(st.CLIAsyncStore().Path()); err != nil || !bytes.Equal(cliBefore, cliAfter) {
+		t.Fatalf("stored reads changed the CLI async store: %v", err)
 	}
 }
 

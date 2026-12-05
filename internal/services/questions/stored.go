@@ -89,6 +89,23 @@ func setItemIDs(list *List, agentUID string, async []agentquestion.Record) {
 	}
 }
 
+// answerKey is the key record's saved answers hold prompt's answer under. The
+// store that wrote the record decides it, not the provider alone:
+//   - The CLI async store (Delivery async-message) keys by question text
+//     whatever the provider: its Resolve and load check ValidateAnswers, and its
+//     result message reads Answers by text.
+//   - The held store keys a Codex answer by question ID and any other by text
+//     (Record.validateAnswers, which Store.Answer checks).
+//   - The async store holds no answers (validRecord).
+//
+// A key of one prompt can spell the other field of another.
+func answerKey(record agentquestion.Record, prompt Prompt) string {
+	if record.Provider == "codex" && record.Delivery != "async-message" {
+		return prompt.ID
+	}
+	return prompt.Question
+}
+
 // projectStored appends the stored view of each record: the shared projection,
 // except that a set holding a secret prompt keeps only the answers of its other
 // prompts, and a Codex held one is not answerable, as answer refuses it. The
@@ -103,18 +120,10 @@ func (c Service) projectStored(list *List, agent coremetadata.Agent, records []a
 			continue
 		}
 		view := &list.Questions[n]
-		// Codex keys an answer by question ID, the others by question text.
-		// A key of one prompt can spell the other field of another.
-		key := func(prompt Prompt) string {
-			if record.Provider == "codex" {
-				return prompt.ID
-			}
-			return prompt.Question
-		}
 		secret := map[string]bool{}
 		for _, prompt := range view.Prompts {
 			if prompt.IsSecret {
-				secret[key(prompt)] = true
+				secret[answerKey(record, prompt)] = true
 			}
 		}
 		if len(secret) == 0 {
@@ -123,8 +132,8 @@ func (c Service) projectStored(list *List, agent coremetadata.Agent, records []a
 		// A key a secret prompt also has cannot be told apart: it is left out.
 		kept := map[string]string{}
 		for _, prompt := range view.Prompts {
-			if answer, ok := saved[key(prompt)]; ok && !secret[key(prompt)] {
-				kept[key(prompt)] = answer
+			if answer, ok := saved[answerKey(record, prompt)]; ok && !secret[answerKey(record, prompt)] {
+				kept[answerKey(record, prompt)] = answer
 			}
 		}
 		view.Answers = kept
