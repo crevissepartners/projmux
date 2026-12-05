@@ -19,6 +19,13 @@ const (
 	CodeSkillFileNotText       Code = "skill-file-not-text"
 	CodeSkillQueryInvalid      Code = "skill-query-invalid"
 	CodeSkillAmbiguous         Code = "skill-ambiguous"
+
+	CodeSkillChanged              Code = "skill-changed"
+	CodeSkillExists               Code = "skill-exists"
+	CodeSkillReadOnly             Code = "skill-read-only"
+	CodeSkillNameReserved         Code = "skill-name-reserved"
+	CodeSkillConfirmationRequired Code = "skill-confirmation-required"
+	CodeSkillTrashUnavailable     Code = "skill-trash-unavailable"
 )
 
 func (c *Client) skillService() skills.Service {
@@ -69,6 +76,52 @@ func (c *Client) ReadSkillFile(ctx context.Context, ref core.SkillRef, path stri
 		return core.SkillFileContent{}, skillRefusal(err, "ReadSkillFile ref.Project")
 	}
 	return core.SkillFileContent(file), nil
+}
+
+// PreviewSkill applies the checks of WriteSkill to content without writing
+// anything: expectedDigest empty plans a create, otherwise an update of the
+// SKILL.md that has that digest. The confirmations WriteSkill asks for are
+// reported in the plan. It reserves nothing: WriteSkill checks again.
+func (c *Client) PreviewSkill(ctx context.Context, ref core.SkillRef, content []byte, expectedDigest string) (core.SkillPlan, error) {
+	plan, err := c.skillService().Preview(ctx, skills.Ref(ref), content, expectedDigest)
+	if err != nil {
+		return core.SkillPlan{}, skillRefusal(err, "PreviewSkill ref.Project")
+	}
+	return core.SkillPlan{
+		Key: plan.Key, Provider: plan.Provider, Scope: plan.Scope, Project: plan.Project, Name: plan.Name,
+		Action: plan.Action, Path: plan.Path, ResolvedPath: plan.ResolvedPath, Symlink: plan.Symlink,
+		CurrentDigest: plan.CurrentDigest, Digest: plan.Digest, Size: plan.Size,
+		Frontmatter: core.SkillFrontmatter(plan.Frontmatter), Errors: plan.Errors, Escalations: plan.Escalations,
+		ConfirmationRequired: plan.ConfirmationRequired, TargetConfirmationRequired: plan.TargetConfirmationRequired,
+	}, nil
+}
+
+// WriteSkill creates a skill (options.ExpectedDigest empty) or replaces the
+// SKILL.md of one that still has that digest, with at most 64 KiB of UTF-8
+// text. Only scopes user, codexHome (update only) and project are writable; new
+// Codex user skills are created in <home>/.agents/skills. The file is replaced
+// atomically and keeps its mode, and a linked SKILL.md stays a link. A refusal
+// writes nothing. The digest is checked again just before the replacement; a
+// writer that changes the file in between that check and it is not detected.
+func (c *Client) WriteSkill(ctx context.Context, ref core.SkillRef, content []byte, options core.SkillWriteOptions) (core.SkillWriteResult, error) {
+	result, err := c.skillService().Write(ctx, skills.Ref(ref), content, skills.WriteOptions(options))
+	if err != nil {
+		return core.SkillWriteResult{}, skillRefusal(err, "WriteSkill ref.Project")
+	}
+	return core.SkillWriteResult(result), nil
+}
+
+// DeleteSkill deletes one skill whose SKILL.md still has expectedDigest.
+// confirm must be true. A linked skill folder loses only the link; a real
+// folder is renamed, with its auxiliary files, into skill-trash in the Client's
+// state directory. It is refused rather than copied when that is on another
+// file system. Nothing empties or restores the trash.
+func (c *Client) DeleteSkill(ctx context.Context, ref core.SkillRef, expectedDigest string, confirm bool) (core.SkillDeleteResult, error) {
+	result, err := c.skillService().Delete(ctx, skills.Ref(ref), expectedDigest, confirm)
+	if err != nil {
+		return core.SkillDeleteResult{}, skillRefusal(err, "DeleteSkill ref.Project")
+	}
+	return core.SkillDeleteResult(result), nil
 }
 
 func publicSkill(info skills.Info) core.SkillInfo {

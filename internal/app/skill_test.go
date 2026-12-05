@@ -10,6 +10,7 @@ import (
 
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/core/skill"
 	storemetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/pkg/projmux"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
@@ -142,5 +143,67 @@ func TestSkillCLIAndSDKParity(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), test.token) || exitCodeOf(err) != test.exit || got != "" {
 			t.Errorf("%q: stdout %q, error %v", test.args, got, err)
 		}
+	}
+}
+
+func TestSkillCLIPreviewSetDelete(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := &skillCommand{homeDir: func() (string, error) { return home, nil }, lookupEnv: func(string) string { return "" }}
+	ref := []string{"made", "--provider", "claude", "--scope", "user"}
+	run := func(stdin, verb string, extra ...string) (string, error) {
+		cmd.stdin = strings.NewReader(stdin)
+		stdout, _, err := runRoute(t, cmd, append(append([]string{verb}, ref...), extra...)...)
+		return stdout, err
+	}
+	content := "---\nname: made\nallowed-tools: Read\n---\nfirst\n"
+	main := filepath.Join(home, ".claude", "skills", "made", "SKILL.md")
+
+	text, err := run(content, "preview")
+	for _, want := range []string{"create claude/user/made", main[:len(main)-len("/SKILL.md")], "allowed-tools-added", "--yes"} {
+		if err != nil || !strings.Contains(text, want) {
+			t.Errorf("preview lacks %q: %v\n%s", want, err, text)
+		}
+	}
+	if got, err := run(content, "set"); err == nil || !strings.Contains(err.Error(), "skill-confirmation-required") || exitCodeOf(err) != 2 || got != "" {
+		t.Errorf("unconfirmed set: %q %v", got, err)
+	}
+	if got, err := run(content, "set", "--yes"); err != nil || !strings.HasPrefix(got, "created skill claude/user/made sha256:") {
+		t.Fatalf("create: %q %v", got, err)
+	}
+	output, err := run("", "preview", "--expect-digest", "sha256:0", "-o", "json")
+	if err == nil || !strings.Contains(err.Error(), "skill-changed") || output != "" {
+		t.Errorf("stale preview: %q %v", output, err)
+	}
+	digest := skill.Digest([]byte(content))
+	next := content + "second\n"
+	file := filepath.Join(home, "next.md")
+	if err := os.WriteFile(file, []byte(next), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output, err = run("", "preview", "--expect-digest", digest, "--file", file, "-o", "json")
+	var plan core.SkillPlan
+	if err != nil || json.Unmarshal([]byte(output), &plan) != nil || plan.Action != "update" || plan.CurrentDigest != digest || plan.ConfirmationRequired {
+		t.Errorf("update preview: %q %v", output, err)
+	}
+	if got, err := run("", "set", "--expect-digest", digest, "--file", file); err != nil || !strings.HasPrefix(got, "updated skill ") {
+		t.Fatalf("update: %q %v", got, err)
+	}
+	if stored, err := os.ReadFile(main); err != nil || string(stored) != next {
+		t.Fatalf("stored: %q %v", stored, err)
+	}
+	digest = skill.Digest([]byte(next))
+	if _, err := run("", "delete", "--expect-digest", digest); err == nil || !strings.Contains(err.Error(), "skill-confirmation-required") {
+		t.Errorf("unconfirmed delete: %v", err)
+	}
+	got, err := run("", "delete", "--expect-digest", digest, "--yes")
+	trash := filepath.Join(home, ".local", "state", "projmux", "skill-trash")
+	if err != nil || !strings.Contains(got, "moved to "+trash) {
+		t.Fatalf("delete: %q %v", got, err)
+	}
+	if _, err := run("", "delete", "--expect-digest", digest, "--yes"); err == nil || !strings.Contains(err.Error(), "skill-not-found") || exitCodeOf(err) != 1 {
+		t.Errorf("second delete: %v", err)
 	}
 }

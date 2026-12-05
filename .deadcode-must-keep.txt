@@ -68,6 +68,7 @@ Client.DeleteProfile	Public v0 profile SDK entrypoint or refusal adapter; exerci
 Client.DeleteProjectGuidance	Public v0 Project guidance SDK entrypoint; covered by CLI/SDK parity and GOWORK=off external consumer fixtures.
 Client.DeleteProjectLinkRules	Public v0 Project link rules SDK entrypoint or its adapter; retained for external consumers and exercised by CLI/SDK parity, typed refusals, field coverage, and GOWORK=off consumer tests.
 Client.DeleteProjectLinkRulesWithOptions	Public per-call degraded Registry link rules SDK entrypoint; covered by strict parity, raw target uniqueness, no-effects admission, and external consumer tests.
+Client.DeleteSkill	Public v0 skill write SDK entrypoint; retained for external consumers and exercised by SDK, typed refusal and boundary tests.
 Client.DeliverTurn	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
 Client.DetachAgentPersona	Public exact Claude persona detach facade; the attach-source transaction and recovery are shared with CLI.
 Client.GetAISplitMode	Public v0 legacy TUI-first AI split mode read; parity and external consumer tests.
@@ -111,6 +112,7 @@ Client.PreflightWindowIntent	Public v0 Window create intent SDK closure for exte
 Client.PrepareRegistrySnapshot	Public v0 prepared Registry snapshot SDK entrypoint or its adapter (PrepareRegistrySnapshot/PreparedRegistrySnapshot.Snapshot/IsVirtualWindow); reachable from external consumers rather than the CLI binary; covered by zero-decode reuse, failed-refresh preservation, state-root, clone ownership, virtual Window parity and GOWORK=off consumer tests.
 Client.PreviewClaudeHooks	Public v0 Claude hook integration SDK entrypoint or its adapter (PreviewClaudeHooks, ApplyClaudeHooks); reachable from external consumers rather than the CLI binary; covered by CLI plan and install parity, writes-nothing, stale-base refusal and GOWORK=off consumer tests.
 Client.PreviewProfile	Public write-free profile preview SDK entrypoint, covered by no-effects, cancellation, parity and external consumer tests.
+Client.PreviewSkill	Public v0 skill write SDK entrypoint; retained for external consumers and exercised by SDK, typed refusal and boundary tests.
 Client.PublishNotificationChange	Public v0 notification queue change publish for external frontends; the binary does not import pkg/projmux, covered by TestSDKPublishNotificationChangeReachesCLISubscriber and TestSDKNotificationEventsRefusal.
 Client.ReadAgentDisplaySettingsFromSnapshot	Public v0 snapshot display settings SDK entrypoint or its adapter (ReadAgentDisplaySettingsFromSnapshot); reachable from external consumers rather than the CLI binary; covered by ReadAgentSettings parity, zero Registry read, row/filter planner count, unrelated-input independence, Cacheable failure/recovery and GOWORK=off consumer tests.
 Client.ReadAgentGuidance	Public v0 global guidance editing SDK entrypoint or adapter; covered by CLI/SDK parity and GOWORK=off external consumer fixtures.
@@ -167,6 +169,7 @@ Client.WriteProfile	Public v0 profile SDK entrypoint or refusal adapter; exercis
 Client.WriteProjectGuidance	Public v0 Project guidance SDK entrypoint; covered by CLI/SDK parity and GOWORK=off external consumer fixtures.
 Client.WriteProjectLinkRules	Public v0 Project link rules SDK entrypoint or its adapter; retained for external consumers and exercised by CLI/SDK parity, typed refusals, field coverage, and GOWORK=off consumer tests.
 Client.WriteProjectLinkRulesWithOptions	Public per-call degraded Registry link rules SDK entrypoint; covered by strict parity, raw target uniqueness, no-effects admission, and external consumer tests.
+Client.WriteSkill	Public v0 skill write SDK entrypoint; retained for external consumers and exercised by SDK, typed refusal and boundary tests.
 Client.admitPreparedResources	Public v0 prepared Registry snapshot resource view SDK entrypoint or its adapter for external frontends (Backlog 865 Task 4); the binary does not import pkg/projmux, covered by TestPreparedResourceViewsSDKCLIParity, TestPreparedResourceViewsReadOnlyTheHandle, TestPreparedResourceViewsOrderAndUnknownUIDs and TestPreparedResourceViewsRefusals.
 Client.admitPreparedSessions	Public v0 prepared-snapshot Agent/Project session list SDK name for external frontends (Backlog 802 Task 4); the binary does not import pkg/projmux, covered by TestListSessionsFromPreparedEqualsRegistryRead, TestMergeAgentSessionsEqualsInternalMerge and TestCurrentAgentSessionEqualsInternalRecordFor.
 Client.agentPersona	Public persona facade closure; admission, partial results and stop failure fixtures cover exact routing and no replay.

@@ -19,7 +19,7 @@ Commands:
   instructions  List, show, edit, set, and delete Agent instruction files
   profile   List, show, parse, preview, set, and delete named Agent profiles
   link-rules  Show, replace, and delete one Project's label link rules
-  skill     List and show Claude and Codex skills from their standard locations
+  skill     List, show, preview, write and delete Claude and Codex skills in their standard locations
   pin       Manage pinned project directories
   prune     Prune stale Projects and Agents
   quit      Quit the app-owned projmux tmux runtime

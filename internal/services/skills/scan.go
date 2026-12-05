@@ -221,27 +221,35 @@ func (s *scanner) read(e *entry, base, main string) {
 		return
 	}
 	e.content, e.info.Digest = content, skill.Digest(content)
+	header, problems := headerReport(e.info.Provider, content)
+	e.info.Frontmatter = header
+	e.info.Errors = append(e.info.Errors, problems...)
+}
+
+// headerReport reads the front matter of an entry file and lists what the
+// provider would find wrong with it.
+func headerReport(provider string, content []byte) (Frontmatter, []string) {
+	var problems []string
 	header, err := skill.ParseFrontmatter(content)
 	switch {
 	case errors.Is(err, skill.ErrNoFrontmatter):
 		// Every Claude key is optional; Codex requires name and description.
-		if e.info.Provider == ProviderCodex {
-			e.info.Errors = append(e.info.Errors, ErrorFrontmatterMissing)
+		if provider == ProviderCodex {
+			problems = append(problems, ErrorFrontmatterMissing)
 		}
-		return
+		return Frontmatter{}, problems
 	case err != nil:
-		e.info.Errors = append(e.info.Errors, ErrorFrontmatterInvalid+": "+err.Error())
-		return
+		return Frontmatter{}, append(problems, ErrorFrontmatterInvalid+": "+err.Error())
 	}
-	e.info.Frontmatter = Frontmatter(header)
-	if e.info.Provider == ProviderCodex {
+	if provider == ProviderCodex {
 		if header.Name == "" {
-			e.info.Errors = append(e.info.Errors, ErrorNameMissing)
+			problems = append(problems, ErrorNameMissing)
 		}
 		if header.Description == "" {
-			e.info.Errors = append(e.info.Errors, ErrorDescriptionMissing)
+			problems = append(problems, ErrorDescriptionMissing)
 		}
 	}
+	return Frontmatter(header), problems
 }
 
 // commands adds the legacy `<name>.md` command files of dir.

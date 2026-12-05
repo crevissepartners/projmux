@@ -79,3 +79,64 @@ type SkillFileContent struct {
 	Digest  string `json:"digest"`
 	Size    int64  `json:"size"`
 }
+
+// SkillPlan is what WriteSkill would do with the same content. Action is
+// "create" or "update". ResolvedPath is the real place of the write: the linked
+// SKILL.md target file, or else the skill folder. Symlink reports that the
+// write goes through a link, which WriteSkill accepts only with
+// SkillWriteOptions.ConfirmTarget equal to ResolvedPath
+// (TargetConfirmationRequired). Escalations names what the content adds that
+// needs SkillWriteOptions.Confirm (ConfirmationRequired): "allowed-tools-added",
+// "allowed-tools-changed", "hooks-added", "hooks-changed", "shell-added",
+// "shell-changed", "shell-command-added" and "frontmatter-unreadable". Errors
+// holds the SkillInfo error tokens the stored skill would carry.
+type SkillPlan struct {
+	Key                        string           `json:"key"`
+	Provider                   string           `json:"provider"`
+	Scope                      string           `json:"scope"`
+	Project                    string           `json:"project,omitempty"`
+	Name                       string           `json:"name"`
+	Action                     string           `json:"action"`
+	Path                       string           `json:"path"`
+	ResolvedPath               string           `json:"resolvedPath"`
+	Symlink                    bool             `json:"symlink"`
+	CurrentDigest              string           `json:"currentDigest,omitempty"`
+	Digest                     string           `json:"digest"`
+	Size                       int64            `json:"size"`
+	Frontmatter                SkillFrontmatter `json:"frontmatter"`
+	Errors                     []string         `json:"errors"`
+	Escalations                []string         `json:"escalations"`
+	ConfirmationRequired       bool             `json:"confirmationRequired"`
+	TargetConfirmationRequired bool             `json:"targetConfirmationRequired"`
+}
+
+// SkillWriteOptions guard one write. ExpectedDigest is empty to create a skill
+// and the SKILL.md digest last read to update one. Confirm accepts the plan's
+// Escalations and ConfirmTarget is the plan's ResolvedPath for a write through
+// a link.
+type SkillWriteOptions struct {
+	ExpectedDigest string
+	Confirm        bool
+	ConfirmTarget  string
+}
+
+// SkillWriteResult describes the entry file WriteSkill stored.
+type SkillWriteResult struct {
+	Key          string `json:"key"`
+	Action       string `json:"action"`
+	Path         string `json:"path"`
+	ResolvedPath string `json:"resolvedPath"`
+	Digest       string `json:"digest"`
+	Size         int64  `json:"size"`
+}
+
+// SkillDeleteResult describes one deletion. LinkOnly means the skill folder was
+// a link: only the link was removed and ResolvedPath still holds the files.
+// Otherwise the whole folder was moved to TrashPath.
+type SkillDeleteResult struct {
+	Key          string `json:"key"`
+	Path         string `json:"path"`
+	ResolvedPath string `json:"resolvedPath"`
+	LinkOnly     bool   `json:"linkOnly"`
+	TrashPath    string `json:"trashPath,omitempty"`
+}

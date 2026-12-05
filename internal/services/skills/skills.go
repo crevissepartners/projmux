@@ -1,6 +1,6 @@
-// Package skills reads the provider skills of Claude and Codex from their
-// standard locations for the CLI and the SDK. It never writes, runs or logs
-// anything it reads.
+// Package skills reads and writes the provider skills of Claude and Codex in
+// their standard locations for the CLI and the SDK. It writes only the entry
+// file of a writable skill, never runs anything and never logs content.
 package skills
 
 import (
@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -66,9 +67,16 @@ const (
 	CodeFileNotText       = "skill-file-not-text"
 	CodeQueryInvalid      = "skill-query-invalid"
 	CodeAmbiguous         = "skill-ambiguous"
+
+	CodeChanged              = "skill-changed"
+	CodeExists               = "skill-exists"
+	CodeReadOnly             = "skill-read-only"
+	CodeNameReserved         = "skill-name-reserved"
+	CodeConfirmationRequired = "skill-confirmation-required"
+	CodeTrashUnavailable     = "skill-trash-unavailable"
 )
 
-// Refusal is a rejected read.
+// Refusal is a rejected read or change.
 type Refusal struct{ Code, Name, Detail string }
 
 func (e *Refusal) Error() string { return e.Code + ": " + e.Detail }
@@ -180,6 +188,12 @@ func DefaultLocations(home, codexHome string) (Locations, error) {
 type Service struct {
 	Locations     func() (Locations, error)
 	RegistryPaths func() (config.Paths, error)
+
+	// Test seams, nil outside tests: beforeCommit runs after the checks of a
+	// change and before the final recheck, and rename moves a folder into the
+	// trash.
+	beforeCommit func()
+	rename       func(from *os.File, name string, to *os.File, destination string) error
 }
 
 // project resolves one exact Project ref to its UID and root.
@@ -256,22 +270,30 @@ func (s Service) List(ctx context.Context, query Query) ([]Info, error) {
 	return out, nil
 }
 
-// find resolves one exact ref to one scanned entry.
-func (s Service) find(ctx context.Context, ref Ref) (entry, error) {
+// checkRef refuses a ref that cannot name one skill.
+func checkRef(ref Ref) error {
 	if ref.Provider == "" || ref.Scope == "" {
-		return entry{}, &Refusal{Code: CodeQueryInvalid, Name: ref.Name, Detail: "a skill needs a provider and a scope"}
+		return &Refusal{Code: CodeQueryInvalid, Name: ref.Name, Detail: "a skill needs a provider and a scope"}
 	}
 	if err := CheckFilter(ref.Provider, ref.Scope); err != nil {
-		return entry{}, err
+		return err
 	}
 	if !skill.ValidRefName(ref.Name) {
-		return entry{}, &Refusal{Code: CodeNameInvalid, Name: ref.Name, Detail: "a skill name is one path element"}
+		return &Refusal{Code: CodeNameInvalid, Name: ref.Name, Detail: "a skill name is one path element"}
 	}
 	switch {
 	case ref.Scope == ScopeProject && ref.Project == "":
-		return entry{}, &Refusal{Code: CodeQueryInvalid, Name: ref.Name, Detail: "scope project requires a Project"}
+		return &Refusal{Code: CodeQueryInvalid, Name: ref.Name, Detail: "scope project requires a Project"}
 	case ref.Project != "" && ref.Scope != ScopeProject && ref.Scope != ScopeCommand:
-		return entry{}, &Refusal{Code: CodeQueryInvalid, Name: ref.Name, Detail: "only scope project and command take a Project"}
+		return &Refusal{Code: CodeQueryInvalid, Name: ref.Name, Detail: "only scope project and command take a Project"}
+	}
+	return nil
+}
+
+// find resolves one exact ref to one scanned entry.
+func (s Service) find(ctx context.Context, ref Ref) (entry, error) {
+	if err := checkRef(ref); err != nil {
+		return entry{}, err
 	}
 	uid, root, err := s.project(ref.Project)
 	if err != nil {

@@ -5,8 +5,8 @@
 //
 // The SDK exposes stored instructions and read-only Project, Window, Pane,
 // and Agent resource lists and descriptions, runtime inventories, Agent capabilities,
-// provider model suggestions, stored profile list/read/write/delete, Claude and Codex skill list/read from
-// their standard locations, Project link rule
+// provider model suggestions, stored profile list/read/write/delete, Claude and Codex skill
+// list/read/preview/write/delete in their standard locations, Project link rule
 // read/write (including dry-run)/delete, central settings,
 // saved usage snapshots/history, usage refresh and history append, notification list/ack, and Agent question list/answer. Public resource types live in
 // pkg/projmux/core and mirror CLI JSON, including list-only context. The CLI and SDK execute
