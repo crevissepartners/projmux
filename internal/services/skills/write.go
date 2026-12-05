@@ -249,6 +249,39 @@ func unlinked(base, dir, name string) (string, error) {
 	return filepath.Join(real, relative, name), nil
 }
 
+// settled is where dir is or would be made: its nearest existing folder
+// resolved, with the missing names below it, so that a place which does not
+// exist yet is compared too. A path that cannot be resolved for another reason
+// is compared as written.
+func settled(dir string) string {
+	existing := filepath.Clean(dir)
+	var missing []string
+	for links := 0; ; {
+		real, err := filepath.EvalSymlinks(existing)
+		if err == nil {
+			return filepath.Join(append([]string{real}, missing...)...)
+		}
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return filepath.Clean(dir)
+		}
+		parent := filepath.Dir(existing)
+		// A broken link says where the folder would be made.
+		if target, err := os.Readlink(existing); err == nil && links < 40 {
+			links++
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(parent, target)
+			}
+			existing = filepath.Clean(target)
+			continue
+		}
+		if parent == existing {
+			return filepath.Clean(dir)
+		}
+		missing = append([]string{filepath.Base(existing)}, missing...)
+		existing = parent
+	}
+}
+
 // readOnlyTarget refuses a real path inside a location projmux never writes,
 // which a link in a writable location could otherwise reach.
 func readOnlyTarget(at Locations, root, name, path string) error {
@@ -266,11 +299,10 @@ func readOnlyTarget(at Locations, root, name, path string) error {
 		places = append(places, struct{ reason, dir string }{ScopeCommand, filepath.Join(root, ".claude", "commands")})
 	}
 	for _, place := range places {
-		real, err := filepath.EvalSymlinks(place.dir)
-		if err != nil {
+		if !filepath.IsAbs(place.dir) {
 			continue
 		}
-		if _, inside := within(real, path); inside {
+		if _, inside := within(settled(place.dir), path); inside {
 			return &Refusal{Code: CodeReadOnly, Name: name, Detail: fmt.Sprintf("%q is in a read-only location: %s", path, place.reason)}
 		}
 	}
@@ -591,8 +623,9 @@ func (m *madeFolders) add(anchor *os.Root, relative string) {
 }
 
 // remove takes back, innermost first, every folder that is still the one made
-// and is empty. It never removes a file or a link. It returns the innermost
-// name it had to leave.
+// and is empty. It never removes a file or a link. The identity check and the
+// removal are two steps, so another empty folder put under the name in between
+// can be removed. It returns the innermost name it had to leave.
 func (m madeFolders) remove(anchor *os.Root) (left string) {
 	for _, folder := range slices.Backward(m) {
 		now, err := anchor.Lstat(folder.relative)
@@ -787,6 +820,11 @@ func (s Service) Delete(ctx context.Context, ref Ref, expectedDigest string, con
 	if err != nil || !os.SameFile(now, opened) || !same() {
 		return DeleteResult{}, changed(ref.Name, state.key)
 	}
+	// The handle can outlive its name: what is reported as TrashPath has to be
+	// the folder the rename goes into.
+	if !namesTrash(trashPath, trashRoot) {
+		return DeleteResult{}, &Refusal{Code: CodeTrashUnavailable, Name: ref.Name, Detail: fmt.Sprintf("%q changed while the deletion ran; nothing was deleted", trashPath)}
+	}
 	rename := s.rename
 	if rename == nil {
 		rename = renameAt
@@ -832,6 +870,17 @@ func openTrash(stateDir, name string) (*os.Root, error) {
 		return nil, refused
 	}
 	return trash, nil
+}
+
+// namesTrash reports whether path is still the plain folder held. A change
+// between this check and a following rename is not detected.
+func namesTrash(path string, held *os.Root) bool {
+	now, err := os.Lstat(path)
+	if err != nil || !now.IsDir() {
+		return false
+	}
+	opened, err := held.Stat(".")
+	return err == nil && os.SameFile(now, opened)
 }
 
 // renameAt renames between two open folders.

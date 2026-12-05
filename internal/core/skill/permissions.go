@@ -22,6 +22,9 @@ var (
 	commandFence = regexp.MustCompile("^[ \t]*(```+|~~~+)[ \t]*!")
 	// plainFence opens any other fenced block.
 	plainFence = regexp.MustCompile("^[ \t]*(```+|~~~+)")
+	// fenceLine splits a line that may open or close a block into its indent,
+	// its marker and what follows.
+	fenceLine = regexp.MustCompile("^([ \t]*)(`{3,}|~{3,})(.*)$")
 	// yamlAlias is a value taken from elsewhere in the header.
 	yamlAlias = regexp.MustCompile(`(^|[\s\[{,])\*[A-Za-z0-9_-]+`)
 )
@@ -29,8 +32,9 @@ var (
 // Escalations lists, in a fixed order, what after adds compared with before,
 // which is nil for a new skill. It is empty when after adds nothing. A command
 // counts as already there only when the same text stood in the same region:
-// header, body, or a fenced example inside either. A header projmux cannot read
-// is reported rather than assumed harmless.
+// header, body, or a fenced example inside either. From the first fence that can
+// be read more than one way on, no command counts as already there. A header
+// projmux cannot read is reported rather than assumed harmless.
 func Escalations(before, after []byte) []string {
 	out := []string{}
 	if bytes.Equal(before, after) {
@@ -57,7 +61,7 @@ func Escalations(before, after []byte) []string {
 	existing := commandsByRegion(before)
 	for _, command := range commandsByRegion(after) {
 		i := slices.Index(existing, command)
-		if i < 0 {
+		if i < 0 || command.doubtful {
 			return append(out, EscalationShellCommandAdded)
 		}
 		existing = slices.Delete(existing, i, i+1)
@@ -117,11 +121,18 @@ func permissionBlocks(content []byte) (map[string]string, bool) {
 	return blocks, true
 }
 
+// shellCommand is one command and where it stands. doubtful means the fences
+// around it do not say whether it is an example.
+type shellCommand struct {
+	text     string
+	doubtful bool
+}
+
 // commandsByRegion lists the commands of content, each tagged with where it
 // stands, so that text which did not run before is never taken for a command
 // that already did. Content whose header cannot be read has no known regions:
 // it is tagged apart from every readable one.
-func commandsByRegion(content []byte) []string {
+func commandsByRegion(content []byte) []shellCommand {
 	if len(content) == 0 {
 		return nil
 	}
@@ -142,16 +153,18 @@ func commandsByRegion(content []byte) []string {
 // shellCommands lists every line with an inline !`command` and every fenced
 // command block, as written. One inside another fenced block is tagged as an
 // example of its region.
-func shellCommands(lines []string, region string) []string {
-	var out []string
+func shellCommands(lines []string, region string) []shellCommand {
+	var out []shellCommand
+	clear := unambiguousLines(lines)
 	outer := ""
-	tag := func(command string) string {
+	tag := func(start int, command string) shellCommand {
 		if outer != "" {
-			return region + " example\n" + command
+			return shellCommand{region + " example\n" + command, start >= clear}
 		}
-		return region + "\n" + command
+		return shellCommand{region + "\n" + command, start >= clear}
 	}
 	for i := 0; i < len(lines); i++ {
+		start := i
 		line := strings.TrimRight(lines[i], " \t\r")
 		if match := commandFence.FindStringSubmatch(line); match != nil {
 			block := []string{strings.TrimSpace(line)}
@@ -163,7 +176,7 @@ func shellCommands(lines []string, region string) []string {
 				}
 				block = append(block, inner)
 			}
-			out = append(out, tag(strings.Join(block, "\n")))
+			out = append(out, tag(start, strings.Join(block, "\n")))
 			continue
 		}
 		if match := plainFence.FindStringSubmatch(line); match != nil {
@@ -175,8 +188,40 @@ func shellCommands(lines []string, region string) []string {
 			}
 		}
 		if strings.Contains(line, "!`") {
-			out = append(out, tag(strings.TrimSpace(line)))
+			out = append(out, tag(start, strings.TrimSpace(line)))
 		}
 	}
 	return out
+}
+
+// unambiguousLines counts the leading lines whose fences can be read only one
+// way: every block opens and closes with at most three spaces before it, closes
+// with its own marker and holds no other fence line. The count ends where the
+// first block that breaks this starts.
+func unambiguousLines(lines []string) int {
+	opener, marker := 0, ""
+	for i, line := range lines {
+		match := fenceLine.FindStringSubmatch(strings.TrimRight(line, " \t\r"))
+		if match == nil {
+			continue
+		}
+		indent, fence, rest := match[1], match[2], match[3]
+		shallow := len(indent) <= 3 && !strings.Contains(indent, "\t")
+		switch {
+		case marker == "":
+			// A backtick in the text after backticks makes it inline code.
+			if !shallow || fence[0] == '`' && strings.Contains(rest, "`") {
+				return i
+			}
+			opener, marker = i, fence
+		case shallow && rest == "" && fence[0] == marker[0] && len(fence) >= len(marker):
+			marker = ""
+		default:
+			return opener
+		}
+	}
+	if marker != "" {
+		return opener
+	}
+	return len(lines)
 }

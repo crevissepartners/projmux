@@ -390,6 +390,25 @@ func TestReadOnlyParentsRefuseChanges(t *testing.T) {
 	moved := f.at
 	moved.ClaudeManaged = moved.Home
 	f.service.Locations = func() (Locations, error) { return moved, nil }
+	// The read-only place does not exist yet: a create would make it.
+	before = tree(t, f.root)
+	if _, err := f.service.Write(ctx, claudeUser("fresh"), []byte("x\n"), WriteOptions{}); code(err) != CodeReadOnly {
+		t.Errorf("create of a missing read-only place: %v", err)
+	}
+	unchangedTree(t, f.root, before)
+
+	// So does a broken link that points where the create would go.
+	linked := moved
+	linked.ClaudeManaged = filepath.Join(f.root, "managed-link")
+	link(t, filepath.Join(f.at.Home, ".claude"), filepath.Join(linked.ClaudeManaged, ".claude"))
+	f.service.Locations = func() (Locations, error) { return linked, nil }
+	before = tree(t, f.root)
+	if _, err := f.service.Write(ctx, claudeUser("fresh"), []byte("x\n"), WriteOptions{}); code(err) != CodeReadOnly {
+		t.Errorf("create of a linked read-only place: %v", err)
+	}
+	unchangedTree(t, f.root, before)
+
+	f.service.Locations = func() (Locations, error) { return moved, nil }
 	if err := os.Mkdir(filepath.Join(f.at.Home, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -424,6 +443,44 @@ func TestDeleteRefusesAnUnusableTrash(t *testing.T) {
 				t.Errorf("delete: %v", err)
 			}
 			unchangedTree(t, f.root, before)
+		})
+	}
+}
+
+// A trash replaced after it was opened takes nothing, and the skill stays.
+func TestDeleteRefusesAReplacedTrash(t *testing.T) {
+	for name, replace := range map[string]func(t *testing.T, f fixture, trash string){
+		"folder": func(t *testing.T, _ fixture, trash string) {
+			if err := os.Mkdir(trash, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"link to the moved trash": func(t *testing.T, _ fixture, trash string) { link(t, trash+"-moved", trash) },
+		"nothing":                 func(*testing.T, fixture, string) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := writeFixture(t)
+			skills := filepath.Join(f.at.Home, ".claude", "skills")
+			add(t, skills, "mine")
+			paths, err := f.service.RegistryPaths()
+			if err != nil {
+				t.Fatal(err)
+			}
+			trash := filepath.Join(paths.StateDir, trashFolder)
+			before := tree(t, filepath.Join(skills, "mine"))
+			f.service.beforeCommit = func() {
+				if err := os.Rename(trash, trash+"-moved"); err != nil {
+					t.Fatal(err)
+				}
+				replace(t, f, trash)
+			}
+			if _, err := f.service.Delete(context.Background(), claudeUser("mine"), digest(header("mine")), true); code(err) != CodeTrashUnavailable {
+				t.Errorf("delete: %v", err)
+			}
+			unchangedTree(t, filepath.Join(skills, "mine"), before)
+			if items, err := os.ReadDir(trash + "-moved"); err != nil || len(items) != 0 {
+				t.Errorf("moved trash: %v %v", items, err)
+			}
 		})
 	}
 }

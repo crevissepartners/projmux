@@ -102,9 +102,12 @@ func (c *Client) PreviewSkill(ctx context.Context, ref core.SkillRef, content []
 // Codex user skills are created in <home>/.agents/skills. The file is replaced
 // atomically and keeps its mode, and a linked SKILL.md stays a link. A create
 // never replaces anything and needs a file system with hard links. A refusal
-// writes nothing; a create that another writer disturbed names in its refusal a
-// folder it made and could not take back. The digest is checked again just before the replacement; a
-// writer that changes the file in between that check and it is not detected.
+// writes no SKILL.md. A create that fails takes back the folders it made,
+// removing only empty folders, and names in its refusal one it could not take
+// back; an empty folder another writer puts under the same name between that
+// check and the removal can be removed. The digest is checked again just before
+// the replacement; a writer that changes the file in between that check and it
+// is not detected.
 func (c *Client) WriteSkill(ctx context.Context, ref core.SkillRef, content []byte, options core.SkillWriteOptions) (core.SkillWriteResult, error) {
 	result, err := c.skillService().Write(ctx, skills.Ref(ref), content, skills.WriteOptions(options))
 	if err != nil {
@@ -117,8 +120,9 @@ func (c *Client) WriteSkill(ctx context.Context, ref core.SkillRef, content []by
 // confirm must be true. A linked skill folder loses only the link; a real
 // folder is renamed, with its auxiliary files, into skill-trash in the Client's
 // state directory. It is refused rather than copied when that is on another
-// file system, and when skill-trash is a link or not a folder. Nothing empties
-// or restores the trash.
+// file system, and when skill-trash is a link or not a folder, also when it
+// became so during the call. A change of skill-trash between the last check and
+// the move is not detected. Nothing empties or restores the trash.
 func (c *Client) DeleteSkill(ctx context.Context, ref core.SkillRef, expectedDigest string, confirm bool) (core.SkillDeleteResult, error) {
 	result, err := c.skillService().Delete(ctx, skills.Ref(ref), expectedDigest, confirm)
 	if err != nil {
