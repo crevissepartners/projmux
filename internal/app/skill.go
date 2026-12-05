@@ -130,6 +130,10 @@ func (c *skillCommand) runShow(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// A bad value is reported before a missing name, as the flag's own refusal.
+	if err := skills.CheckFilter(ref.Provider, ref.Scope); err != nil {
+		return skillError("skill show", err)
+	}
 	if len(operands) != 1 {
 		printRouteUsage(stderr, "skill show")
 		return usageError("skill show requires exactly one <name>")

@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -218,12 +219,14 @@ func (s Service) project(ref string) (uid, root string, err error) {
 	return uid, root, nil
 }
 
-func checkFilter(provider, scope string) error {
+// CheckFilter refuses a provider or scope outside the closed sets and names the
+// given value. Empty values are accepted.
+func CheckFilter(provider, scope string) error {
 	if provider != "" && !slices.Contains(providers, provider) {
-		return &Refusal{Code: CodeQueryInvalid, Detail: "provider must be claude or codex"}
+		return &Refusal{Code: CodeQueryInvalid, Detail: fmt.Sprintf("provider must be claude or codex, got %q", provider)}
 	}
 	if scope != "" && !slices.Contains(scopes, scope) {
-		return &Refusal{Code: CodeQueryInvalid, Detail: "scope must be user, codexHome, project, synced, plugin, system, admin or command"}
+		return &Refusal{Code: CodeQueryInvalid, Detail: fmt.Sprintf("scope must be user, codexHome, project, synced, plugin, system, admin or command, got %q", scope)}
 	}
 	return nil
 }
@@ -231,7 +234,7 @@ func checkFilter(provider, scope string) error {
 // List returns matching skills sorted by provider, scope and name. Collision
 // marks are computed over every location before filtering.
 func (s Service) List(ctx context.Context, query Query) ([]Info, error) {
-	if err := checkFilter(query.Provider, query.Scope); err != nil {
+	if err := CheckFilter(query.Provider, query.Scope); err != nil {
 		return nil, err
 	}
 	if query.Scope == ScopeProject && query.Project == "" {
@@ -259,7 +262,7 @@ func (s Service) find(ctx context.Context, ref Ref) (entry, error) {
 	if ref.Provider == "" || ref.Scope == "" {
 		return entry{}, &Refusal{Code: CodeQueryInvalid, Name: ref.Name, Detail: "a skill needs a provider and a scope"}
 	}
-	if err := checkFilter(ref.Provider, ref.Scope); err != nil {
+	if err := CheckFilter(ref.Provider, ref.Scope); err != nil {
 		return entry{}, err
 	}
 	if !skill.ValidRefName(ref.Name) {
