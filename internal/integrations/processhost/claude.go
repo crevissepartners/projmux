@@ -91,11 +91,14 @@ func (p *Handle) checkClaudeHookLocked(ctx context.Context, binding Binding, pid
 	return current.Err()
 }
 
+// MaxClaudeSessionID bounds the session id a Claude process host accepts.
+const MaxClaudeSessionID = 256
+
 func (p *Handle) observedClaudeHookLocked(ctx context.Context, binding Binding, pid int, session string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if binding != p.launch.Binding || p.adapter != nil || pid <= 0 || pid != p.pid || session == "" || len(session) > 256 ||
+	if binding != p.launch.Binding || p.adapter != nil || pid <= 0 || pid != p.pid || session == "" || len(session) > MaxClaudeSessionID ||
 		(p.session != "" && p.session != session) || (p.hookSession != "" && p.hookSession != session) {
 		return ErrStale
 	}

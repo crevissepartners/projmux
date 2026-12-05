@@ -11,13 +11,21 @@ import (
 // RecordAutomaticRemovals appends one best-effort row per removed Agent after commit.
 // Automatic routes carry no ambient actor identity.
 
+const (
+	operationIDPrefix = "op-"
+	operationIDBytes  = 8
+)
+
+// OperationIDLen is the length of every identifier NewOperationID mints.
+var OperationIDLen = len(operationIDPrefix) + hex.EncodedLen(operationIDBytes)
+
 // NewOperationID mints the shared operation identifier for creation and deletion.
 func NewOperationID() (string, error) {
-	b := make([]byte, 8)
+	b := make([]byte, operationIDBytes)
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("create: read operation id entropy: %w", err)
 	}
-	return "op-" + hex.EncodeToString(b), nil
+	return operationIDPrefix + hex.EncodeToString(b), nil
 }
 func RecordAutomaticRemovals(stateDir func() (string, error), before, after coremetadata.Registry, operation string, stderr io.Writer) {
 	recordAutomaticRemovals(stateDir, before, after, operation, DeletionActor{}, false, stderr)

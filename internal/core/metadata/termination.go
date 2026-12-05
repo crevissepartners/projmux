@@ -27,7 +27,14 @@ func NewGeneration() (string, error) {
 	if _, err := rand.Read(buf); err != nil {
 		return "", fmt.Errorf("metadata: read activation generation entropy: %w", err)
 	}
-	return "gen-" + strings.ToLower(uidEncoding.EncodeToString(buf)), nil
+	return generationPrefix + strings.ToLower(uidEncoding.EncodeToString(buf)), nil
+}
+
+const generationPrefix = "gen-"
+
+// GenerationLen is the length of every generation NewGeneration mints.
+func GenerationLen() int {
+	return len(generationPrefix) + uidEncoding.EncodedLen(generationEntropyBytes)
 }
 
 // TerminationSource is the closed provenance vocabulary of one receipt.

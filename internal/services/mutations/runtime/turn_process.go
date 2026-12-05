@@ -37,15 +37,15 @@ func CallProcessTurn(ctx context.Context, registryPath string, load func() (meta
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
-	pane, ok := reg.Pane(a.Status.PaneRef)
-	if !ok || pane.Status.ProcessSession == nil {
+	pane, ok := processTurnPane(reg, a)
+	if !ok {
 		return out, processhost.ErrStale
 	}
 	session := pane.Status.ProcessSession
 	b := session.Binding
 	out.Generation, out.ThreadID = b.Generation, session.ThreadID
-	activation, provider, ok := reg.CurrentProcessActivation(b)
-	if !ok || provider != a.Spec.Provider {
+	activation, provider, ok := processTurnActivation(reg, a, b)
+	if !ok {
 		return out, processhost.ErrStale
 	}
 	name := "/host.sock"
@@ -57,26 +57,12 @@ func CallProcessTurn(ctx context.Context, registryPath string, load func() (meta
 	if err != nil {
 		return out, fmt.Errorf("process-host-unavailable: %w", err)
 	}
-	var nonce [8]byte
+	var nonce [processTurnOperationBytes]byte
 	if _, err = rand.Read(nonce[:]); err != nil {
 		return out, err
 	}
-	out.Operation = "op-" + hex.EncodeToString(nonce[:])
-	action := req.Action
-	switch action {
-	case "start":
-		action = "turn"
-	case "steer":
-		action = "user-steer"
-	case "deliver":
-		action = "user-deliver"
-	}
-	sessionID := session.SessionID
-	if provider == "codex" {
-		sessionID = session.ThreadID
-	}
-	binding := processhost.Binding{Host: b.HostInstanceID, Project: b.ProjectUID, Window: b.WindowUID, Agent: b.AgentUID, Pane: b.PaneUID, Generation: b.Generation, Operation: b.OperationID}
-	request := processTurnEnvelope{Foreground: &processTurnRequest{Authority: processhost.Authority{Binding: binding, Connection: b.OperationID, Session: sessionID}, Action: action, Operation: out.Operation, Prompt: req.Text, Turn: session.TurnID}}
+	out.Operation = processTurnOperationPrefix + hex.EncodeToString(nonce[:])
+	request := newProcessTurnEnvelope(b, processTurnSession(provider, session), session.TurnID, processTurnAction(req.Action), out.Operation, req.Text)
 	latest, err := load()
 	if err != nil {
 		return out, err
