@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,10 +12,8 @@ import (
 )
 
 // TestSDKHostLostVerdictParity records a lost host through the real CLI and
-// requires the read-only verdict to agree with PrepareAgentResume(AllowHostLost):
-// a Claude Agent is prepared and a candidate with the prepared proof's
-// conversation and binding; a Codex Agent is a candidate too while the prepare
-// entry refuses it as not Claude. The verdict's Client cannot start an owner.
+// requires the read-only verdict to name that record as a candidate for both
+// providers. The verdict's Client cannot start an owner.
 func TestSDKHostLostVerdictParity(t *testing.T) {
 	if os.Getenv("PMX_TEST_CLI") == "" {
 		t.Skip("copied CLI required")
@@ -32,7 +29,6 @@ func TestSDKHostLostVerdictParity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			prepared, prepareErr := client.PrepareAgentResume(ctx, core.PrepareAgentResumeRequest{Ref: ref, AllowHostLost: true})
 			handle, _, err := client.PrepareRegistrySnapshot(ctx, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -49,18 +45,8 @@ func TestSDKHostLostVerdictParity(t *testing.T) {
 			if !verdict.Candidate || !verdict.HostIdentityAbsent || !verdict.ChildIdentityAbsent || !verdict.ActivationAbsent || verdict.AgentUID != old.Binding.AgentUID || verdict.PaneUID != old.Binding.PaneUID || verdict.Binding.Generation != old.Binding.Generation || verdict.Binding.OperationID != old.Binding.OperationID {
 				t.Fatalf("verdict %+v for recorded %+v", verdict, old.Binding)
 			}
-			if provider == aiModeCodex {
-				var refusal *projmux.Refusal
-				if !errors.As(prepareErr, &refusal) || refusal.Code != projmux.CodeResumeRequestInvalid || verdict.Conversation != old.ThreadID {
-					t.Fatalf("codex: verdict %+v prepare %v", verdict, prepareErr)
-				}
-				return
-			}
-			if prepareErr != nil {
-				t.Fatal(prepareErr)
-			}
-			if got := prepared.Preparation; got.AgentUID != verdict.AgentUID || got.PaneUID != verdict.PaneUID || got.Conversation != verdict.Conversation || got.Binding != verdict.Binding || !got.HostLost {
-				t.Fatalf("prepared %+v differs from verdict %+v", got, verdict)
+			if provider == aiModeCodex && verdict.Conversation != old.ThreadID {
+				t.Fatalf("codex: verdict %+v", verdict)
 			}
 		})
 	}

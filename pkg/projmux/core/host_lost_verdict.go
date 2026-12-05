@@ -11,9 +11,9 @@ type ReadAgentHostLostRequest struct {
 // ChildIdentityAbsent each report that the kernel proved the recorded host
 // process or provider child gone (or replaced); ActivationAbsent is both.
 // Candidate is true when the Agent is a host-lost resume candidate. It is
-// evidence for the host-lost recovery branch of PrepareAgentResume(AllowHostLost),
-// not an acceptance: the prepared launch record, claim and provider are judged
-// there, and an ordinary retired or activation-less resume is Candidate=false.
+// evidence for the host-lost recovery branch of a resume, not an acceptance: the
+// launch record, claim and provider are judged there, and an ordinary retired or
+// activation-less resume is Candidate=false.
 // A tmux Agent or an Agent without a recorded activation is Candidate=false with
 // every reason false. A live host is Candidate=false, but ChildIdentityAbsent
 // is reported on its own, so it can be true beside a live host. Binding is the

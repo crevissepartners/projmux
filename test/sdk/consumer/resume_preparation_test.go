@@ -17,9 +17,7 @@ import (
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
-// The caller-exit lifecycle test also exercises the positive Prepare -> Validate
-// -> Resume path against the same fixture CLI with only public imports.
-func TestSDKPrepareAgentResumePublicConsumer(t *testing.T) {
+func TestSDKReadAgentHostLostPublicConsumer(t *testing.T) {
 	root := t.TempDir()
 	c, err := projmux.NewClient(projmux.Options{HomeDir: root, ConfigDir: filepath.Join(root, "config"), StateDir: filepath.Join(root, "state")})
 	if err != nil {
@@ -27,41 +25,15 @@ func TestSDKPrepareAgentResumePublicConsumer(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	var prepared core.PrepareAgentResumeResult
-	prepared, err = c.PrepareAgentResume(ctx, core.PrepareAgentResumeRequest{Ref: "uid:agent", Binding: core.ProcessBinding{Generation: "observed"}, AllowHostLost: true})
-	if !errors.Is(err, context.Canceled) || prepared != (core.PrepareAgentResumeResult{}) {
-		t.Fatal(prepared, err)
-	}
-	var proof core.AgentResumePreparation
-	proof, err = c.ValidateAgentResumePreparation(ctx, core.ValidateAgentResumePreparationRequest{Ref: "uid:agent", Preparation: core.AgentResumePreparation{AgentUID: "agent", HostLost: true}})
-	if !errors.Is(err, context.Canceled) || proof != (core.AgentResumePreparation{}) {
-		t.Fatal(proof, err)
-	}
-	proof, err = c.ValidateAgentResumePreparationFromPrepared(ctx, nil, core.ValidateAgentResumePreparationRequest{Ref: "uid:agent"})
-	if !errors.Is(err, context.Canceled) || proof != (core.AgentResumePreparation{}) {
-		t.Fatal(proof, err)
-	}
-	_, err = c.ValidateAgentResumePreparationFromPrepared(context.Background(), nil, core.ValidateAgentResumePreparationRequest{Ref: "uid:agent"})
-	var invalid *projmux.Refusal
-	if !errors.As(err, &invalid) || invalid.Code != projmux.CodePreparedSnapshotInvalid {
-		t.Fatal(err)
-	}
 	var verdict core.AgentHostLostVerdict
 	verdict, err = c.ReadAgentHostLostFromPrepared(ctx, nil, core.ReadAgentHostLostRequest{Ref: "uid:agent"})
 	if !errors.Is(err, context.Canceled) || verdict != (core.AgentHostLostVerdict{}) {
 		t.Fatal(verdict, err)
 	}
 	_, err = c.ReadAgentHostLostFromPrepared(context.Background(), nil, core.ReadAgentHostLostRequest{Ref: "uid:agent"})
+	var invalid *projmux.Refusal
 	if !errors.As(err, &invalid) || invalid.Code != projmux.CodePreparedSnapshotInvalid {
 		t.Fatal(err)
-	}
-	_, err = c.PrepareAgentResume(context.Background(), core.PrepareAgentResumeRequest{})
-	var refused *projmux.Refusal
-	if !errors.As(err, &refused) || refused.Code != projmux.CodeSelectorInvalid {
-		t.Fatal(err)
-	}
-	if projmux.CodeResumePreparationStale != "process-resume-preparation-stale" {
-		t.Fatal("public code changed")
 	}
 }
 

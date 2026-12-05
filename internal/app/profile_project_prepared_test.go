@@ -99,7 +99,7 @@ func TestProjectProfilePreviousRecoveryRefusesWithoutChangingState(t *testing.T)
 				t.Fatal(err)
 			}
 			if action == "prepare-again" {
-				_, err = c.prepareOwnedClaudeResume(context.Background(), opts)
+				_, err = c.freezeDeferredClaudeLaunch(context.Background(), opts)
 			} else {
 				opts.Prompt = processResumeFirstFrame{Kind: "user", Text: "must not restore foreign profile"}
 				_, err = c.resumeProcessAgent(context.Background(), processAgentResumeRequest{options: opts})

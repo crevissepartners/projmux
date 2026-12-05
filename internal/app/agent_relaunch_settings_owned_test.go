@@ -250,7 +250,7 @@ func TestOwnedProcessSettingsActualCLI(t *testing.T) {
 			wireBefore, _ := os.ReadFile(f.trace)
 			var prepared agentHostTransferResult
 			if mode == "resume-without-plan" {
-				prepared, err = c.prepareOwnedClaudeResume(ctx, opts)
+				prepared, err = c.freezeDeferredClaudeLaunch(ctx, opts)
 			} else {
 				prepared, err = c.runOwnedProcessRelaunch(ctx, reg, source.Clone(), agentRelaunchRequest{agentRef: first.ref, model: "new-model", effort: "high"})
 			}
@@ -271,14 +271,6 @@ func TestOwnedProcessSettingsActualCLI(t *testing.T) {
 			frozen, err := c.readDeferredLaunch(uid)
 			if err != nil || frozen == nil || !frozen.Matches(deferredCandidate(t, f, first.ref)) || deferredLaunchDigest(frozen) != prepared.Prepared.LaunchDigest {
 				t.Fatal("Prepared lacks durable recipe proof", err)
-			}
-			if mode == "resume-without-plan" {
-				// The ordinary (not host-lost) prepare wire reports the same frozen
-				// settings application the private producer returned.
-				_, reported, e := runResumePreparation(ctx, c, processDetachedResumeRequest{Agent: uid, PreparationAction: "prepare"})
-				if e != nil || reported == nil || len(reported.Entries) == 0 || !reflect.DeepEqual(reported, prepared.Result.SettingsApplication) || !reflect.DeepEqual(reported, frozenAgentSettingsApplication(frozen, true)) {
-					t.Fatalf("prepare wire settings application %+v err=%v, producer %+v", reported, e, prepared.Result.SettingsApplication)
-				}
 			}
 			launchPath := c.deferredStatePath("deferred-launches", uid)
 			launchBefore, _ := os.ReadFile(launchPath)
@@ -309,7 +301,7 @@ func TestOwnedProcessSettingsActualCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 			legacyBefore, _ := os.ReadFile(launchPath)
-			_, refusal := c.prepareOwnedClaudeResume(ctx, opts)
+			_, refusal := c.freezeDeferredClaudeLaunch(ctx, opts)
 			legacyAfter, _ := os.ReadFile(launchPath)
 			wireLegacy, _ := os.ReadFile(f.trace)
 			unchangedLegacy := reflect.DeepEqual(after, mustRegistry(t, f)) && bytes.Equal(legacyBefore, legacyAfter) && bytes.Equal(wireAfter, wireLegacy)
@@ -319,7 +311,7 @@ func TestOwnedProcessSettingsActualCLI(t *testing.T) {
 			if refusal == nil || !unchangedLegacy {
 				t.Fatal("legacy prepared Resume recovered, wrote or spawned")
 			}
-			reused, err := c.prepareOwnedClaudeResume(ctx, opts)
+			reused, err := c.freezeDeferredClaudeLaunch(ctx, opts)
 			launchAfter, _ := os.ReadFile(launchPath)
 			if err != nil || reused.State != agentProcessPrepared || !reflect.DeepEqual(prepared.Prepared, reused.Prepared) || !bytes.Equal(launchBefore, launchAfter) || !reflect.DeepEqual(after, mustRegistry(t, f)) || len(deferredArgv(t, f)) != 1 {
 				t.Fatalf("existing prepared Resume changed its recipe=%+v err=%v", reused, err)
@@ -327,7 +319,7 @@ func TestOwnedProcessSettingsActualCLI(t *testing.T) {
 			// A conflicting override never replaces the frozen recipe.
 			override := opts
 			override.Model = "conflicting-model"
-			if _, err = c.prepareOwnedClaudeResume(ctx, override); err == nil {
+			if _, err = c.freezeDeferredClaudeLaunch(ctx, override); err == nil {
 				t.Fatal("conflicting frozen recipe accepted")
 			}
 			// Snapshot validation must refuse without clearing the durable plan.
@@ -342,7 +334,7 @@ func TestOwnedProcessSettingsActualCLI(t *testing.T) {
 				if err = os.WriteFile(path, append(bytes.Clone(raw), '\n'), 0600); err != nil {
 					t.Fatal(err)
 				}
-				_, err = c.prepareOwnedClaudeResume(ctx, opts)
+				_, err = c.freezeDeferredClaudeLaunch(ctx, opts)
 				if restoreErr := os.WriteFile(path, raw, 0600); restoreErr != nil {
 					t.Fatal(restoreErr)
 				}
@@ -365,7 +357,7 @@ func TestOwnedProcessSettingsActualCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 			foreign := mustRegistry(t, f)
-			if _, err = c.prepareOwnedClaudeResume(ctx, opts); err == nil {
+			if _, err = c.freezeDeferredClaudeLaunch(ctx, opts); err == nil {
 				t.Fatal("changed current source accepted")
 			}
 			launchAfter, _ = os.ReadFile(launchPath)

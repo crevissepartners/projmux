@@ -16,9 +16,8 @@ import (
 // starts no process; the only observation outside the handle is the kernel
 // identity of the recorded host process and provider child, each read once
 // per call. It reads no Registry file, deferred launch record or claim, so
-// Candidate=true is evidence for the host-lost recovery branch of
-// PrepareAgentResume(AllowHostLost), not an acceptance, and it is not limited
-// to Claude. A cancellation during the kernel reads returns the context error
+// Candidate=true is evidence for the host-lost recovery branch of a resume, not
+// an acceptance, and it is not limited to Claude. A cancellation during the kernel reads returns the context error
 // and a zero verdict. A tmux
 // Agent, a live host or an Agent without a recorded activation is a nil-error
 // verdict with Candidate=false. A nil, zero or foreign-root handle is a

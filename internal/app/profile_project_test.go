@@ -44,7 +44,7 @@ func TestProjectProfilePreparedClaudeResumeRefusesWithoutChangingState(t *testin
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := c.prepareOwnedClaudeResume(context.Background(), opts); err != nil {
+			if _, err := c.freezeDeferredClaudeLaunch(context.Background(), opts); err != nil {
 				t.Fatal(err)
 			}
 			path, _ := profiles.Path("scoped")
@@ -60,7 +60,7 @@ func TestProjectProfilePreparedClaudeResumeRefusesWithoutChangingState(t *testin
 				t.Fatalf("prepared=%+v err=%v", prepared, err)
 			}
 			if action == "prepare-again" {
-				_, err = c.prepareOwnedClaudeResume(context.Background(), opts)
+				_, err = c.freezeDeferredClaudeLaunch(context.Background(), opts)
 			} else {
 				opts.Prompt = processResumeFirstFrame{Kind: "user", Text: "scope should refuse"}
 				_, err = c.resumeProcessAgent(context.Background(), processAgentResumeRequest{options: opts})

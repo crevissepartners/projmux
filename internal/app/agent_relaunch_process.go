@@ -50,9 +50,9 @@ type processRelaunchSynchronization struct {
 // Same-location process relaunch validates the recipe before retiring the old
 // writer, then starts a new foreground generation through the resume engine.
 func (c *agentCommand) runProcessRelaunch(reg coremetadata.Registry, target coremetadata.Agent, pane coremetadata.Pane, request agentRelaunchRequest, stdout, stderr io.Writer) (returnErr error) {
-	// Explicit same-host relaunch can recover a lost owner, but preparation
-	// retains its own opt-in. Keep this proof confined to this invocation.
-	if request.allowHostLost && !c.processResumePreparation && !c.processResumeHostLost {
+	// Explicit same-host relaunch can recover a lost owner. Keep this proof
+	// confined to this invocation.
+	if request.allowHostLost && !c.processResumeHostLost {
 		if _, ok := hostLostResumeCandidate(reg, target.Metadata.UID, c.readProcessIdentity()); ok {
 			call := *c
 			call.processResumeHostLost = true
@@ -74,15 +74,11 @@ func (c *agentCommand) runProcessRelaunch(reg coremetadata.Registry, target core
 		return err
 	}
 	defer func() {
-		if returnErr != nil && c.processResumeHostLost && !c.processResumePreparation && !strings.Contains(returnErr.Error(), "recover with:") {
+		if returnErr != nil && c.processResumeHostLost && !strings.Contains(returnErr.Error(), "recover with:") {
 			returnErr = fmt.Errorf("agent relaunch: recorded conversation retained; %s: %w", c.processRelaunchFailureRecovery(reg, target, request, hostLostRelaunchRecovery(reg, target, request, recipe)), returnErr)
 		}
 	}()
-	if c.processResumePreparation && (len(recipe.restart.settings.resolution.Reasons) > 0 || recipe.restart.settings.resolution.ProfileSwitched || recipe.workspace.CWD != target.Spec.Workspace.CWD || !slices.Equal(recipe.workspace.AdditionalWritableRoots, target.Spec.Workspace.AdditionalWritableRoots)) {
-		detail := recordedResumeRecipeError(target, recipe)
-		return usageErrorFor(detail.Error(), detail)
-	}
-	if request.dryRun && request.allowHostLost && c.processResumeHostLost && !c.processResumePreparation && c.hostTransferResult != nil {
+	if request.dryRun && request.allowHostLost && c.processResumeHostLost && c.hostTransferResult != nil {
 		c.hostTransferResult.processRecovery = hostLostRelaunchRecovery(reg, target, request, recipe)
 	}
 	result := recipe.result(target, pane, request)

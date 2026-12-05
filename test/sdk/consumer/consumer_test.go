@@ -1374,15 +1374,7 @@ with open(os.environ['HOME']+'/stub-executions.jsonl','a') as f:
 				externalLoseResumeFixture(t, ctx, lease, *activation)
 				request := core.ResumeAgentRequest{Ref: "uid:" + agent.Metadata.UID, Detach: true, Binding: previous}
 				if provider == "claude" {
-					prepared, e := c.PrepareAgentResume(ctx, core.PrepareAgentResumeRequest{Ref: request.Ref, Binding: previous, AllowHostLost: true})
-					if e != nil {
-						t.Fatal(e)
-					}
-					valid, e := c.ValidateAgentResumePreparation(ctx, core.ValidateAgentResumePreparationRequest{Ref: request.Ref, Preparation: prepared.Preparation})
-					if e != nil {
-						t.Fatal(e)
-					}
-					request.Prompt, request.Preparation = "host-lost resumed input", &valid
+					request.Prompt = "host-lost resumed input"
 				}
 				externalAssertStubExecutions(t, ctx, lease, python, provider, 2, core.ProcessIdentity{})
 				resumed, err = c.ResumeAgent(ctx, request)
@@ -1671,31 +1663,6 @@ func TestExternalSDKDetachedProcessResumeCallerExit(t *testing.T) {
 		request.Prompt = "resumed input"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	if os.Getenv("PMX_SDK_CREATE_PROVIDER") == "claude" {
-		prepared, prepareErr := c.PrepareAgentResume(ctx, core.PrepareAgentResumeRequest{Ref: request.Ref, Binding: request.Binding})
-		if prepareErr != nil {
-			t.Fatal(prepareErr)
-		}
-		valid, validateErr := c.ValidateAgentResumePreparation(ctx, core.ValidateAgentResumePreparationRequest{Ref: request.Ref, Preparation: prepared.Preparation})
-		if validateErr != nil || valid != prepared.Preparation {
-			t.Fatal("public preparation", valid, validateErr)
-		}
-		// A public caller can distinguish stale proof from lifecycle failures.
-		bad := valid
-		bad.LaunchDigest += "-changed"
-		_, rejected := c.ValidateAgentResumePreparation(ctx, core.ValidateAgentResumePreparationRequest{Ref: request.Ref, Preparation: bad})
-		var refusal *projmux.Refusal
-		if !errors.As(rejected, &refusal) || refusal.Code != projmux.CodeResumePreparationStale {
-			t.Fatal("public stale preparation refusal", rejected)
-		}
-		badRequest := request
-		badRequest.Preparation = &bad
-		failed, rejected := c.ResumeAgent(ctx, badRequest)
-		if !errors.As(rejected, &refusal) || refusal.Code != projmux.CodeResumePreparationStale || failed.Preparation != nil || failed.MayBeTruncated {
-			t.Fatal("public stale first-input refusal", failed, rejected)
-		}
-		request.Preparation = &valid
-	}
 	result, err := c.ResumeAgent(ctx, request)
 	cancel()
 	if err != nil {

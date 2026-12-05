@@ -28,8 +28,6 @@ ApplyKeymapMigration	Internal keymap/catalog compatibility entrypoint retained f
 ApprovalRequest.OfferedDecisions	Public v0 approval SDK accessor for the native provider decision list; external consumers use it to supply ReviewApproval without parsing opaque request identities.
 AuditGoStringLiteralsInDir	Directory walker of the hardcoded-string governance audit; its subject is the live repository source, so the guard is test-entered by design rather than a retired product path.
 AuditGoStrings	In-memory entry point of the hardcoded-string governance audit retained with AuditGoStringLiteralsInDir as the guard that keeps catalog-bypassing literals out of shipped code.
-AwaitDetachedProcessReserveCleanup	Public ReserveAgent detached reservation closure: bounded wait for the no-provider worker to retire and report a remaining reservation by exact refs; the binary does not import pkg/projmux, covered by TestPublicReserveAgentVerifyRejectionLeavesNothing and TestPublicReserveAgentCancelAfterPreparedLeavesNothing.
-AwaitDetachedProcessStartCleanup	Shared runtime body of public Client.StartReservedAgent: waits for a failed start's worker and accepts only a kept, rolled-back or Offline result; proof fixtures: TestPublicStartReservedAgentRetriesAfterEarlyFailure and TestPublicStartReservedAgentLateFailureRollsBackLikeCreate.
 Binding.ControlAuthority	The snapshot-barrier control authority accessor is retained as the in-process mutation gate; the local IPC path fences inside Submit instead.
 Binding.valid	Internal processhost implementation retained for owned-process and bounded Claude protocol fixture proof before public activation.
 Broker.WriteLedger	The mutation write ledger is retained as the observable no-replay evidence surface.
@@ -100,7 +98,6 @@ Client.ListResources	Public v0 resource SDK entrypoint or its JSON/selection ada
 Client.ListResumeCandidates	Public v0 resume candidate SDK closure for external frontends: the CLI resume picker's service discovery with its depth, limit, budgets and Codex catalog; covered by TestListResumeCandidatesMatchesPicker.
 Client.ListSkills	Public v0 skill read SDK entrypoint or its adapter; retained for external consumers and exercised by CLI/SDK parity, typed refusals, field coverage and boundary tests.
 Client.MarkAgentOffline	Public v0 lost-host process retirement API; exercised by SDK/CLI parity, kernel absence refusal, no-op and external consumer tests.
-Client.MarkProcessOwner	Public v0 activation-fenced process-owner label write; verified by SDK stale-binding, foreign-owner and idempotence tests.
 Client.MessageStatus	Public SDK Client.MessageStatus entrypoint; external consumers follow original receipts without replay.
 Client.Models	Public v0 Agent catalog SDK entrypoint or its read-only adapter; retained for external modules and exercised by catalog parity and GOWORK=off consumer tests.
 Client.ObserveGraphInventory	Public v0 supplied-inventory resource graph SDK entrypoint or its adapter (ObserveGraphInventory/ResolveResourceGraphFromPrepared); reachable from external consumers rather than the CLI binary; covered by resolver JSON parity, zero file/tmux/process I/O, deterministic overlay, inventory field coverage and GOWORK=off consumer tests.
@@ -111,7 +108,6 @@ Client.ParseProfile	Public typed profile parse SDK entrypoint, covered by SDK/CL
 Client.PreflightCreateAgent	Public v0 pre-Window Agent create preflight closure for external frontends; runs CreateAgent's effect-free checks and is covered by TestPreflightCreateAgentMatchesCreateAgent, TestPreflightCreateAgentLeavesNoEffects and the protected SDK surface.
 Client.PreflightDelete	Public v0 deletion-protection preflight for external frontends before provider Stop; covered by protected SDK surface and host admission race tests.
 Client.PreflightWindowIntent	Public v0 Window create intent SDK closure for external frontends: one transaction for a Window and its new Agent with CreateAgent's validator; covered by TestWindowIntentCLIParity, TestWindowIntentCreatorProvenance, TestWindowIntentRollbackAndActivationUnknown and TestWindowIntentPublicPreflight.
-Client.PrepareAgentResume	Public process Claude child-free preparation entrypoint; external consumer and same-fixture prepared lifecycle tests preserve frozen proof without claim or provider.
 Client.PrepareRegistrySnapshot	Public v0 prepared Registry snapshot SDK entrypoint or its adapter (PrepareRegistrySnapshot/PreparedRegistrySnapshot.Snapshot/IsVirtualWindow); reachable from external consumers rather than the CLI binary; covered by zero-decode reuse, failed-refresh preservation, state-root, clone ownership, virtual Window parity and GOWORK=off consumer tests.
 Client.PreviewClaudeHooks	Public v0 Claude hook integration SDK entrypoint or its adapter (PreviewClaudeHooks, ApplyClaudeHooks); reachable from external consumers rather than the CLI binary; covered by CLI plan and install parity, writes-nothing, stale-base refusal and GOWORK=off consumer tests.
 Client.PreviewProfile	Public write-free profile preview SDK entrypoint, covered by no-effects, cancellation, parity and external consumer tests.
@@ -143,7 +139,6 @@ Client.RegisterAccount	Public v0 provider account catalog SDK entrypoint or refu
 Client.RelaunchAgent	Public v0 exact tmux Agent relaunch entrypoint; shared CLI/SDK plan, native fixture, failure recovery and external consumer tests cover this path.
 Client.RemoveAccount	Public v0 provider account catalog SDK entrypoint or refusal adapter retained for external consumers; covered by CLI/SDK parity, public field coverage, and GOWORK=off consumer fixtures.
 Client.Rename	Public v0 rename SDK entrypoint or exact-socket adapter; retained for external consumers and verified by SDK/CLI Registry, receipt, tmux parity and authority refusal tests.
-Client.ReserveAgent	Public v0 reserved process Agent SDK entrypoint for external consumers; the binary does not import pkg/projmux, covered by TestPublicReserveAgentFreezesLaunchAndStaysPending and TestPublicReserveAgentRollsBackOnFailure.
 Client.ResetAgentGuidance	Public v0 global guidance editing SDK entrypoint or adapter; covered by CLI/SDK parity and GOWORK=off external consumer fixtures.
 Client.ResolveResourceGraphFromPrepared	Public v0 supplied-inventory resource graph SDK entrypoint or its adapter (ObserveGraphInventory/ResolveResourceGraphFromPrepared); reachable from external consumers rather than the CLI binary; covered by resolver JSON parity, zero file/tmux/process I/O, deterministic overlay, inventory field coverage and GOWORK=off consumer tests.
 Client.ResolveSplitCWDSource	Public v0 split start source resolution for external frontends; the binary does not import pkg/projmux, covered by TestSDKSplitCWDSourceEqualsCLI and TestSDKSplitCWDSourceUsesCapturedConfigHome.
@@ -157,7 +152,6 @@ Client.SetAgentGuidanceEnabled	Public v0 global guidance editing SDK entrypoint 
 Client.SetAgentProtection	Public v0 exact Agent protection label facade; verified by CLI/SDK parity, locked transaction refusals and public-only consumers.
 Client.SetConfig	Public v0 settings, stored usage or notification SDK entrypoint or its adapter; exercised by CLI/statusbar parity, field coverage and GOWORK=off external consumer tests.
 Client.SetStatusbarResources	Public v0 synchronous statusbar resources save/prepare/exact-app-socket apply; partial-result, captured-input, guarded-retirement, refusal and public consumer tests.
-Client.StartReservedAgent	Public v0 reserved process Agent start SDK entrypoint for external consumers; the binary does not import pkg/projmux, covered by TestPublicStartReservedAgentStartsFrozenLaunch and TestPublicStartReservedAgentRefusesWhatIsNotItsReservation.
 Client.StartTurn	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
 Client.SteerTurn	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
 Client.StopAgent	Public v0 process Stop API; exercised by exact-generation retirement, cancellation, explicit roots and external consumer tests.
@@ -165,8 +159,6 @@ Client.StopProject	Public v0 Project stop SDK entrypoint; SDK/CLI parity, exact 
 Client.SubscribeNotificationChanges	Public v0 notification queue change subscription for external frontends; the binary does not import pkg/projmux, covered by TestSDKSubscribeNotificationChangesReceivesCLIPublish, TestSDKNotificationChangeSocketEqualsCLI and TestSDKNotificationEventsRefusal.
 Client.UnregisterProject	Public v0 Project unregister entrypoint; verified by external consumer and CLI parity tests.
 Client.ValidateAgentGuidance	Public v0 global guidance editing SDK entrypoint or adapter; covered by CLI/SDK parity and GOWORK=off external consumer fixtures.
-Client.ValidateAgentResumePreparation	Public read-only prepared proof validator; external consumer, zero-effect and independent owner proof-fence tests preserve the caller contract.
-Client.ValidateAgentResumePreparationFromPrepared	Public read-only prepared proof validator over a caller-held PreparedRegistrySnapshot; external consumer, parity and zero-effect tests preserve the caller contract.
 Client.ValidateProjectGuidance	Public v0 Project guidance SDK entrypoint; covered by CLI/SDK parity and GOWORK=off external consumer fixtures.
 Client.Version	Public v0 resource SDK entrypoint or its JSON/selection adapter; retained for external consumers and checked by SDK parity, field coverage, and boundary tests.
 Client.WriteAgentGuidance	Public v0 global guidance editing SDK entrypoint or adapter; covered by CLI/SDK parity and GOWORK=off external consumer fixtures.
@@ -230,7 +222,6 @@ Client.resumeAgentPlanWithApplication	Public RelaunchAgent shared resume closure
 Client.resumeCandidateInputs	Public v0 resume candidate SDK closure for external frontends: the CLI resume picker's service discovery with its depth, limit, budgets and Codex catalog; covered by TestListResumeCandidatesMatchesPicker.
 Client.resumeDiscovery	Public v0 resume candidate SDK closure for external frontends: the CLI resume picker's service discovery with its depth, limit, budgets and Codex catalog; covered by TestListResumeCandidatesMatchesPicker.
 Client.resumePickerCreate	Public v0 Window create intent Resume closure for external frontends: commit-time candidate revalidation and the service resume-picker create; covered by TestResumeCandidateSelectionStaleBeforeEffects and TestWindowIntentCLIParity.
-Client.resumePreparationRequest	Shared exact scoped selector and observed binding closure for the public Prepare and Validate APIs; public consumer and refusal tests preserve process Claude admission.
 Client.resumeProcessAgent	Public ResumeAgent detached process closure; supplemental frozen-domain/claim and external caller-exit fixtures cover identity and lifetime.
 Client.runtimeTransport	Public v0 coherent resource graph SDK entrypoint or its adapter (ObserveResourceGraph); reachable from external consumers rather than the CLI binary; covered by resourcegraph JSON parity, single-read, identity, field coverage and GOWORK=off consumer tests.
 Client.sampleSystem	Implementation of the public host system sampler facade, preserving the existing sampler and captured CPU cache destination.
@@ -294,10 +285,7 @@ EqualTeardownPlans	Serialization-free teardown plan comparison retained as the c
 EvaluateTurnFreeThreadLiveAttach	Test-only installed qualification API retained for method-independent semantic capability reduction.
 ExecuteDetachedProcessCreate	Public Client.CreateAgent detached execution closure shares the owned launcher and app callbacks; exercised by public-only consumer and CLI parity fixtures.
 ExecuteDetachedProcessRelaunch	Public RelaunchAgent owned startup closure; SDK process fixture and external caller-exit tests cover exact source admission and independent lifetime.
-ExecuteDetachedProcessReserve	Public ReserveAgent detached reservation closure: the SDK asks the owned no-provider worker to reserve a Pending Claude process Agent; the binary does not import pkg/projmux, covered by TestPublicReserveAgentFreezesLaunchAndStaysPending, TestPublicReserveAgentRollsBackOnFailure and TestPublicReserveAgentVerifyRejectionLeavesNothing.
 ExecuteDetachedProcessResume	Public ResumeAgent detached startup closure shares CLI launch execution; external caller-exit and explicit-domain fixtures protect captured routing.
-ExecuteDetachedProcessStartReserved	Shared runtime entry of public Client.StartReservedAgent over the existing owner route; proof fixture: TestPublicStartReservedAgentStartsFrozenLaunch.
-ExecuteProcessResumePreparation	Public SDK child-free preparation executor using a directly reaped transient helper; lifecycle, cancellation and external consumer fixtures cover captured routing.
 ExplicitSocketRenamer	Public v0 rename SDK entrypoint or exact-socket adapter; retained for external consumers and verified by SDK/CLI Registry, receipt, tmux parity and authority refusal tests.
 FallbackProvenance	Read-only HUD provenance projection retained for callers of the usage snapshot seam.
 FallbackRenderThemeSource	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
@@ -369,7 +357,6 @@ IsClaudeApprovalRequestID	Public v0 value and judgement SDK name for external fr
 IsPickerAdapter	Public v0 tmux Agent creation closure or preserved CLI catalog proof; covered by SDK/CLI parity, boundary and external consumer tests.
 IsProjectConfigTrusted	Ambient trust-store read retained as the test seam over the live loadTrustedProjects path.
 IsResponseError	Typed server-refusal classifier retained for dedicated processhost control until public activation supplies an importer.
-IsResumeNotPreparedDetail	Public prepared Resume not-prepared marker reader (Backlog 827 Task 2); the binary does not import pkg/projmux, covered by TestPrepareAgentResumeRefusalTellsNotPreparedApart and TestResumeNotPreparedDetailMarksOnlyTheSentinel.
 IsSharedOutputMode	Closed shared -o catalog membership predicate retained as the seam that keeps route-local projections out of the shared enum.
 IsUsageError	Public v0 value and judgement SDK name for external frontends (Backlog 802 Task 1); the binary does not import pkg/projmux, covered by TestStatusbarValuesEqualInternal and TestIsUsageErrorEqualsInternal.
 IsolatedPane.Alive	Test-only installed qualification API retained for exact pane-dead and socket-identity observation.
@@ -424,7 +411,6 @@ LoadStatusbarRowOneVisibilitySet	Internal configuration-generation compatibility
 LoadStatusbarRowOneVisibilityState	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 Localizer.Styled	Styled-fragment lookup retained as the test seam that pins the kind-mismatch error of the live catalog lookup.
 LookupCanonicalRoute	Canonical spelling lookup is retained for route coverage and generated-reference consumers.
-MarkProcessOwner	Public MarkProcessOwner SDK closure: decides and writes the activation-fenced process-owner label in one Registry update; the binary does not import pkg/projmux, covered by TestMarkProcessOwnerDecidesAndWritesInOneUpdate.
 MarkTest	Test-only CLI attribution proof: liveguard.MarkTest names the calling test in the provider stand-in guard log so a PATH codex/claude invocation is attributed to its parent test; called only from process-host CLI tests and covered by TestMarkTestNamesTheCallerInTheGuardLog, TestMarkTestRefusesAParallelTest and TestMarkedWrapperSurvivesAnAllowlistedEnvironment.
 MatchesProcessWait	Public v0 process Wait match SDK entrypoint or its adapter for external frontends (Backlog 865 Task 4); the binary does not import pkg/projmux, covered by TestMatchesProcessWaitEqualsInternal and TestInternalTerminationEvidenceCopiesEveryField.
 Matrix	Whole cardinality table copy retained as the test seam that pins the declared verb-kind cells and their canonical route adoption.
@@ -581,7 +567,6 @@ Renderer.ContentLayout	Untitled entry point of ContentLayoutWithTitle retained a
 Renderer.RenderFrame	Untitled entry point of RenderFrameWithTitle retained as the frame geometry and CRLF golden seam.
 ReportNativeObserverStartup	Public v0 SDK native Codex create/resume observer closure for external frontends; the binary does not import pkg/projmux, covered by TestNativeObserverDiagnosticNormalizesEveryReceipt, TestSDKNativeCodexCreateObserverStaysOnItsTmuxServer (explicit-child-exits lane) and TestObserverFallbackJournalInstallsWhereTheJournalMayAppend.
 RequireActive	Test-only guard API retained: every test package that links the Registry store, a tmux runner, or provider exec code runs behind it.
-ReserveRemains.Error	Public ReserveAgent detached reservation closure: the typed remains of a failed reservation reach the SDK failure; the binary does not import pkg/projmux, covered by TestReserveCleanupReportsRemainOfItsOperation.
 ReservedKeymapAuthoringBase	Internal keymap/catalog compatibility entrypoint retained for migration, authoring and independent binding-schema regression assertions.
 ResetKeymapBinding	Internal keymap/catalog compatibility entrypoint retained for migration, authoring and independent binding-schema regression assertions.
 ResetKeymapKeys	Internal keymap/catalog compatibility entrypoint retained for migration, authoring and independent binding-schema regression assertions.
@@ -758,7 +743,6 @@ ValidateKeymapChord	Internal keymap/catalog compatibility entrypoint retained fo
 ValidateKeymapConflicts	Internal keymap/catalog compatibility entrypoint retained for migration, authoring and independent binding-schema regression assertions.
 ValidateProfileName	Public pure profile name validation SDK entrypoint; covered by core parity, no-access and external consumer calls.
 VerifyDetachedProcessCreate	Public detached SDK startup verifier closure binds typed committed resources to the exact owner and generation; exercised by stale/ambiguous/wrong-owner guards.
-VerifyDetachedProcessReserve	Public ReserveAgent startup verifier closure binds the prepared reply to a Pending Agent with no activation; covered by TestPublicReserveAgentFreezesLaunchAndStaysPending.
 VersionTuple.normalized	Test-only installed qualification helper retained for explicit unknown version evidence.
 Window.ResourceKind	Public v0 resource SDK entrypoint or its JSON/selection adapter; retained for external consumers and checked by SDK parity, field coverage, and boundary tests.
 WindowForPane	Public v0 rename SDK entrypoint or exact-socket adapter; retained for external consumers and verified by SDK/CLI Registry, receipt, tmux parity and authority refusal tests.
@@ -772,11 +756,9 @@ WriteShellAppConfig	Internal configuration-generation compatibility entrypoint r
 WriteTmuxAppConfig	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 WriteUsage	Public v0 route usage SDK entrypoint for external frontends (Backlog 822 Task 1); the binary does not import pkg/projmux, covered by TestPublicUsageEqualsCatalogRoute and TestPublicUsageEdges.
 accountRefusal	Public v0 provider account catalog SDK entrypoint or refusal adapter retained for external consumers; covered by CLI/SDK parity, public field coverage, and GOWORK=off consumer fixtures.
-acknowledgedProof	Shared acknowledged-proof copy and source-binding fence for the public Validate APIs; external consumer, parity and refusal tests preserve the stale-proof contract.
 agentCommand.callProcessForegroundAction	Existing typed process foreground caller retained for external consumer compatibility and isolated process receipt parity tests; no additional delivery policy.
 agentCommand.callProcessUserDelivery	Typed caller retained for an external foreign-owned Codex user-input consumer to obtain actual Mode/Operation/TurnID once, without replay or fallback; explicit public Turn intent stays unchanged.
 agentCommand.callProcessUserInput	Existing typed process foreground caller retained for external consumer compatibility and isolated process receipt parity tests; no additional delivery policy.
-agentCommand.prepareOwnedClaudeResume	No-first-input Claude Resume producer retained for Prepared-to-actual-first-input ownership proofs and external consumers; frozen recipe validation and CLI peer Wait remain unchanged.
 agentCommand.runOwnedProcessRelaunch	Typed samehost settings producer retained for Preview/Unchanged/Owned/Prepared ownership proofs and external consumers; independent Cancel and exact Wait preserve CLI foreground lifetime.
 agentProcessRead.attention	Public v0 process observation SDK closure for external frontends (ReadAgentProcess and ReadAgentProcessEvents); the binary does not import pkg/projmux, covered by TestPublicProcessObserverGenerationGapAndTerminal, TestPublicProcessObserverCancelDoesNotStop, TestPublicProcessFailureCodesAndCauses and TestPublicProcessObserverSettlesAndBoundsReads.
 agentProcessRead.batch	Public v0 process observation SDK closure for external frontends (ReadAgentProcess and ReadAgentProcessEvents); the binary does not import pkg/projmux, covered by TestPublicProcessObserverGenerationGapAndTerminal, TestPublicProcessObserverCancelDoesNotStop, TestPublicProcessFailureCodesAndCauses and TestPublicProcessObserverSettlesAndBoundsReads.
@@ -797,7 +779,6 @@ aiSummaryForKind	Fallback-locale entry point of aiSummaryForKindLocale retained 
 applyCodexForeground	Internal foreground process control retained for exact per-user IPC and provider fixture proof before public activation.
 approvalRefusal	Public v0 approval SDK entrypoint or native transport adapter; external consumers use these paths, verified by approval SDK/CLI parity, boundary and field-coverage fixtures.
 archiveRoute	Client.ReadMessageArchive copies opaque routes to independent public values.
-awaitDetachedOwnerGone	Public ReserveAgent detached reservation closure: bounded wait for the no-provider worker to retire; the binary does not import pkg/projmux, covered by TestReserveCleanupReportsRemainOfItsOperation and TestReserveCleanupKillsAWorkerThatOutlivesTheBound.
 boundedBuffer.Bytes	Test-only installed qualification helper retained for bounded public status decoding.
 boundedBuffer.Write	Test-only installed qualification helper retained for bounded installed command capture.
 buildFocusURI	Round-trip counterpart of the retained focus URI parser; the test pins that the shipped parser accepts the documented format.
@@ -894,7 +875,6 @@ isolatedEnvironment	Test-only installed qualification helper retained for CODEX_
 keyBindingSequenceTransportChords	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.
 keySequenceRetireCommandsWithPrefix	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.
 keySequenceTableName	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.
-killDetachedOwner	Public ReserveAgent detached reservation closure: kills a worker that outlived the cleanup bound after re-proving its identity; the binary does not import pkg/projmux, covered by TestReserveCleanupKillsAWorkerThatOutlivesTheBound.
 legacyDesktopAppID	The retired desktop application identifier remains required to recognize and clean legacy integration state.
 legacyWindowAttentionRows	Legacy attention rows remain required while older persisted window attention state is readable.
 linkRulesFileIdentity	Public v0 Project link rules by UID SDK entrypoint or its adapter (ReadProjectLinkRulesByUID); reachable from external consumers rather than the CLI binary; covered by Registry-free read, file identity stability/replacement, cause-preserving unreadable refusal, cancellation order and GOWORK=off consumer tests.
@@ -945,8 +925,6 @@ newProcessAttentionStore	Internal process attention seam retained for generation
 newUsageJournal	Per-Client journal recorder of the public Client.RefreshUsageIfDue; the binary does not import pkg/projmux, covered by TestRefreshUsageIfDueDedupsJournalPerClient.
 nonEmpty	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.
 normalizeProviderToken	Public v0 tmux Agent creation closure or preserved CLI catalog proof; covered by SDK/CLI parity, boundary and external consumer tests.
-notPreparedCause.Is	Public ErrResumeNotPrepared match through the Refusal chain, reached by errors.Is; covered by TestPrepareAgentResumeRefusalTellsNotPreparedApart.
-notPreparedCause.Unwrap	Public not-prepared cause keeps errors.As of ResumeProcessError and the wrapped failure; covered by TestPrepareAgentResumeRefusalTellsNotPreparedApart.
 notificationEventsRefusal	Typed refusal of the public notification change calls; the binary does not import pkg/projmux, covered by TestSDKNotificationEventsRefusal.
 notificationRefusal	Public v0 settings, stored usage or notification SDK entrypoint or its adapter; exercised by CLI/statusbar parity, field coverage and GOWORK=off external consumer tests.
 notifyCommand.buildNotifyLiveReport	Fallback-locale entry point of buildNotifyLiveReportLocale retained as the notify row classification seam.
@@ -965,7 +943,6 @@ personaResumePlan	Public persona facade resume planning closure; uses existing r
 personaSDKRefusal	Public persona typed refusal closure; SDK admission and failure-state fixtures preserve causes and codes.
 personaSocketName	Public v0 persona attach/detach SDK helper: an empty SocketPath is the logical app socket; verified by TestAgentPersonaSDKCLIAppSocketParity and TestAgentPersonaSDKRefusesExplicitSocketPathWithoutServer.
 pickerOptionsFromCompatPicker	Compat picker option projection retained as the test seam over the live pickercompat.PickerOptions mapping.
-preparationRefusal	Public prepared Resume typed failure adapter; external consumer stale proof and cancellation fixtures preserve errors and identity.
 prepareReaper	Internal processhost implementation retained for owned-process and bounded Claude protocol fixture proof before public activation.
 preparedResourceView	Public v0 prepared Registry snapshot resource view SDK entrypoint or its adapter for external frontends (Backlog 865 Task 4); the binary does not import pkg/projmux, covered by TestPreparedResourceViewsSDKCLIParity, TestPreparedResourceViewsReadOnlyTheHandle, TestPreparedResourceViewsOrderAndUnknownUIDs and TestPreparedResourceViewsRefusals.
 probeError	Client.SendMessage/MessageStatus distinguish stale, unanswered and unqualified exact Claude route probes.
@@ -1052,8 +1029,6 @@ renameTargetAllowed	Public v0 rename SDK entrypoint or exact-socket adapter; ret
 renderNativeInteractive	Cursor-at-end entry point of renderNativeInteractiveWithCursor retained as the native picker frame golden seam.
 renderNotifyBadge	Severity badge entry point retained as the test seam over the live renderNotifyBlockBadge palette.
 renderSettingsNavTree	Settings navigation tree renderer retained as the golden seam over the live settingsNavChildren topology.
-reserveFailure	Public ReserveAgent detached reservation closure: carries the Binding that cleanup found into the failure the SDK converts; the binary does not import pkg/projmux, covered by TestReserveFailureCarriesTheBindingCleanupFound.
-reservedProcessBinding	Helper of public Client.StartReservedAgent that reads the Binding a Pending Agent was reserved with before any worker starts; proof fixture: TestPublicStartReservedAgentRefusesWhatIsNotItsReservation.
 resolveLiveRoute	Client.SendMessage/MessageStatus resolve exact captured native/process Agent authority without an ambient actor.
 resolveProcessClaude	Client.SendMessage/MessageStatus prove the exact process Claude birth and live registration before using its route.
 resolveProcessCodex	Client.SendMessage/MessageStatus prove the exact process Codex binding and existing host before using its route.
@@ -1061,11 +1036,10 @@ resolveSwitchProfile	Existing instructions-message or profile-project fixture ca
 resourceQuery	Public v0 resource SDK entrypoint or its JSON/selection adapter; retained for external consumers and checked by SDK parity, field coverage, and boundary tests.
 resourceRefusal	Public v0 resource SDK entrypoint or its JSON/selection adapter; retained for external consumers and checked by SDK parity, field coverage, and boundary tests.
 resourceView	Public v0 prepared Registry snapshot resource view SDK entrypoint or its adapter for external frontends (Backlog 865 Task 4); the binary does not import pkg/projmux, covered by TestPreparedResourceViewsSDKCLIParity, TestPreparedResourceViewsReadOnlyTheHandle, TestPreparedResourceViewsOrderAndUnknownUIDs and TestPreparedResourceViewsRefusals.
-restoreRecipeDetail	Shared recorded-recipe detail restoration for the public ResumeAgent and prepared resume refusals; TestRecipeDetailSurvivesPreparedResumeRefusal preserves the errors.As contract.
+restoreRecipeDetail	Recorded-recipe detail restoration for public ResumeAgent refusals; public type kept for compatibility; no producer after the resume-preparation removal.
 resumeCandidateCwd	Public v0 resume candidate SDK closure for external frontends: the CLI resume picker's service discovery with its depth, limit, budgets and Codex catalog; covered by TestListResumeCandidatesMatchesPicker.
 resumeCandidateStale	Public v0 Window create intent Resume closure for external frontends: the Codex app-server Resume's commit-time row and route check and the native resume engine; covered by TestSDKNativeCatalogResumeMatchesCLI and TestResumeCandidateSelectionStaleBeforeEffects.
 resumeNativeSelection	Public v0 Window create intent Resume closure for external frontends: the Codex app-server Resume's commit-time row and route check and the native resume engine; covered by TestSDKNativeCatalogResumeMatchesCLI and TestResumeCandidateSelectionStaleBeforeEffects.
-resumePreparationRequestFrom	Registry-in-hand request judgment shared by the public Prepare, Validate and ValidateFromPrepared APIs; consumer, parity and handle-rule tests preserve process Claude admission.
 resumeRefusal	Public v0 tmux Agent resume entrypoint or its external-only closure; SDK/CLI parity, refusal, rollback and boundary tests cover this path.
 rootDefaults	Root teardown defaults are retained inside the pure teardown decision authority.
 routedRunner.Run	Public v0 approval SDK entrypoint or native transport adapter; external consumers use these paths, verified by approval SDK/CLI parity, boundary and field-coverage fixtures.
@@ -1089,7 +1063,6 @@ skillRefusal	Public v0 skill read SDK entrypoint or its adapter; retained for ex
 socketReplaced	Public v0 process observation SDK closure for external frontends (ReadAgentProcess and ReadAgentProcessEvents); the binary does not import pkg/projmux, covered by TestPublicProcessObserverGenerationGapAndTerminal, TestPublicProcessObserverCancelDoesNotStop, TestPublicProcessFailureCodesAndCauses, TestPublicProcessOwnerGoneReasons, TestPublicProcessSnapshotInterruptParity and TestPublicProcessObserverSettlesAndBoundsReads.
 socketRunner.Run	Private runner of the public tmux mirror SDK entrypoints (Backlog 823 Task 2): pins every tmux call to the server the caller's $TMUX names; the binary does not import pkg/projmux, covered by TestTmuxMirrorPinsTheServerNamedByLookupEnv and TestTmuxMirrorEmptySocketRunsNoTmux.
 sortNameReservations	Stable reservation ordering used by the retained rebuildMissingReservations migration proof.
-startSettled	Helper of AwaitDetachedProcessStartCleanup that classifies what a failed start left; proof fixtures: TestPublicStartReservedAgentRetriesAfterEarlyFailure and TestPublicStartReservedAgentLateFailureRollsBackLikeCreate.
 statusbarAuxLineFormat	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.
 statusbarAuxLineFormatWithVisibility	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.
 statusbarCwdDecoratorFormat	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.

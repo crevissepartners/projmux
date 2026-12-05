@@ -20,7 +20,7 @@ func (c *Client) previewProcessResume(ctx context.Context, req core.ResumeAgentR
 	default:
 		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "ResumeAgentRequest.HostLost must be empty, require or refuse"}
 	}
-	if req.Model != "" || req.Effort != "" || req.DialogueReplyOnly || req.SocketPath != "" || req.WaitForPeer || req.Prompt != "" || req.Preparation != nil {
+	if req.Model != "" || req.Effort != "" || req.DialogueReplyOnly || req.SocketPath != "" || req.WaitForPeer || req.Prompt != "" {
 		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "ResumeAgentRequest.DryRun accepts only Ref, Project, Window, Detach, Binding and HostLost"}
 	}
 	preview, err := mutationruntime.PreviewProcessResume(reg, mutationruntime.ProcessResumeCandidateRequest{

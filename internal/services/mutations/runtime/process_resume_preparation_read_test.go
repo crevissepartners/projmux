@@ -16,7 +16,6 @@ func TestProcessResumeErrorCodeClassifiesEachRefusal(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"stale", fmt.Errorf("%w: prepared source changed", ErrResumePreparationStale), ResumePreparationStale},
 		{"failure", &mutations.Failure{Code: "some-code", Cause: errors.New("c")}, "some-code"},
 		{"agent refusal", &AgentCreateRefusal{Reason: "agent-reason", Message: "m"}, "agent-reason"},
 		{"profile", &ProfileResumeError{Name: "p"}, "profile-resume-unavailable"},
@@ -31,12 +30,5 @@ func TestProcessResumeErrorCodeClassifiesEachRefusal(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: code = %q, want %q", tc.name, got, tc.want)
 		}
-	}
-}
-
-func TestResumePreparationStaleErrorKeepsItsClassification(t *testing.T) {
-	err := ResumePreparationStaleError("prepared files changed")
-	if !errors.Is(err, ErrResumePreparationStale) || err.Error() != ResumePreparationStale+": prepared files changed" {
-		t.Fatalf("unexpected stale error: %v", err)
 	}
 }

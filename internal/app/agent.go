@@ -56,9 +56,7 @@ type agentCommand struct {
 	// Set only on a per-call copy by the SDK relaunch adapter: receives the
 	// Pane a Codex host-transfer recovery leaves the Agent on.
 	codexRecovered func(paneUID string)
-	// Private no-firstinput Resume preparation preserves the recorded recipe.
-	processResumePreparation bool
-	// Set only by explicit private Claude preparation on a per-call copy.
+	// Set only on a per-call copy that recovers an Agent whose host was lost.
 	processResumeHostLost bool
 	processIdentity       processIdentityReader
 

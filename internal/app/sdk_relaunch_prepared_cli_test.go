@@ -56,16 +56,12 @@ func TestSDKRelaunchPreparedProofStartsFirstInput(t *testing.T) {
 		if err != nil || claim.Agent != "" {
 			t.Fatalf("prepared recipe kept a claim %+v %v", claim, err)
 		}
-		valid, err := c.ValidateAgentResumePreparation(ctx, core.ValidateAgentResumePreparationRequest{Ref: ref, Preparation: *proof})
-		if err != nil || valid != *proof {
-			t.Fatalf("validate %+v %v", valid, err)
-		}
-		resumed, err := c.ResumeAgent(ctx, core.ResumeAgentRequest{Ref: ref, Detach: true, Prompt: "first input", Binding: valid.Binding, Preparation: &valid})
-		if err != nil || resumed.Binding.Generation == valid.Binding.Generation {
+		resumed, err := c.ResumeAgent(ctx, core.ResumeAgentRequest{Ref: ref, Detach: true, Prompt: "first input", Binding: proof.Binding})
+		if err != nil || resumed.Binding.Generation == proof.Binding.Generation {
 			t.Fatalf("first input %+v %v", resumed, err)
 		}
 		next := awaitProcessResumeRecord(t, ctx, f, ref, func(r *coremetadata.ProcessSessionRecord) bool {
-			return r.Binding.Generation != valid.Binding.Generation && r.ConnectionID != ""
+			return r.Binding.Generation != proof.Binding.Generation && r.ConnectionID != ""
 		})
 		if next.Binding.AgentUID != uid || processRelaunchConversation(&next) != processRelaunchConversation(&old) {
 			t.Fatal("identity or conversation replaced")

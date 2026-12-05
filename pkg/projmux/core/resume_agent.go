@@ -27,8 +27,6 @@ type ResumeAgentRequest struct {
 	Detach, WaitForPeer bool
 	Prompt              string
 	Binding             ProcessBinding
-	// Preparation fences a prepared Claude first input. Nil preserves ordinary Resume.
-	Preparation *AgentResumePreparation
 	// HostLost is a process-only policy for a host-lost Agent. Empty preserves
 	// ordinary Resume. Unknown values, require with WaitForPeer, and any value on a
 	// tmux Agent are refused with resume-request-invalid before effects.
@@ -60,9 +58,6 @@ type ResumeAgentResult struct {
 	// host-lost) or tmux Agent. It is nil only for failures and claim waiting,
 	// and when a process owner built before this field omits it.
 	SettingsApplication *AgentSettingsApplication
-	// Preparation is nil on success. On failure it may acknowledge the unchanged
-	// plan or the same frozen plan readdressed after an exact failed child Wait.
-	Preparation *AgentResumePreparation
 	// Preview is set only for a successful DryRun, whose other fields are zero.
 	Preview *AgentResumePreview
 }
