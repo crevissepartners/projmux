@@ -319,6 +319,7 @@ FoundationKeys	Foundation key set retained as the test seam that pins the shippe
 GraphProcessDeclares	Public v0 process declaration SDK name for external frontends (Backlog 836 Task 4); the binary does not import pkg/projmux, covered by TestAdmitGraphProcessEqualsInternal.
 GraphProcessInventory.Clone	Public v0 process inventory copy for external frontends (Backlog 836 Task 4); the binary does not import pkg/projmux, covered by TestGraphProcessInventoryCloneIsIndependent.
 GraphProcessKey.Valid	Public v0 resource graph process key validity, matching the internal ProcessKey rule; covered by process key copy parity and GOWORK=off consumer tests.
+HUDPreferencesFrom	Caller-supplied HUD visibility behind the retained HUDSnapshotsWithVisibility projection.
 HUDSnapshotsWithVisibility	Read-only HUD projection retained for caller-supplied provider and window visibility.
 Handle.BindClaudeHook	Internal Claude process binding/control fixture seam; remove the retention row when the Task 5 public consumer wires it.
 Handle.CheckClaudeHook	Internal Claude process binding/control fixture seam; remove the retention row when the Task 5 public consumer wires it.

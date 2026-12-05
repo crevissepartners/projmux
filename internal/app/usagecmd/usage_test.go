@@ -537,22 +537,6 @@ func TestFormatStatusUsageCurrentCacheExcludesNonOfficialRows(t *testing.T) {
 	}
 }
 
-func TestBucketDisplayIDEscapesWithoutLabelCollision(t *testing.T) {
-	t.Parallel()
-	ids := []string{"#", `\x23`, "\n", `\n`, "\x1b", `\x1b`, "\t", `\t`}
-	seen := map[string]string{}
-	for _, id := range ids {
-		label := BucketDisplayID(id)
-		if prior, ok := seen[label]; ok {
-			t.Fatalf("IDs %q and %q collide at label %q", prior, id, label)
-		}
-		seen[label] = id
-		if strings.ContainsAny(label, "\n\r\t\x1b") || strings.Contains(label, "#") {
-			t.Fatalf("unsafe label for %q: %q", id, label)
-		}
-	}
-}
-
 func TestSnapshotWindowLabelDistinguishesNamedModelAndBoundsDisplayOnly(t *testing.T) {
 	t.Parallel()
 	rawGroup := strings.Repeat("group-redacted-", 8) + "\n#[unsafe]"

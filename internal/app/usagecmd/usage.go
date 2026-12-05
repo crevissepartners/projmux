@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -1366,30 +1365,9 @@ func PercentText(pct float64) string {
 	return fmt.Sprintf("%.0f%%", pct)
 }
 
-// SnapshotWindowLabel distinguishes fixed windows, conversation context, and
-// opaque account-quota IDs without inventing a cadence alias for the latter.
+// SnapshotWindowLabel is the shared window label of internal/services/usage.
 func SnapshotWindowLabel(snapshot usage.Snapshot) string {
-	if snapshot.Window == usage.WindowQuota {
-		label := "quota/" + boundedOpaqueDisplayID(snapshot.Bucket, 24)
-		if native := snapshot.RateLimit; native != nil && native.Label != nil && *native.Label != "" {
-			label += " · " + boundedOpaqueDisplayID(*native.Label, 24)
-		}
-		if quota := snapshot.NamedQuota; quota != nil && quota.Scope != nil && quota.Scope.Model != nil {
-			label += " · " + boundedOpaqueDisplayID(quota.Scope.Model.DisplayName, 24)
-		}
-		if quota := snapshot.NamedQuota; quota != nil && !quota.IsActive {
-			label += " [inactive]"
-		}
-		return TruncateDisplayRunes(label, 72)
-	}
-	label := string(snapshot.Window)
-	if snapshot.Bucket != "" {
-		label += "/" + boundedOpaqueDisplayID(snapshot.Bucket, 24)
-	}
-	if native := snapshot.RateLimit; native != nil && native.Label != nil && *native.Label != "" {
-		label += " · " + boundedOpaqueDisplayID(*native.Label, 24)
-	}
-	return TruncateDisplayRunes(label, 72)
+	return usageService.SnapshotWindowLabel(snapshot)
 }
 
 // SnapshotReasonLabel returns the one reason relevant to the rendered row.
@@ -1438,7 +1416,7 @@ func compactModelDisplayLabels(snapshot usage.Snapshot) (string, string) {
 		return longLabel, shortLabel
 	}
 
-	qualifier := codexCompactQualifier(snapshot)
+	qualifier := usageService.CodexCompactQualifier(snapshot)
 	if qualifier != "stale" {
 		return longLabel, shortLabel
 	}
@@ -1446,58 +1424,16 @@ func compactModelDisplayLabels(snapshot usage.Snapshot) (string, string) {
 	return longLabel + suffix, shortLabel + suffix
 }
 
-// codexCompactQualifier is a closed presentation mapping. StaleReason wins
-// because it describes the current freshness of a retained row. A rollout is
-// called fallback when its closed fallback reason is present. Malformed,
-// legacy, or future combinations use that same conservative fallback identity
-// rather than masquerading as native or expanding the closed compact
-// vocabulary; full surfaces retain the exact typed provenance.
-func codexCompactQualifier(snapshot usage.Snapshot) string {
-	if snapshot.StaleReason != "" {
-		return "stale"
-	}
-	if snapshot.Source == usage.SourceAppServer && snapshot.FallbackReason == "" {
-		return ""
-	}
-	return "fallback"
-}
-
-// compactModelFallbackProvenance reports whether a snapshot is the Codex
-// fallback lane: exactly the rows codexCompactQualifier classifies as
-// fallback (rollout, blank, malformed, or future non-stale provenance).
-// Non-Codex providers never carry it.
+// compactModelFallbackProvenance is the shared Codex fallback lane judgement
+// of internal/services/usage.
 func compactModelFallbackProvenance(snapshot usage.Snapshot) bool {
-	return strings.EqualFold(strings.TrimSpace(snapshot.Model), "codex") && codexCompactQualifier(snapshot) == "fallback"
+	return usageService.FallbackProvenance(snapshot)
 }
 
-func boundedOpaqueDisplayID(id string, maxRunes int) string {
-	return TruncateDisplayRunes(BucketDisplayID(id), maxRunes)
-}
-
+// TruncateDisplayRunes is the shared rune truncation of
+// internal/services/usage.
 func TruncateDisplayRunes(value string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	runes := []rune(value)
-	if len(runes) <= maxRunes {
-		return value
-	}
-	if maxRunes == 1 {
-		return "…"
-	}
-	return string(runes[:maxRunes-1]) + "…"
-}
-
-// BucketDisplayID escapes control characters and quotes without changing the
-// opaque ID stored in Snapshot.Bucket. Removing only the surrounding JSON
-// quotes keeps ordinary IDs compact while keeping escaped and literal text
-// distinct (newline -> `\n`, backslash+n -> `\\n`).
-func BucketDisplayID(id string) string {
-	quoted := strconv.QuoteToGraphic(id)
-	if len(quoted) >= 2 {
-		return strings.ReplaceAll(quoted[1:len(quoted)-1], "#", `\x23`)
-	}
-	return strings.ReplaceAll(quoted, "#", `\x23`)
+	return usageService.TruncateDisplayRunes(value, maxRunes)
 }
 
 // ResetInText preserves an upstream relative-reset observation as exact
@@ -1516,35 +1452,15 @@ func HUDProviderCapabilities() []HUDProviderCapability {
 }
 
 func (c *Command) loadHUDVisibilityPreferences() hudVisibilityPreferences {
-	prefs := hudVisibilityPreferences{
-		providers: make(map[string]bool),
-		windows:   make(map[string]map[usage.Window]bool),
-	}
-	capabilities := HUDProviderCapabilities()
-	for _, provider := range capabilities {
-		model := strings.ToLower(strings.TrimSpace(provider.Model))
-		prefs.providers[model] = true
-		prefs.windows[model] = make(map[usage.Window]bool, len(provider.Windows))
-		for _, window := range provider.Windows {
-			prefs.windows[model][window.Window] = config.NormalizeStatusbarVisibility(string(window.DefaultVisibility)) == config.StatusbarVisibilityOn
-		}
-	}
 	paths, err := c.hudVisibilityConfigPaths()
 	if err != nil {
-		return prefs
+		return hudPreferencesOf(usageService.DefaultHUDPreferences())
 	}
-	for _, provider := range capabilities {
-		model := strings.ToLower(strings.TrimSpace(provider.Model))
-		providerState, err := config.LoadLayeredStatusbarVisibility(paths.StatusbarAgentUsageProviderVisibilityFile(string(provider.ID)), paths.StatusbarDefaultsFile(), config.StatusbarVisibilityOn)
-		prefs.providers[model] = err != nil || providerState.Effective == config.StatusbarVisibilityOn
-		for _, window := range provider.Windows {
-			state, err := config.LoadLayeredStatusbarVisibility(paths.StatusbarAgentUsageWindowVisibilityFile(string(provider.ID), window.Key), paths.StatusbarDefaultsFile(), window.DefaultVisibility)
-			if err == nil {
-				prefs.windows[model][window.Window] = state.Effective == config.StatusbarVisibilityOn
-			}
-		}
-	}
-	return prefs
+	return hudPreferencesOf(usageService.SavedHUDPreferences(paths))
+}
+
+func hudPreferencesOf(prefs usageService.HUDPreferences) hudVisibilityPreferences {
+	return hudVisibilityPreferences{providers: prefs.Providers, windows: prefs.Windows}
 }
 
 // HUDSnapshots returns the windows the ambient status bar HUD draws from
@@ -1555,24 +1471,7 @@ func (c *Command) HUDSnapshots(snaps []usage.Snapshot) []usage.Snapshot {
 }
 
 func hudSnapshotsUnder(snaps []usage.Snapshot, prefs hudVisibilityPreferences) []usage.Snapshot {
-	projected := filterStatusProjectionByVisibility(projectStatusSnapshots(snaps), prefs)
-	byKey := make(map[string]usage.Snapshot, len(projected))
-	for _, s := range projected {
-		byKey[s.Model+"\x00"+string(s.Window)] = s
-	}
-	out := make([]usage.Snapshot, 0, len(projected))
-	for _, model := range buildModelDisplays(projected) {
-		for _, window := range []usage.Window{usage.Window5h, usage.WindowWeekly} {
-			if s, ok := byKey[model.model+"\x00"+string(window)]; ok && !isHUDPlaceholder(s) {
-				out = append(out, s)
-			}
-		}
-	}
-	return out
-}
-
-func isHUDPlaceholder(s usage.Snapshot) bool {
-	return s.Pct == 0 && s.ResetsAt.IsZero() && s.Limit == 0 && s.Window != usage.WindowContext && s.Window != usage.WindowQuota
+	return usageService.HUDSnapshots(snaps, usageService.HUDPreferences{Providers: prefs.providers, Windows: prefs.windows})
 }
 
 // FallbackProvenance reports whether the HUD marks snapshot as read from the
@@ -1598,91 +1497,13 @@ func (c *Command) hudVisibilityConfigPaths() (config.Paths, error) {
 }
 
 func filterStatusProjectionByVisibility(projected []usage.Snapshot, prefs hudVisibilityPreferences) []usage.Snapshot {
-	if len(projected) == 0 {
-		return nil
-	}
-	out := make([]usage.Snapshot, 0, len(projected))
-	for _, snapshot := range projected {
-		model := strings.ToLower(strings.TrimSpace(snapshot.Model))
-		if enabled, known := prefs.providers[model]; known && !enabled {
-			continue
-		}
-		if windows, known := prefs.windows[model]; known {
-			if enabled, supported := windows[snapshot.Window]; !supported || !enabled {
-				continue
-			}
-		}
-		out = append(out, snapshot)
-	}
-	return out
+	return usageService.FilterHUDProjection(projected, usageService.HUDPreferences{Providers: prefs.providers, Windows: prefs.windows})
 }
 
-// projectStatusSnapshots derives the ambient HUD input without mutating the
-// lossless snapshot/cache identity used by account-inspection surfaces. The
-// explicit HUD capability seam admits Claude/Codex fixed 5h/weekly rows.
-// Named quotas, context, providers without a declared capability (including
-// cached rows from removed adapters), and unknown buckets stay outside.
+// projectStatusSnapshots is the shared ambient HUD projection of
+// internal/services/usage.
 func projectStatusSnapshots(snaps []usage.Snapshot) []usage.Snapshot {
-	projected := make([]usage.Snapshot, 0, len(snaps))
-	direct := make(map[string]usage.Snapshot)
-	key := func(snapshot usage.Snapshot) string {
-		return strings.ToLower(strings.TrimSpace(snapshot.Model)) + "\x00" + string(snapshot.Window)
-	}
-	for _, snapshot := range snaps {
-		if !directHUDWindowSupported(snapshot.Model, snapshot.Window) {
-			continue
-		}
-		k := key(snapshot)
-		current, exists := direct[k]
-		if !exists || preferHUDSnapshot(snapshot, current) {
-			direct[k] = snapshot
-		}
-	}
-	for _, snapshot := range direct {
-		projected = append(projected, snapshot)
-	}
-	return usage.SortedSnapshots(projected)
-}
-
-// preferHUDSnapshot makes multi-bucket Codex projection deterministic. The
-// canonical codex bucket is the upstream historical view; an empty legacy
-// bucket is next, then opaque buckets sort lexically. The CLI retains every
-// bucket, so the selected HUD value/source always has one exact CLI row.
-func preferHUDSnapshot(candidate, current usage.Snapshot) bool {
-	if !strings.EqualFold(strings.TrimSpace(candidate.Model), "codex") {
-		return false
-	}
-	rank := func(bucket string) int {
-		switch bucket {
-		case "codex":
-			return 0
-		case "":
-			return 1
-		default:
-			return 2
-		}
-	}
-	candidateRank, currentRank := rank(candidate.Bucket), rank(current.Bucket)
-	if candidateRank != currentRank {
-		return candidateRank < currentRank
-	}
-	return candidate.Bucket < current.Bucket
-}
-
-// directHUDWindowSupported is the source half of the explicit projection
-// seam. Claude/Codex publish canonical fixed windows directly.
-func directHUDWindowSupported(model string, window usage.Window) bool {
-	for _, capability := range HUDProviderCapabilities() {
-		if !strings.EqualFold(capability.Model, strings.TrimSpace(model)) {
-			continue
-		}
-		for _, candidate := range capability.Windows {
-			if candidate.Window == window {
-				return true
-			}
-		}
-	}
-	return false
+	return usageService.ProjectHUDSnapshots(snaps)
 }
 
 // buildModelDisplays converts snapshots into the canonical-ordered display
@@ -1695,10 +1516,9 @@ func directHUDWindowSupported(model string, window usage.Window) bool {
 func buildModelDisplays(snaps []usage.Snapshot) []modelDisplay {
 	snaps = usage.SortedSnapshots(snaps)
 	byModel := make(map[string]*modelDisplay)
-	order := make([]string, 0, 2)
 	for i := range snaps {
 		s := snaps[i]
-		if isHUDPlaceholder(s) {
+		if usageService.IsHUDPlaceholder(s) {
 			continue
 		}
 		row, ok := byModel[s.Model]
@@ -1711,7 +1531,6 @@ func buildModelDisplays(snaps []usage.Snapshot) []modelDisplay {
 				fallbackProvenance: compactModelFallbackProvenance(s),
 			}
 			byModel[s.Model] = row
-			order = append(order, s.Model)
 		}
 		// Per-window staleness is deliberately NOT tracked here: the HUD's
 		// staleness signal is model-level (the lastSync age indicator), and a
@@ -1741,20 +1560,9 @@ func buildModelDisplays(snaps []usage.Snapshot) []modelDisplay {
 			row.showAge = true
 		}
 	}
-	canonical := []string{"claude", "codex"}
-	listed := make(map[string]bool, len(canonical))
 	out := make([]modelDisplay, 0, len(byModel))
-	for _, m := range canonical {
-		if row, ok := byModel[m]; ok {
-			out = append(out, *row)
-			listed[m] = true
-		}
-	}
-	for _, m := range order {
-		if listed[m] {
-			continue
-		}
-		out = append(out, *byModel[m])
+	for _, model := range usageService.HUDModelOrder(snaps) {
+		out = append(out, *byModel[model])
 	}
 	return out
 }
