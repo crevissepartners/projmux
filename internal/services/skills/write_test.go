@@ -408,6 +408,27 @@ func TestReadOnlyParentsRefuseChanges(t *testing.T) {
 	}
 	unchangedTree(t, f.root, before)
 
+	// A ".." in the broken link applies after the link before it, not before.
+	if err := os.Mkdir(filepath.Join(f.at.Home, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link(t, filepath.Join(f.at.Home, "sub"), filepath.Join(f.root, "hop"))
+	hopped := moved
+	hopped.ClaudeManaged = filepath.Join(f.root, "managed-hop")
+	link(t, f.root+"/hop/../.claude", filepath.Join(hopped.ClaudeManaged, ".claude"))
+	if got, want := settled(filepath.Join(hopped.ClaudeManaged, ".claude")), filepath.Join(f.at.Home, ".claude"); got != want {
+		t.Errorf("settled: %q, want %q", got, want)
+	}
+	f.service.Locations = func() (Locations, error) { return hopped, nil }
+	before = tree(t, f.root)
+	if _, err := f.service.Preview(ctx, claudeUser("fresh"), []byte("x\n"), ""); code(err) != CodeReadOnly {
+		t.Errorf("preview past a hop: %v", err)
+	}
+	if _, err := f.service.Write(ctx, claudeUser("fresh"), []byte("x\n"), WriteOptions{}); code(err) != CodeReadOnly {
+		t.Errorf("create past a hop: %v", err)
+	}
+	unchangedTree(t, f.root, before)
+
 	f.service.Locations = func() (Locations, error) { return moved, nil }
 	if err := os.Mkdir(filepath.Join(f.at.Home, ".claude"), 0o700); err != nil {
 		t.Fatal(err)

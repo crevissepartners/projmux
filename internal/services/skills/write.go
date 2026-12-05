@@ -249,37 +249,36 @@ func unlinked(base, dir, name string) (string, error) {
 	return filepath.Join(real, relative, name), nil
 }
 
-// settled is where dir is or would be made: its nearest existing folder
-// resolved, with the missing names below it, so that a place which does not
-// exist yet is compared too. A path that cannot be resolved for another reason
-// is compared as written.
+// settled is where dir is or would be made, so that a place which does not
+// exist yet is compared too. It follows the absolute dir one name at a time, as
+// the file system does: a link is replaced by its target before any ".." after
+// it applies, and a name which cannot be read as a link is kept as written.
 func settled(dir string) string {
-	existing := filepath.Clean(dir)
-	var missing []string
-	for links := 0; ; {
-		real, err := filepath.EvalSymlinks(existing)
-		if err == nil {
-			return filepath.Join(append([]string{real}, missing...)...)
-		}
-		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
-			return filepath.Clean(dir)
-		}
-		parent := filepath.Dir(existing)
-		// A broken link says where the folder would be made.
-		if target, err := os.Readlink(existing); err == nil && links < 40 {
-			links++
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(parent, target)
-			}
-			existing = filepath.Clean(target)
+	separator := string(filepath.Separator)
+	resolved := separator
+	rest := strings.Split(dir, separator)
+	for links := 0; len(rest) > 0; {
+		part := rest[0]
+		rest = rest[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			resolved = filepath.Dir(resolved)
 			continue
 		}
-		if parent == existing {
-			return filepath.Clean(dir)
+		next := filepath.Join(resolved, part)
+		if target, err := os.Readlink(next); err == nil && links < 40 {
+			links++
+			if filepath.IsAbs(target) {
+				resolved = separator
+			}
+			rest = append(strings.Split(target, separator), rest...)
+			continue
 		}
-		missing = append([]string{filepath.Base(existing)}, missing...)
-		existing = parent
+		resolved = next
 	}
+	return resolved
 }
 
 // readOnlyTarget refuses a real path inside a location projmux never writes,
