@@ -52,7 +52,8 @@ func (c *Client) resumeAgent(ctx context.Context, req core.ResumeAgentRequest, r
 	if err != nil {
 		return result, resourceRefusal(err)
 	}
-	if req.SocketPath != "" && !filepath.IsAbs(req.SocketPath) {
+	// A DryRun takes no SocketPath at all, which previewProcessResume refuses.
+	if !req.DryRun && req.SocketPath != "" && !filepath.IsAbs(req.SocketPath) {
 		return result, &Refusal{Code: CodeRuntimeRequestInvalid, message: "ResumeAgentRequest.SocketPath must be absolute"}
 	}
 	if c.pathsErr != nil {

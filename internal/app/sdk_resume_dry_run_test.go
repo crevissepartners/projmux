@@ -4,15 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
+	"github.com/crevissepartners/projmux/internal/integrations/hooks"
 	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/pkg/projmux"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
@@ -227,6 +230,8 @@ func TestResumeDryRunHonorsSDKPolicyAndBinding(t *testing.T) {
 			"model":           {core.ResumeAgentRequest{Model: "model"}, projmux.CodeResumeRequestInvalid},
 			"wait for peer":   {core.ResumeAgentRequest{WaitForPeer: true}, projmux.CodeResumeRequestInvalid},
 			"unknown policy":  {core.ResumeAgentRequest{HostLost: "other"}, projmux.CodeResumeRequestInvalid},
+			"relative socket": {core.ResumeAgentRequest{SocketPath: "socket"}, projmux.CodeResumeRequestInvalid},
+			"absolute socket": {core.ResumeAgentRequest{SocketPath: "/socket"}, projmux.CodeResumeRequestInvalid},
 		} {
 			request := test.request
 			request.Ref, request.DryRun = "uid:"+f.uid, true
@@ -280,4 +285,77 @@ func TestResumeDryRunRefusesUnresolvedAndTmuxAgents(t *testing.T) {
 			t.Fatalf("effects:\nbefore %q\nafter  %q", before, after)
 		}
 	})
+}
+
+// The dry-run promise covers the whole invocation: the legacy hook migration
+// before dispatch and the question owner recovery after it stay off.
+func TestResumeDryRunWritesNothingAroundTheCommand(t *testing.T) {
+	f := newResumeDryRunFixture(t, nil)
+	home, project := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("PROJMUX_CWD", project)
+	script := filepath.Join(project, ".projmux", "post-create")
+	if err := os.MkdirAll(filepath.Dir(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho legacy\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyHookMigrationOnce = sync.Once{}
+	t.Cleanup(func() { legacyHookMigrationOnce.Do(func() {}) })
+
+	before := deferredStateFiles(t, project)
+	app := New()
+	app.agent = f.command
+	starts := 0
+	app.questionOutboxRecovery = func([]string) { starts++ }
+	for _, ref := range []string{"uid:" + f.uid, "uid:agent-missing"} {
+		err := app.Run([]string{"agent", "resume", ref, "--dry-run"}, io.Discard, io.Discard)
+		if (err == nil) != (ref == "uid:"+f.uid) {
+			t.Fatalf("%s: %v", ref, err)
+		}
+	}
+	if starts != 0 {
+		t.Fatalf("dry-run invoked owner recovery %d times", starts)
+	}
+	if after := deferredStateFiles(t, project); !reflect.DeepEqual(before, after) {
+		t.Fatalf("hook effects:\nbefore %q\nafter  %q", before, after)
+	}
+	// The script is one the migration would have taken.
+	migrated, err := hooks.MigrateProjectLegacyScripts(project, "", nil)
+	if err != nil || len(migrated.Migrated) != 1 {
+		t.Fatalf("fixture hook: %+v %v", migrated, err)
+	}
+}
+
+func TestResumeDryRunRequestedFollowsTheFlag(t *testing.T) {
+	for _, test := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"agent", "resume", "name", "--dry-run"}, true},
+		{[]string{"agent", "resume", "--dry-run=true", "-o", "json", "name"}, true},
+		{[]string{"agent", "resume", "name", "--dry-run", "--unknown"}, true},
+		{[]string{"agent", "resume", "name", "--unknown", "-dry-run"}, true},
+		{[]string{"agent", "resume", "name", "--dry-run=false", "--dry-run"}, true},
+		{[]string{"agent", "resume", "name"}, false},
+		{[]string{"agent", "resume", "name", "--dry-run=false"}, false},
+		{[]string{"agent", "resume", "name", "--", "--dry-run"}, false},
+		{[]string{"agent", "resume", "name", "--dry-run", "--dry-run=false"}, false},
+		{[]string{"agent", "relaunch", "name", "--dry-run"}, false},
+	} {
+		if got := resumeDryRunRequested(test.args); got != test.want {
+			t.Errorf("resumeDryRunRequested(%q) = %v", test.args, got)
+		}
+		if test.args[1] != "resume" {
+			continue
+		}
+		if got := questionOutboxRecoveryRequested(test.args); got == test.want {
+			t.Errorf("questionOutboxRecoveryRequested(%q) = %v", test.args, got)
+		}
+		if got := shouldRunLegacyHookMigrations(test.args); got == test.want {
+			t.Errorf("shouldRunLegacyHookMigrations(%q) = %v", test.args, got)
+		}
+	}
 }

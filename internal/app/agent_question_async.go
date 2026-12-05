@@ -390,7 +390,7 @@ func (c *agentCommand) dispatchQuestionOutbox(ctx context.Context, st *agentques
 // recovers at its owned-wait boundary; the generic startup routes below have
 // no successful preview/no-op form.
 func questionOutboxRecoveryRequested(args []string) bool {
-	if len(args) < 2 {
+	if len(args) < 2 || resumeDryRunRequested(args) {
 		return false
 	}
 	return args[0] == "agent" && (args[1] == "resume" || args[1] == "question" && len(args) > 2 && (args[2] == "answer" || args[2] == "decline")) || args[0] == "create" && args[1] == "agent" || args[0] == "config" && args[1] == "apply"

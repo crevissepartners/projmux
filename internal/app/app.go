@@ -720,7 +720,7 @@ func shouldRunLegacyHookMigrations(args []string) bool {
 	if cli.HelpRequested(args) {
 		return false
 	}
-	if len(args) == 0 {
+	if len(args) == 0 || resumeDryRunRequested(args) {
 		return false
 	}
 	// Retired public routes and removed roots are side-effect-free. The old AI

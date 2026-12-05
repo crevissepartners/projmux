@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 
 	"github.com/crevissepartners/projmux/internal/cli"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -48,4 +50,26 @@ func (c *agentCommand) runResumeDryRun(flags resourceQueryFlags, registry coreme
 	_, err = fmt.Fprintf(stdout, "agent resume: agent/%s uid=%s %s host-lost=%t prompt-required=%t generation=%s conversation=%s\ndry-run: nothing was changed\n",
 		agent.Metadata.Name, result.AgentUID, verdict, result.HostLost, result.PromptRequired, result.Binding.Generation, result.ConversationID)
 	return err
+}
+
+// resumeDryRunRequested reports whether argv asks for `agent resume --dry-run`,
+// so that nothing around the command writes on its behalf either. It reads only
+// the flag's spellings before the argument terminator, as the last one wins, and
+// so also covers an argv the command then refuses.
+func resumeDryRunRequested(args []string) bool {
+	if len(args) < 2 || args[0] != "agent" || args[1] != "resume" {
+		return false
+	}
+	requested := false
+	for _, arg := range args[2:] {
+		if arg == argumentTerminator {
+			break
+		}
+		name, value, inline := strings.Cut(arg, "=")
+		if name == "--dry-run" || name == "-dry-run" {
+			on, err := strconv.ParseBool(value)
+			requested = !inline || err != nil || on
+		}
+	}
+	return requested
 }
