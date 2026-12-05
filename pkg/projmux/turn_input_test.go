@@ -32,7 +32,7 @@ func TestCheckTurnInputRefusals(t *testing.T) {
 }
 
 func TestCheckNewAgentTurnInput(t *testing.T) {
-	// Size only: a blank text is not refused here.
+	// Size only: a blank text is not refused for being blank.
 	for _, text := range []string{"hello", "", " \n"} {
 		if err := CheckNewAgentTurnInput(text); err != nil {
 			t.Fatalf("%q: %v", text, err)
@@ -41,6 +41,10 @@ func TestCheckNewAgentTurnInput(t *testing.T) {
 	var refusal *Refusal
 	if err := CheckNewAgentTurnInput(strings.Repeat("a", 64<<10)); !errors.As(err, &refusal) || refusal.Code != CodeTurnInputTooLarge {
 		t.Fatalf("CheckNewAgentTurnInput = %v", err)
+	}
+	// The size limit applies to a blank text too.
+	if err := CheckNewAgentTurnInput(strings.Repeat(" ", 64<<10)); !errors.As(err, &refusal) || refusal.Code != CodeTurnInputTooLarge {
+		t.Fatalf("oversized blank CheckNewAgentTurnInput = %v", err)
 	}
 	// Escaped text counts at its encoded size.
 	if err := CheckNewAgentTurnInput(strings.Repeat("<", 16<<10)); !errors.As(err, &refusal) || refusal.Code != CodeTurnInputTooLarge {

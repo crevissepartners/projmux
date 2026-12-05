@@ -1141,24 +1141,28 @@ reports, before anything is sent, whether `text` fits that envelope for one
 `"start"`, `"steer"` or `"deliver"` input to the process Agent as the handle
 records it. It builds the frame the send builds and measures it with the encoder
 that frames it. It judges size only and reads no file: nil does not mean that
-the input is admitted. A blank text (empty or whitespace only) is not refused by
-either size judgement, while a send refuses it with `CodeTurnInvalidInput`.
-An input over the limit is
-`CodeTurnInputTooLarge` (`turn-input-too-large`); sending it anyway fails as
-before. An unknown action is `CodeTurnInvalidInput`, an unknown Agent
-`CodeResourceNotFound`, an Agent without a current process activation
-`CodeTurnStale`, and a handle that was not prepared
-`CodePreparedSnapshotInvalid` (`TestSDKTurnInputSizeEqualsProcessSend`,
-`TestCheckTurnInputRefusals`).
+the input is admitted. A blank text (empty or whitespace only) is not refused
+for being blank by either size judgement, while a send refuses it with
+`CodeTurnInvalidInput`; the size limit applies to it as to any text. An input
+over the limit is `CodeTurnInputTooLarge` (`turn-input-too-large`); sending it
+anyway fails as before. An unknown action is `CodeTurnInvalidInput`, an unknown
+Agent `CodeResourceNotFound`, and a handle that was not prepared
+`CodePreparedSnapshotInvalid`. An Agent without a current process activation of
+its own on its recorded Pane is `CodeTurnStale`, including a degraded snapshot
+whose Pane records another Agent or Pane (`TestSDKTurnInputSizeEqualsProcessSend`,
+`TestCheckTurnInputRefusals`,
+`TestCheckProcessTurnInputRefusesAnotherAgentsActivation`).
 
 `projmux.CheckNewAgentTurnInput(text)` applies the same turn-envelope rule to a
-first turn start of a process Agent that does not exist yet, with the widest
-binding a create makes and the longest session id a host accepts. It does not
-judge the create itself: a create writes its first message to the provider
-without this envelope and accepts longer ones, up to the 1 MiB provider frame
-limit. It answers whether the text would fit a turn input after the create
+first turn start of a process Agent that does not exist yet, with identifiers as
+long as a create makes them and a session id of the longest length a host
+accepts. A text it admits fits that first input when the provider's session id is
+one JSON encodes without escapes (Claude issues UUIDs) and the uids and
+generation have the length projmux mints, those of the reused Project and Window
+included; wider encodings are not covered. It does not judge the create itself: a
+create writes its first message to the provider without this envelope and accepts
+longer ones, up to the 1 MiB provider frame limit
 (`TestCheckNewAgentTurnInput`, `TestWidestNewProcessBindingCoversGenerators`).
-
 
 Deliver asks the native epoch or process owner to select idle start or busy
 steer once. Only an explicit native `invalid-operation` refusal permits the

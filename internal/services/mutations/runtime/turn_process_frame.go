@@ -82,7 +82,9 @@ func processTurnOperationPlaceholder() string {
 
 // CheckProcessTurnInput reports whether text, sent to the Agent as reg records
 // it, fits the control frame. It judges size only: it reads nothing, and a turn
-// can still be refused for any other reason.
+// can still be refused for any other reason. A recorded binding that names
+// another Agent or Pane than the one asked about is stale: reg may be a
+// degraded snapshot, and another Agent's activation must not be measured.
 func CheckProcessTurnInput(reg metadata.Registry, a metadata.Agent, action, text string) error {
 	if action != "start" && action != "steer" && action != "deliver" {
 		return turnFailure("turn-invalid-input", errors.New("unknown turn action"))
@@ -92,6 +94,9 @@ func CheckProcessTurnInput(reg metadata.Registry, a metadata.Agent, action, text
 		return processhost.ErrStale
 	}
 	session := pane.Status.ProcessSession
+	if session.Binding.AgentUID != a.Metadata.UID || session.Binding.PaneUID != pane.Metadata.UID {
+		return processhost.ErrStale
+	}
 	_, provider, ok := processTurnActivation(reg, a, session.Binding)
 	if !ok {
 		return processhost.ErrStale
@@ -115,9 +120,13 @@ func widestNewProcessBinding() metadata.ProcessBinding {
 }
 
 // CheckNewProcessAgentTurnInput applies the same frame rule to a first turn
-// start of an Agent that does not exist yet, with the widest binding a create
-// makes and the longest session id a host accepts. A create itself writes its
-// first message to the provider without this frame and accepts longer ones.
+// start of an Agent that does not exist yet, with identifiers as long as a
+// create makes them and a session id of MaxClaudeSessionID bytes. Its answer
+// covers a session id that JSON encodes without escapes (Claude issues UUIDs)
+// and uids and generations of the generators' length, the reused Project and
+// Window included; the host and the Registry admit wider ones, which are not
+// covered. A create itself writes its first message to the provider without
+// this frame and accepts longer ones.
 func CheckNewProcessAgentTurnInput(text string) error {
 	session := strings.Repeat("s", processhost.MaxClaudeSessionID)
 	return processTurnFrameFits(newProcessTurnEnvelope(widestNewProcessBinding(), session, "", processTurnAction("start"), processTurnOperationPlaceholder(), text))
