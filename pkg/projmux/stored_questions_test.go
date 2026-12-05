@@ -33,7 +33,7 @@ func TestSDKStoredQuestions(t *testing.T) {
 	st := agentquestion.NewStore(c.paths.StateDir)
 	prompts := json.RawMessage(`[{"id":"q1","question":"Choose a color","options":[{"label":"cobalt"}]}]`)
 	// The host answers nothing: a stored read that asked it would fail.
-	c.questionDispatcher = publicUnreachableHost{}
+	c.questionDispatcher = publicQuestionDispatcher{publicUnreachableHost{}}
 	// The CLI async record is the oldest and still reads last.
 	cli, err := st.CLIAsyncStore().Create(uid, json.RawMessage(`[{"question":"Pick?","options":[{"label":"yes (Recommended)"}]}]`), time.Hour)
 	if err != nil {
