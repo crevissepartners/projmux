@@ -132,6 +132,16 @@ func TestSDKStoredQuestionsWithholdSecrets(t *testing.T) {
 		}
 		return r
 	}
+	// A secret and an ordinary prompt cannot share an answer key: the store
+	// takes no such set, so no read can return that key's answer.
+	for provider, shared := range map[string]string{
+		"":      `[{"id":"a","question":"Same?","isSecret":true,"options":[{"label":"hidden"}]},{"id":"b","question":"Same?","options":[{"label":"cobalt"}]}]`,
+		"codex": `[{"id":"same","question":"A?","isSecret":true},{"id":"same","question":"B?"}]`,
+	} {
+		if _, err := st.Create(agentquestion.Record{ID: "question-000000000000000f", AgentUID: uid, PaneUID: puid, Provider: provider, Generation: "old", Questions: json.RawMessage(shared), Deadline: time.Now().Add(time.Hour)}); !errors.Is(err, agentquestion.ErrInvalidRecord) {
+			t.Fatalf("%q shared answer key: %v", provider, err)
+		}
+	}
 	answered := create("question-0000000000000001", "", "", prompts)
 	if _, err := st.Answer(answered.ID, uid, map[string]string{"Token?": "hidden", "Color?": "cobalt"}); err != nil {
 		t.Fatal(err)

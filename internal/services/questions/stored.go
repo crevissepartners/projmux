@@ -103,25 +103,29 @@ func (c Service) projectStored(list *List, agent coremetadata.Agent, records []a
 			continue
 		}
 		view := &list.Questions[n]
-		secret := false
-		kept := map[string]string{}
+		// Codex keys an answer by question ID, the others by question text.
+		// A key of one prompt can spell the other field of another.
+		key := func(prompt Prompt) string {
+			if record.Provider == "codex" {
+				return prompt.ID
+			}
+			return prompt.Question
+		}
+		secret := map[string]bool{}
 		for _, prompt := range view.Prompts {
 			if prompt.IsSecret {
-				secret = true
-				continue
-			}
-			// Codex keys an answer by question ID, the others by question text.
-			// A key of one prompt can spell the other field of another.
-			key := prompt.Question
-			if record.Provider == "codex" {
-				key = prompt.ID
-			}
-			if answer, ok := saved[key]; ok {
-				kept[key] = answer
+				secret[key(prompt)] = true
 			}
 		}
-		if !secret {
+		if len(secret) == 0 {
 			continue
+		}
+		// A key a secret prompt also has cannot be told apart: it is left out.
+		kept := map[string]string{}
+		for _, prompt := range view.Prompts {
+			if answer, ok := saved[key(prompt)]; ok && !secret[key(prompt)] {
+				kept[key(prompt)] = answer
+			}
 		}
 		view.Answers = kept
 		if record.Provider == "codex" && view.Delivery == "held-question" {
