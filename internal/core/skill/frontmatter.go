@@ -37,7 +37,7 @@ func ParseFrontmatter(content []byte) (Frontmatter, error) {
 	if !utf8.Valid(content) {
 		return out, errors.New("not valid UTF-8")
 	}
-	lines := strings.Split(strings.TrimPrefix(string(content), "﻿"), "\n")
+	lines := strings.Split(strings.TrimPrefix(string(content), "\ufeff"), "\n")
 	for i := range lines {
 		lines[i] = strings.TrimSuffix(lines[i], "\r")
 	}

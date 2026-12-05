@@ -61,7 +61,7 @@ func TestParseFrontmatter(t *testing.T) {
 		{"literal", "---\ndescription: |\n  one\n  two\n---\n", Frontmatter{Description: "one\ntwo"}},
 		{"comment after a block", "---\ndescription: |\n  one\n# note\nname: a\n---\n", Frontmatter{Name: "a", Description: "one"}},
 		{"next line", "---\ndescription:\n  one\n  two\n---\n", Frontmatter{Description: "one two"}},
-		{"crlf and bom", "﻿---\r\nname: a\r\n---\r\n", Frontmatter{Name: "a"}},
+		{"crlf and bom", "\ufeff---\r\nname: a\r\n---\r\n", Frontmatter{Name: "a"}},
 		{"permission keys", "---\nallowed-tools: Read, Grep\nhooks:\n  PreToolUse:\n    - matcher: Bash\nshell: bash\n---\n", Frontmatter{AllowedTools: true, Hooks: true, Shell: true}},
 		{"nested and flow values", "---\nallowed-tools:\n- Read\nargument-hint: [issue] [branch]\nmetadata: {a: \"}\"}\n---\n", Frontmatter{AllowedTools: true}},
 		{"empty", "---\n---\n", Frontmatter{}},
