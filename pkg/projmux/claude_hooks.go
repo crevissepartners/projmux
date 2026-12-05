@@ -113,10 +113,11 @@ func (c *Client) ApplyClaudeHooks(ctx context.Context, request core.ApplyClaudeH
 // ReadClaudeHookStatus reports whether the settings file under the Client's
 // HomeDir holds the entry `projmux agent integrate claude` writes for event,
 // core.ClaudeHookQuestion or core.ClaudeHookPermission, and writes nothing.
-// Only that event is judged: another event's malformed entries and the hook
-// catalog override do not affect it. A blank or null file is missing. A file
-// that cannot be judged is State unknown with a Reason, not an error. Any other
-// event is a CodeClaudeHookEventInvalid refusal. A context canceled before or
+// installed means the managed marker is present; neither the command body nor
+// that the hook works is verified. Only that event is judged: another event's
+// malformed entries and the hook catalog override do not affect it. A blank or
+// null file is missing. A file that cannot be judged is State unknown with a
+// Reason, not an error. Any other event is a CodeClaudeHookEventInvalid refusal. A context canceled before or
 // while the file is read returns its error and no status.
 func (c *Client) ReadClaudeHookStatus(ctx context.Context, event core.ClaudeHookEvent) (core.ClaudeHookStatus, error) {
 	if err := ctx.Err(); err != nil {

@@ -115,6 +115,65 @@ func TestSDKStoredQuestions(t *testing.T) {
 	}
 }
 
+// A secret answer is left out of both stored reads whether it is keyed by the
+// question ID or text, and a Codex held set with a secret prompt is not
+// answerable. The stored files keep every answer.
+func TestSDKStoredQuestionsWithholdSecrets(t *testing.T) {
+	c, _, uid, puid := sdkStopFixture(t)
+	st := agentquestion.NewStore(c.paths.StateDir)
+	prompts := json.RawMessage(`[{"id":"q1","question":"Token?","isSecret":true,"options":[{"label":"hidden"}]},{"id":"q2","question":"Color?","options":[{"label":"cobalt"}]}]`)
+	create := func(id, provider, generation string) agentquestion.Record {
+		r, err := st.Create(agentquestion.Record{ID: id, AgentUID: uid, PaneUID: puid, Provider: provider, Generation: generation, Questions: prompts, Deadline: time.Now().Add(time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	answered := create("question-0000000000000001", "", "")
+	if _, err := st.Answer(answered.ID, uid, map[string]string{"Token?": "hidden", "Color?": "cobalt"}); err != nil {
+		t.Fatal(err)
+	}
+	codexAnswered := create("question-0000000000000002", "codex", "old")
+	if _, err := st.Answer(codexAnswered.ID, uid, map[string]string{"q1": `["hidden"]`, "q2": `["cobalt"]`}); err != nil {
+		t.Fatal(err)
+	}
+	codexWaiting := create("question-0000000000000003", "codex", "old")
+	claudeWaiting := create("question-0000000000000004", "", "")
+
+	before, err := os.ReadFile(st.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, ref := context.Background(), "uid:"+uid
+	list, err := c.ReadStoredQuestions(ctx, ref)
+	if err != nil || len(list.Questions) != 4 {
+		t.Fatalf("%+v %v", list, err)
+	}
+	want := map[string]struct {
+		answers   map[string]string
+		canAnswer bool
+	}{
+		answered.ID:      {map[string]string{"Color?": "cobalt"}, false},
+		codexAnswered.ID: {map[string]string{"q2": `["cobalt"]`}, false},
+		codexWaiting.ID:  {nil, false},
+		claudeWaiting.ID: {nil, true},
+	}
+	for _, got := range list.Questions {
+		w, ok := want[got.ID]
+		if !ok || !reflect.DeepEqual(got.Answers, w.answers) || got.CanAnswer != w.canAnswer {
+			t.Fatalf("%+v, want %+v", got, w)
+		}
+		one, err := c.ReadStoredQuestion(ctx, ref, got.ID)
+		if err != nil || !reflect.DeepEqual(one, got) {
+			t.Fatalf("alone: %+v %v, want %+v", one, err, got)
+		}
+	}
+	after, err := os.ReadFile(st.Path())
+	if err != nil || !bytes.Equal(before, after) || !bytes.Contains(after, []byte("hidden")) {
+		t.Fatalf("stored reads changed the store: %v", err)
+	}
+}
+
 type publicUnreachableHost struct{}
 
 func (publicUnreachableHost) ListQuestions(context.Context, string) ([]core.ExactQuestion, error) {

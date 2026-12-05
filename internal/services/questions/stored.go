@@ -88,6 +88,30 @@ func setItemIDs(list *List, agentUID string, async []agentquestion.Record) {
 	}
 }
 
+// projectStored appends the stored view of each record: the shared projection
+// with every secret answer left out, also one keyed by the question text, and a
+// Codex held set holding a secret prompt not answerable, as answer refuses it.
+// The projection ListQuestions and the CLI read is not changed.
+func (c Service) projectStored(list *List, agent coremetadata.Agent, records []agentquestion.Record, byID map[string]agentquestion.CLIAsyncRecord) {
+	for _, record := range records {
+		n := len(list.Questions)
+		c.projectRecords(list, agent, false, []agentquestion.Record{record}, byID, true)
+		if len(list.Questions) == n {
+			continue
+		}
+		view := &list.Questions[n]
+		for _, prompt := range view.Prompts {
+			if !prompt.IsSecret {
+				continue
+			}
+			delete(view.Answers, prompt.Question)
+			if record.Provider == "codex" && view.Delivery == "held-question" {
+				view.CanAnswer = false
+			}
+		}
+	}
+}
+
 // Stored projects the Agent's saved questions as they are: held, then async,
 // then CLI async records, each oldest first. It asks no host, reads no
 // Registry and writes nothing.
@@ -110,7 +134,7 @@ func (c Service) Stored(ctx context.Context, agent coremetadata.Agent) (List, er
 		return List{}, fmt.Errorf("agent question list: %w", err)
 	}
 	list := c.emptyList(agent)
-	c.projectRecords(&list, agent, false, append(records, cli...), byID, true)
+	c.projectStored(&list, agent, append(records, cli...), byID)
 	setItemIDs(&list, agent.Metadata.UID, async)
 	return list, ctx.Err()
 }
@@ -145,7 +169,7 @@ func (c Service) StoredQuestion(ctx context.Context, agent coremetadata.Agent, i
 		return View{}, notFound
 	}
 	list := c.emptyList(agent)
-	c.projectRecords(&list, agent, false, []agentquestion.Record{record}, byID, true)
+	c.projectStored(&list, agent, []agentquestion.Record{record}, byID)
 	setItemIDs(&list, agent.Metadata.UID, []agentquestion.Record{record})
 	// A record whose questions do not parse is in no list either.
 	if len(list.Questions) == 0 {

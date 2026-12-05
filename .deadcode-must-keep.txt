@@ -642,6 +642,7 @@ Service.Stored	Public v0 stored question SDK entrypoint or its read (ReadStoredQ
 Service.StoredQuestion	Public v0 stored question SDK entrypoint or its read (ReadStoredQuestions, ReadStoredQuestion); reachable from external consumers rather than the CLI binary; covered by host-less order, item ID, not-found, read-effect and answer tests.
 Service.Write	Strict Project link rules service compatibility entrypoint; retained for existing internal consumers and exercised by service contract tests.
 Service.executeOperatorSend	Public v0 operator message SDK closure for external frontends (Client.SendOperatorMessage); the binary does not import pkg/projmux; covered by TestPublicOperatorCoordinationParity, TestOperatorOriginCannotBeDecodedFromPeerInput and TestPublicOperatorMessageRefusals.
+Service.projectStored	Secret withholding of the public v0 stored question reads (ReadStoredQuestions, ReadStoredQuestion); reachable from external consumers rather than the CLI binary; covered by the stored read secret answer tests.
 Service.pushNative	Client.SendMessage dispatches the native Codex peer-context operation without user-turn fallback through this adapter.
 Service.pushProcessCodex	Client.SendMessage dispatches an existing exact process Codex peer-message and reloads its receipt through this adapter.
 Service.terminal	Client.SendMessage preserves known and uncertain terminal receipt projections when transport or persistence fails.

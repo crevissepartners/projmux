@@ -147,7 +147,8 @@ func (c *Client) ListQuestionsWithOptions(ctx context.Context, agentRef string, 
 // held, then async, then CLI async records, each oldest first, with the item
 // ID of async ones. Unlike ListQuestions it asks no host, needs no Pane and
 // does not close a waiting async question that no host holds; an elapsed
-// deadline still reads as expired, and a secret answer is left out. The
+// deadline still reads as expired, and a secret answer is left out. A held
+// Codex question set with a secret prompt reads CanAnswer false. The
 // source fields and ExactQuestions are empty. Each call reads the Registry
 // once to resolve agentRef, and writes nothing.
 func (c *Client) ReadStoredQuestions(ctx context.Context, agentRef string) (core.QuestionList, error) {

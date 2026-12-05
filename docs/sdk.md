@@ -1293,7 +1293,8 @@ questions as they are stored: held, then async, then CLI async records, each
 oldest first, with `ItemID` on async ones. Unlike `ListQuestions` it asks no
 host, needs no Pane and does not close a waiting async question that no host
 holds. An elapsed deadline still reads as expired and a secret answer is left
-out; `Provider`, `Runtime`, `Phase`, `Session` and `ExactQuestions` are empty.
+out, and a held Codex question set with a secret prompt reads `CanAnswer`
+false; `Provider`, `Runtime`, `Phase`, `Session` and `ExactQuestions` are empty.
 `Client.ReadStoredQuestion(ctx, agentRef, questionID)` returns one of those
 views; no such question of that Agent is a `CodeQuestionNotFound` refusal. Each
 call reads the Registry once to resolve the Agent, and writes nothing.
@@ -2950,9 +2951,10 @@ if errors.As(err, &refusal) && refusal.Code == projmux.CodeClaudeSettingsChanged
 under the Client's `HomeDir` holds the entry `projmux agent integrate claude`
 writes for `core.ClaudeHookQuestion` (`PreToolUse`, matcher `AskUserQuestion`)
 or `core.ClaudeHookPermission` (`PermissionRequest`), as `installed`, `missing`
-or `unknown`, with the settings `Path`. It parses the file and recognizes the
-managed command as the command does, and judges that event only: another
-event's malformed entries or a broken hook catalog override, which refuse the
+or `unknown`, with the settings `Path`. `installed` means the managed marker is
+present; neither the command body nor that the hook works is verified. It
+parses the file and recognizes the managed command as the command does, and
+judges that event only: another event's malformed entries or a broken hook catalog override, which refuse the
 preview, do not affect it. A blank or `null` file is `missing`. `unknown`
 carries one `Reason` and is not an error: `home-unavailable`,
 `settings-missing`, `settings-unreadable`, `settings-invalid` (not one JSON
