@@ -733,7 +733,7 @@ func shouldRunLegacyHookMigrations(args []string) bool {
 			return false
 		}
 	case "ai", "skill":
-		// skill only reads provider files.
+		// skill touches only provider skill files and its own trash.
 		return false
 	case "agent":
 		if len(args) >= 2 && (args[1] == "capabilities" || args[1] == "models" || args[1] == "message" || args[1] == "question" || args[1] == "sessions" ||

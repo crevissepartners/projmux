@@ -119,8 +119,8 @@ func TestCanonicalCommandGraphProjectionMatchesBaseline(t *testing.T) {
 			route.Spelling, route.Summary, strings.Join(route.Sources, ","),
 			outputModesString(route.Outputs), fieldProjectionsString(route.Fields))
 	}
-	// Includes the skill list and show rows.
-	const want = "b4ad4b30425b6b7af0688999cc2e26237a110e7a9fa7a709803e8942896f98d1"
+	// Includes the skill list, show, preview, set and delete rows.
+	const want = "439bae2dd0ef68dd2f7e6c4f6614d68370da258cc1fe0fb0e29a6989caba9ce1"
 	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(baseline.String()))); got != want {
 		t.Fatalf("canonical command projection digest = %s, want %s\n%s", got, want, baseline.String())
 	}
