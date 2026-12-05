@@ -19,11 +19,11 @@ import (
 // ProcessResumeFirstFrame preserves operator and peer input authority.
 type ProcessResumeFirstFrame struct{ Kind, Text string }
 type ProcessDetachedResumeRequest struct {
-	Agent             string
-	Model, Effort     string
-	Prompt            ProcessResumeFirstFrame
-	WaitForPeer       bool
-	Previous          m.ProcessBinding
+	Agent         string
+	Model, Effort string
+	Prompt        ProcessResumeFirstFrame
+	WaitForPeer   bool
+	Previous      m.ProcessBinding
 	// PreparationAction, AllowHostLost and Preparation are retired: no caller
 	// sets them. They stay because a caller process built earlier always encodes
 	// them and the owner decodes strictly. The owner refuses a set

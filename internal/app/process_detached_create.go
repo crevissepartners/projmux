@@ -30,15 +30,15 @@ const processDetachedLogLimit = 64 << 10
 // task) is an unlinked private file; the handshake is a private duplex fd.
 // The intermediate launcher never owns a provider and exits before success.
 type processDetachedRequest struct {
-	RelaunchContext  *mutationruntime.ProcessCreateContext `json:",omitempty"`
-	Relaunch         *processDetachedRelaunchRequest       `json:",omitempty"`
-	Resume           *processDetachedResumeRequest         `json:",omitempty"`
-	Options          processAgentCreateOptions
-	Output           cli.OutputMode
-	Caller           coremetadata.ProcessIdentity
-	RegistryPath     string
-	Context          *mutationruntime.ProcessCreateContext `json:",omitempty"`
-	ResumeContext    *mutationruntime.ProcessCreateContext `json:",omitempty"`
+	RelaunchContext *mutationruntime.ProcessCreateContext `json:",omitempty"`
+	Relaunch        *processDetachedRelaunchRequest       `json:",omitempty"`
+	Resume          *processDetachedResumeRequest         `json:",omitempty"`
+	Options         processAgentCreateOptions
+	Output          cli.OutputMode
+	Caller          coremetadata.ProcessIdentity
+	RegistryPath    string
+	Context         *mutationruntime.ProcessCreateContext `json:",omitempty"`
+	ResumeContext   *mutationruntime.ProcessCreateContext `json:",omitempty"`
 }
 type processDetachedReply struct {
 	Preparation           *mutationruntime.ProcessResumePreparation `json:",omitempty"`
