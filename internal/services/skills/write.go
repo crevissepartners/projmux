@@ -249,11 +249,16 @@ func unlinked(base, dir, name string) (string, error) {
 	return filepath.Join(real, relative, name), nil
 }
 
+// maxLinks is how many links settled follows in one path.
+const maxLinks = 40
+
 // settled is where dir is or would be made, so that a place which does not
 // exist yet is compared too. It follows the absolute dir one name at a time, as
 // the file system does: a link is replaced by its target before any ".." after
-// it applies, and a name which cannot be read as a link is kept as written.
-func settled(dir string) string {
+// it applies. A name that is missing, not a link or below a file is kept as
+// written. More than maxLinks links, or any other failure to read a name,
+// leaves the place unknown and is an error.
+func settled(dir string) (string, error) {
 	separator := string(filepath.Separator)
 	resolved := separator
 	rest := strings.Split(dir, separator)
@@ -268,21 +273,29 @@ func settled(dir string) string {
 			continue
 		}
 		next := filepath.Join(resolved, part)
-		if target, err := os.Readlink(next); err == nil && links < 40 {
+		target, err := os.Readlink(next)
+		switch {
+		case err == nil:
+			if links == maxLinks {
+				return "", fmt.Errorf("%q passes through more than %d links", dir, maxLinks)
+			}
 			links++
 			if filepath.IsAbs(target) {
 				resolved = separator
 			}
 			rest = append(strings.Split(target, separator), rest...)
 			continue
+		case !errors.Is(err, syscall.EINVAL) && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
+			return "", err
 		}
 		resolved = next
 	}
-	return resolved
+	return resolved, nil
 }
 
 // readOnlyTarget refuses a real path inside a location projmux never writes,
-// which a link in a writable location could otherwise reach.
+// which a link in a writable location could otherwise reach. It also refuses
+// when such a location cannot be resolved, since path cannot be compared then.
 func readOnlyTarget(at Locations, root, name, path string) error {
 	claude := filepath.Join(at.Home, ".claude")
 	places := []struct{ reason, dir string }{
@@ -297,15 +310,24 @@ func readOnlyTarget(at Locations, root, name, path string) error {
 	if root != "" {
 		places = append(places, struct{ reason, dir string }{ScopeCommand, filepath.Join(root, ".claude", "commands")})
 	}
+	var unresolved error
 	for _, place := range places {
 		if !filepath.IsAbs(place.dir) {
 			continue
 		}
-		if _, inside := within(settled(place.dir), path); inside {
+		resolved, err := settled(place.dir)
+		if err != nil {
+			// A later place may still hold path, which says more.
+			if unresolved == nil {
+				unresolved = &Refusal{Code: CodeTargetOutsideRoot, Name: name, Detail: fmt.Sprintf("the read-only location %q (%s) cannot be resolved, so %q cannot be checked against it: %v", place.dir, place.reason, path, err)}
+			}
+			continue
+		}
+		if _, inside := within(resolved, path); inside {
 			return &Refusal{Code: CodeReadOnly, Name: name, Detail: fmt.Sprintf("%q is in a read-only location: %s", path, place.reason)}
 		}
 	}
-	return nil
+	return unresolved
 }
 
 func (s Service) plan(ctx context.Context, ref Ref, content []byte, expectedDigest string) (change, error) {
@@ -556,9 +578,11 @@ func (s Service) create(c change, content []byte) (err error) {
 		relative = filepath.Join(relative, part)
 		switch err := anchor.Mkdir(relative, newDirMode); {
 		case err == nil:
-			if err := s.setMode(anchor, relative, made.add(anchor, relative), p); err != nil {
+			parent, err := s.setMode(anchor, relative, made.add(anchor, relative), p)
+			if err != nil {
 				return err
 			}
+			_ = parent.Close()
 		case !errors.Is(err, fs.ErrExist):
 			return err
 		}
@@ -569,21 +593,23 @@ func (s Service) create(c change, content []byte) (err error) {
 	} else if err != nil {
 		return err
 	}
-	if err := s.setMode(anchor, relative, made.add(anchor, relative), p); err != nil {
-		return err
-	}
-	folder, err := anchor.OpenRoot(relative)
+	first := made.add(anchor, relative)
+	// The handle the mode was set through is the one that publishes.
+	folder, err := s.setMode(anchor, relative, first, p)
 	if err != nil {
 		return err
 	}
 	defer folder.Close()
+	if s.beforeCommit != nil {
+		s.beforeCommit()
+	}
 	temp, err := writeTemp(folder, skill.FileName, content, newFileMode)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = folder.Remove(temp) }()
-	if s.beforeCommit != nil {
-		s.beforeCommit()
+	if held, err := folder.Stat("."); err != nil || !os.SameFile(first, held) {
+		return moved(p.Name, p.Key)
 	}
 	if resolved, err := filepath.EvalSymlinks(filepath.Join(c.dir, p.Name)); err != nil || resolved != p.ResolvedPath || !sameFolder(resolved, folder) {
 		return moved(p.Name, p.Key)
@@ -601,24 +627,39 @@ func (s Service) create(c change, content []byte) (err error) {
 }
 
 // setMode gives the folder a create made the same mode under every umask. It
-// works on a handle checked to be that folder, never on its name, so whatever
-// took the name keeps its mode. A folder it cannot open is refused.
-func (s Service) setMode(anchor *os.Root, relative string, made fs.FileInfo, p Plan) error {
+// works through a handle checked to be that folder, never on its name, so
+// whatever took the name keeps its mode. It returns that handle for the caller
+// to use and close. A folder it cannot open is refused.
+func (s Service) setMode(anchor *os.Root, relative string, made fs.FileInfo, p Plan) (*os.Root, error) {
 	if s.beforeMode != nil {
 		s.beforeMode(relative)
 	}
-	// O_NONBLOCK keeps a pipe under the name from holding the open.
-	folder, err := anchor.OpenFile(relative, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
+	// With "." last, the name itself is opened only as a folder, so a pipe
+	// under it cannot hold the open.
+	folder, err := anchor.OpenRoot(relative + string(filepath.Separator) + ".")
 	if errors.Is(err, fs.ErrPermission) {
-		return fmt.Errorf("set the mode of the new folder of %s: %w", p.Key, err)
+		return nil, fmt.Errorf("set the mode of the new folder of %s: %w", p.Key, err)
 	} else if err != nil {
+		return nil, moved(p.Name, p.Key)
+	}
+	if err := chmodHeld(folder, made, p); err != nil {
+		_ = folder.Close()
+		return nil, err
+	}
+	return folder, nil
+}
+
+// chmodHeld sets the mode of the folder a handle holds if it is the one made.
+func chmodHeld(folder *os.Root, made fs.FileInfo, p Plan) error {
+	dir, err := folder.Open(".")
+	if err != nil {
+		return fmt.Errorf("set the mode of the new folder of %s: %w", p.Key, err)
+	}
+	defer dir.Close()
+	if now, err := dir.Stat(); err != nil || made == nil || !os.SameFile(made, now) {
 		return moved(p.Name, p.Key)
 	}
-	defer folder.Close()
-	if now, err := folder.Stat(); err != nil || made == nil || !os.SameFile(made, now) {
-		return moved(p.Name, p.Key)
-	}
-	return folder.Chmod(newDirMode)
+	return dir.Chmod(newDirMode)
 }
 
 // madeFolders are the folders one create made, outermost first, each with the

@@ -416,8 +416,8 @@ func TestReadOnlyParentsRefuseChanges(t *testing.T) {
 	hopped := moved
 	hopped.ClaudeManaged = filepath.Join(f.root, "managed-hop")
 	link(t, f.root+"/hop/../.claude", filepath.Join(hopped.ClaudeManaged, ".claude"))
-	if got, want := settled(filepath.Join(hopped.ClaudeManaged, ".claude")), filepath.Join(f.at.Home, ".claude"); got != want {
-		t.Errorf("settled: %q, want %q", got, want)
+	if got, err := settled(filepath.Join(hopped.ClaudeManaged, ".claude")); err != nil || got != filepath.Join(f.at.Home, ".claude") {
+		t.Errorf("settled: %q %v, want %q", got, err, filepath.Join(f.at.Home, ".claude"))
 	}
 	f.service.Locations = func() (Locations, error) { return hopped, nil }
 	before = tree(t, f.root)
@@ -438,6 +438,90 @@ func TestReadOnlyParentsRefuseChanges(t *testing.T) {
 		t.Errorf("create without a link: %v", err)
 	}
 	unchangedTree(t, f.root, before)
+}
+
+// A read-only location that cannot be resolved refuses writes and deletions.
+func TestUnresolvedReadOnlyLocationRefusesChanges(t *testing.T) {
+	for name, tc := range map[string]struct {
+		links   int
+		tail    string
+		refused bool
+	}{
+		"forty links":     {links: 40},
+		"forty one links": {links: 41, refused: true},
+		"unreadable name": {tail: strings.Repeat("x", 300), refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := writeFixture(t)
+			ctx := context.Background()
+			add(t, filepath.Join(f.at.Home, ".claude", "skills"), "mine")
+			// A temporary folder may itself lie behind a link.
+			base, err := filepath.EvalSymlinks(f.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			chain := filepath.Join(base, "chain")
+			if err := os.MkdirAll(filepath.Join(chain, "end"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			head := filepath.Join(chain, "end")
+			for i := range tc.links {
+				next := filepath.Join(chain, fmt.Sprintf("link%d", i))
+				link(t, head, next)
+				head = next
+			}
+			// Claude changes do not list the Codex places, which are still compared.
+			at := f.at
+			at.CodexAdmin = filepath.Join(head, tc.tail)
+			f.service.Locations = func() (Locations, error) { return at, nil }
+			if _, err := settled(at.CodexAdmin); (err != nil) != tc.refused {
+				t.Errorf("settled: %v", err)
+			}
+			want := ""
+			if tc.refused {
+				want = CodeTargetOutsideRoot
+			}
+			before := tree(t, f.root)
+			if _, err := f.service.Write(ctx, claudeUser("fresh"), []byte("x\n"), WriteOptions{}); code(err) != want || (tc.refused && !strings.Contains(err.Error(), "cannot be resolved")) {
+				t.Errorf("create: %v", err)
+			}
+			if tc.refused {
+				unchangedTree(t, f.root, before)
+			}
+			if _, err := f.service.Delete(ctx, claudeUser("mine"), digest(header("mine")), true); code(err) != want {
+				t.Errorf("delete: %v", err)
+			}
+			if tc.refused {
+				unchangedTree(t, f.root, before)
+			}
+		})
+	}
+}
+
+// A new folder replaced after its mode was set takes no SKILL.md.
+func TestCreatePublishesOnlyInTheFolderItMade(t *testing.T) {
+	f := writeFixture(t)
+	skills := filepath.Join(f.at.Home, ".claude", "skills")
+	if err := os.MkdirAll(skills, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	folder, made := filepath.Join(skills, "mine"), filepath.Join(f.root, "made")
+	f.service.beforeCommit = func() {
+		if err := os.Rename(folder, made); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.service.Write(context.Background(), claudeUser("mine"), []byte("ours\n"), WriteOptions{}); code(err) != CodeTargetOutsideRoot {
+		t.Errorf("create: %v", err)
+	}
+	for _, dir := range []string{folder, made} {
+		if items, err := os.ReadDir(dir); err != nil || len(items) != 0 {
+			t.Errorf("%s: %v %v", dir, items, err)
+		}
+	}
 }
 
 // A trash that is a link or not a folder takes nothing.
