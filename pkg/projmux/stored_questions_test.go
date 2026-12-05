@@ -116,29 +116,40 @@ func TestSDKStoredQuestions(t *testing.T) {
 }
 
 // A secret answer is left out of both stored reads whether it is keyed by the
-// question ID or text, and a Codex held set with a secret prompt is not
+// question ID or text, the other answers stay even when a secret prompt's ID or
+// text spells their key, and a Codex held set with a secret prompt is not
 // answerable. The stored files keep every answer.
 func TestSDKStoredQuestionsWithholdSecrets(t *testing.T) {
 	c, _, uid, puid := sdkStopFixture(t)
 	st := agentquestion.NewStore(c.paths.StateDir)
 	prompts := json.RawMessage(`[{"id":"q1","question":"Token?","isSecret":true,"options":[{"label":"hidden"}]},{"id":"q2","question":"Color?","options":[{"label":"cobalt"}]}]`)
-	create := func(id, provider, generation string) agentquestion.Record {
+	// The secret ID is the other question's text and its text the other's ID.
+	crossed := json.RawMessage(`[{"id":"Color?","question":"q2","isSecret":true,"options":[{"label":"hidden"}]},{"id":"q2","question":"Color?","options":[{"label":"cobalt"}]}]`)
+	create := func(id, provider, generation string, prompts json.RawMessage) agentquestion.Record {
 		r, err := st.Create(agentquestion.Record{ID: id, AgentUID: uid, PaneUID: puid, Provider: provider, Generation: generation, Questions: prompts, Deadline: time.Now().Add(time.Hour)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return r
 	}
-	answered := create("question-0000000000000001", "", "")
+	answered := create("question-0000000000000001", "", "", prompts)
 	if _, err := st.Answer(answered.ID, uid, map[string]string{"Token?": "hidden", "Color?": "cobalt"}); err != nil {
 		t.Fatal(err)
 	}
-	codexAnswered := create("question-0000000000000002", "codex", "old")
+	codexAnswered := create("question-0000000000000002", "codex", "old", prompts)
 	if _, err := st.Answer(codexAnswered.ID, uid, map[string]string{"q1": `["hidden"]`, "q2": `["cobalt"]`}); err != nil {
 		t.Fatal(err)
 	}
-	codexWaiting := create("question-0000000000000003", "codex", "old")
-	claudeWaiting := create("question-0000000000000004", "", "")
+	codexWaiting := create("question-0000000000000003", "codex", "old", prompts)
+	claudeWaiting := create("question-0000000000000004", "", "", prompts)
+	claudeCrossed := create("question-0000000000000005", "", "", crossed)
+	if _, err := st.Answer(claudeCrossed.ID, uid, map[string]string{"q2": "hidden", "Color?": "cobalt"}); err != nil {
+		t.Fatal(err)
+	}
+	codexCrossed := create("question-0000000000000006", "codex", "old", crossed)
+	if _, err := st.Answer(codexCrossed.ID, uid, map[string]string{"Color?": `["hidden"]`, "q2": `["cobalt"]`}); err != nil {
+		t.Fatal(err)
+	}
 
 	before, err := os.ReadFile(st.Path())
 	if err != nil {
@@ -146,7 +157,7 @@ func TestSDKStoredQuestionsWithholdSecrets(t *testing.T) {
 	}
 	ctx, ref := context.Background(), "uid:"+uid
 	list, err := c.ReadStoredQuestions(ctx, ref)
-	if err != nil || len(list.Questions) != 4 {
+	if err != nil || len(list.Questions) != 6 {
 		t.Fatalf("%+v %v", list, err)
 	}
 	want := map[string]struct {
@@ -157,6 +168,8 @@ func TestSDKStoredQuestionsWithholdSecrets(t *testing.T) {
 		codexAnswered.ID: {map[string]string{"q2": `["cobalt"]`}, false},
 		codexWaiting.ID:  {nil, false},
 		claudeWaiting.ID: {nil, true},
+		claudeCrossed.ID: {map[string]string{"Color?": "cobalt"}, false},
+		codexCrossed.ID:  {map[string]string{"q2": `["cobalt"]`}, false},
 	}
 	for _, got := range list.Questions {
 		w, ok := want[got.ID]
