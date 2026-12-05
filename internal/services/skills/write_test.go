@@ -386,7 +386,10 @@ func TestReadOnlyParentsRefuseChanges(t *testing.T) {
 	unchangedTree(t, f.root, before)
 
 	// The location lies in a read-only place with no link on the way.
-	f.at.ClaudeManaged = f.at.Home
+	// The service reads the fixture's own locations, so a copy is handed to it.
+	moved := f.at
+	moved.ClaudeManaged = moved.Home
+	f.service.Locations = func() (Locations, error) { return moved, nil }
 	if err := os.Mkdir(filepath.Join(f.at.Home, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
