@@ -20,13 +20,17 @@ var permissionKeys = []string{"allowed-tools", "hooks", "shell"}
 var (
 	// commandFence opens a fenced block Claude runs as shell commands.
 	commandFence = regexp.MustCompile("^[ \t]*(```+|~~~+)[ \t]*!")
+	// plainFence opens any other fenced block.
+	plainFence = regexp.MustCompile("^[ \t]*(```+|~~~+)")
 	// yamlAlias is a value taken from elsewhere in the header.
 	yamlAlias = regexp.MustCompile(`(^|[\s\[{,])\*[A-Za-z0-9_-]+`)
 )
 
 // Escalations lists, in a fixed order, what after adds compared with before,
-// which is nil for a new skill. It is empty when after adds nothing. A header
-// projmux cannot read is reported rather than assumed harmless.
+// which is nil for a new skill. It is empty when after adds nothing. A command
+// counts as already there only when the same text stood in the same region:
+// header, body, or a fenced example inside either. A header projmux cannot read
+// is reported rather than assumed harmless.
 func Escalations(before, after []byte) []string {
 	out := []string{}
 	if bytes.Equal(before, after) {
@@ -50,8 +54,8 @@ func Escalations(before, after []byte) []string {
 			out = append(out, key+"-changed")
 		}
 	}
-	existing := shellCommands(before)
-	for _, command := range shellCommands(after) {
+	existing := commandsByRegion(before)
+	for _, command := range commandsByRegion(after) {
 		i := slices.Index(existing, command)
 		if i < 0 {
 			return append(out, EscalationShellCommandAdded)
@@ -113,11 +117,40 @@ func permissionBlocks(content []byte) (map[string]string, bool) {
 	return blocks, true
 }
 
+// commandsByRegion lists the commands of content, each tagged with where it
+// stands, so that text which did not run before is never taken for a command
+// that already did. Content whose header cannot be read has no known regions:
+// it is tagged apart from every readable one.
+func commandsByRegion(content []byte) []string {
+	if len(content) == 0 {
+		return nil
+	}
+	if _, readable := permissionBlocks(content); !readable {
+		return shellCommands(strings.Split(string(content), "\n"), "unreadable")
+	}
+	lines := strings.Split(strings.TrimPrefix(string(content), "\ufeff"), "\n")
+	body := 0
+	if _, err := ParseFrontmatter(content); err == nil {
+		body = 2 + slices.IndexFunc(lines[1:], func(line string) bool {
+			marker := strings.TrimRight(line, " \t\r")
+			return marker == "---" || marker == "..."
+		})
+	}
+	return append(shellCommands(lines[:body], "header"), shellCommands(lines[body:], "body")...)
+}
+
 // shellCommands lists every line with an inline !`command` and every fenced
-// command block, as written.
-func shellCommands(content []byte) []string {
+// command block, as written. One inside another fenced block is tagged as an
+// example of its region.
+func shellCommands(lines []string, region string) []string {
 	var out []string
-	lines := strings.Split(string(content), "\n")
+	outer := ""
+	tag := func(command string) string {
+		if outer != "" {
+			return region + " example\n" + command
+		}
+		return region + "\n" + command
+	}
 	for i := 0; i < len(lines); i++ {
 		line := strings.TrimRight(lines[i], " \t\r")
 		if match := commandFence.FindStringSubmatch(line); match != nil {
@@ -130,11 +163,19 @@ func shellCommands(content []byte) []string {
 				}
 				block = append(block, inner)
 			}
-			out = append(out, strings.Join(block, "\n"))
+			out = append(out, tag(strings.Join(block, "\n")))
 			continue
 		}
+		if match := plainFence.FindStringSubmatch(line); match != nil {
+			switch trimmed := strings.TrimSpace(line); {
+			case outer == "":
+				outer = match[1]
+			case strings.HasPrefix(trimmed, outer) && strings.Trim(trimmed, outer[:1]) == "":
+				outer = ""
+			}
+		}
 		if strings.Contains(line, "!`") {
-			out = append(out, strings.TrimSpace(line))
+			out = append(out, tag(strings.TrimSpace(line)))
 		}
 	}
 	return out

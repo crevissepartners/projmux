@@ -387,10 +387,8 @@ func planCreate(c *change, ref Ref, state selected) error {
 	c.plan.Path, c.plan.ResolvedPath = filepath.Join(dir, ref.Name), destination
 	c.plan.Symlink = destination != direct
 	c.plan.TargetConfirmationRequired = c.plan.Symlink
-	if c.plan.Symlink {
-		return readOnlyTarget(state.at, state.root, ref.Name, destination)
-	}
-	return nil
+	// The base itself can lie in a read-only place without any link below it.
+	return readOnlyTarget(state.at, state.root, ref.Name, destination)
 }
 
 func planUpdate(c *change, ref Ref, state selected, expectedDigest string) error {
@@ -516,11 +514,18 @@ func (s Service) create(c change, content []byte) (err error) {
 		return err
 	}
 	defer anchor.Close()
+	var made madeFolders
+	defer func() {
+		if err != nil {
+			err = leftBehind(err, c.anchor, made.remove(anchor))
+		}
+	}()
 	relative := "."
 	for _, part := range c.missing {
 		relative = filepath.Join(relative, part)
 		switch err := anchor.Mkdir(relative, newDirMode); {
 		case err == nil:
+			made.add(anchor, relative)
 			// The mode is the same under every umask.
 			if err := anchor.Chmod(relative, newDirMode); err != nil {
 				return err
@@ -535,12 +540,7 @@ func (s Service) create(c change, content []byte) (err error) {
 	} else if err != nil {
 		return err
 	}
-	// Only an empty folder can be removed, so nothing of another writer is lost.
-	defer func() {
-		if err != nil {
-			_ = anchor.Remove(relative)
-		}
-	}()
+	made.add(anchor, relative)
 	if err := anchor.Chmod(relative, newDirMode); err != nil {
 		return err
 	}
@@ -560,14 +560,78 @@ func (s Service) create(c change, content []byte) (err error) {
 	if resolved, err := filepath.EvalSymlinks(filepath.Join(c.dir, p.Name)); err != nil || resolved != p.ResolvedPath || !sameFolder(resolved, folder) {
 		return moved(p.Name, p.Key)
 	}
-	if _, err := folder.Lstat(skill.FileName); !errors.Is(err, fs.ErrNotExist) {
+	// A hard link publishes only while nothing has the name, in one step. The
+	// temporary name goes with the deferred removal. A file system without
+	// hard links refuses; a rename could replace another writer's file.
+	if err := folder.Link(temp, skill.FileName); errors.Is(err, fs.ErrExist) {
 		return exists
-	}
-	if err := folder.Rename(temp, skill.FileName); err != nil {
-		return err
+	} else if err != nil {
+		return fmt.Errorf("publish %s without replacing, nothing was created: %w", p.Key, err)
 	}
 	syncFolder(folder)
 	return nil
+}
+
+// madeFolders are the folders one create made, outermost first, each with the
+// identity it had when made.
+type madeFolders []struct {
+	relative string
+	info     fs.FileInfo
+}
+
+func (m *madeFolders) add(anchor *os.Root, relative string) {
+	info, err := anchor.Lstat(relative)
+	if err != nil {
+		info = nil
+	}
+	*m = append(*m, struct {
+		relative string
+		info     fs.FileInfo
+	}{relative, info})
+}
+
+// remove takes back, innermost first, every folder that is still the one made
+// and is empty. It never removes a file or a link. It returns the innermost
+// name it had to leave.
+func (m madeFolders) remove(anchor *os.Root) (left string) {
+	for _, folder := range slices.Backward(m) {
+		now, err := anchor.Lstat(folder.relative)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil && folder.info != nil && os.SameFile(folder.info, now) && removeEmpty(anchor, folder.relative) == nil {
+			continue
+		}
+		if left == "" {
+			left = folder.relative
+		}
+	}
+	return left
+}
+
+// removeEmpty removes relative only if it is an empty folder.
+func removeEmpty(anchor *os.Root, relative string) error {
+	parent, err := anchor.Open(filepath.Dir(relative))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return unix.Unlinkat(int(parent.Fd()), filepath.Base(relative), unix.AT_REMOVEDIR) // #nosec G115 -- file descriptors fit in int
+}
+
+// leftBehind adds to a failed create the place it could not take back.
+func leftBehind(err error, anchor, relative string) error {
+	if relative == "" {
+		return err
+	}
+	note := fmt.Sprintf("; %q was left in place", filepath.Join(anchor, relative))
+	var refusal *Refusal
+	if errors.As(err, &refusal) {
+		out := *refusal
+		out.Detail += note
+		return &out
+	}
+	return fmt.Errorf("%w%s", err, note)
 }
 
 // Delete removes one skill whose entry file still has the expected digest. A
@@ -626,6 +690,11 @@ func (s Service) Delete(ctx context.Context, ref Ref, expectedDigest string, con
 		}
 		defer entryFolder.Close()
 	}
+	// What changes is the entry in this folder, a link as much as a folder,
+	// wherever the link points.
+	if err := readOnlyTarget(state.at, state.root, ref.Name, filepath.Join(parentPath, name)); err != nil {
+		return DeleteResult{}, err
+	}
 	same := func() bool {
 		resolved, err := filepath.EvalSymlinks(filepath.Join(e.info.Path, skill.FileName))
 		return err == nil && resolved == e.info.ResolvedFile && unchanged(entryFolder, filepath.Base(e.info.ResolvedFile), expectedDigest)
@@ -668,9 +737,6 @@ func (s Service) Delete(ctx context.Context, ref Ref, expectedDigest string, con
 		return out, nil
 	}
 
-	if err := readOnlyTarget(state.at, state.root, ref.Name, filepath.Join(parentPath, name)); err != nil {
-		return DeleteResult{}, err
-	}
 	if !confirm {
 		return DeleteResult{}, needConfirmation(fmt.Sprintf("moves %q to the projmux skill trash", e.info.Path))
 	}
@@ -682,10 +748,12 @@ func (s Service) Delete(ctx context.Context, ref Ref, expectedDigest string, con
 		return DeleteResult{}, err
 	}
 	trashPath := filepath.Join(paths.StateDir, trashFolder)
-	if err := os.MkdirAll(trashPath, 0o700); err != nil {
+	trashRoot, err := openTrash(paths.StateDir, ref.Name)
+	if err != nil {
 		return DeleteResult{}, err
 	}
-	trash, err := os.Open(trashPath) // #nosec G304 -- the fixed trash folder under the projmux state folder
+	defer trashRoot.Close()
+	trash, err := trashRoot.Open(".")
 	if err != nil {
 		return DeleteResult{}, err
 	}
@@ -699,7 +767,7 @@ func (s Service) Delete(ctx context.Context, ref Ref, expectedDigest string, con
 	var destination string
 	for {
 		destination = strings.Join([]string{time.Now().UTC().Format("20060102T150405.000000000Z"), ref.Provider, ref.Scope, name}, "-")
-		if _, err := os.Lstat(filepath.Join(trashPath, destination)); errors.Is(err, fs.ErrNotExist) {
+		if _, err := trashRoot.Lstat(destination); errors.Is(err, fs.ErrNotExist) {
 			break
 		} else if err != nil {
 			return DeleteResult{}, err
@@ -731,6 +799,39 @@ func (s Service) Delete(ctx context.Context, ref Ref, expectedDigest string, con
 	syncFolder(parent)
 	out.TrashPath = filepath.Join(trashPath, destination)
 	return out, nil
+}
+
+// openTrash returns the trash folder, made if absent, as a direct child of the
+// state folder. A link or anything else under that name is refused, so a
+// deleted skill never leaves the state folder.
+func openTrash(stateDir, name string) (*os.Root, error) {
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return nil, err
+	}
+	state, err := os.OpenRoot(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	defer state.Close()
+	if _, err := state.Lstat(trashFolder); errors.Is(err, fs.ErrNotExist) {
+		if err := state.Mkdir(trashFolder, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
+	}
+	refused := &Refusal{Code: CodeTrashUnavailable, Name: name, Detail: fmt.Sprintf("%q is not a plain folder; nothing was deleted", filepath.Join(stateDir, trashFolder))}
+	info, err := state.Lstat(trashFolder)
+	if err != nil || !info.IsDir() {
+		return nil, refused
+	}
+	trash, err := state.OpenRoot(trashFolder)
+	if err != nil {
+		return nil, refused
+	}
+	if opened, err := trash.Stat("."); err != nil || !os.SameFile(info, opened) {
+		_ = trash.Close()
+		return nil, refused
+	}
+	return trash, nil
 }
 
 // renameAt renames between two open folders.

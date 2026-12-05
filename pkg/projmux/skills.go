@@ -100,8 +100,10 @@ func (c *Client) PreviewSkill(ctx context.Context, ref core.SkillRef, content []
 // SKILL.md of one that still has that digest, with at most 64 KiB of UTF-8
 // text. Only scopes user, codexHome (update only) and project are writable; new
 // Codex user skills are created in <home>/.agents/skills. The file is replaced
-// atomically and keeps its mode, and a linked SKILL.md stays a link. A refusal
-// writes nothing. The digest is checked again just before the replacement; a
+// atomically and keeps its mode, and a linked SKILL.md stays a link. A create
+// never replaces anything and needs a file system with hard links. A refusal
+// writes nothing; a create that another writer disturbed names in its refusal a
+// folder it made and could not take back. The digest is checked again just before the replacement; a
 // writer that changes the file in between that check and it is not detected.
 func (c *Client) WriteSkill(ctx context.Context, ref core.SkillRef, content []byte, options core.SkillWriteOptions) (core.SkillWriteResult, error) {
 	result, err := c.skillService().Write(ctx, skills.Ref(ref), content, skills.WriteOptions(options))
@@ -115,7 +117,8 @@ func (c *Client) WriteSkill(ctx context.Context, ref core.SkillRef, content []by
 // confirm must be true. A linked skill folder loses only the link; a real
 // folder is renamed, with its auxiliary files, into skill-trash in the Client's
 // state directory. It is refused rather than copied when that is on another
-// file system. Nothing empties or restores the trash.
+// file system, and when skill-trash is a link or not a folder. Nothing empties
+// or restores the trash.
 func (c *Client) DeleteSkill(ctx context.Context, ref core.SkillRef, expectedDigest string, confirm bool) (core.SkillDeleteResult, error) {
 	result, err := c.skillService().Delete(ctx, skills.Ref(ref), expectedDigest, confirm)
 	if err != nil {

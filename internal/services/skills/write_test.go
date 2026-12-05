@@ -3,6 +3,7 @@ package skills
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -288,13 +289,139 @@ func TestReplacedFolderIsNotWritten(t *testing.T) {
 func TestCreateRaceIsRefused(t *testing.T) {
 	f := writeFixture(t)
 	main := filepath.Join(f.at.Home, ".claude", "skills", "mine", skill.FileName)
+	// The hook runs after the last check, so only the publish itself can refuse.
 	f.service.beforeCommit = func() { write(t, main, "theirs\n") }
 	_, err := f.service.Write(context.Background(), claudeUser("mine"), []byte("ours\n"), WriteOptions{})
-	if code(err) != CodeExists || readFile(t, main) != "theirs\n" {
+	if code(err) != CodeExists || !strings.Contains(err.Error(), "left in place") || readFile(t, main) != "theirs\n" {
 		t.Fatalf("create: %v %q", err, readFile(t, main))
 	}
 	if items, err := os.ReadDir(filepath.Dir(main)); err != nil || len(items) != 1 {
 		t.Errorf("left %v %v", items, err)
+	}
+}
+
+// A link another writer puts at the entry is neither replaced nor followed.
+func TestCreateDoesNotPublishOverALink(t *testing.T) {
+	f := writeFixture(t)
+	target := filepath.Join(f.other, "theirs.md")
+	write(t, target, "theirs\n")
+	main := filepath.Join(f.at.Home, ".claude", "skills", "mine", skill.FileName)
+	f.service.beforeCommit = func() {
+		if err := os.Symlink(target, main); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := f.service.Write(context.Background(), claudeUser("mine"), []byte("ours\n"), WriteOptions{})
+	if code(err) != CodeExists || mode(t, main)&fs.ModeSymlink == 0 || readFile(t, target) != "theirs\n" {
+		t.Fatalf("create: %v", err)
+	}
+}
+
+// A failed create leaves what another writer put under a name it had made.
+func TestFailedCreateKeepsReplacedEntries(t *testing.T) {
+	f := writeFixture(t)
+	skills := filepath.Join(f.at.Home, ".claude", "skills")
+	mine := filepath.Join(skills, "mine")
+	f.service.beforeCommit = func() {
+		if err := os.Rename(mine, filepath.Join(f.root, "aside")); err != nil {
+			t.Fatal(err)
+		}
+		write(t, mine, "theirs\n")
+	}
+	_, err := f.service.Write(context.Background(), claudeUser("mine"), []byte("ours\n"), WriteOptions{})
+	if code(err) != CodeTargetOutsideRoot || !strings.Contains(err.Error(), fmt.Sprintf("%q was left in place", mine)) {
+		t.Fatalf("create: %v", err)
+	}
+	if got := readFile(t, mine); got != "theirs\n" {
+		t.Errorf("%q", got)
+	}
+}
+
+// A failed create takes back the empty folders it made, parents included.
+func TestFailedCreateRemovesItsOwnFolders(t *testing.T) {
+	f := writeFixture(t)
+	first, second := filepath.Join(f.other, "first"), filepath.Join(f.other, "second")
+	for _, dir := range []string{first, second} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dotClaude := filepath.Join(f.at.Home, ".claude")
+	link(t, first, dotClaude)
+	f.service.beforeCommit = func() {
+		if err := os.Remove(dotClaude); err != nil {
+			t.Fatal(err)
+		}
+		link(t, second, dotClaude)
+	}
+	confirm := filepath.Join(first, "skills", "mine")
+	_, err := f.service.Write(context.Background(), claudeUser("mine"), []byte("ours\n"), WriteOptions{ConfirmTarget: confirm})
+	if code(err) != CodeTargetOutsideRoot || strings.Contains(err.Error(), "left in place") {
+		t.Fatalf("create: %v", err)
+	}
+	for _, dir := range []string{first, second} {
+		if items, err := os.ReadDir(dir); err != nil || len(items) != 0 {
+			t.Errorf("%s: %v %v", dir, items, err)
+		}
+	}
+}
+
+// The folder a change writes in decides, not only what a link points at.
+func TestReadOnlyParentsRefuseChanges(t *testing.T) {
+	f := writeFixture(t)
+	ctx := context.Background()
+	// The user location is itself a link into a read-only place.
+	add(t, f.other, "mine")
+	link(t, filepath.Join(f.other, "mine"), filepath.Join(f.at.CodexAdmin, "mine"))
+	link(t, f.at.CodexAdmin, filepath.Join(f.at.Home, ".agents", "skills"))
+	before := tree(t, f.root)
+	ref := Ref{Provider: ProviderCodex, Scope: ScopeUser, Name: "mine"}
+	if _, err := f.service.Delete(ctx, ref, digest(header("mine")), true); code(err) != CodeReadOnly {
+		t.Errorf("unlink: %v", err)
+	}
+	ref.Name = "fresh"
+	if _, err := f.service.Write(ctx, ref, []byte("x\n"), WriteOptions{Confirm: true, ConfirmTarget: filepath.Join(f.at.CodexAdmin, "fresh")}); code(err) != CodeReadOnly {
+		t.Errorf("create: %v", err)
+	}
+	unchangedTree(t, f.root, before)
+
+	// The location lies in a read-only place with no link on the way.
+	f.at.ClaudeManaged = f.at.Home
+	if err := os.Mkdir(filepath.Join(f.at.Home, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before = tree(t, f.root)
+	if _, err := f.service.Write(ctx, claudeUser("fresh"), []byte("x\n"), WriteOptions{}); code(err) != CodeReadOnly {
+		t.Errorf("create without a link: %v", err)
+	}
+	unchangedTree(t, f.root, before)
+}
+
+// A trash that is a link or not a folder takes nothing.
+func TestDeleteRefusesAnUnusableTrash(t *testing.T) {
+	for name, prepare := range map[string]func(t *testing.T, f fixture, trash string){
+		"link": func(t *testing.T, f fixture, trash string) {
+			if err := os.MkdirAll(f.other, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			link(t, f.other, trash)
+		},
+		"file": func(t *testing.T, _ fixture, trash string) { write(t, trash, "x\n") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := writeFixture(t)
+			add(t, filepath.Join(f.at.Home, ".claude", "skills"), "mine")
+			paths, err := f.service.RegistryPaths()
+			if err != nil {
+				t.Fatal(err)
+			}
+			prepare(t, f, filepath.Join(paths.StateDir, trashFolder))
+			before := tree(t, f.root)
+			if _, err := f.service.Delete(context.Background(), claudeUser("mine"), digest(header("mine")), true); code(err) != CodeTrashUnavailable {
+				t.Errorf("delete: %v", err)
+			}
+			unchangedTree(t, f.root, before)
+		})
 	}
 }
 
