@@ -506,6 +506,53 @@ func TestDeleteRefusesAReplacedTrash(t *testing.T) {
 	}
 }
 
+// What takes the name of a folder a create made keeps its mode.
+func TestCreateSetsNoModeOnAReplacement(t *testing.T) {
+	for name, replace := range map[string]func(t *testing.T, f fixture, path string){
+		"file":   func(t *testing.T, _ fixture, path string) { write(t, path, "theirs\n") },
+		"folder": func(t *testing.T, _ fixture, path string) {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"link": func(t *testing.T, f fixture, path string) { link(t, f.other, path) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := writeFixture(t)
+			skills := filepath.Join(f.at.Home, ".claude", "skills")
+			if err := os.MkdirAll(skills, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(f.other, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			folder := filepath.Join(skills, "mine")
+			var taken fs.FileMode
+			f.service.beforeMode = func(string) {
+				// The made folder is moved aside, so its identity stays in use.
+				if err := os.Rename(folder, filepath.Join(f.root, "made")); err != nil {
+					t.Fatal(err)
+				}
+				replace(t, f, folder)
+				info, err := os.Lstat(folder)
+				if err != nil {
+					t.Fatal(err)
+				}
+				taken = info.Mode()
+			}
+			if _, err := f.service.Write(context.Background(), claudeUser("mine"), []byte("ours\n"), WriteOptions{}); code(err) != CodeTargetOutsideRoot {
+				t.Errorf("create: %v", err)
+			}
+			if info, err := os.Lstat(folder); err != nil || info.Mode() != taken {
+				t.Errorf("replacement: %v %v, want %v", info, err, taken)
+			}
+			if info, err := os.Stat(f.other); err != nil || info.Mode().Perm() != 0o700 {
+				t.Errorf("link target: %v %v", info, err)
+			}
+		})
+	}
+}
+
 func TestReadOnlyLocationsRefuseChanges(t *testing.T) {
 	f := writeFixture(t)
 	ctx := context.Background()

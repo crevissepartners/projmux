@@ -556,9 +556,7 @@ func (s Service) create(c change, content []byte) (err error) {
 		relative = filepath.Join(relative, part)
 		switch err := anchor.Mkdir(relative, newDirMode); {
 		case err == nil:
-			made.add(anchor, relative)
-			// The mode is the same under every umask.
-			if err := anchor.Chmod(relative, newDirMode); err != nil {
+			if err := s.setMode(anchor, relative, made.add(anchor, relative), p); err != nil {
 				return err
 			}
 		case !errors.Is(err, fs.ErrExist):
@@ -571,8 +569,7 @@ func (s Service) create(c change, content []byte) (err error) {
 	} else if err != nil {
 		return err
 	}
-	made.add(anchor, relative)
-	if err := anchor.Chmod(relative, newDirMode); err != nil {
+	if err := s.setMode(anchor, relative, made.add(anchor, relative), p); err != nil {
 		return err
 	}
 	folder, err := anchor.OpenRoot(relative)
@@ -603,6 +600,27 @@ func (s Service) create(c change, content []byte) (err error) {
 	return nil
 }
 
+// setMode gives the folder a create made the same mode under every umask. It
+// works on a handle checked to be that folder, never on its name, so whatever
+// took the name keeps its mode. A folder it cannot open is refused.
+func (s Service) setMode(anchor *os.Root, relative string, made fs.FileInfo, p Plan) error {
+	if s.beforeMode != nil {
+		s.beforeMode(relative)
+	}
+	// O_NONBLOCK keeps a pipe under the name from holding the open.
+	folder, err := anchor.OpenFile(relative, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("set the mode of the new folder of %s: %w", p.Key, err)
+	} else if err != nil {
+		return moved(p.Name, p.Key)
+	}
+	defer folder.Close()
+	if now, err := folder.Stat(); err != nil || made == nil || !os.SameFile(made, now) {
+		return moved(p.Name, p.Key)
+	}
+	return folder.Chmod(newDirMode)
+}
+
 // madeFolders are the folders one create made, outermost first, each with the
 // identity it had when made.
 type madeFolders []struct {
@@ -610,7 +628,7 @@ type madeFolders []struct {
 	info     fs.FileInfo
 }
 
-func (m *madeFolders) add(anchor *os.Root, relative string) {
+func (m *madeFolders) add(anchor *os.Root, relative string) fs.FileInfo {
 	info, err := anchor.Lstat(relative)
 	if err != nil {
 		info = nil
@@ -619,6 +637,7 @@ func (m *madeFolders) add(anchor *os.Root, relative string) {
 		relative string
 		info     fs.FileInfo
 	}{relative, info})
+	return info
 }
 
 // remove takes back, innermost first, every folder that is still the one made

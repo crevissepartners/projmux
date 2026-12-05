@@ -190,9 +190,11 @@ type Service struct {
 	RegistryPaths func() (config.Paths, error)
 
 	// Test seams, nil outside tests: beforeCommit runs after the checks of a
-	// change and before the final recheck, and rename moves a folder into the
+	// change and before the final recheck, beforeMode runs after a create made
+	// a folder and before it sets its mode, and rename moves a folder into the
 	// trash.
 	beforeCommit func()
+	beforeMode   func(relative string)
 	rename       func(from *os.File, name string, to *os.File, destination string) error
 }
 
