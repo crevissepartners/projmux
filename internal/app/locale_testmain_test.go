@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -35,7 +36,13 @@ func TestMain(m *testing.M) {
 		os.Unsetenv("LC_ALL")
 		os.Unsetenv("LC_MESSAGES")
 		os.Setenv("LANG", "en_US.UTF-8")
-		defer removeSDKProductBinary()
-		return m.Run()
+		code := m.Run()
+		if err := removeSDKProductBinary(); err != nil {
+			fmt.Fprintf(os.Stderr, "remove the shared SDK product binary: %v\n", err)
+			if code == 0 {
+				code = 1
+			}
+		}
+		return code
 	}, liveguard.ProviderOptIn(providerGuardOptInEnv...)))
 }
