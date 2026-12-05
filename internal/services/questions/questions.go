@@ -149,34 +149,21 @@ func (c Service) List(ctx context.Context, agent coremetadata.Agent) (List, erro
 	}
 	cliRecords := map[string]agentquestion.CLIAsyncRecord{}
 	readRecords := func() ([]agentquestion.Record, error) {
-		legacy, err := store.List(agent.Metadata.UID)
+		held, async, err := hostRecords(store, agent.Metadata.UID)
 		if err != nil {
 			return nil, err
 		}
-		async, err := store.AsyncStore().List(agent.Metadata.UID)
+		cli, err := cliHistory(store, agent.Metadata.UID, cliRecords)
 		if err != nil {
 			return nil, err
 		}
-		cli, err := store.CLIAsyncStore().List(agent.Metadata.UID)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range cli {
-			cliRecords[r.ID] = r
-			legacy = append(legacy, r.Record)
-		}
-		return append(legacy, async...), nil
+		return append(append(held, cli...), async...), nil
 	}
 	records, err := readRecords()
 	if err != nil {
 		return List{}, fmt.Errorf("%s: %w", request.Spelling, err)
 	}
-	result := List{AgentUID: agent.Metadata.UID, AgentName: agent.Metadata.Name, Channel: "off", Questions: []View{}}
-	result.Policy = "native"
-	if c.Answering != nil && c.Answering() == config.AgentQuestionAnsweringProjmux {
-		result.Channel = "on"
-		result.Policy = "projmux"
-	}
+	result := c.emptyList(agent)
 	reg, err := c.LoadRegistry()
 	if err != nil {
 		return List{}, err
@@ -401,11 +388,11 @@ func (c Service) Decline(ctx context.Context, request Request, agent coremetadat
 	if err != nil {
 		return result, err
 	}
-	history, found, err := st.AsyncStore().Get(request.QuestionID)
+	history, found, err := ownedSaved(st, agent.Metadata.UID, request.QuestionID)
 	if err != nil {
 		return result, err
 	}
-	if found && history.AgentUID == agent.Metadata.UID && history.Delivery == "async" {
+	if found && history.Delivery == "async" {
 		result.Delivery = "async"
 		if history.State == agentquestion.StateExpired {
 			return failure(questionReasonExpired, agentquestion.ErrExpired)
@@ -431,11 +418,7 @@ func (c Service) Decline(ctx context.Context, request Request, agent coremetadat
 		}
 		return failure("question-stale", processhost.ErrStale)
 	}
-	legacy, found, err := st.Get(request.QuestionID)
-	if err != nil {
-		return result, err
-	}
-	if found && legacy.AgentUID == agent.Metadata.UID {
+	if found {
 		return failure("question-decline-unsupported", nil)
 	}
 	return failure(questionReasonNotFound, agentquestion.ErrNotFound)

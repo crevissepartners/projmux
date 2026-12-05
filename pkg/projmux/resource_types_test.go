@@ -277,6 +277,7 @@ func TestPublicClaudeHooksSurface(t *testing.T) {
 	str, flag := reflect.TypeFor[string](), reflect.TypeFor[bool]()
 	for typ, fields := range map[reflect.Type]map[string]reflect.Type{
 		reflect.TypeFor[core.ClaudeHooksRequest]():      {"Remove": flag},
+		reflect.TypeFor[core.ClaudeHookStatus]():        {"Event": reflect.TypeFor[core.ClaudeHookEvent](), "State": reflect.TypeFor[core.ClaudeHookState](), "Path": str, "Reason": reflect.TypeFor[core.ClaudeHookReason]()},
 		reflect.TypeFor[core.ClaudeHooksPlan]():         {"Path": str, "Exists": flag, "Changed": flag, "Base": str, "Current": str, "Next": str, "Conflict": str, "Action": str},
 		reflect.TypeFor[core.ApplyClaudeHooksRequest](): {"Remove": flag, "Base": str},
 		reflect.TypeFor[core.ApplyClaudeHooksResult]():  {"Changed": flag, "Path": str, "Action": str},
@@ -302,7 +303,7 @@ func TestPublicClaudeHooksSurface(t *testing.T) {
 			t.Fatalf("%s signature %v", name, method.Type)
 		}
 	}
-	for code, want := range map[projmux.Code]string{projmux.CodeClaudeSettingsChanged: "claude-settings-changed", projmux.CodeClaudeHooksConflict: "claude-hooks-conflict", projmux.CodeClaudeSettingsUnreadable: "claude-settings-unreadable"} {
+	for code, want := range map[projmux.Code]string{projmux.CodeClaudeSettingsChanged: "claude-settings-changed", projmux.CodeClaudeHooksConflict: "claude-hooks-conflict", projmux.CodeClaudeSettingsUnreadable: "claude-settings-unreadable", projmux.CodeClaudeHookEventInvalid: "claude-hook-event-invalid"} {
 		if string(code) != want {
 			t.Fatalf("refusal code %q, want %q", code, want)
 		}

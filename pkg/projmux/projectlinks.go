@@ -39,6 +39,14 @@ func (c *Client) ReadProjectLinkRulesWithOptions(ctx context.Context, projectRef
 	return publicLinkRules(out), linkRulesRefusal(err, "ReadProjectLinkRules projectRef")
 }
 
+// ProjectLinkRulesDir is the directory holding every Project's link rule
+// file, under the captured configuration directory; a write or delete of rules
+// changes an entry of it. It only computes the path: it reads no Registry and
+// creates nothing, so the directory may not exist.
+func (c *Client) ProjectLinkRulesDir() (string, error) {
+	return c.linkRulesService().Dir()
+}
+
 // statLinkRulesFile is replaced only by package tests.
 var statLinkRulesFile = linkRulesFileIdentity
 

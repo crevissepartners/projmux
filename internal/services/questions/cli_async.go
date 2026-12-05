@@ -19,11 +19,11 @@ func (c Service) resolveCLI(ctx context.Context, req Request, agent metadata.Age
 		return true, result, e
 	}
 	cli := st.CLIAsyncStore()
-	r, found, e := cli.Get(req.QuestionID)
+	r, found, e := ownedCLI(st, agent.Metadata.UID, req.QuestionID)
 	if e != nil {
 		return true, result, e
 	}
-	if !found || r.AgentUID != agent.Metadata.UID {
+	if !found {
 		return false, result, nil
 	}
 	fail := func(code string, err error) (bool, AnswerResult, error) {

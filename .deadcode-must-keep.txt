@@ -113,6 +113,7 @@ Client.PrepareRegistrySnapshot	Public v0 prepared Registry snapshot SDK entrypoi
 Client.PreviewClaudeHooks	Public v0 Claude hook integration SDK entrypoint or its adapter (PreviewClaudeHooks, ApplyClaudeHooks); reachable from external consumers rather than the CLI binary; covered by CLI plan and install parity, writes-nothing, stale-base refusal and GOWORK=off consumer tests.
 Client.PreviewProfile	Public write-free profile preview SDK entrypoint, covered by no-effects, cancellation, parity and external consumer tests.
 Client.PreviewSkill	Public v0 skill write SDK entrypoint; retained for external consumers and exercised by SDK, typed refusal and boundary tests.
+Client.ProjectLinkRulesDir	Public v0 Project link rules directory SDK entrypoint or its adapter (ProjectLinkRulesDir); reachable from external consumers rather than the CLI binary; covered by CLI write parity and creates-nothing tests.
 Client.PublishNotificationChange	Public v0 notification queue change publish for external frontends; the binary does not import pkg/projmux, covered by TestSDKPublishNotificationChangeReachesCLISubscriber and TestSDKNotificationEventsRefusal.
 Client.ReadAgentDisplaySettingsFromSnapshot	Public v0 snapshot display settings SDK entrypoint or its adapter (ReadAgentDisplaySettingsFromSnapshot); reachable from external consumers rather than the CLI binary; covered by ReadAgentSettings parity, zero Registry read, row/filter planner count, unrelated-input independence, Cacheable failure/recovery and GOWORK=off consumer tests.
 Client.ReadAgentGuidance	Public v0 global guidance editing SDK entrypoint or adapter; covered by CLI/SDK parity and GOWORK=off external consumer fixtures.
@@ -120,6 +121,7 @@ Client.ReadAgentHostLostFromPrepared	Public read-only host-lost verdict over a c
 Client.ReadAgentProcess	Public v0 process observation SDK closure for external frontends (ReadAgentProcess and ReadAgentProcessEvents); the binary does not import pkg/projmux, covered by TestPublicProcessObserverGenerationGapAndTerminal, TestPublicProcessObserverCancelDoesNotStop, TestPublicProcessFailureCodesAndCauses and TestPublicProcessObserverSettlesAndBoundsReads.
 Client.ReadAgentProcessEvents	Public v0 process observation SDK closure for external frontends (ReadAgentProcess and ReadAgentProcessEvents); the binary does not import pkg/projmux, covered by TestPublicProcessObserverGenerationGapAndTerminal, TestPublicProcessObserverCancelDoesNotStop, TestPublicProcessFailureCodesAndCauses and TestPublicProcessObserverSettlesAndBoundsReads.
 Client.ReadAgentSettings	Public v0 admission-free Agent settings SDK entrypoint or its adapter (ReadAgentSettings); reachable from external consumers rather than the CLI binary; covered by CLI relaunch dry-run parity, single-read, admission-free, field coverage and GOWORK=off consumer tests.
+Client.ReadClaudeHookStatus	Public v0 Claude hook status SDK entrypoint or its judgement (ReadClaudeHookStatus); reachable from external consumers rather than the CLI binary; covered by per-event status, CLI integrate parity and read-effect tests.
 Client.ReadDeferredClaimState	Public v0 deferred first-input claim read for external frontends; the binary does not import pkg/projmux, covered by TestSDKDeferredClaimStateEqualsCLI.
 Client.ReadInstructions	Public v0 instruction SDK entrypoint or its typed-refusal adapter, retained for external modules; exercised by test/sdk/consumer with GOWORK=off.
 Client.ReadMessageArchive	Public SDK entrypoint for read-only retained live and history message projection.
@@ -134,6 +136,8 @@ Client.ReadRegistrySnapshotCached	Public v0 cached Registry snapshot SDK entrypo
 Client.ReadRuntimeSocketPath	Public v0 tmux socket path read for external frontends; the binary does not import pkg/projmux, covered by TestSDKRuntimeSocketPathEqualsCLI and TestSDKRuntimeSocketPathCapturesTmuxTmpdir.
 Client.ReadSkill	Public v0 skill read SDK entrypoint or its adapter; retained for external consumers and exercised by CLI/SDK parity, typed refusals, field coverage and boundary tests.
 Client.ReadSkillFile	Public v0 skill read SDK entrypoint or its adapter; retained for external consumers and exercised by CLI/SDK parity, typed refusals, field coverage and boundary tests.
+Client.ReadStoredQuestion	Public v0 stored question SDK entrypoint or its read (ReadStoredQuestions, ReadStoredQuestion); reachable from external consumers rather than the CLI binary; covered by host-less order, item ID, not-found, read-effect and answer tests.
+Client.ReadStoredQuestions	Public v0 stored question SDK entrypoint or its read (ReadStoredQuestions, ReadStoredQuestion); reachable from external consumers rather than the CLI binary; covered by host-less order, item ID, not-found, read-effect and answer tests.
 Client.RecreateProfile	Public v0 bounded profile replacement entrypoint; retained for external consumers and covered by original restoration, admission and error-cause tests.
 Client.RefreshUsage	Public v0 usage refresh SDK entrypoint (Backlog 850); the binary does not import pkg/projmux, covered by TestRefreshUsageSDKCLIParity, TestRefreshUsageUsesCapturedEnvironment and TestRefreshUsageHidesCredentialValues.
 Client.RefreshUsageIfDue	Public v0 periodic usage refresh SDK entrypoint (Backlog 859); the binary does not import pkg/projmux, covered by TestRefreshUsageIfDueEqualsBackgroundRefresh, TestRefreshUsageIfDueDedupsJournalPerClient and TestRefreshUsageIfDueUsesTheCapturedDirectories.
@@ -286,6 +290,7 @@ EffectiveThemeFromConfig	Internal configuration-generation compatibility entrypo
 EffectiveThemeFromConfigNoting	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 EqualTeardownPlans	Serialization-free teardown plan comparison retained as the comparison primitive of the live teardown aggregation property tests.
 EvaluateTurnFreeThreadLiveAttach	Test-only installed qualification API retained for method-independent semantic capability reduction.
+EventStatus	Public v0 Claude hook status SDK entrypoint or its judgement (ReadClaudeHookStatus); reachable from external consumers rather than the CLI binary; covered by per-event status, CLI integrate parity and read-effect tests.
 ExecuteDetachedProcessCreate	Public Client.CreateAgent detached execution closure shares the owned launcher and app callbacks; exercised by public-only consumer and CLI parity fixtures.
 ExecuteDetachedProcessRelaunch	Public RelaunchAgent owned startup closure; SDK process fixture and external caller-exit tests cover exact source admission and independent lifetime.
 ExecuteDetachedProcessResume	Public ResumeAgent detached startup closure shares CLI launch execution; external caller-exit and explicit-domain fixtures protect captured routing.
@@ -350,6 +355,7 @@ Handle.snapshotLocked	Internal processhost implementation retained for owned-pro
 Handle.spawn	Internal processhost implementation retained for owned-process and bounded Claude protocol fixture proof before public activation.
 Handle.stop	Internal processhost implementation retained for owned-process and bounded Claude protocol fixture proof before public activation.
 Handle.writeLocked	Internal processhost implementation retained for owned-process and bounded Claude protocol fixture proof before public activation.
+HasStatus	Public v0 Claude hook status SDK entrypoint or its judgement (ReadClaudeHookStatus); reachable from external consumers rather than the CLI binary; covered by per-event status, CLI integrate parity and read-effect tests.
 HeaderLine	Default-theme entry point of HeaderLineWithTheme retained as the picker chrome golden seam.
 Host.RuntimeID	The runtime identity accessor is retained as the authority axis clients present alongside both epochs.
 Host.Start	Owned processhost preparation seam retained for real-process and Claude stream fixture proof before public activation.
@@ -622,6 +628,7 @@ SaveKeymapSequences	Internal keymap/catalog compatibility entrypoint retained fo
 SelectedLine	Default-theme entry point of SelectedLineWithTheme retained as the selected-row gutter seam.
 ServeSupervisor	Owned processhost preparation seam retained for real-process and Claude stream fixture proof before public activation.
 Service.Delete	Strict Project link rules service compatibility entrypoint; retained for existing internal consumers and exercised by service contract tests.
+Service.Dir	Public v0 Project link rules directory SDK entrypoint or its adapter (ProjectLinkRulesDir); reachable from external consumers rather than the CLI binary; covered by CLI write parity and creates-nothing tests.
 Service.Get	Public v0 settings, stored usage or notification SDK entrypoint or its adapter; exercised by CLI/statusbar parity, field coverage and GOWORK=off external consumer tests.
 Service.ListFileOnly	Public opt-in SDK question source and file-only approval reads; preserved for external consumers and covered by source fencing, default parity and read-effect fixtures.
 Service.ListRecorded	Public v0 recorded session history SDK closure reached by Client.ListRecordedSessions; covered by CORE parity, Registry-independent admission and external consumer tests.
@@ -631,8 +638,11 @@ Service.Read	Strict Project link rules service compatibility entrypoint; retaine
 Service.Recreate	Public SDK bounded profile replacement executes existing store operations after ordered admission; covered by SDK refusal and restoration tests.
 Service.Send	Client.SendMessage uses this typed wrapper to preserve partial or uncertain receipts alongside errors.
 Service.SendOperator	Public v0 operator message SDK closure for external frontends (Client.SendOperatorMessage); the binary does not import pkg/projmux; covered by TestPublicOperatorCoordinationParity, TestOperatorOriginCannotBeDecodedFromPeerInput and TestPublicOperatorMessageRefusals.
+Service.Stored	Public v0 stored question SDK entrypoint or its read (ReadStoredQuestions, ReadStoredQuestion); reachable from external consumers rather than the CLI binary; covered by host-less order, item ID, not-found, read-effect and answer tests.
+Service.StoredQuestion	Public v0 stored question SDK entrypoint or its read (ReadStoredQuestions, ReadStoredQuestion); reachable from external consumers rather than the CLI binary; covered by host-less order, item ID, not-found, read-effect and answer tests.
 Service.Write	Strict Project link rules service compatibility entrypoint; retained for existing internal consumers and exercised by service contract tests.
 Service.executeOperatorSend	Public v0 operator message SDK closure for external frontends (Client.SendOperatorMessage); the binary does not import pkg/projmux; covered by TestPublicOperatorCoordinationParity, TestOperatorOriginCannotBeDecodedFromPeerInput and TestPublicOperatorMessageRefusals.
+Service.projectStored	Secret withholding of the public v0 stored question reads (ReadStoredQuestions, ReadStoredQuestion); reachable from external consumers rather than the CLI binary; covered by the stored read secret answer tests.
 Service.pushNative	Client.SendMessage dispatches the native Codex peer-context operation without user-turn fallback through this adapter.
 Service.pushProcessCodex	Client.SendMessage dispatches an existing exact process Codex peer-message and reloads its receipt through this adapter.
 Service.terminal	Client.SendMessage preserves known and uncertain terminal receipt projections when transport or persistence fails.
@@ -780,6 +790,7 @@ agentSettingsReader.resolve	Public v0 admission-free Agent settings SDK entrypoi
 agentSettingsUnavailableReason	Shared refusal token of the public v0 Agent settings SDK entrypoints (ReadAgentSettings, ReadAgentDisplaySettingsFromSnapshot); reachable from external consumers rather than the CLI binary; covered by their CLI relaunch parity and display tests.
 aiCommand.withProcessTarget	Internal process terminal invocation binding through existing AI transport seams; retained until foreground activation supplies its caller.
 aiSummaryForKind	Fallback-locale entry point of aiSummaryForKindLocale retained as the AI notification label seam.
+answerKey	Saved answer key of the secret withholding in the public v0 stored question reads (ReadStoredQuestions, ReadStoredQuestion); reachable from external consumers rather than the CLI binary; covered by the stored read secret answer tests.
 applyCodexForeground	Internal foreground process control retained for exact per-user IPC and provider fixture proof before public activation.
 approvalRefusal	Public v0 approval SDK entrypoint or native transport adapter; external consumers use these paths, verified by approval SDK/CLI parity, boundary and field-coverage fixtures.
 archiveRoute	Client.ReadMessageArchive copies opaque routes to independent public values.
@@ -1056,6 +1067,7 @@ schemaBinding	Client.SendMessage/MessageStatus translate durable exact process b
 sdkCodexCatalog.CatalogRoutes	Public v0 resume candidate SDK closure for external frontends: the CLI resume picker's service discovery with its depth, limit, budgets and Codex catalog; covered by TestListResumeCandidatesMatchesPicker.
 selectorInputError	SDK selector parser input renderer; public resource, profile and Agent SDK adapters preserve resolution text and quoted input values.
 sessionReadRefusal	Public v0 Agent/Project session history SDK closure, consumed by TestExternalAgentSessionsConsumer and covered by TestSDKAgentSessionsCLIParityAndReadOnly and direct read admission tests; no transcript or writer API.
+setItemIDs	Item ID projection of the public v0 question source and stored reads (ListQuestionsWithOptions, ReadStoredQuestions, ReadStoredQuestion); reachable from external consumers rather than the CLI binary; covered by source item ID and stored read tests.
 settingsCommand.rootEntries	Fallback-locale entry point of the settings root entry builder retained as the axis metadata seam.
 settingsInputMessage	SDK input-only error prefix renderer; called by the public SetConfig path and covered by SDK settings refusal parity.
 settingsProvider	Public v0 settings provider list SDK name for external frontends (Backlog 802 Task 5); the binary does not import pkg/projmux, covered by TestListSettingsProvidersEqualsInternal.

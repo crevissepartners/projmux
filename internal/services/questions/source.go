@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
@@ -121,19 +120,13 @@ func (c Service) ListWithSource(ctx context.Context, agent coremetadata.Agent) (
 	var records []agentquestion.Record
 	var asyncRecords []agentquestion.Record
 	if readErr == nil {
-		records, readErr = st.List(agent.Metadata.UID)
-		if readErr == nil {
-			asyncRecords, readErr = st.AsyncStore().List(agent.Metadata.UID)
-			records = append(records, asyncRecords...)
-		}
+		records, asyncRecords, readErr = hostRecords(st, agent.Metadata.UID)
+		records = append(records, asyncRecords...)
 	}
 	if readErr != nil && !process {
 		return List{}, fmt.Errorf("agent question list: %w", readErr)
 	}
-	list := List{AgentUID: agent.Metadata.UID, AgentName: agent.Metadata.Name, Channel: "off", Policy: "native", Questions: []View{}}
-	if c.Answering != nil && c.Answering() == config.AgentQuestionAnsweringProjmux {
-		list.Channel, list.Policy = "on", "projmux"
-	}
+	list := c.emptyList(agent)
 	if process && source.phase == coremetadata.PhaseRunning {
 		if err := ctx.Err(); err != nil {
 			return List{}, err
@@ -151,28 +144,16 @@ func (c Service) ListWithSource(ctx context.Context, agent coremetadata.Agent) (
 	}
 	cliRecords := map[string]agentquestion.CLIAsyncRecord{}
 	if st != nil {
-		cli, err := st.CLIAsyncStore().List(agent.Metadata.UID)
+		cli, err := cliHistory(st, agent.Metadata.UID, cliRecords)
 		if err != nil {
 			return List{}, fmt.Errorf("agent question list: %w", err)
 		}
-		for _, r := range cli {
-			cliRecords[r.ID] = r
-			records = append(records, r.Record)
-		}
+		records = append(records, cli...)
 	}
 	c.projectRecords(&list, agent, process, records, cliRecords, true)
-	// Only records actually read from the async namespace supply opaque item IDs.
-	ids := map[string]string{}
-	for _, r := range asyncRecords {
-		if r.AgentUID == agent.Metadata.UID && r.Delivery == "async" {
-			ids[r.ID] = r.RequestID
-		}
-	}
+	setItemIDs(&list, agent.Metadata.UID, asyncRecords)
 	for i := range list.Questions {
 		v := &list.Questions[i]
-		if v.Delivery == "async" {
-			v.ItemID = ids[v.ID]
-		}
 		if process && v.Delivery != "async-message" {
 			v.CanAnswer, v.CanDecline = false, false
 		}

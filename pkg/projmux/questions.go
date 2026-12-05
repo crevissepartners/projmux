@@ -143,6 +143,53 @@ func (c *Client) ListQuestionsWithOptions(ctx context.Context, agentRef string, 
 	return out, err
 }
 
+// ReadStoredQuestions reads the Agent's saved questions as they are stored:
+// held, then async, then CLI async records, each oldest first, with the item
+// ID of async ones. Unlike ListQuestions it asks no host, needs no Pane and
+// does not close a waiting async question that no host holds; an elapsed
+// deadline still reads as expired, and a secret answer is left out. A held
+// Codex question set with a secret prompt reads CanAnswer false. The
+// source fields and ExactQuestions are empty. Each call reads the Registry
+// once to resolve agentRef, and writes nothing.
+func (c *Client) ReadStoredQuestions(ctx context.Context, agentRef string) (core.QuestionList, error) {
+	agent, err := c.questionAgent(ctx, agentRef, "agent question list", "ReadStoredQuestions agentRef")
+	if err != nil {
+		return core.QuestionList{}, err
+	}
+	result, err := c.questionService().Stored(ctx, agent)
+	if err != nil {
+		return core.QuestionList{}, questionRefusal(err)
+	}
+	var out core.QuestionList
+	b, err := json.Marshal(result)
+	if err == nil {
+		err = json.Unmarshal(b, &out)
+	}
+	return out, err
+}
+
+// ReadStoredQuestion is the entry of ReadStoredQuestions with questionID. No
+// such question of the Agent, including another Agent's or a malformed ID, is
+// a CodeQuestionNotFound refusal. Its Delivery tells what AnswerQuestion will
+// do without a host: an "async-message" question can be answered, while an
+// "async" one needs its current process host.
+func (c *Client) ReadStoredQuestion(ctx context.Context, agentRef, questionID string) (core.QuestionView, error) {
+	agent, err := c.questionAgent(ctx, agentRef, "agent question list", "ReadStoredQuestion agentRef")
+	if err != nil {
+		return core.QuestionView{}, err
+	}
+	result, err := c.questionService().StoredQuestion(ctx, agent, questionID)
+	if err != nil {
+		return core.QuestionView{}, questionRefusal(err)
+	}
+	var out core.QuestionView
+	b, err := json.Marshal(result)
+	if err == nil {
+		err = json.Unmarshal(b, &out)
+	}
+	return out, err
+}
+
 // AnswerQuestion follows the existing store or exact process dispatcher path.
 // Secret questions require the provider's native surface and are refused here.
 // A canceled context before admission changes nothing. An accepted write is

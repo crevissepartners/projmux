@@ -80,6 +80,25 @@ type Options struct {
 	AllowDegradedRegistry bool
 }
 
+// Dir is the directory holding the rule files. It reads no Registry and
+// creates nothing.
+func (s Service) Dir() (string, error) {
+	store, err := s.store()
+	if err != nil {
+		return "", err
+	}
+	return store.Dir(), nil
+}
+
+// store is the rule file store every operation of s uses.
+func (s Service) store() (links.Store, error) {
+	paths, err := s.Paths()
+	if err != nil {
+		return links.Store{}, err
+	}
+	return links.NewDefaultStore(paths), nil
+}
+
 func (s Service) target(ctx context.Context, projectRef string, options Options) (links.Store, links.Project, error) {
 	if err := ctx.Err(); err != nil {
 		return links.Store{}, links.Project{}, err
@@ -119,11 +138,11 @@ func (s Service) target(ctx context.Context, projectRef string, options Options)
 		return links.Store{}, links.Project{}, &Refusal{Code: CodeInvalid, Field: "project", Reason: err.Error(), Cause: err}
 	}
 	found, _ := registry.Project(uid)
-	paths, err = s.Paths()
+	files, err := s.store()
 	if err != nil {
 		return links.Store{}, links.Project{}, err
 	}
-	return links.NewDefaultStore(paths), links.ProjectOf(*found), nil
+	return files, links.ProjectOf(*found), nil
 }
 
 // uniqueTarget checks raw rows before the shared selector can deduplicate UIDs.
