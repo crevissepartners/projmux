@@ -47,7 +47,9 @@ func TestSDKTurnInputSizeEqualsProcessSend(t *testing.T) {
 	}
 	const sendRefusal = "bounded frame encode failed"
 	wireBefore := len(f.pollWire(t))
-	for _, unit := range []string{"a", "<", "\n"} {
+	// Plain text, a six-byte escape and a two-byte escape. A text of only
+	// whitespace is refused before its size, so no unit is whitespace.
+	for _, unit := range []string{"a", "<", `"`} {
 		for _, action := range []string{"start", "steer", "deliver"} {
 			over := strings.Repeat(unit, longest(action, unit)+1)
 			var refusal *projmux.Refusal
