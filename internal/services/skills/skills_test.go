@@ -284,18 +284,18 @@ func TestNameCollisions(t *testing.T) {
 	got := list(t, f, Query{Project: "sample"})
 	uid := f.projectUID
 	shadowed := map[string]string{
-		"claude/admin/everywhere":                 "",
-		"claude/user/everywhere":                  "claude/admin/everywhere",
-		"claude/project/" + uid + "/everywhere":   "claude/admin/everywhere",
-		"claude/user/two":                         "",
-		"claude/project/" + uid + "/two":          "claude/user/two",
-		"claude/command/two":                      "claude/user/two",
-		"claude/command/cmd":                      "",
-		"claude/command/" + uid + "/cmd":          "claude/command/cmd",
-		"claude/user/same":                        "",
-		"codex/user/same":                         "",
-		"codex/codexHome/same":                    "",
-		"codex/project/" + uid + "/renamed":       "",
+		"claude/admin/everywhere":               "",
+		"claude/user/everywhere":                "claude/admin/everywhere",
+		"claude/project/" + uid + "/everywhere": "claude/admin/everywhere",
+		"claude/user/two":                       "",
+		"claude/project/" + uid + "/two":        "claude/user/two",
+		"claude/command/two":                    "claude/user/two",
+		"claude/command/cmd":                    "",
+		"claude/command/" + uid + "/cmd":        "claude/command/cmd",
+		"claude/user/same":                      "",
+		"codex/user/same":                       "",
+		"codex/codexHome/same":                  "",
+		"codex/project/" + uid + "/renamed":     "",
 	}
 	for key, want := range shadowed {
 		item, ok := got[key]
@@ -439,20 +439,20 @@ func TestReadAndAuxiliaryFiles(t *testing.T) {
 		}
 	}
 	for path, want := range map[string]string{
-		"":                                        CodeTargetOutsideRoot,
-		"..":                                      CodeTargetOutsideRoot,
-		"../secret.txt":                           CodeTargetOutsideRoot,
-		"notes/../../secret.txt":                  CodeTargetOutsideRoot,
-		"notes/../SKILL.md":                       CodeTargetOutsideRoot,
-		filepath.Join(f.other, "secret.txt"):      CodeTargetOutsideRoot,
-		"escape.txt":                              CodeTargetOutsideRoot,
-		"escape-dir/secret.txt":                   CodeTargetOutsideRoot,
-		"absent.md":                               CodeFileNotFound,
-		"notes":                                   CodeFileNotFound,
-		".":                                       CodeFileNotFound,
-		"notes/a.md/x":                            CodeFileNotFound,
-		"big.txt":                                 CodeTooLarge,
-		"data.bin":                                CodeFileNotText,
+		"":                                   CodeTargetOutsideRoot,
+		"..":                                 CodeTargetOutsideRoot,
+		"../secret.txt":                      CodeTargetOutsideRoot,
+		"notes/../../secret.txt":             CodeTargetOutsideRoot,
+		"notes/../SKILL.md":                  CodeTargetOutsideRoot,
+		filepath.Join(f.other, "secret.txt"): CodeTargetOutsideRoot,
+		"escape.txt":                         CodeTargetOutsideRoot,
+		"escape-dir/secret.txt":              CodeTargetOutsideRoot,
+		"absent.md":                          CodeFileNotFound,
+		"notes":                              CodeFileNotFound,
+		".":                                  CodeFileNotFound,
+		"notes/a.md/x":                       CodeFileNotFound,
+		"big.txt":                            CodeTooLarge,
+		"data.bin":                           CodeFileNotText,
 	} {
 		got, err := f.service.ReadFile(ctx, ref, path)
 		if code(err) != want || got.Content != nil {
