@@ -284,10 +284,10 @@ type resumeFlags struct {
 }
 
 // registerResumeFlags and splitResumePrompt are how `agent resume` argv is read,
-// by the command and by the check that runs before it (parseResumeDryRun).
-func registerResumeFlags(fs *flag.FlagSet, query *resourceQueryFlags) resumeFlags {
-	query.register(fs)
-	query.registerOutput(fs)
+// by the command and by the check that runs before it (parseResumeDryRun). Each
+// caller registers the Agent selector and output flags first, where the synopsis
+// guard can read their kind.
+func registerResumeFlags(fs *flag.FlagSet) resumeFlags {
 	var r resumeFlags
 	r.dialogueReplyOnly = fs.Bool(claudeDialogueReplyOnlyFlag, false, "claude only: resume this UID into the isolated reply-only activation and record it, so every later resume stays reply-only; qualification required")
 	r.model = fs.String("model", "", "claude or codex: model name this resume runs; recorded on the Agent")
@@ -352,7 +352,9 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error 
 	fs.SetOutput(stderr)
 	setRouteUsage(fs)
 	flags := resourceQueryFlags{kind: coremetadata.KindAgent}
-	registered := registerResumeFlags(fs, &flags)
+	flags.register(fs)
+	flags.registerOutput(fs)
+	registered := registerResumeFlags(fs)
 	dialogueReplyOnly, model, effort := registered.dialogueReplyOnly, registered.model, registered.effort
 	waitForPeer, detach, dryRun := registered.waitForPeer, registered.detach, registered.dryRun
 	head, prompt := splitResumePrompt(fs, args)

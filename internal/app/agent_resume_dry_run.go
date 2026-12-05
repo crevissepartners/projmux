@@ -66,7 +66,10 @@ func resumeDryRunRequested(args []string) bool {
 func parseResumeDryRun(args []string) (bool, error) {
 	fs := flag.NewFlagSet("agent resume", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	registered := registerResumeFlags(fs, &resourceQueryFlags{kind: coremetadata.KindAgent})
+	flags := resourceQueryFlags{kind: coremetadata.KindAgent}
+	flags.register(fs)
+	flags.registerOutput(fs)
+	registered := registerResumeFlags(fs)
 	head, _ := splitResumePrompt(fs, args)
 	if _, err := parseWithPositionals(fs, head); err != nil {
 		return false, usageRefusal(io.Discard, "agent resume", err.Error())
