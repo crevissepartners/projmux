@@ -39,14 +39,9 @@ type processDetachedRequest struct {
 	RegistryPath     string
 	Context          *mutationruntime.ProcessCreateContext `json:",omitempty"`
 	ResumeContext    *mutationruntime.ProcessCreateContext `json:",omitempty"`
-	Reserve          bool                                  `json:",omitempty"`
-	ReserveOperation string                                `json:",omitempty"`
-	StartReserved    bool                                  `json:",omitempty"`
-	StartAgent       string                                `json:",omitempty"`
 }
 type processDetachedReply struct {
 	Preparation           *mutationruntime.ProcessResumePreparation `json:",omitempty"`
-	SettingsApplication   *agentSettingsApplication                 `json:",omitempty"`
 	Relaunch              json.RawMessage                           `json:",omitempty"`
 	ErrorDetail           json.RawMessage                           `json:",omitempty"`
 	Owner                 coremetadata.ProcessIdentity
@@ -211,21 +206,6 @@ func runProcessDetachedEntry(route string, command *createCommand, resume *agent
 	}
 	if req.RegistryPath != intmetadata.PathFor(stateDir) {
 		return errors.New("process-detached-registry-mismatch")
-	}
-	if !req.Reserve && req.ReserveOperation != "" {
-		return errors.New("process-detached-reserve-operation-unexpected")
-	}
-	if req.StartReserved || req.StartAgent != "" {
-		if !req.StartReserved || req.StartAgent == "" || req.Context == nil || req.Reserve || req.Resume != nil || req.Relaunch != nil || len(req.Options.Payload) != 0 {
-			return errors.New("process-detached-start-reserved-sdk-only")
-		}
-		return runProcessDetachedStartReserved(conn, encoder, decoder, req, identity, command)
-	}
-	if req.Reserve {
-		if req.Context == nil || req.Resume != nil || req.Relaunch != nil || !mutationruntime.ValidReserveOperation(req.ReserveOperation) {
-			return errors.New("process-detached-reserve-sdk-only")
-		}
-		return runProcessDetachedReserve(conn, encoder, decoder, req, identity, command)
 	}
 	if req.Relaunch != nil {
 		if resume == nil || req.Resume != nil {

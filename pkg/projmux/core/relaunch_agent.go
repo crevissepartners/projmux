@@ -6,7 +6,7 @@ package core
 // No actor, active Pane, destination or first prompt is inferred.
 // Process destinations require Detach; Binding optionally fences the source generation.
 // AllowHostLost opts a same-host process relaunch into recovering an Agent whose
-// host process and child are both gone, like PrepareAgentResumeRequest.AllowHostLost.
+// host process and child are both gone.
 // Prepare asks a same-host process Claude relaunch with an empty Prompt and
 // Detach to leave a frozen, ownerless recipe and return its proof in Preparation.
 type RelaunchAgentRequest struct {

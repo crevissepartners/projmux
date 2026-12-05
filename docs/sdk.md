@@ -536,7 +536,6 @@ public name, CLI output or screen changes.
 | `core.AgentQuestionWindowUnlimitedWord` (`unlimited`) | The `ConfigValue.Window` text of a question window that lasts until answered |
 | `core.AgentQuestionWindowUnlimitedSeconds` (`604785`) | The seconds that window is installed as: the 7 day question hook timeout minus a 15 second margin. Compare against it rather than copying the number |
 | `projmux.ErrCodexThreadPolicyMismatch`, `projmux.CodexThreadPolicyMismatchReason` (`codex-thread-policy-mismatch`) | A Codex thread answered with a sandbox or approval policy other than the requested one. Use `errors.Is` with the sentinel on any wrapped error, including a `*Refusal` through `Unwrap`; the token starts the error text. It is never a safe fallback |
-| `projmux.ErrResumeNotPrepared` (`process-resume-not-prepared`) | A `PrepareAgentResume` whose worker finished without leaving a prepared plan. The refusal keeps `CodeResumeExecutionFailed` and the same error text; use `errors.Is` with the sentinel on any wrapped error, including a `*Refusal` through `Unwrap`, instead of reading the text. Other resume execution failures are not matched, and a Client whose `ProjmuxExecutable` is an older build that sends no marker never matches (`TestPrepareAgentResumeRefusalTellsNotPreparedApart`) |
 | `projmux.IsUsageError(err)` | Whether err, or an error it wraps, carries the metadata usage marker (invalid user input). The CLI maps such an error to exit 2 only when nothing in the chain states an explicit exit code; an explicit exit code wins. nil and ordinary errors are false |
 | `core.ResourceAPIVersion` (`projmux.io/v1alpha1`) | The apiVersion stamped on every Registry resource |
 | `core.AnnotationAgentProfile` (`projmux.io/profile`), `AnnotationAgentModel` (`projmux.io/model`), `AnnotationAgentEffort` (`projmux.io/effort`), `AnnotationAgentProjectLinkRulesDigest` (`projmux.io/project-link-rules-digest`), `AnnotationCreatorAgent` (`projmux.io/creator-agent`) | The Agent annotation keys under `metadata.annotations` |
@@ -908,65 +907,6 @@ store is not empty, and never touches an owner socket.
   (`process-attention-damaged`) whose `Unwrap` reaches `ErrProcessAttentionDamaged`
   and the original cause; the read never repairs the store.
 
-## Reserve a process Agent without starting it
-
-`Client.ReserveAgent(ctx, core.ReserveAgentRequest{...})` creates one `Pending`
-Claude process Agent with its launch frozen and starts no provider process. The
-reservation is started by `Client.StartReservedAgent`, described below.
-
-- Exactly one of `Window` (an existing Window of `Project`) and `NewWindow`
-  (`core.ReserveNewWindow{Name, Labels}`) is set, else `create-request-invalid`.
-  There is no `Host`, `Detach`, `Pane`, `Placement` or `Payload`.
-- The result carries the reserved `Binding`, `Agent` and receipt.
-- The frozen launch is a private file (0600, at most 64 KiB) in the
-  `created-launches` store, apart from `deferred-launches`. A launch that cannot
-  be frozen fails the
-  reservation and removes the Agent, its Pane and a Window the call created,
-  except what could not be removed (a protected Agent, a worker that outlived
-  the cleanup bound, a lost final reply). The failure then names the remains by
-  exact refs, sets `Refusal.AgentUID` and the result's `Binding`, and `errors.As`
-  reaches a `CreateProcessError`.
-- Another provider is a `reserve-provider-unsupported` refusal.
-- `Creator` and `Operator` mean what they mean for `CreateAgent`: `Operator:
-  core.NewOperatorCreator("<client>")` records the operator client as the
-  creator (`creator-basis=operator`) on the reserved Agent and its Pane, takes
-  precedence over `Creator`, and a declaration it replaced is reported in
-  `Notices` with the same `creator declaration not recorded:` line. A client name
-  outside the operator client rule refuses with `CodeCreateCreatorInvalid` before
-  anything changes. Only the SDK's request carries it, as a typed field.
-- `Delete` of a reserved Agent removes its frozen launch, and with the last
-  Agent of a new Window the Window. A launch left behind is reported in `Notice`.
-- An older executable rejects a reservation request before any effect.
-
-## Start a reserved process Agent
-
-`Client.StartReservedAgent(ctx, core.StartReservedAgentRequest{Agent: "uid:..."})`
-starts the provider process of an Agent that `ReserveAgent` left `Pending`, from
-the launch frozen then. The Agent keeps the reserved `Binding`. The request
-takes no Project, Window or creator: the reservation fixed them. The result has
-the shape of `CreateAgentResult`.
-
-- Before any provider exists, a start refuses with `reservation-missing` (no
-  reserved Pending Agent, or no frozen launch), `reservation-stale` (the launch
-  no longer matches the Agent or its files, or is damaged) or
-  `reservation-starting` (another worker owns the start). A refusal changes
-  nothing. A start also gives the reservation back, so the same call can be
-  repeated, when the provider host fails before it runs or rejects the provider
-  start. A damaged or unsafe frozen launch file is `reservation-stale` too.
-- One worker at a time owns a reservation. A worker that died is recognised by
-  its recorded process identity; only proof that it is gone frees the mark.
-- A failure after the provider started rolls the Agent back like a failed
-  `CreateAgent`, including a Window the reservation created, and names what it
-  could not remove as `ReserveAgent` does. That includes a start the caller's
-  own proof rejects: the reservation is not kept then.
-  A post-create hook that fails after the provider started is
-  `process-post-create-hook-failed`, as for `CreateAgent`.
-- A start uses the creator recorded when the Agent was reserved, `Operator` included; it never decides a creator again.
-- The stored command and its environment never appear in an error, `Notice` or
-  receipt. A started Agent's frozen launch is removed; a removal that fails is a
-  `Notice`.
-- An older executable rejects the request before any effect.
-
 ## Mark a process Agent whose host died offline
 
 `Client.MarkAgentOffline(ctx, core.MarkAgentOfflineRequest{Ref: "uid:..."})`
@@ -1012,8 +952,8 @@ resource reads.
 
 `AgentHostLostVerdict` reports `HostIdentityAbsent` and `ChildIdentityAbsent`
 (the kernel proved that identity gone or replaced), `ActivationAbsent` (both),
-and `Candidate`, the same judgement that `MarkAgentOffline` and
-`PrepareAgentResume(AllowHostLost)` start from. `Binding` is the recorded
+and `Candidate`, the same judgement that `MarkAgentOffline` and a
+host-lost resume start from. `Binding` is the recorded
 activation's generation, `PaneUID` its Pane, and `Conversation` the provider
 conversation of the process session record (the Claude session or the Codex
 thread), set only for a candidate. `History` and `LastTermination` are, for a
@@ -1025,10 +965,10 @@ and an Agent without a recorded activation are a verdict with `Candidate=false`
 and no error.
 
 Three limits matter to a caller. `Candidate=true` is evidence for the host-lost
-recovery branch of `PrepareAgentResume(AllowHostLost)`, not an acceptance: the
-prepared launch record, the deferred claim and the provider are judged there,
+recovery branch of a resume, not an acceptance: the
+launch record, the deferred claim and the provider are judged there,
 an ordinary retired or activation-less resume is `Candidate=false`, and a Codex
-Agent can be a candidate here although that entry accepts only Claude. The two
+Agent can be a candidate here. The two
 identity reasons are independent, so `ChildIdentityAbsent` can be true beside a
 live host. A cancellation during the kernel reads returns the context error and
 a zero verdict. `Conversation` comes from the Registry session record, not from the
@@ -1390,10 +1330,12 @@ Running process Agents no longer cause a batch preflight refusal.
 
 ### Recorded process resume recipe refusals
 
-CLI and private process resume consumers can use `errors.As` to read
-`*projmux.ResumeRecipeChangedError` (also `*core.ResumeRecipeChangedError`)
-through usage and host-lost wrappers. SDK process resume preserves this detail through its detached startup error,
-and a refused `PrepareAgentResume` or `ValidateAgentResumePreparation` keeps it the same way.
+No current resume path produces this detail. The preparation entries that did
+were removed; `ResumeAgent` resolves the settings again instead of refusing a
+changed recipe. The types are kept for compatibility:
+`*projmux.ResumeRecipeChangedError` (also `*core.ResumeRecipeChangedError`) still
+matches with `errors.As` when a failed owner reply carries the detail, and the
+shape below describes it.
 
 The JSON fields are `Code` (`process-resume-refused`), `Reason`
 (`relaunch-no-conversation`), `agentUID`, `changes`, `relaunchCommand`, and
@@ -1473,7 +1415,7 @@ an uncertain startup must not be automatically retried.
 
 A failed process post-create hook is `CodeProcessPostCreateHookFailed`
 (`process-post-create-hook-failed`) in both `Refusal.Code` and
-`CreateProcessError.Code`, for `CreateAgent` and `StartReservedAgent`. Earlier
+`CreateProcessError.Code`, for `CreateAgent`. Earlier
 builds returned `create-execution-failed` for it; callers that matched that code
 for a hook failure should match the new one. The Agent is rolled back, the
 Binding and owner references and the message are unchanged, and any other
@@ -2027,13 +1969,13 @@ computes them.
 
 `RelaunchAgentRequest.Prepare` (default false) asks a same-host process Claude
 relaunch with `Detach` and an empty `Prompt` for a frozen, ownerless recipe
-instead of the waiting claim. The result carries `Preparation`, the same proof
-`PrepareAgentResume` returns, and `ClaimWaiting` is false: the Agent is Offline on
+instead of the waiting claim. The result carries `Preparation`, a
+`core.AgentResumePreparation` proof, and `ClaimWaiting` is false: the Agent is Offline on
 its own Pane with no owner, claim or child, and `Outcome` reads as it does for
-`ClaimWaiting`. Start the first input as in "Prepared Claude process resumes":
-validate the proof, then `ResumeAgent{Prompt, Binding: proof.Binding,
-Preparation: &proof}`. The proof is observed evidence, not authorization. Omitted
-or false, the relaunch keeps the waiting claim and `Preparation` stays nil.
+`ClaimWaiting`. Start the first input with `ResumeAgent` (`Detach`, `Prompt`,
+`Binding: proof.Binding`), which fences the observed generation. The proof is
+observed evidence, not authorization, and no request takes it back. Omitted or
+false, the relaunch keeps the waiting claim and `Preparation` stays nil.
 `Prepare` keeps this shape for a `DryRun` too: a `DryRun` of the right shape only
 plans and has no `Preparation`. A Codex Agent, a non-empty `Prompt`, a tmux source
 or destination, a host move, or a missing `Detach` is refused before any effect
@@ -2275,168 +2217,17 @@ protect an Agent. Setting the label grants no deletion permission. Session
 authorization and the consumer's `agent.protection` mutation lock remain the
 consumer's responsibility; this method supplies neither.
 
-### Process Agent owner mark
-
-`MarkProcessOwner` writes the label `process-owner=<Owner>` on one process
-Agent, only while `Binding` is that Agent's current process activation. Take the
-`core.ProcessBinding` unchanged from the Resume, Relaunch or StartReserved
-result; all seven fields are required. The activation check, the comparison with
-the existing value and the write share one locked Registry update. The key is
-fixed; this is not a general label write.
-
-```go
-result, err := client.MarkProcessOwner(ctx, core.MarkProcessOwnerRequest{
-    Binding: binding,
-    Owner:   "dashboard",
-})
-// Set ReplaceForeign: true to overwrite a different non-empty owner.
-```
-
-`Owner` is stored as given and must not be blank. The same value succeeds with
-`Changed` false and no Registry rewrite. `Previous` is the `process-owner` value
-before the call on every success: `Owner` itself when unchanged, empty when none
-was set. `Agent` is the projection from the same Registry commit.
-
-Handle `*projmux.Refusal` with `errors.As`; each carries `AgentUID` when an Agent
-is known and leaves the Registry unchanged:
-
-- `CodeProcessOwnerMarkStale`: `Binding` is not the current activation (a
-  replaced generation or operation, a retired or not yet started process, a
-  tmux Agent, or any binding field that does not match).
-- `CodeProcessOwnerMarkForeign`: another non-empty owner is set and
-  `ReplaceForeign` is false.
-- `CodeResourceNotFound`: the Agent does not exist.
-- `CodeSelectorInvalid` with `Field` `MarkProcessOwnerRequest.Owner` or
-  `MarkProcessOwnerRequest.Binding.<field>`: blank Owner or a missing field.
-
-The check compares `Binding` with the recorded activation; it does not prove that
-the owner process is alive and grants no control authority. The label is ordinary
-Agent metadata: the generic label command and other label writers can also set or
-remove `process-owner`.
-
 The SDK writes no diagnostics journal for refusals; recording a refusal is the
 caller's job. The one SDK entrance that writes the operations journal is
 `RefreshUsageIfDue`, which records usage collection outcomes only.
-`ResumeAgent`, `RelaunchAgent` and `StartReservedAgent` still leave labels
-unchanged. Cancellation before the locked write preserves
-`errors.Is(err, context.Canceled)`.
 
-### Prepared Claude process resumes
-
-`PrepareAgentResume` explicitly freezes the existing process Claude resume
-recipe without starting a provider, retaining an owner or acquiring a claim.
-`AllowHostLost: true` enables the existing absent-host checks; its default is
-false. A nonzero `Binding` fences the observed generation. Codex continues to
-use ordinary detached `ResumeAgent` with an empty prompt.
-
-```go
-prepared, err := client.PrepareAgentResume(ctx, core.PrepareAgentResumeRequest{
-    Ref: agentRef, Binding: observedBinding, AllowHostLost: true,
-})
-if err != nil {
-    return err
-}
-proof, err := client.ValidateAgentResumePreparation(ctx,
-    core.ValidateAgentResumePreparationRequest{
-        Ref: agentRef, Preparation: prepared.Preparation,
-    })
-if err != nil {
-    return err
-}
-result, err := client.ResumeAgent(ctx, core.ResumeAgentRequest{
-    Ref: agentRef, Detach: true, Prompt: userInput,
-    Binding: proof.Binding, Preparation: &proof,
-})
-```
-
-The proof is observed evidence, **not authorization or a writer grant**.
-Session authorization, mutation locks and acknowledgement storage remain the
-consumer's responsibility. Validation only reads the existing plan, source and
-snapshot digests; it does not reconcile a plan. It cannot replace the independent
-owner's proof check under the claim guard before reservation. A missing,
-modified or replaced proof is a `Refusal` with `CodeResumePreparationStale`.
-A stale explicit request `Binding` remains `CodeResumePlanInvalid`; unsupported
-providers or input combinations remain `CodeResumeRequestInvalid`.
-
-A successful `PrepareAgentResume` also returns `SettingsApplication`: the frozen
-settings application of the prepared plan, computed by the same shared code as
-`RelaunchAgentResult.SettingsApplication` (`Entries` and `NotAppliedCount`), for
-ordinary and `AllowHostLost` prepares alike. An existing plan that is reused
-reports the same value. It is nil for refusals, and when
-`Options.ProjmuxExecutable` is an owner built before this field.
-`ValidateAgentResumePreparation` is unchanged. `Preparation` and CLI output are
-unchanged.
-
-`ValidateAgentResumePreparationFromPrepared(ctx, prepared, req)` makes the same
-read-only judgment against a `*PreparedRegistrySnapshot` the caller already
-holds (see `PrepareRegistrySnapshot`), without starting a process or reading the
-Registry file again. `req` is the `ValidateAgentResumePreparationRequest` of the
-other entry. The deferred launch record, its snapshot files and the kernel
-liveness of the recorded host are still read, and the proof's `HostLost` bit is
-compared as evidence, never as admission, exactly as there. A nil, unprepared or
-foreign-state-root handle is a `Refusal` with `CodePreparedSnapshotInvalid`;
-cancellation is checked on entry before the handle. Every other refusal carries
-the code the other entry gives for the same seed, with two differences: a
-cancellation after the entry check returns the context error unchanged (the
-other entry reports `CodeResumeExecutionFailed` from its owner), and
-`ResumeProcessError.Owner` is empty because no owner process exists (`Code` and
-`Binding` are filled). The registry rows, the sidecar and the kernel
-observation are read one after another, not as one atomic snapshot, and no
-`operations.jsonl` outcome is appended. A fresh handle is the caller's choice:
-a handle older than a rewritten Registry judges the rows it holds.
-
-```go
-handle, _, err := client.PrepareRegistrySnapshot(ctx, nil)
-if err != nil {
-    return err
-}
-proof, err := client.ValidateAgentResumePreparationFromPrepared(ctx, handle,
-    core.ValidateAgentResumePreparationRequest{
-        Ref: agentRef, Preparation: prepared.Preparation,
-    })
-```
-
-Early stale-proof refusals preserve the Registry, sidecars, claims and provider
-state. They can still append an ordinary CLI error outcome to
-`logs/operations.jsonl`: a spawned validation or resume owner can each record
-zero or one outcome (at most two for a validate/resume pair). Local rejections
-that spawn no owner produce no owner outcome. The journal is best-effort;
-zero records cannot distinguish an interrupted owner from an unreported storage
-failure. This does not make later failures or other error classes read-only.
-
-The process CLI regression explicitly permits this operational write instead of
-asserting that the entire state directory remains byte-for-byte unchanged.
-It checks the returned owner identity and source binding, unchanged regular-file
-identity and private mode, the original byte prefix and snapshot hashes, and
-complete appended events with exact fields, types, version, backend, unique run
-IDs and per-call time/count bounds. Only then does it update the expected hash
-for that one log; every other path retains the full snapshot comparison. A
-random run ID and matching time window do not directly prove an event's PID.
-The timestamp/PID fallback ID must match the returned owner and call interval.
-Earlier failures without retained events cannot be assigned the same cause
-retrospectively. Product journaling and lifecycle guards remain unchanged.
-
-Supplying `Preparation` requires process Claude, `Detach: true`, a nonempty
-user `Prompt`, `WaitForPeer: false` and no model or effort override. A nil
-`Preparation` preserves ordinary Resume, including its existing host-lost
-admission and Claude prompt requirement. Preparing without input is distinct
-from `WaitForPeer`, which retains its existing claim and retirement contract.
-
-On success `result.Preparation` is nil. On failure it may contain the still
-valid original proof, or the same frozen recipe readdressed by the existing
-engine after an exactly reaped failed child with actual Wait. Unknown ownership,
-replacement and changed recipes return no retry proof. No input is replayed.
-The consumer decides whether to acknowledge a returned proof, validate it again
-and submit another explicit input. Existing `ResumeProcessError` recovery
-identity and cancellation/cleanup errors remain available through `errors.As`.
-Success establishes the detached resume; it does not promise a provider reply.
+### Process resume results
 
 Successful process `ResumeAgent` returns `MayBeTruncated` from the independent
 owner's existing CORE `Previous.MayBeTruncated` value. True advises that prior
 input may have been cut off; it proves neither actual truncation nor actual
-Wait. Host-lost ordinary Resume with nil `Preparation` also returns this new
-boolean. Failures, tmux, claim waiting and CORE results without that advisory
-return false. Preparation proof does not determine the advisory, and existing
+Wait. A host-lost resume also returns this boolean. Failures, tmux, claim waiting and CORE results without that advisory
+return false. Existing
 Notices and CLI output are unchanged. Read the prior generation's
 `LastTermination` (`reconcile` / `unknown`, no invented exit code) and
 `ProcessSession.History` through `GetResource` on its Pane; the Agent exposes

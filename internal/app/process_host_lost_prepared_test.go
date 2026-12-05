@@ -61,7 +61,7 @@ func TestHostLostClaudePreparedPreservesRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := c.prepareOwnedClaudeResume(context.Background(), opts)
+	got, err := c.freezeDeferredClaudeLaunch(context.Background(), opts)
 	if err != nil {
 		t.Fatal("host-lost preparation", err)
 	}
@@ -91,7 +91,7 @@ func TestHostLostClaudePreparedRejectsLiveAndChangedSource(t *testing.T) {
 			t.Run(stage+"/"+change, func(t *testing.T) {
 				c, opts, store, a := hostLostPreparedFixture(t)
 				if stage == "first-input" {
-					if _, err := c.prepareOwnedClaudeResume(context.Background(), opts); err != nil {
+					if _, err := c.freezeDeferredClaudeLaunch(context.Background(), opts); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -133,7 +133,7 @@ func TestHostLostClaudePreparedRejectsLiveAndChangedSource(t *testing.T) {
 				before, _ := os.ReadFile(store.Path())
 				var err error
 				if stage == "prepare" {
-					_, err = c.prepareOwnedClaudeResume(context.Background(), opts)
+					_, err = c.freezeDeferredClaudeLaunch(context.Background(), opts)
 				} else {
 					opts.Prompt = processResumeFirstFrame{Kind: "user", Text: "first input"}
 					_, err = c.resumeProcessAgent(context.Background(), processAgentResumeRequest{options: opts})
@@ -153,7 +153,7 @@ func TestHostLostClaudePreparedOptInAndDigest(t *testing.T) {
 	implicit := opts
 	implicit.allowHostLost = false
 	before, _ := os.ReadFile(store.Path())
-	_, err := c.prepareOwnedClaudeResume(context.Background(), implicit)
+	_, err := c.freezeDeferredClaudeLaunch(context.Background(), implicit)
 	requireResumeRefusal(t, err)
 	_, err = c.claimDeferredProcessAgent(context.Background(), implicit)
 	requireResumeRefusal(t, err)
@@ -168,7 +168,7 @@ func TestHostLostClaudePreparedOptInAndDigest(t *testing.T) {
 	if !bytes.Equal(before, after) {
 		t.Fatal("implicit call changed Registry")
 	}
-	prepared, err := c.prepareOwnedClaudeResume(context.Background(), opts)
+	prepared, err := c.freezeDeferredClaudeLaunch(context.Background(), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestHostLostClaudePreparedOptInAndDigest(t *testing.T) {
 	if err != nil || record == nil || deferredLaunchDigest(record) != prepared.Prepared.LaunchDigest {
 		t.Fatal("digest not stable after read", err)
 	}
-	reused, err := c.prepareOwnedClaudeResume(context.Background(), opts)
+	reused, err := c.freezeDeferredClaudeLaunch(context.Background(), opts)
 	if err != nil || !reflect.DeepEqual(prepared.Prepared, reused.Prepared) {
 		t.Fatal("reuse changed digest", err)
 	}
@@ -185,7 +185,7 @@ func TestHostLostClaudePreparedOptInAndDigest(t *testing.T) {
 		t.Fatal("implicit reconciliation accepted host-lost")
 	}
 	opts.allowHostLost = false
-	_, err = c.prepareOwnedClaudeResume(context.Background(), opts)
+	_, err = c.freezeDeferredClaudeLaunch(context.Background(), opts)
 	requireResumeRefusal(t, err)
 	legacy := *record
 	legacy.HostLost = nil
@@ -198,7 +198,7 @@ func TestHostLostClaudePreparedOptInAndDigest(t *testing.T) {
 
 func TestHostLostClaudePreparedSpawnFailureRestoresAndRetries(t *testing.T) {
 	c, opts, store, a := hostLostPreparedFixture(t)
-	if _, err := c.prepareOwnedClaudeResume(context.Background(), opts); err != nil {
+	if _, err := c.freezeDeferredClaudeLaunch(context.Background(), opts); err != nil {
 		t.Fatal(err)
 	}
 	original, _ := store.LoadReadOnly()
@@ -260,7 +260,7 @@ for line in sys.stdin:
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	prepared, err := c.prepareOwnedClaudeResume(ctx, opts)
+	prepared, err := c.freezeDeferredClaudeLaunch(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestHostLostClaudePreparedReservationRechecksAbsence(t *testing.T) {
 	for _, change := range []string{"owner-live", "child-live", "unknown", "activation"} {
 		t.Run(change, func(t *testing.T) {
 			c, opts, store, a := hostLostPreparedFixture(t)
-			if _, err := c.prepareOwnedClaudeResume(context.Background(), opts); err != nil {
+			if _, err := c.freezeDeferredClaudeLaunch(context.Background(), opts); err != nil {
 				t.Fatal(err)
 			}
 			candidate, err := c.processResumeCandidate(processAgentResumeRequest{options: opts})
@@ -383,7 +383,7 @@ func TestHostLostClaudePreparedDoesNotWeakenOrdinaryRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts.allowHostLost = false
-	if got, err := c.prepareOwnedClaudeResume(context.Background(), opts); err != nil || got.State != agentProcessPrepared {
+	if got, err := c.freezeDeferredClaudeLaunch(context.Background(), opts); err != nil || got.State != agentProcessPrepared {
 		t.Fatal("ordinary Offline preparation changed", err)
 	}
 	record, err := c.readDeferredLaunch(a.Binding.AgentUID)
@@ -412,7 +412,7 @@ func TestHostLostClaudePreparedFailedChildWithPriorHistoryRetries(t *testing.T) 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if _, err := c.prepareOwnedClaudeResume(ctx, opts); err != nil {
+	if _, err := c.freezeDeferredClaudeLaunch(ctx, opts); err != nil {
 		t.Fatal(err)
 	}
 	first := opts
@@ -433,7 +433,7 @@ func TestHostLostClaudePreparedFailedChildWithPriorHistoryRetries(t *testing.T) 
 		t.Fatal("failed child did not retain actual Wait and lost source history", s, pane.Status.LastTermination)
 	}
 	for range 3 {
-		prepared, err := c.prepareOwnedClaudeResume(ctx, opts)
+		prepared, err := c.freezeDeferredClaudeLaunch(ctx, opts)
 		if err != nil {
 			t.Fatal("actual failed writer cannot prepare retry", err)
 		}

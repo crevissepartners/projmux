@@ -131,7 +131,7 @@ func TestMarkedOfflineChecksRefuseInexactReceiptWithoutWrites(t *testing.T) {
 	for name, change := range markedOfflineRefusals {
 		t.Run(name, func(t *testing.T) {
 			c, opts, store, a := markedOfflinePreparedFixture(t)
-			prepared, err := c.prepareOwnedClaudeResume(context.Background(), opts)
+			prepared, err := c.freezeDeferredClaudeLaunch(context.Background(), opts)
 			if err != nil || prepared.State != agentProcessPrepared {
 				t.Fatal("exact retirement not prepared", err)
 			}
@@ -189,7 +189,7 @@ func TestMarkedOfflineClaudeRequiresRetirementBeforePreparation(t *testing.T) {
 	c, opts, store, a := hostLostPreparedFixture(t)
 	opts.allowHostLost = false
 	before, _ := os.ReadFile(store.Path())
-	if _, err := c.prepareOwnedClaudeResume(context.Background(), opts); err == nil {
+	if _, err := c.freezeDeferredClaudeLaunch(context.Background(), opts); err == nil {
 		t.Fatal("unretired lost host prepared without opt-in")
 	}
 	after, _ := os.ReadFile(store.Path())
@@ -225,7 +225,7 @@ for line in sys.stdin:
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	prepared, err := c.prepareOwnedClaudeResume(ctx, opts)
+	prepared, err := c.freezeDeferredClaudeLaunch(ctx, opts)
 	if err != nil || prepared.State != agentProcessPrepared || prepared.Prepared == nil || prepared.Prepared.Conversation != "session" {
 		t.Fatalf("prompt-less resume after mark-offline: %+v %v", prepared, err)
 	}

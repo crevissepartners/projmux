@@ -22,24 +22,10 @@ func validateSDKProcessResumeWire(wire processDetachedResumeRequest) error {
 	if wire.Agent == "" || wire.Previous.AgentUID != wire.Agent || wire.Previous.PaneUID == "" || wire.Previous.Generation == "" {
 		return errors.New("process-detached-resume-binding-invalid")
 	}
-	if wire.PreparationAction != "" {
-		if wire.PreparationAction != "prepare" && wire.PreparationAction != "validate" || wire.WaitForPeer || wire.Prompt != (processResumeFirstFrame{}) || wire.Model != "" || wire.Effort != "" {
-			return usageError("agent resume: invalid preparation request")
-		}
-		if wire.PreparationAction == "prepare" && wire.Preparation != nil {
-			return usageError("agent resume: prepare does not accept an acknowledged proof")
-		}
-		if wire.PreparationAction == "validate" && wire.Preparation == nil {
-			return preparationStale("preparation required")
-		}
-	} else if wire.Preparation != nil {
-		p := wire.Preparation
-		if wire.WaitForPeer || wire.Prompt.Kind != "user" || wire.Model != "" || wire.Effort != "" {
-			return usageError("agent resume: preparation requires an explicit Claude first input")
-		}
-		if p.AgentUID != wire.Agent || p.Binding != wire.Previous {
-			return preparationStale("request binding differs")
-		}
+	// Preparation requests are retired. A caller built earlier can still send
+	// one, so a set value is refused rather than run as an ordinary resume.
+	if wire.PreparationAction != "" || wire.Preparation != nil {
+		return usageError("agent resume: invalid preparation request")
 	}
 	switch wire.HostLostPolicy {
 	case "":
@@ -50,9 +36,6 @@ func validateSDKProcessResumeWire(wire processDetachedResumeRequest) error {
 		}
 	default:
 		return usageError("agent resume: unknown host-lost policy")
-	}
-	if wire.HostLostPolicy != "" && wire.PreparationAction != "" {
-		return usageError("agent resume: a host-lost policy does not apply to a preparation request")
 	}
 	_, err := newProcessAgentResumeRequest(wire.options())
 	if err != nil {

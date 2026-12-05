@@ -82,7 +82,7 @@ func (c *Client) resumeAgent(ctx context.Context, req core.ResumeAgentRequest, r
 	if req.DryRun {
 		return result, &Refusal{Code: CodeResumeRequestInvalid, AgentUID: agent.Metadata.UID, message: "ResumeAgentRequest.DryRun requires a process Agent"}
 	}
-	if req.Detach || req.WaitForPeer || req.Prompt != "" || req.Binding != (core.ProcessBinding{}) || req.Preparation != nil || req.HostLost != "" {
+	if req.Detach || req.WaitForPeer || req.Prompt != "" || req.Binding != (core.ProcessBinding{}) || req.HostLost != "" {
 		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "ResumeAgentRequest process inputs require a process Agent"}
 	}
 	fields := mutationruntime.AgentInputFields{Prefix: "ResumeAgentRequest"}
