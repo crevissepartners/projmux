@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/config"
 	"github.com/crevissepartners/projmux/internal/core/usage"
 	claudeadapter "github.com/crevissepartners/projmux/internal/core/usage/adapters/claude"
 	codexadapter "github.com/crevissepartners/projmux/internal/core/usage/adapters/codex"
@@ -24,19 +25,7 @@ import (
 // Existing private-permission repair remains; snapshot bytes and collection
 // timestamps are never written. Results are independent deep copies.
 func (c *Client) GetUsage(ctx context.Context) (core.UsageCache, error) {
-	if err := ctx.Err(); err != nil {
-		return core.UsageCache{}, err
-	}
-	if c.pathsErr != nil {
-		return core.UsageCache{}, c.pathsErr
-	}
-	paths, err := c.instructions.Paths()
-	if err != nil {
-		return core.UsageCache{}, err
-	}
-	models, unsupported := savedusage.ProviderScope(paths)
-	store := usage.NewStore(c.usageDir)
-	result, err := savedusage.Cached(ctx, store.LoadState, store.FilePath(), models, unsupported)
+	result, _, err := c.readUsageCache(ctx)
 	if err != nil {
 		return core.UsageCache{}, err
 	}
@@ -51,6 +40,28 @@ func (c *Client) GetUsage(ctx context.Context) (core.UsageCache, error) {
 		return core.UsageCache{}, err
 	}
 	return out, nil
+}
+
+// readUsageCache is the saved state GetUsage and ReadUsageDisplay read, scoped
+// to the enabled usage providers, with the paths the scope was read from.
+func (c *Client) readUsageCache(ctx context.Context) (savedusage.Cache, config.Paths, error) {
+	if err := ctx.Err(); err != nil {
+		return savedusage.Cache{}, config.Paths{}, err
+	}
+	if c.pathsErr != nil {
+		return savedusage.Cache{}, config.Paths{}, c.pathsErr
+	}
+	paths, err := c.instructions.Paths()
+	if err != nil {
+		return savedusage.Cache{}, config.Paths{}, err
+	}
+	models, unsupported := savedusage.ProviderScope(paths)
+	store := usage.NewStore(c.usageDir)
+	result, err := savedusage.Cached(ctx, store.LoadState, store.FilePath(), models, unsupported)
+	if err != nil {
+		return savedusage.Cache{}, config.Paths{}, err
+	}
+	return result, paths, nil
 }
 
 // RefreshUsage collects account usage into the saved usage state and returns

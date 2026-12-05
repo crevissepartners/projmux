@@ -134,3 +134,55 @@ type UsageCache struct {
 	Unsupported  []UnsupportedUsageProvider
 	CacheModTime time.Time
 }
+
+// UsageDisplayRequest selects what the HUD rows of a usage display show.
+type UsageDisplayRequest struct {
+	// Visible answers whether the HUD shows a provider or one of its windows.
+	// provider is a UsageHUDProvider ID. window "" asks about the whole
+	// provider, and a provider answered false hides all of its windows; any
+	// other window is a UsageHUDWindow Key. It is called once per provider and
+	// window of UsageHUDProviders, on the calling goroutine.
+	//
+	// nil uses the visibility saved in Settings, as the status bar does.
+	Visible func(provider, window string) bool
+}
+
+// UsageDisplayRow is one row of a usage display.
+type UsageDisplayRow struct {
+	Snapshot UsageSnapshot
+	// WindowLabel is the window text the usage popup and `agent usage` show.
+	// It is bounded and escaped; Snapshot keeps the values as saved.
+	WindowLabel string
+	// Fallback reports a Codex row the status bar marks as read from the
+	// fallback source. It is false for a stale row and for other providers.
+	Fallback bool
+}
+
+// UsageDisplay is what the CLI's usage displays show from the saved state.
+type UsageDisplay struct {
+	// HUD is the windows the status bar draws, in its order.
+	HUD []UsageDisplayRow
+	// Rows is the rows the usage popup lists, in its order. Visibility does not
+	// filter them.
+	Rows []UsageDisplayRow
+	// Unsupported is the enabled providers without usage support. Label is the
+	// name the popup shows.
+	Unsupported []UnsupportedUsageProvider
+	// LastSync is the popup's sync time: the latest collection, else the cache
+	// file's modification time. It is zero when neither is known.
+	LastSync time.Time
+	// LastSyncSource is UsageSyncSourceLastCollect, UsageSyncSourceCacheMTime
+	// or "" when LastSync is zero.
+	LastSyncSource string
+	// SyncStale reports that the popup dims LastSync as old at the time of this
+	// read: more than one minute ago.
+	SyncStale bool
+	// CacheModTime is zero for a missing cache.
+	CacheModTime time.Time
+}
+
+// The values of UsageDisplay.LastSyncSource.
+const (
+	UsageSyncSourceLastCollect = "last collect"
+	UsageSyncSourceCacheMTime  = "cache mtime"
+)
