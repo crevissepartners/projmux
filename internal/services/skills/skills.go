@@ -208,10 +208,8 @@ func (s Service) project(ref string) (uid, root string, err error) {
 		return "", "", &ProjectError{err}
 	}
 	uid = resolved.Matches[0].UID
-	for _, project := range registry.Projects {
-		if project.Metadata.UID == uid {
-			root = project.Spec.Root
-		}
+	if project, ok := registry.Project(uid); ok {
+		root = project.Spec.Root
 	}
 	if !filepath.IsAbs(root) {
 		return "", "", &Refusal{Code: CodeQueryInvalid, Name: ref, Detail: "the Project has no absolute root"}
