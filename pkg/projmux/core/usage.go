@@ -151,16 +151,21 @@ type UsageDisplayRequest struct {
 type UsageDisplayRow struct {
 	Snapshot UsageSnapshot
 	// WindowLabel is the window text the usage popup and `agent usage` show.
-	// It is bounded and escaped; Snapshot keeps the values as saved.
+	// It is cut to at most 72 runes. Only the bucket and the metadata names in
+	// it are escaped; an unknown Window value is kept as saved, so a caller
+	// that draws the label escapes it for its own output. Snapshot keeps the
+	// values as saved.
 	WindowLabel string
-	// Fallback reports a Codex row the status bar marks as read from the
-	// fallback source. It is false for a stale row and for other providers.
+	// Fallback classifies this snapshot's source: a Codex row read from the
+	// fallback source. It is false for a stale row and for other providers. The
+	// status bar marks the provider label, not each window.
 	Fallback bool
 }
 
 // UsageDisplay is what the CLI's usage displays show from the saved state.
 type UsageDisplay struct {
-	// HUD is the windows the status bar draws, in its order.
+	// HUD is the status bar's windows in its order, before the bar leaves any
+	// out for lack of width.
 	HUD []UsageDisplayRow
 	// Rows is the rows the usage popup lists, in its order. Visibility does not
 	// filter them.

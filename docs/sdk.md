@@ -590,7 +590,7 @@ rules the CLI uses. It never collects usage or calls a provider, and refuses as
 
 | Field | Meaning |
 | --- | --- |
-| `HUD` | The windows the status bar's usage segment draws, in its order |
+| `HUD` | The windows of the status bar's usage segment, in its order, before the bar leaves any out for lack of width |
 | `Rows` | The rows the usage popup lists, in its order. Visibility does not filter them |
 | `Unsupported` | The enabled providers without usage support, with the label the popup shows |
 | `LastSync`, `LastSyncSource` | The popup's sync time and where it comes from: `core.UsageSyncSourceLastCollect`, `core.UsageSyncSourceCacheMTime`, or `""` when unknown |
@@ -598,8 +598,12 @@ rules the CLI uses. It never collects usage or calls a provider, and refuses as
 | `CacheModTime` | The cache file's modification time; zero when it is missing |
 
 Each `core.UsageDisplayRow` carries the saved `Snapshot`, the `WindowLabel` the
-popup and `agent usage` show, and `Fallback`, whether the status bar marks a
-Codex row as read from the fallback source. The model label is
+popup and `agent usage` show, and `Fallback`, the classification of that
+snapshot's source: a Codex row read from the fallback source (the status bar
+marks the provider label, not each window). `WindowLabel` is cut to at most 72
+runes, and only the bucket and the metadata names in it are escaped: an unknown
+window value is kept as saved, so a caller that draws the label escapes it for
+its own output. The model label is
 `projmux.UsageModelLabel(row.Snapshot.Model)`. The status bar segment names a
 window by `Snapshot.Window`.
 

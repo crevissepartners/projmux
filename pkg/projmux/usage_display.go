@@ -11,8 +11,9 @@ import (
 )
 
 // ReadUsageDisplay reads what the status bar's usage segment and usage popup
-// show from the saved state GetUsage reads: their rows, labels, fallback marks
-// and sync time, chosen by the rules the CLI uses. It never collects usage or
+// show from the saved state GetUsage reads: their rows, labels, fallback
+// classification and sync time, chosen by the rules the CLI uses. The HUD rows
+// are those before the bar leaves any out for width. It never collects usage or
 // calls a provider, and writes what GetUsage writes (private-permission
 // repair). The result is a copy the caller owns. It refuses as GetUsage does.
 func (c *Client) ReadUsageDisplay(ctx context.Context, request core.UsageDisplayRequest) (core.UsageDisplay, error) {
