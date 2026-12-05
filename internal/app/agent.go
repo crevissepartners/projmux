@@ -273,6 +273,40 @@ func (c *agentCommand) Run(args []string, stdout, stderr io.Writer) error {
 	}
 }
 
+// resumeFlags are the values of the `agent resume` flags.
+type resumeFlags struct {
+	dialogueReplyOnly *bool
+	waitForPeer       *bool
+	detach            *bool
+	dryRun            *bool
+	model             *string
+	effort            *string
+}
+
+// registerResumeFlags and splitResumePrompt are how `agent resume` argv is read,
+// by the command and by the check that runs before it (parseResumeDryRun).
+func registerResumeFlags(fs *flag.FlagSet, query *resourceQueryFlags) resumeFlags {
+	query.register(fs)
+	query.registerOutput(fs)
+	var r resumeFlags
+	r.dialogueReplyOnly = fs.Bool(claudeDialogueReplyOnlyFlag, false, "claude only: resume this UID into the isolated reply-only activation and record it, so every later resume stays reply-only; qualification required")
+	r.model = fs.String("model", "", "claude or codex: model name this resume runs; recorded on the Agent")
+	r.effort = fs.String("effort", "", "claude or codex: effort level, recorded on the Agent: "+strings.Join(claudeEffortLevels, "|"))
+	r.waitForPeer = fs.Bool("wait-for-peer", false, "process only: claim and wait for a peer first frame")
+	r.detach = fs.Bool("detach", false, "process only: resume under an independent owner")
+	r.dryRun = fs.Bool("dry-run", false, "process only: report whether this resume would be admitted, without changing anything")
+	return r
+}
+
+// splitResumePrompt separates the prompt after an argument terminator that
+// follows the Agent reference.
+func splitResumePrompt(fs *flag.FlagSet, args []string) (head, prompt []string) {
+	if boundary := slices.Index(args, argumentTerminator); boundary > 0 && processResumeHasReference(fs, args[:boundary]) {
+		return args[:boundary], args[boundary+1:]
+	}
+	return args, nil
+}
+
 // runResume resolves and gates one Agent resume.
 //
 // Two properties are the point of this route:
@@ -318,19 +352,10 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error 
 	fs.SetOutput(stderr)
 	setRouteUsage(fs)
 	flags := resourceQueryFlags{kind: coremetadata.KindAgent}
-	flags.register(fs)
-	flags.registerOutput(fs)
-	dialogueReplyOnly := fs.Bool(claudeDialogueReplyOnlyFlag, false, "claude only: resume this UID into the isolated reply-only activation and record it, so every later resume stays reply-only; qualification required")
-	model := fs.String("model", "", "claude or codex: model name this resume runs; recorded on the Agent")
-	effort := fs.String("effort", "", "claude or codex: effort level, recorded on the Agent: "+strings.Join(claudeEffortLevels, "|"))
-	waitForPeer := fs.Bool("wait-for-peer", false, "process only: claim and wait for a peer first frame")
-	detach := fs.Bool("detach", false, "process only: resume under an independent owner")
-	dryRun := fs.Bool("dry-run", false, "process only: report whether this resume would be admitted, without changing anything")
-	head := args
-	var prompt []string
-	if boundary := slices.Index(args, argumentTerminator); boundary > 0 && processResumeHasReference(fs, args[:boundary]) {
-		head, prompt = args[:boundary], args[boundary+1:]
-	}
+	registered := registerResumeFlags(fs, &flags)
+	dialogueReplyOnly, model, effort := registered.dialogueReplyOnly, registered.model, registered.effort
+	waitForPeer, detach, dryRun := registered.waitForPeer, registered.detach, registered.dryRun
+	head, prompt := splitResumePrompt(fs, args)
 	refs, err := parseWithPositionals(fs, head)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {

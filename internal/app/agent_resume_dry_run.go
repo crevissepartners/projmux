@@ -1,10 +1,9 @@
 package app
 
 import (
+	"flag"
 	"fmt"
 	"io"
-	"strconv"
-	"strings"
 
 	"github.com/crevissepartners/projmux/internal/cli"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -52,24 +51,25 @@ func (c *agentCommand) runResumeDryRun(flags resourceQueryFlags, registry coreme
 	return err
 }
 
-// resumeDryRunRequested reports whether argv asks for `agent resume --dry-run`,
-// so that nothing around the command writes on its behalf either. It reads only
-// the flag's spellings before the argument terminator, as the last one wins, and
-// so also covers an argv the command then refuses.
+// resumeDryRunRequested reports whether argv is an `agent resume --dry-run`, so
+// that nothing around the command writes on its behalf either. An argv that
+// resume cannot parse runs nothing and is treated the same way.
 func resumeDryRunRequested(args []string) bool {
 	if len(args) < 2 || args[0] != "agent" || args[1] != "resume" {
 		return false
 	}
-	requested := false
-	for _, arg := range args[2:] {
-		if arg == argumentTerminator {
-			break
-		}
-		name, value, inline := strings.Cut(arg, "=")
-		if name == "--dry-run" || name == "-dry-run" {
-			on, err := strconv.ParseBool(value)
-			requested = !inline || err != nil || on
-		}
+	dryRun, err := parseResumeDryRun(args[2:])
+	return err != nil || dryRun
+}
+
+// parseResumeDryRun reads the arguments as runResume does and prints nothing.
+func parseResumeDryRun(args []string) (bool, error) {
+	fs := flag.NewFlagSet("agent resume", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	registered := registerResumeFlags(fs, &resourceQueryFlags{kind: coremetadata.KindAgent})
+	head, _ := splitResumePrompt(fs, args)
+	if _, err := parseWithPositionals(fs, head); err != nil {
+		return false, usageRefusal(io.Discard, "agent resume", err.Error())
 	}
-	return requested
+	return *registered.dryRun, nil
 }

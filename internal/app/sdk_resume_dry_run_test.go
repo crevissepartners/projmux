@@ -310,10 +310,19 @@ func TestResumeDryRunWritesNothingAroundTheCommand(t *testing.T) {
 	app.agent = f.command
 	starts := 0
 	app.questionOutboxRecovery = func([]string) { starts++ }
-	for _, ref := range []string{"uid:" + f.uid, "uid:agent-missing"} {
-		err := app.Run([]string{"agent", "resume", ref, "--dry-run"}, io.Discard, io.Discard)
-		if (err == nil) != (ref == "uid:"+f.uid) {
-			t.Fatalf("%s: %v", ref, err)
+	for _, test := range []struct {
+		args []string
+		ok   bool
+	}{
+		{[]string{"uid:" + f.uid, "--dry-run"}, true},
+		{[]string{"--", "uid:" + f.uid, "--dry-run"}, true},
+		{[]string{"-o", "json", "--", "uid:" + f.uid, "--dry-run"}, true},
+		{[]string{"uid:agent-missing", "--dry-run"}, false},
+		{[]string{"uid:" + f.uid, "--dry-run", "--unknown"}, false},
+	} {
+		err := app.Run(append([]string{"agent", "resume"}, test.args...), io.Discard, io.Discard)
+		if (err == nil) != test.ok {
+			t.Fatalf("%q: %v", test.args, err)
 		}
 	}
 	if starts != 0 {
@@ -329,7 +338,7 @@ func TestResumeDryRunWritesNothingAroundTheCommand(t *testing.T) {
 	}
 }
 
-func TestResumeDryRunRequestedFollowsTheFlag(t *testing.T) {
+func TestResumeDryRunRequestedReadsArgvAsResumeDoes(t *testing.T) {
 	for _, test := range []struct {
 		args []string
 		want bool
@@ -343,6 +352,10 @@ func TestResumeDryRunRequestedFollowsTheFlag(t *testing.T) {
 		{[]string{"agent", "resume", "name", "--dry-run=false"}, false},
 		{[]string{"agent", "resume", "name", "--", "--dry-run"}, false},
 		{[]string{"agent", "resume", "name", "--dry-run", "--dry-run=false"}, false},
+		{[]string{"agent", "resume", "--", "name", "--dry-run"}, true},
+		{[]string{"agent", "resume", "-o", "json", "--", "name", "--dry-run"}, true},
+		{[]string{"agent", "resume", "--", "--dry-run"}, false},
+		{[]string{"agent", "resume", "name", "--model", "--dry-run"}, false},
 		{[]string{"agent", "relaunch", "name", "--dry-run"}, false},
 	} {
 		if got := resumeDryRunRequested(test.args); got != test.want {
