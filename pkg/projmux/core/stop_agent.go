@@ -18,3 +18,16 @@ type StopAgentResult struct {
 	Termination            *TerminationEvidence
 	Stopped, ClaimReleased bool
 }
+
+// ProcessStopPreflight is what one process Agent holds before it is stopped.
+// Runtime is the observed owner runtime, "running", "offline" or "unknown",
+// and Evidence the observation behind it. Binding is the recorded process
+// binding, zero when none is recorded.
+type ProcessStopPreflight struct {
+	AgentUID  string         `json:"agentUID"`
+	PaneUID   string         `json:"paneUID"`
+	WindowUID string         `json:"windowUID"`
+	Binding   ProcessBinding `json:"binding"`
+	Runtime   string         `json:"runtime"`
+	Evidence  string         `json:"evidence"`
+}

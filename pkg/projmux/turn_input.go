@@ -41,10 +41,10 @@ func (p *PreparedRegistrySnapshot) CheckTurnInput(agentUID, action, text string)
 // session id of the longest length a host accepts.
 //
 // A text it admits fits that first input of an Agent created afterwards when
-// the provider's session id is one JSON encodes without escapes (Claude issues
-// UUIDs) and the uids and generation have the length projmux mints, those of
-// the Project and Window the create reuses included. It promises nothing for
-// other ids: a session id with characters that JSON escapes encodes wider.
+// the session id and every binding id, those of the Project and Window the
+// create reuses included, are ids JSON encodes without escapes within the length
+// a create makes (Claude issues UUIDs and projmux uids need no escape). It
+// promises nothing for other ids: characters that JSON escapes encode wider.
 //
 // It does not judge the create: CreateAgent and `projmux create agent` write
 // their first message to the provider without this frame and accept longer
