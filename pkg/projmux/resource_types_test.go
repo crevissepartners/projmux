@@ -25,6 +25,7 @@ import (
 	linkservice "github.com/crevissepartners/projmux/internal/services/projectlinks"
 	"github.com/crevissepartners/projmux/internal/services/questions"
 	"github.com/crevissepartners/projmux/internal/services/settings"
+	"github.com/crevissepartners/projmux/internal/services/skills"
 	savedusage "github.com/crevissepartners/projmux/internal/services/usage"
 	"github.com/crevissepartners/projmux/pkg/projmux"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
@@ -45,6 +46,9 @@ func TestPublicResourceFieldCoverage(t *testing.T) {
 		{reflect.TypeFor[mutations.DeletePreview](), reflect.TypeFor[core.DeletePlan]()},
 
 		{reflect.TypeFor[linkservice.Result](), reflect.TypeFor[core.ProjectLinkRulesResult]()},
+		{reflect.TypeFor[skills.Info](), reflect.TypeFor[core.SkillInfo]()},
+		{reflect.TypeFor[skills.File](), reflect.TypeFor[core.SkillFile]()},
+		{reflect.TypeFor[skills.FileContent](), reflect.TypeFor[core.SkillFileContent]()},
 		{reflect.TypeFor[candidateservice.Result](), reflect.TypeFor[core.ProjectCandidatesResult]()},
 		{reflect.TypeFor[approvals.List](), reflect.TypeFor[core.ApprovalList]()},
 		{reflect.TypeFor[agentcontrol.PendingApproval](), reflect.TypeFor[core.PendingApproval]()},

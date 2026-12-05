@@ -176,6 +176,8 @@ var settingsLayerGuardArgv = [][]string{
 	{"link-rules", "show", "alpha"},
 	{"link-rules", "set", "alpha", "--file", "{tmp}/link-rules.json", "--dry-run"},
 	{"link-rules", "delete", "alpha", "--yes"},
+	{"skill", "list"},
+	{"skill", "show", "absent", "--provider", "claude", "--scope", "user"},
 	{"profile", "list"},
 	{"profile", "parse", "--file", "{tmp}/profile.toml"},
 	{"profile", "preview", "candidate", "--file", "{tmp}/profile.toml"},

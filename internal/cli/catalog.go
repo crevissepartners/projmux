@@ -2164,6 +2164,17 @@ var routes = []Route{
 		},
 	},
 	{
+		Effects: unchangedEffects(CardinalityUnchanged), Name: "skill", Invocation: InvocationRefusal,
+		CanonicalOrder: 32, Summary: "List and show Claude and Codex skills from their standard locations", Disposition: DispositionCanonical,
+		Notes:     []string{"A skill is a provider's file, not a Registry resource. Both subcommands only read; no provider process runs and nothing is written. Claude: ~/.claude/skills, synced and plugin skills, managed skills, ~/.claude/commands/*.md. Codex: ~/.agents/skills, $CODEX_HOME/skills (default ~/.codex/skills) with its .system and plugin skills, /etc/codex/skills. -p adds one Project's .claude/skills, .claude/commands and .agents/skills under its root.", "Scopes are user, codexHome, project, synced, plugin, system, admin and command; only user, codexHome and project are writable. Keys are <provider>/<scope>[/<project uid>]/<name>."},
+		Usage:     []string{"projmux skill list [--provider claude|codex] [--scope <scope>] [--project <ref> | -p <ref>] [-o text|json]", "projmux skill show <name> --provider claude|codex --scope <scope> [--project <ref> | -p <ref>] [--path <relative path>] [-o text|json]"},
+		Canonical: []string{"skill list", "skill show"},
+		Children: []Route{
+			{Effects: unchangedEffects(CardinalityUnchanged), Name: "list", Invocation: InvocationFanOut, Summary: "List skills with provider, scope, writability, symlink, digest, collision marks and errors", CanonicalSummary: "List skills", Usage: []string{"projmux skill list [--provider claude|codex] [--scope <scope>] [--project <ref> | -p <ref>] [-o text|json]"}, Canonical: []string{"skill list"}, Outputs: []OutputMode{OutputModeJSON}, Notes: []string{"Items with a broken header or link stay listed with error tokens. Claude names are marked shadowedBy in the order managed, user, project, with skills before commands; Codex skills listed under one name are counted as sameName."}},
+			{Effects: unchangedEffects(CardinalityUnchanged), Name: "show", Invocation: InvocationExplicit, Summary: "Print one skill's SKILL.md, or one of its files, exactly as stored", CanonicalSummary: "Show one skill", Usage: []string{"projmux skill show <name> --provider claude|codex --scope <scope> [--project <ref> | -p <ref>] [--path <relative path>] [-o text|json]"}, Canonical: []string{"skill show"}, Outputs: []OutputMode{OutputModeJSON}, Notes: []string{"Files over 64 KiB are refused. --path must be relative to the skill folder, without .., and name UTF-8 text. Only auxiliary files are confined to the resolved skill folder: an auxiliary link that leaves it is refused, while a linked skill folder or SKILL.md is followed to its target. -o json adds the auxiliary file list and carries content as base64. A missing skill or file exits 1; other refusals exit 2 with their skill reason token."}},
+		},
+	},
+	{
 		Effects:        unchangedEffects(CardinalityUnchanged),
 		Name:           "pin",
 		Invocation:     InvocationRefusal,

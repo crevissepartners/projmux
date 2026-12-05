@@ -39,7 +39,7 @@ Root parser bridges outside the route graph are censused from their parser token
 
 Every route declares one allowed-effect record over seven independent resource axes. A pipe separates conditional success outcomes; preflight refusal remains zero-effect. `domain-effect=null` means the route has no typed extension beyond this resource tuple.
 
-The machine-readable manifest contains 268 route-effect records, including hidden plumbing that the public route sections omit.
+The machine-readable manifest contains 271 route-effect records, including hidden plumbing that the public route sections omit.
 
 | Axis | Closed vocabulary |
 | --- | --- |
@@ -78,6 +78,7 @@ projmux <command> [args...]
 | [`projmux instructions`](#projmux-instructions) | canonical | List, show, edit, set, and delete Agent instruction files |
 | [`projmux profile`](#projmux-profile) | canonical | List, show, parse, preview, set, and delete named Agent profiles |
 | [`projmux link-rules`](#projmux-link-rules) | canonical | Show, replace, and delete one Project's label link rules |
+| [`projmux skill`](#projmux-skill) | canonical | List and show Claude and Codex skills from their standard locations |
 | [`projmux pin`](#projmux-pin) | canonical | Manage pinned project directories |
 | [`projmux prune`](#projmux-prune) | canonical | Prune stale Projects and Agents |
 | [`projmux quit`](#projmux-quit) | shortcut | Quit the app-owned projmux tmux runtime |
@@ -3964,6 +3965,91 @@ Allowed effects:
 ```
 projmux link-rules delete <project-ref> [--allow-degraded-registry] --yes [-o text|json]
 ```
+
+Output modes (`-o`): `json`
+
+## `projmux skill`
+
+List and show Claude and Codex skills from their standard locations
+
+Selectorless authority: `refusal` — there is no safe selectorless action; refuse before output or mutation.
+
+Allowed effects:
+
+- `identity=unchanged`
+- `address=unchanged`
+- `topology=unchanged`
+- `desired-state=unchanged`
+- `runtime=unchanged`
+- `focus=unchanged`
+- `cardinality=unchanged`
+- `domain-effect=null`
+
+```
+projmux skill list [--provider claude|codex] [--scope <scope>] [--project <ref> | -p <ref>] [-o text|json]
+projmux skill show <name> --provider claude|codex --scope <scope> [--project <ref> | -p <ref>] [--path <relative path>] [-o text|json]
+```
+
+A skill is a provider's file, not a Registry resource. Both subcommands only read; no provider process runs and nothing is written. Claude: ~/.claude/skills, synced and plugin skills, managed skills, ~/.claude/commands/*.md. Codex: ~/.agents/skills, $CODEX_HOME/skills (default ~/.codex/skills) with its .system and plugin skills, /etc/codex/skills. -p adds one Project's .claude/skills, .claude/commands and .agents/skills under its root.
+
+Scopes are user, codexHome, project, synced, plugin, system, admin and command; only user, codexHome and project are writable. Keys are <provider>/<scope>[/<project uid>]/<name>.
+
+Subcommands:
+
+| Route | Summary |
+| --- | --- |
+| [`projmux skill list`](#projmux-skill-list) | List skills with provider, scope, writability, symlink, digest, collision marks and errors |
+| [`projmux skill show`](#projmux-skill-show) | Print one skill's SKILL.md, or one of its files, exactly as stored |
+
+Canonical spelling: `projmux skill list`, `projmux skill show`
+
+### `projmux skill list`
+
+List skills with provider, scope, writability, symlink, digest, collision marks and errors
+
+Selectorless authority: `explicit-fan-out` — the route spelling is an intentional global or whole-set opt-in.
+
+Allowed effects:
+
+- `identity=unchanged`
+- `address=unchanged`
+- `topology=unchanged`
+- `desired-state=unchanged`
+- `runtime=unchanged`
+- `focus=unchanged`
+- `cardinality=unchanged`
+- `domain-effect=null`
+
+```
+projmux skill list [--provider claude|codex] [--scope <scope>] [--project <ref> | -p <ref>] [-o text|json]
+```
+
+Items with a broken header or link stay listed with error tokens. Claude names are marked shadowedBy in the order managed, user, project, with skills before commands; Codex skills listed under one name are counted as sameName.
+
+Output modes (`-o`): `json`
+
+### `projmux skill show`
+
+Print one skill's SKILL.md, or one of its files, exactly as stored
+
+Selectorless authority: `explicit-target` — the route or caller must name the exact target.
+
+Allowed effects:
+
+- `identity=unchanged`
+- `address=unchanged`
+- `topology=unchanged`
+- `desired-state=unchanged`
+- `runtime=unchanged`
+- `focus=unchanged`
+- `cardinality=unchanged`
+- `domain-effect=null`
+
+```
+projmux skill show <name> --provider claude|codex --scope <scope> [--project <ref> | -p <ref>] [--path <relative path>] [-o text|json]
+```
+
+Files over 64 KiB are refused. --path must be relative to the skill folder, without .., and name UTF-8 text. Only auxiliary files are confined to the resolved skill folder: an auxiliary link that leaves it is refused, while a linked skill folder or SKILL.md is followed to its target. -o json adds the auxiliary file list and carries content as base64. A missing skill or file exits 1; other refusals exit 2 with their skill reason token.
 
 Output modes (`-o`): `json`
 
