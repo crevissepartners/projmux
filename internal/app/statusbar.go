@@ -32,6 +32,7 @@ import (
 	coreusage "github.com/crevissepartners/projmux/internal/core/usage"
 	intmux "github.com/crevissepartners/projmux/internal/integrations/mux"
 	"github.com/crevissepartners/projmux/internal/integrations/tmuxexec"
+	savedusage "github.com/crevissepartners/projmux/internal/services/usage"
 	"github.com/crevissepartners/projmux/internal/theme"
 	"github.com/crevissepartners/projmux/internal/ui/projmuxpicker"
 )
@@ -516,27 +517,10 @@ func (c *statusbarCommand) defaultUsageState(_ context.Context) (statusbarUsageS
 func statusbarUsageStateFromCache(state coreusage.State, cacheMTime time.Time) statusbarUsageState {
 	out := statusbarUsageState{
 		Snapshots:  coreusage.SortedSnapshots(state.Snapshots),
-		LastSync:   latestUsageCollect(state.LastCollect),
 		CacheMTime: cacheMTime,
 	}
-	if out.LastSync.IsZero() && !cacheMTime.IsZero() {
-		out.LastSync = cacheMTime
-		out.LastSyncSource = "cache mtime"
-	}
-	if out.LastSyncSource == "" && !out.LastSync.IsZero() {
-		out.LastSyncSource = "last collect"
-	}
+	out.LastSync, out.LastSyncSource = savedusage.CacheSync(state.LastCollect, cacheMTime)
 	return out
-}
-
-func latestUsageCollect(values map[string]time.Time) time.Time {
-	var latest time.Time
-	for _, t := range values {
-		if t.After(latest) {
-			latest = t
-		}
-	}
-	return latest
 }
 
 // handleNotify focuses and acknowledges the newest queued notification. If the
@@ -754,8 +738,6 @@ type statusbarUsagePopupView struct {
 	Height  int
 }
 
-const statusbarUsageSyncStaleAfter = time.Minute
-
 func statusbarUsagePopup(state statusbarUsageState, now time.Time, binaryPath string) statusbarUsagePopupView {
 	const width = 96
 	title := "Usage"
@@ -844,7 +826,7 @@ func statusbarUsageToast(state statusbarUsageState) string {
 }
 
 func statusbarUnsupportedUsageLine(provider usagecmd.UnsupportedProvider, columns statusbarUsageColumns) string {
-	label := statusbarUnsupportedUsageLabel(provider)
+	label := savedusage.UnsupportedLabel(provider)
 	if columns.absoluteCounts {
 		return dimANSI(fmt.Sprintf("%s %s %8s %8s %8s %6s  %-12s  %-7s",
 			statusbarUsageCellRight(label, columns.modelWidth),
@@ -857,14 +839,6 @@ func statusbarUnsupportedUsageLine(provider usagecmd.UnsupportedProvider, column
 		"-", "unsupported", "-"))
 }
 
-func statusbarUnsupportedUsageLabel(provider usagecmd.UnsupportedProvider) string {
-	label := strings.TrimSpace(provider.Label)
-	if label == "" {
-		return provider.Model
-	}
-	return label
-}
-
 func statusbarUsageSyncLine(state statusbarUsageState, now time.Time) string {
 	label := statusbarMutedANSI + "sync" + projmuxpicker.Reset + "  "
 	if state.LastSync.IsZero() {
@@ -872,30 +846,16 @@ func statusbarUsageSyncLine(state statusbarUsageState, now time.Time) string {
 	}
 	local := state.LastSync.Local()
 	value := local.Format("2006-01-02 15:04:05")
-	if age := usageSyncAge(state.LastSync, now); age >= time.Second {
+	if age := savedusage.SyncAge(state.LastSync, now); age >= time.Second {
 		value += " (" + usagecmd.FormatBackoffDuration(age.Round(time.Second)) + " ago)"
 	}
-	if state.LastSyncSource == "cache mtime" {
+	if state.LastSyncSource == savedusage.SyncSourceCacheMTime {
 		value += " cache"
 	}
-	if usageSyncStale(state.LastSync, now) {
+	if savedusage.SyncStale(state.LastSync, now) {
 		return label + dimANSI(value)
 	}
 	return label + value
-}
-
-func usageSyncAge(last, now time.Time) time.Duration {
-	if last.IsZero() || now.IsZero() {
-		return 0
-	}
-	if last.After(now) {
-		return 0
-	}
-	return now.Sub(last)
-}
-
-func usageSyncStale(last, now time.Time) bool {
-	return usageSyncAge(last, now) > statusbarUsageSyncStaleAfter
 }
 
 type statusbarUsageRow struct {
@@ -918,24 +878,7 @@ func statusbarUsageRows(snaps []coreusage.Snapshot) []statusbarUsageRow {
 // statusbarUsagePopupSnapshots is the snapshots the usage popup lists, in
 // its order.
 func statusbarUsagePopupSnapshots(snaps []coreusage.Snapshot) []coreusage.Snapshot {
-	snaps = coreusage.SortedSnapshots(snaps)
-	out := make([]coreusage.Snapshot, 0, len(snaps))
-	for _, s := range snaps {
-		if s.Window == coreusage.WindowContext {
-			continue
-		}
-		// Inactive named quotas remain lossless in the cache and CLI surfaces,
-		// but are not useful popup rows. Aggregate 5h/weekly snapshots have no
-		// NamedQuota, so their zero-value IsActive cannot hide them here.
-		if s.NamedQuota != nil && !s.NamedQuota.IsActive {
-			continue
-		}
-		if s.Pct == 0 && s.ResetsAt.IsZero() && s.Limit == 0 && s.Window != coreusage.WindowQuota {
-			continue
-		}
-		out = append(out, s)
-	}
-	return out
+	return savedusage.PopupSnapshots(snaps)
 }
 
 func statusbarUsageRowsAt(snaps []coreusage.Snapshot, now time.Time) []statusbarUsageRow {
@@ -993,7 +936,7 @@ func statusbarUsageColumnProjection(rows []statusbarUsageRow, unsupported []usag
 		modelWidth = max(modelWidth, projmuxpicker.VisibleLen(row.model))
 	}
 	for _, provider := range unsupported {
-		modelWidth = max(modelWidth, projmuxpicker.VisibleLen(statusbarUnsupportedUsageLabel(provider)))
+		modelWidth = max(modelWidth, projmuxpicker.VisibleLen(savedusage.UnsupportedLabel(provider)))
 	}
 	modelWidth = min(modelWidth, statusbarUsageModelMaxWidth)
 	windowWidth -= modelWidth - baseModelWidth
