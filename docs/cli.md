@@ -4049,7 +4049,7 @@ Allowed effects:
 projmux skill show <name> --provider claude|codex --scope <scope> [--project <ref> | -p <ref>] [--path <relative path>] [-o text|json]
 ```
 
-Files over 64 KiB are refused. --path must be relative to the skill folder: absolute paths, .. and links that leave the folder are refused, and it must be UTF-8 text. -o json adds the auxiliary file list and carries content as base64. A missing skill or file exits 1; other refusals exit 2 with their skill reason token.
+Files over 64 KiB are refused. --path must be relative to the skill folder, without .., and name UTF-8 text. Only auxiliary files are confined to the resolved skill folder: an auxiliary link that leaves it is refused, while a linked skill folder or SKILL.md is followed to its target. -o json adds the auxiliary file list and carries content as base64. A missing skill or file exits 1; other refusals exit 2 with their skill reason token.
 
 Output modes (`-o`): `json`
 
