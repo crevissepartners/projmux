@@ -1,0 +1,79 @@
+== last-collect-stale
+toast: usage: Claude 5h 0% · Claude weekly 12%
+<muted>AI token usage windows from the local cache.<reset>
+
+<muted>sync<reset>  <muted>2026-05-10 11:58:30 (1m ago)<reset>
+
+<muted>MODEL       WINDOW                    USED    LIMIT     LEFT    PCT  RESET         AGE    <reset>
+<muted>────────────────────────────────────────────────────────────────────────────────────────────<reset>
+Claude      5h                    <muted>       -<reset> <muted>       -<reset> <muted>       -<reset> <ok>    0%<reset>  May 12 09:30  <muted>-      <reset>
+Claude      weekly                1,234,567 9,000,000 7,765,433 <ok>   12%<reset>  May 12 09:30  now    
+Claude      quota/group · Model … <muted>       -<reset> <muted>       -<reset> <muted>       -<reset> <ok>    0%<reset>  <muted>-           <reset>  1m     
+Codex       5h/codex              <muted>       -<reset> <muted>       -<reset> <muted>       -<reset> <crit>   96%<reset>  in 90s        <1m    
+Codex       weekly/a-very-long-o… <muted>       -<reset> <muted>       -<reset> <muted>       -<reset> <warn>   81%<reset>  May 12 09:30  2h     
+<muted>Antigravity -                            -        -        -      -  unsupported   -      <reset>
+<muted>unlabelled  -                            -        -        -      -  unsupported   -      <reset>
+
+<muted>────────────────────────────────────────────────────────────────────────────────────────────<reset>
+<muted>Press any key to close.<reset>
+== last-collect-fresh
+toast: usage: no data
+<muted>AI token usage windows from the local cache.<reset>
+
+<muted>sync<reset>  2026-05-10 11:59:00 (1m ago)
+
+<muted>MODEL      WINDOW                                                PCT  RESET           AGE   <reset>
+<muted>────────────────────────────────────────────────────────────────────────────────────────────<reset>
+<muted>No usage data available yet.<reset>
+
+<muted>────────────────────────────────────────────────────────────────────────────────────────────<reset>
+<muted>Press any key to close.<reset>
+== cache-mtime
+toast: usage: Codex 5h/codex 96%
+<muted>AI token usage windows from the local cache.<reset>
+
+<muted>sync<reset>  2026-05-10 11:59:50 (10s ago) cache
+
+<muted>MODEL      WINDOW                                                PCT  RESET           AGE   <reset>
+<muted>────────────────────────────────────────────────────────────────────────────────────────────<reset>
+Codex      5h/codex                                           <crit>   96%<reset>  in 90s          <1m   
+
+<muted>────────────────────────────────────────────────────────────────────────────────────────────<reset>
+<muted>Press any key to close.<reset>
+== never
+toast: usage: no data
+<muted>AI token usage windows from the local cache.<reset>
+
+<muted>sync<reset>  <muted>never<reset>
+
+<muted>MODEL      WINDOW                                                PCT  RESET           AGE   <reset>
+<muted>────────────────────────────────────────────────────────────────────────────────────────────<reset>
+<muted>No usage data available yet.<reset>
+
+<muted>────────────────────────────────────────────────────────────────────────────────────────────<reset>
+<muted>Press any key to close.<reset>
+== unsupported-only
+toast: usage: antigravity unsupported
+<muted>AI token usage windows from the local cache.<reset>
+
+<muted>sync<reset>  <muted>never<reset>
+
+<muted>MODEL       WINDOW                                               PCT  RESET           AGE   <reset>
+<muted>────────────────────────────────────────────────────────────────────────────────────────────<reset>
+<muted>Antigravity -                                                      -  unsupported     -     <reset>
+<muted>unlabelled  -                                                      -  unsupported     -     <reset>
+
+<muted>────────────────────────────────────────────────────────────────────────────────────────────<reset>
+<muted>Press any key to close.<reset>
+== load-error
+toast: usage unavailable
+<muted>AI token usage windows from the local cache.<reset>
+
+<muted>sync<reset>  <muted>never<reset>
+
+<muted>MODEL      WINDOW                                                PCT  RESET           AGE   <reset>
+<muted>────────────────────────────────────────────────────────────────────────────────────────────<reset>
+<muted>usage data unavailable: cache unreadable<reset>
+
+<muted>────────────────────────────────────────────────────────────────────────────────────────────<reset>
+<muted>Press any key to close.<reset>
