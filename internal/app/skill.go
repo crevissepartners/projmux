@@ -11,7 +11,6 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/crevissepartners/projmux/internal/app/personacmd"
 	"github.com/crevissepartners/projmux/internal/config"
 	"github.com/crevissepartners/projmux/internal/core/terminaltext"
 	"github.com/crevissepartners/projmux/internal/services/skills"
@@ -65,9 +64,12 @@ func (c *skillCommand) runList(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&query.Project, "project", "", "add this Project's skills")
 	fs.StringVar(&query.Project, "p", "", "alias of --project")
 	output := fs.String("o", "text", "output format: text or json")
-	operands, err := personacmd.ParseArgs(fs, args)
+	operands, err := parseWithPositionals(fs, args)
 	if err != nil {
-		return err
+		if errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		return flagParseError(err)
 	}
 	if len(operands) != 0 {
 		printRouteUsage(stderr, "skill list")
@@ -126,9 +128,12 @@ func (c *skillCommand) runShow(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&ref.Project, "p", "", "alias of --project")
 	path := fs.String("path", "", "print one file by its path relative to the skill folder")
 	output := fs.String("o", "text", "output format: text or json")
-	operands, err := personacmd.ParseArgs(fs, args)
+	operands, err := parseWithPositionals(fs, args)
 	if err != nil {
-		return err
+		if errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		return flagParseError(err)
 	}
 	// A bad value is reported before a missing name, as the flag's own refusal.
 	if err := skills.CheckFilter(ref.Provider, ref.Scope); err != nil {
