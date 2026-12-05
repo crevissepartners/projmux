@@ -17,7 +17,7 @@ func TestEventStatus(t *testing.T) {
 		{"blank", " \n", EventPreToolUse, HookMissing, ""},
 		{"null", "null", EventPreToolUse, HookMissing, ""},
 		{"empty object", "{}", EventPermissionRequest, HookMissing, ""},
-		{"byte order mark", "﻿{}", EventPreToolUse, HookUnknown, ReasonSettingsInvalid},
+		{"byte order mark", "\ufeff{}", EventPreToolUse, HookUnknown, ReasonSettingsInvalid},
 		{"comment", "// c\n{}", EventPreToolUse, HookUnknown, ReasonSettingsInvalid},
 		{"array", "[]", EventPreToolUse, HookUnknown, ReasonSettingsInvalid},
 		{"hooks null", `{"hooks":null}`, EventPreToolUse, HookUnknown, ReasonHooksInvalid},
