@@ -509,7 +509,7 @@ func TestDeleteRefusesAReplacedTrash(t *testing.T) {
 // What takes the name of a folder a create made keeps its mode.
 func TestCreateSetsNoModeOnAReplacement(t *testing.T) {
 	for name, replace := range map[string]func(t *testing.T, f fixture, path string){
-		"file":   func(t *testing.T, _ fixture, path string) { write(t, path, "theirs\n") },
+		"file": func(t *testing.T, _ fixture, path string) { write(t, path, "theirs\n") },
 		"folder": func(t *testing.T, _ fixture, path string) {
 			if err := os.Mkdir(path, 0o700); err != nil {
 				t.Fatal(err)
