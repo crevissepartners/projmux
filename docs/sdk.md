@@ -791,6 +791,12 @@ optionally scope the explicit reference. Set `Binding` from the observed Pane
 when the caller needs to require that exact generation; a replacement is refused
 before effects. Tmux Agents and ambiguous process Pane ownership are unsupported.
 
+Like CLI `agent stop`, it reads a Registry that decodes but fails validation, so
+the provider is still asked to stop. Registry writes stay validated: such a stop
+cannot record a running generation's Wait and returns
+`agent-stop-wait-unconfirmed`. A Registry that does not decode is refused before
+effects.
+
 The call returns only after the exact generation's actual termination evidence
 and owner retirement are observed. Agent, Pane and provider conversation remain
 available for public CLI resume. An already retired generation with matching
