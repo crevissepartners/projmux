@@ -32,8 +32,11 @@ func TestCheckTurnInputRefusals(t *testing.T) {
 }
 
 func TestCheckNewAgentTurnInput(t *testing.T) {
-	if err := CheckNewAgentTurnInput("hello"); err != nil {
-		t.Fatal(err)
+	// Size only: a blank text is not refused here.
+	for _, text := range []string{"hello", "", " \n"} {
+		if err := CheckNewAgentTurnInput(text); err != nil {
+			t.Fatalf("%q: %v", text, err)
+		}
 	}
 	var refusal *Refusal
 	if err := CheckNewAgentTurnInput(strings.Repeat("a", 64<<10)); !errors.As(err, &refusal) || refusal.Code != CodeTurnInputTooLarge {

@@ -1141,7 +1141,9 @@ reports, before anything is sent, whether `text` fits that envelope for one
 `"start"`, `"steer"` or `"deliver"` input to the process Agent as the handle
 records it. It builds the frame the send builds and measures it with the encoder
 that frames it. It judges size only and reads no file: nil does not mean that
-the input is admitted. An input over the limit is
+the input is admitted. A blank text (empty or whitespace only) is not refused by
+either size judgement, while a send refuses it with `CodeTurnInvalidInput`.
+An input over the limit is
 `CodeTurnInputTooLarge` (`turn-input-too-large`); sending it anyway fails as
 before. An unknown action is `CodeTurnInvalidInput`, an unknown Agent
 `CodeResourceNotFound`, an Agent without a current process activation

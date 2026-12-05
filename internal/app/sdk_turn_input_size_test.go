@@ -68,8 +68,19 @@ func TestSDKTurnInputSizeEqualsProcessSend(t *testing.T) {
 			t.Fatalf("%q CLI send: %v", unit, err)
 		}
 	}
+	// The judgement is of size only: it admits a blank text, which a send
+	// refuses for being blank.
+	for _, blank := range []string{"", " \n"} {
+		if err := prepared.CheckTurnInput(agent, "start", blank); err != nil {
+			t.Fatalf("blank %q judgement: %v", blank, err)
+		}
+		var refusal *projmux.Refusal
+		if _, err := sdk.StartTurn(context.Background(), core.TurnRequest{Ref: ref, Text: blank}); !errors.As(err, &refusal) || refusal.Code != projmux.CodeTurnInvalidInput {
+			t.Fatalf("blank %q send: %v", blank, err)
+		}
+	}
 	if len(f.pollWire(t)) != wireBefore {
-		t.Fatal("an over-limit input reached the provider")
+		t.Fatal("a refused input reached the provider")
 	}
 	if a, escaped := longest("start", "a"), longest("start", "<"); a <= 0 || escaped <= 0 || escaped > a/5 {
 		t.Fatalf("escaped limit %d, plain limit %d", escaped, a)

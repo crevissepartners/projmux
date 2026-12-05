@@ -16,7 +16,9 @@ const CodeTurnInputTooLarge Code = runtime.ProcessTurnInputTooLarge
 // it is measured with the encoder that sends it.
 //
 // It judges size only and reads no file: nil does not mean that the Agent, its
-// provider or its state admits the turn. An input over the limit is a
+// provider or its state admits the turn. A blank text, empty or whitespace
+// only, is not refused here, while a send refuses it with
+// CodeTurnInvalidInput. An input over the limit is a
 // CodeTurnInputTooLarge refusal, an unknown action CodeTurnInvalidInput, an
 // unknown Agent CodeResourceNotFound, an Agent without a current process
 // activation CodeTurnStale, and a handle that was not prepared
@@ -40,8 +42,9 @@ func (p *PreparedRegistrySnapshot) CheckTurnInput(agentUID, action, text string)
 //
 // It does not judge the create: CreateAgent and `projmux create agent` write
 // their first message to the provider without this frame and accept longer
-// ones, within the provider frame limit. It reads nothing. A text over the
-// limit is a CodeTurnInputTooLarge refusal.
+// ones, within the provider frame limit. It reads nothing and judges size only,
+// so a blank text is not refused here. A text over the limit is a
+// CodeTurnInputTooLarge refusal.
 func CheckNewAgentTurnInput(text string) error {
 	return turnRefusal(runtime.CheckNewProcessAgentTurnInput(text), core.TurnResult{})
 }
