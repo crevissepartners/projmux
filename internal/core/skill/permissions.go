@@ -69,10 +69,10 @@ func permissionBlocks(content []byte) (map[string]string, bool) {
 	if len(content) == 0 {
 		return blocks, true
 	}
-	text := strings.TrimPrefix(string(content), "﻿")
+	text := strings.TrimPrefix(string(content), "\ufeff")
 	if _, err := ParseFrontmatter(content); err != nil {
 		// Without a leading `---` there is no header at all.
-		return blocks, !strings.HasPrefix(strings.TrimLeft(text, " \t\r\n﻿"), "---")
+		return blocks, !strings.HasPrefix(strings.TrimLeft(text, " \t\r\n\ufeff"), "---")
 	}
 	lines := strings.Split(text, "\n")
 	for i := range lines {
