@@ -79,6 +79,9 @@ func TestSDKStoredQuestions(t *testing.T) {
 			t.Fatalf("question %d alone: %+v %v, want %+v", i, one, err, got)
 		}
 	}
+	if after := read(); !reflect.DeepEqual(before, after) {
+		t.Fatal("stored reads changed the store")
+	}
 	other, err := st.Create(agentquestion.Record{ID: "question-0000000000000003", AgentUID: "agent-other", PaneUID: puid, Provider: "codex", Generation: "old", Questions: prompts, Deadline: time.Now().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +95,7 @@ func TestSDKStoredQuestions(t *testing.T) {
 		}
 	}
 	if after := read(); !reflect.DeepEqual(before, after) {
-		t.Fatal("stored reads changed the store")
+		t.Fatal("refused stored reads changed the store")
 	}
 
 	// Without a host an async question is refused as before and stays stored; a
