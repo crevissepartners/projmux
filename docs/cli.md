@@ -39,7 +39,7 @@ Root parser bridges outside the route graph are censused from their parser token
 
 Every route declares one allowed-effect record over seven independent resource axes. A pipe separates conditional success outcomes; preflight refusal remains zero-effect. `domain-effect=null` means the route has no typed extension beyond this resource tuple.
 
-The machine-readable manifest contains 271 route-effect records, including hidden plumbing that the public route sections omit.
+The machine-readable manifest contains 274 route-effect records, including hidden plumbing that the public route sections omit.
 
 | Axis | Closed vocabulary |
 | --- | --- |
@@ -78,7 +78,7 @@ projmux <command> [args...]
 | [`projmux instructions`](#projmux-instructions) | canonical | List, show, edit, set, and delete Agent instruction files |
 | [`projmux profile`](#projmux-profile) | canonical | List, show, parse, preview, set, and delete named Agent profiles |
 | [`projmux link-rules`](#projmux-link-rules) | canonical | Show, replace, and delete one Project's label link rules |
-| [`projmux skill`](#projmux-skill) | canonical | List and show Claude and Codex skills from their standard locations |
+| [`projmux skill`](#projmux-skill) | canonical | List, show, preview, write and delete Claude and Codex skills in their standard locations |
 | [`projmux pin`](#projmux-pin) | canonical | Manage pinned project directories |
 | [`projmux prune`](#projmux-prune) | canonical | Prune stale Projects and Agents |
 | [`projmux quit`](#projmux-quit) | shortcut | Quit the app-owned projmux tmux runtime |
@@ -3974,7 +3974,7 @@ Output modes (`-o`): `json`
 
 ## `projmux skill`
 
-List and show Claude and Codex skills from their standard locations
+List, show, preview, write and delete Claude and Codex skills in their standard locations
 
 Selectorless authority: `refusal` — there is no safe selectorless action; refuse before output or mutation.
 
@@ -3992,9 +3992,12 @@ Allowed effects:
 ```
 projmux skill list [--provider claude|codex] [--scope <scope>] [--project <ref> | -p <ref>] [-o text|json]
 projmux skill show <name> --provider claude|codex --scope <scope> [--project <ref> | -p <ref>] [--path <relative path>] [-o text|json]
+projmux skill preview <name> --provider claude|codex --scope user|codexHome|project [--project <ref> | -p <ref>] [--file <path | ->] [--expect-digest <digest>] [-o text|json]
+projmux skill set <name> --provider claude|codex --scope user|codexHome|project [--project <ref> | -p <ref>] [--file <path | ->] [--expect-digest <digest>] [--yes] [--confirm-target <resolved path>]
+projmux skill delete <name> --provider claude|codex --scope user|codexHome|project [--project <ref> | -p <ref>] --expect-digest <digest> --yes
 ```
 
-A skill is a provider's file, not a Registry resource. Both subcommands only read; no provider process runs and nothing is written. Claude: ~/.claude/skills, synced and plugin skills, managed skills, ~/.claude/commands/*.md. Codex: ~/.agents/skills, $CODEX_HOME/skills (default ~/.codex/skills) with its .system and plugin skills, /etc/codex/skills. -p adds one Project's .claude/skills, .claude/commands and .agents/skills under its root.
+A skill is a provider's file, not a Registry resource. list, show and preview only read; set and delete change one skill. No provider process runs. Claude: ~/.claude/skills, synced and plugin skills, managed skills, ~/.claude/commands/*.md. Codex: ~/.agents/skills, $CODEX_HOME/skills (default ~/.codex/skills) with its .system and plugin skills, /etc/codex/skills. -p adds one Project's .claude/skills, .claude/commands and .agents/skills under its root.
 
 Scopes are user, codexHome, project, synced, plugin, system, admin and command; only user, codexHome and project are writable. Keys are <provider>/<scope>[/<project uid>]/<name>.
 
@@ -4004,8 +4007,11 @@ Subcommands:
 | --- | --- |
 | [`projmux skill list`](#projmux-skill-list) | List skills with provider, scope, writability, symlink, digest, collision marks and errors |
 | [`projmux skill show`](#projmux-skill-show) | Print one skill's SKILL.md, or one of its files, exactly as stored |
+| [`projmux skill preview`](#projmux-skill-preview) | Check new SKILL.md content and report what set would need, without writing |
+| [`projmux skill set`](#projmux-skill-set) | Create one skill, or replace the SKILL.md of one that has not changed since it was read |
+| [`projmux skill delete`](#projmux-skill-delete) | Delete one skill: remove a linked folder's link, or move a real folder to the projmux trash |
 
-Canonical spelling: `projmux skill list`, `projmux skill show`
+Canonical spelling: `projmux skill list`, `projmux skill show`, `projmux skill preview`, `projmux skill set`, `projmux skill delete`
 
 ### `projmux skill list`
 
@@ -4056,6 +4062,79 @@ projmux skill show <name> --provider claude|codex --scope <scope> [--project <re
 Files over 64 KiB are refused. --path must be relative to the skill folder, without .., and name UTF-8 text. Only auxiliary files are confined to the resolved skill folder: an auxiliary link that leaves it is refused, while a linked skill folder or SKILL.md is followed to its target. -o json adds the auxiliary file list and carries content as base64. A missing skill or file exits 1; other refusals exit 2 with their skill reason token.
 
 Output modes (`-o`): `json`
+
+### `projmux skill preview`
+
+Check new SKILL.md content and report what set would need, without writing
+
+Selectorless authority: `explicit-target` — the route or caller must name the exact target.
+
+Allowed effects:
+
+- `identity=unchanged`
+- `address=unchanged`
+- `topology=unchanged`
+- `desired-state=unchanged`
+- `runtime=unchanged`
+- `focus=unchanged`
+- `cardinality=unchanged`
+- `domain-effect=null`
+
+```
+projmux skill preview <name> --provider claude|codex --scope user|codexHome|project [--project <ref> | -p <ref>] [--file <path | ->] [--expect-digest <digest>] [-o text|json]
+```
+
+Applies the checks of skill set and reports the resolved path, the escalations and the confirmations set would need. Without --expect-digest it plans a create. Omitted --file or --file - reads stdin.
+
+Output modes (`-o`): `json`
+
+### `projmux skill set`
+
+Create one skill, or replace the SKILL.md of one that has not changed since it was read
+
+Selectorless authority: `explicit-target` — the route or caller must name the exact target.
+
+Allowed effects:
+
+- `identity=unchanged`
+- `address=unchanged`
+- `topology=unchanged`
+- `desired-state=unchanged`
+- `runtime=unchanged`
+- `focus=unchanged`
+- `cardinality=unchanged`
+- `domain-effect=null`
+
+```
+projmux skill set <name> --provider claude|codex --scope user|codexHome|project [--project <ref> | -p <ref>] [--file <path | ->] [--expect-digest <digest>] [--yes] [--confirm-target <resolved path>]
+```
+
+Without --expect-digest the skill is created and an existing one is refused (skill-exists); with it, SKILL.md must still have that digest (skill-changed). New names are lowercase letters, digits and single hyphens, at most 64 bytes (projmux limit). New Codex user skills go to ~/.agents/skills and are refused when $CODEX_HOME/skills has the name. Content is UTF-8 text of at most 64 KiB; auxiliary files are not written.
+
+The file is replaced atomically and keeps its mode; a linked SKILL.md stays a link. A write through a link needs --confirm-target with the resolved path that preview reports. Adding or changing allowed-tools, hooks or shell, adding a command that runs when the skill loads, or a header that cannot be read needs --yes (skill-confirmation-required). Running provider sessions may pick the change up at once.
+
+### `projmux skill delete`
+
+Delete one skill: remove a linked folder's link, or move a real folder to the projmux trash
+
+Selectorless authority: `explicit-target` — the route or caller must name the exact target.
+
+Allowed effects:
+
+- `identity=unchanged`
+- `address=unchanged`
+- `topology=unchanged`
+- `desired-state=unchanged`
+- `runtime=unchanged`
+- `focus=unchanged`
+- `cardinality=unchanged`
+- `domain-effect=null`
+
+```
+projmux skill delete <name> --provider claude|codex --scope user|codexHome|project [--project <ref> | -p <ref>] --expect-digest <digest> --yes
+```
+
+--expect-digest and --yes are required. A linked skill folder loses only the link; its target is not touched. A real folder is renamed with everything in it into skill-trash under the projmux state directory. It is never copied: another file system is refused (skill-trash-unavailable). projmux does not empty or restore the trash.
 
 ## `projmux pin`
 
