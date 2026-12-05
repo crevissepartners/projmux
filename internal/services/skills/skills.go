@@ -230,7 +230,8 @@ func CheckFilter(provider, scope string) error {
 }
 
 // List returns matching skills sorted by provider, scope and name. Collision
-// marks are computed over every location before filtering.
+// marks are computed over every location of a provider before filtering by
+// scope; a provider filter scans only that provider's locations.
 func (s Service) List(ctx context.Context, query Query) ([]Info, error) {
 	if err := CheckFilter(query.Provider, query.Scope); err != nil {
 		return nil, err
@@ -242,7 +243,7 @@ func (s Service) List(ctx context.Context, query Query) ([]Info, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := s.collect(ctx, uid, root)
+	entries, err := s.collect(ctx, query.Provider, uid, root)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +277,7 @@ func (s Service) find(ctx context.Context, ref Ref) (entry, error) {
 	if err != nil {
 		return entry{}, err
 	}
-	entries, err := s.collect(ctx, uid, root)
+	entries, err := s.collect(ctx, ref.Provider, uid, root)
 	if err != nil {
 		return entry{}, err
 	}
@@ -338,7 +339,7 @@ func (s Service) ReadFile(ctx context.Context, ref Ref, relative string) (FileCo
 	case !e.folder:
 		return FileContent{}, &Refusal{Code: CodeFileNotFound, Name: ref.Name, Detail: "a legacy command has no auxiliary files"}
 	default:
-		content, err = readInside(e.info.ResolvedPath, ref.Name, relative)
+		content, err = readInside(e.info.ResolvedPath, e.dir, ref.Name, relative)
 		if err != nil {
 			return FileContent{}, err
 		}

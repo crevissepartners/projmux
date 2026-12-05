@@ -20,9 +20,11 @@ const maxAuxiliaryFiles = 1000
 
 // entry is one scanned skill. folder is false for a legacy command file.
 // content holds the entry file bytes unless failure says why it was not read.
+// dir identifies the resolved skill folder that was scanned.
 type entry struct {
 	info    Info
 	folder  bool
+	dir     fs.FileInfo
 	content []byte
 	failure error
 }
@@ -39,9 +41,11 @@ func (e entry) codexName() string {
 // place is one location being scanned.
 type place struct{ provider, scope, project string }
 
-// collect scans every location, marks collisions and sorts. uid and root add
+// collect scans the locations of provider, or of every provider when it is
+// empty, then marks collisions and sorts. Names collide only within one
+// provider, so the other provider's locations are not touched. uid and root add
 // one Project's locations and are empty without a Project.
-func (s Service) collect(ctx context.Context, uid, root string) ([]entry, error) {
+func (s Service) collect(ctx context.Context, provider, uid, root string) ([]entry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -50,21 +54,11 @@ func (s Service) collect(ctx context.Context, uid, root string) ([]entry, error)
 		return nil, err
 	}
 	scan := &scanner{ctx: ctx}
-	claude := filepath.Join(at.Home, ".claude")
-	scan.folders(place{ProviderClaude, ScopeAdmin, ""}, filepath.Join(at.ClaudeManaged, ".claude", "skills"), ScopeSynced)
-	scan.folders(place{ProviderClaude, ScopeUser, ""}, filepath.Join(claude, "skills"), ScopeSynced)
-	scan.synced(filepath.Join(claude, "skills", ScopeSynced))
-	scan.plugins(ProviderClaude, filepath.Join(claude, "plugins", "cache"))
-	scan.commands(place{ProviderClaude, ScopeCommand, ""}, filepath.Join(claude, "commands"))
-	scan.folders(place{ProviderCodex, ScopeUser, ""}, filepath.Join(at.Home, ".agents", "skills"), "")
-	scan.folders(place{ProviderCodex, ScopeCodexHome, ""}, filepath.Join(at.CodexHome, "skills"), "")
-	scan.folders(place{ProviderCodex, ScopeSystem, ""}, filepath.Join(at.CodexHome, "skills", ".system"), "")
-	scan.folders(place{ProviderCodex, ScopeAdmin, ""}, at.CodexAdmin, "")
-	scan.plugins(ProviderCodex, filepath.Join(at.CodexHome, "plugins", "cache"))
-	if uid != "" {
-		scan.folders(place{ProviderClaude, ScopeProject, uid}, filepath.Join(root, ".claude", "skills"), ScopeSynced)
-		scan.commands(place{ProviderClaude, ScopeCommand, uid}, filepath.Join(root, ".claude", "commands"))
-		scan.folders(place{ProviderCodex, ScopeProject, uid}, filepath.Join(root, ".agents", "skills"), "")
+	if provider == "" || provider == ProviderClaude {
+		scan.claude(at, uid, root)
+	}
+	if provider == "" || provider == ProviderCodex {
+		scan.codex(at, uid, root)
 	}
 	if scan.err != nil {
 		return nil, scan.err
@@ -79,6 +73,30 @@ type scanner struct {
 	ctx     context.Context
 	entries []entry
 	err     error
+}
+
+func (s *scanner) claude(at Locations, uid, root string) {
+	claude := filepath.Join(at.Home, ".claude")
+	s.folders(place{ProviderClaude, ScopeAdmin, ""}, filepath.Join(at.ClaudeManaged, ".claude", "skills"), ScopeSynced)
+	s.folders(place{ProviderClaude, ScopeUser, ""}, filepath.Join(claude, "skills"), ScopeSynced)
+	s.synced(filepath.Join(claude, "skills", ScopeSynced))
+	s.plugins(ProviderClaude, filepath.Join(claude, "plugins", "cache"))
+	s.commands(place{ProviderClaude, ScopeCommand, ""}, filepath.Join(claude, "commands"))
+	if uid != "" {
+		s.folders(place{ProviderClaude, ScopeProject, uid}, filepath.Join(root, ".claude", "skills"), ScopeSynced)
+		s.commands(place{ProviderClaude, ScopeCommand, uid}, filepath.Join(root, ".claude", "commands"))
+	}
+}
+
+func (s *scanner) codex(at Locations, uid, root string) {
+	s.folders(place{ProviderCodex, ScopeUser, ""}, filepath.Join(at.Home, ".agents", "skills"), "")
+	s.folders(place{ProviderCodex, ScopeCodexHome, ""}, filepath.Join(at.CodexHome, "skills"), "")
+	s.folders(place{ProviderCodex, ScopeSystem, ""}, filepath.Join(at.CodexHome, "skills", ".system"), "")
+	s.folders(place{ProviderCodex, ScopeAdmin, ""}, at.CodexAdmin, "")
+	s.plugins(ProviderCodex, filepath.Join(at.CodexHome, "plugins", "cache"))
+	if uid != "" {
+		s.folders(place{ProviderCodex, ScopeProject, uid}, filepath.Join(root, ".agents", "skills"), "")
+	}
 }
 
 // children lists the visible names of dir. A missing location, or one that is
@@ -178,6 +196,9 @@ func (s *scanner) read(e *entry, base, main string) {
 	resolved, err := filepath.EvalSymlinks(e.info.Path)
 	if err == nil {
 		e.info.ResolvedPath = resolved
+		e.dir, err = os.Stat(resolved)
+	}
+	if err == nil {
 		e.info.ResolvedFile, err = filepath.EvalSymlinks(main)
 	}
 	if err != nil {
@@ -278,7 +299,7 @@ func (s *scanner) qualified(at place, found []grouped) {
 func (s *scanner) synced(dir string) {
 	var found []grouped
 	for _, bucket := range s.directories(dir) {
-		for _, name := range s.directories(filepath.Join(dir, bucket)) {
+		for _, name := range s.candidates(filepath.Join(dir, bucket)) {
 			found = append(found, grouped{base: name, short: name, long: name + "@" + bucket, path: filepath.Join(dir, bucket, name)})
 		}
 	}
@@ -297,7 +318,7 @@ func (s *scanner) plugins(provider, cache string) {
 				continue
 			}
 			skills := filepath.Join(dir, version, "skills")
-			for _, name := range s.directories(skills) {
+			for _, name := range s.candidates(skills) {
 				found = append(found, grouped{base: name, short: plugin + ":" + name, long: plugin + "@" + marketplace + ":" + name, path: filepath.Join(skills, name)})
 			}
 		}
@@ -314,6 +335,16 @@ func (s *scanner) directories(dir string) []string {
 	return slices.DeleteFunc(s.children(dir), func(name string) bool {
 		info, err := os.Stat(filepath.Join(dir, name))
 		return err != nil || !info.IsDir()
+	})
+}
+
+// candidates lists the visible children of dir that may be skill folders:
+// folders and links to them, plus links whose target cannot be reached so that
+// folder reports them as broken.
+func (s *scanner) candidates(dir string) []string {
+	return slices.DeleteFunc(s.children(dir), func(name string) bool {
+		info, err := os.Stat(filepath.Join(dir, name))
+		return err == nil && !info.IsDir()
 	})
 }
 
@@ -372,11 +403,27 @@ func checkRelative(name, relative string) error {
 	return nil
 }
 
-// readInside reads root/relative only when its real path stays inside root.
-// The final open goes through os.Root, so a link swapped in afterwards cannot
-// lead outside either.
-func readInside(root, name, relative string) ([]byte, error) {
+// readInside reads root/relative only when root is still the folder that
+// selected identifies and the file's real path stays inside it. The folder is
+// opened once and the read goes through that handle, so neither a replaced
+// folder nor a link swapped in afterwards can lead outside it.
+func readInside(root string, selected fs.FileInfo, name, relative string) ([]byte, error) {
 	missing := &Refusal{Code: CodeFileNotFound, Name: name, Detail: "the skill has no such file"}
+	folder, err := os.OpenRoot(root)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil, missing
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer folder.Close()
+	opened, err := folder.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(selected, opened) {
+		return nil, &Refusal{Code: CodeTargetOutsideRoot, Name: name, Detail: "the skill folder was replaced while it was read"}
+	}
 	target, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(relative)))
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return nil, missing
@@ -388,11 +435,6 @@ func readInside(root, name, relative string) ([]byte, error) {
 	if !ok {
 		return nil, &Refusal{Code: CodeTargetOutsideRoot, Name: name, Detail: "the file resolves outside the skill folder"}
 	}
-	folder, err := os.OpenRoot(root)
-	if err != nil {
-		return nil, err
-	}
-	defer folder.Close()
 	if info, err := folder.Stat(local); err != nil || !info.Mode().IsRegular() {
 		return nil, missing
 	}

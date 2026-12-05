@@ -469,6 +469,96 @@ func TestReadAndAuxiliaryFiles(t *testing.T) {
 	}
 }
 
+// A folder swapped in after the skill was selected is refused, not read.
+func TestReplacedSkillFolderIsNotRead(t *testing.T) {
+	f := newFixture(t)
+	skills := filepath.Join(f.at.Home, ".claude", "skills")
+	add(t, skills, "mine")
+	dir := filepath.Join(skills, "mine")
+	write(t, filepath.Join(dir, "notes.md"), "selected\n")
+	selected, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if content, err := readInside(dir, selected, "mine", "notes.md"); err != nil || string(content) != "selected\n" {
+		t.Fatalf("unchanged folder: %q %v", content, err)
+	}
+	if err := os.Rename(dir, filepath.Join(f.root, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.other, "notes.md"), "other\n")
+	link(t, f.other, dir)
+	if content, err := readInside(dir, selected, "mine", "notes.md"); code(err) != CodeTargetOutsideRoot || content != nil {
+		t.Errorf("folder replaced by a link: %q %v", content, err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "notes.md"), "other\n")
+	if content, err := readInside(dir, selected, "mine", "notes.md"); code(err) != CodeTargetOutsideRoot || content != nil {
+		t.Errorf("folder replaced by a folder: %q %v", content, err)
+	}
+}
+
+// A location of one provider that cannot be listed does not stop a request for
+// the other. A link to itself fails to list for every user.
+func TestOtherProviderLocationErrorIsNotRead(t *testing.T) {
+	for _, tc := range []struct {
+		broken, wanted string
+		location       func(Locations) string
+	}{
+		{ProviderClaude, ProviderCodex, func(at Locations) string { return filepath.Join(at.Home, ".claude", "skills") }},
+		{ProviderCodex, ProviderClaude, func(at Locations) string { return filepath.Join(at.Home, ".agents", "skills") }},
+	} {
+		t.Run(tc.broken, func(t *testing.T) {
+			f := newFixture(t)
+			add(t, filepath.Join(f.at.Home, ".claude", "skills"), "mine")
+			add(t, filepath.Join(f.at.Home, ".agents", "skills"), "mine")
+			location := tc.location(f.at)
+			if err := os.RemoveAll(location); err != nil {
+				t.Fatal(err)
+			}
+			link(t, location, location)
+
+			if got := list(t, f, Query{Provider: tc.wanted}); len(got) != 1 {
+				t.Errorf("list %s: %v", tc.wanted, got)
+			}
+			if _, err := f.service.Read(context.Background(), Ref{Provider: tc.wanted, Scope: ScopeUser, Name: "mine"}); err != nil {
+				t.Errorf("read %s: %v", tc.wanted, err)
+			}
+			for _, provider := range []string{tc.broken, ""} {
+				if _, err := f.service.List(context.Background(), Query{Provider: provider}); !errors.Is(err, syscall.ELOOP) {
+					t.Errorf("list %q: %v", provider, err)
+				}
+			}
+		})
+	}
+}
+
+// A broken skill folder link stays listed under synced and plugin too, and a
+// stray file beside it is still not a skill.
+func TestBrokenBucketAndPluginLinksStayListed(t *testing.T) {
+	f := newFixture(t)
+	claude := filepath.Join(f.at.Home, ".claude")
+	bucket := filepath.Join(claude, "skills", "synced", "bucket")
+	plugin := filepath.Join(claude, "plugins", "cache", "market", "tools", "1.0.0", "skills")
+	for _, dir := range []string{bucket, plugin} {
+		link(t, filepath.Join(f.other, "absent"), filepath.Join(dir, "gone"))
+		write(t, filepath.Join(dir, "notes.txt"), "x")
+	}
+
+	got := list(t, f, Query{Provider: ProviderClaude})
+	if len(got) != 2 {
+		t.Errorf("items: %v", got)
+	}
+	for _, key := range []string{"claude/synced/gone", "claude/plugin/tools:gone"} {
+		item := got[key]
+		if !item.Symlink || !slices.Contains(item.Errors, ErrorLinkBroken) || item.Digest != "" {
+			t.Errorf("%s: %+v", key, item)
+		}
+	}
+}
+
 func TestDefaultLocations(t *testing.T) {
 	got, err := DefaultLocations("/h", "")
 	if err != nil || got.CodexHome != filepath.Join("/h", ".codex") || got.CodexAdmin != "/etc/codex/skills" || got.ClaudeManaged == "" {
