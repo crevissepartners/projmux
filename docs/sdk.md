@@ -1286,6 +1286,22 @@ contexts before admission return the ordinary context error with no dispatch.
 
 See [Headless Codex async questions](codex-async-questions.md).
 
+### Stored questions
+
+`Client.ReadStoredQuestions(ctx, "uid:agent-…")` returns the Agent's saved
+questions as they are stored: held, then async, then CLI async records, each
+oldest first, with `ItemID` on async ones. Unlike `ListQuestions` it asks no
+host, needs no Pane and does not close a waiting async question that no host
+holds. An elapsed deadline still reads as expired and a secret answer is left
+out; `Provider`, `Runtime`, `Phase`, `Session` and `ExactQuestions` are empty.
+`Client.ReadStoredQuestion(ctx, agentRef, questionID)` returns one of those
+views; no such question of that Agent is a `CodeQuestionNotFound` refusal. Each
+call reads the Registry once to resolve the Agent, and writes nothing.
+
+The stored view's `Delivery` tells what `AnswerQuestion` does without a process
+host: an `async-message` question can be answered, while an `async` one needs
+its current host and is refused as before without it.
+
 ## Stop a Project including headless Agents
 
 `Client.StopProject(ctx, core.StopProjectRequest{Ref: "uid:..."})` stops the
@@ -2182,6 +2198,11 @@ nothing about the Project or permissions. Cancellation is checked on entry and
 before returning success, and a read failure takes precedence over it. The
 result belongs to the caller.
 
+`Client.ProjectLinkRulesDir()` returns the directory holding every Project's
+rule file, for a caller that watches it for changes: a write or delete renames
+or removes an entry. It only computes the path, reads no Registry and creates
+nothing, so the directory may not exist.
+
 ### Agent deletion protection label
 
 `SetAgentProtection` changes only `projmux.io/protected` on one existing Agent.
@@ -2922,3 +2943,19 @@ if errors.As(err, &refusal) && refusal.Code == projmux.CodeClaudeSettingsChanged
     }
 }
 ```
+
+### Claude hook status per event
+
+`Client.ReadClaudeHookStatus(ctx, event)` reports whether the settings file
+under the Client's `HomeDir` holds the entry `projmux agent integrate claude`
+writes for `core.ClaudeHookQuestion` (`PreToolUse`, matcher `AskUserQuestion`)
+or `core.ClaudeHookPermission` (`PermissionRequest`), as `installed`, `missing`
+or `unknown`, with the settings `Path`. It parses the file and recognizes the
+managed command as the command does, and judges that event only: another
+event's malformed entries or a broken hook catalog override, which refuse the
+preview, do not affect it. A blank or `null` file is `missing`. `unknown`
+carries one `Reason` and is not an error: `home-unavailable`,
+`settings-missing`, `settings-unreadable`, `settings-invalid` (not one JSON
+object, including a byte order mark or a comment), `hooks-invalid` or
+`event-not-array`. Any other event is a `CodeClaudeHookEventInvalid`
+(`claude-hook-event-invalid`) refusal. Nothing is written.

@@ -25,6 +25,8 @@ const (
 	// CodeClaudeSettingsUnreadable refuses a settings file that cannot be read
 	// or parsed.
 	CodeClaudeSettingsUnreadable Code = "claude-settings-unreadable"
+	// CodeClaudeHookEventInvalid refuses an event that has no hook status.
+	CodeClaudeHookEventInvalid Code = "claude-hook-event-invalid"
 )
 
 // claudeHooksApply serializes the applies of one process: an apply holds its
@@ -106,6 +108,32 @@ func (c *Client) ApplyClaudeHooks(ctx context.Context, request core.ApplyClaudeH
 	}
 	result.Changed = true
 	return result, nil
+}
+
+// ReadClaudeHookStatus reports whether the settings file under the Client's
+// HomeDir holds the entry `projmux agent integrate claude` writes for event,
+// core.ClaudeHookQuestion or core.ClaudeHookPermission, and writes nothing.
+// Only that event is judged: another event's malformed entries and the hook
+// catalog override do not affect it. A blank or null file is missing. A file
+// that cannot be judged is State unknown with a Reason, not an error. Any other
+// event is a CodeClaudeHookEventInvalid refusal. A context canceled before or
+// while the file is read returns its error and no status.
+func (c *Client) ReadClaudeHookStatus(ctx context.Context, event core.ClaudeHookEvent) (core.ClaudeHookStatus, error) {
+	if err := ctx.Err(); err != nil {
+		return core.ClaudeHookStatus{}, err
+	}
+	if !claudesettings.HasStatus(string(event)) {
+		return core.ClaudeHookStatus{}, &Refusal{Code: CodeClaudeHookEventInvalid, message: fmt.Sprintf("ReadClaudeHookStatus event %q has no hook status", event)}
+	}
+	if c.discoveryHome == "" {
+		return core.ClaudeHookStatus{Event: event, State: core.ClaudeHookUnknown, Reason: core.ClaudeHookHomeUnavailable}, nil
+	}
+	path := filepath.Join(c.discoveryHome, claudesettings.SettingsRelativePath)
+	state, reason := claudesettings.EventStatus(path, string(event), os.ReadFile)
+	if err := ctx.Err(); err != nil {
+		return core.ClaudeHookStatus{}, err
+	}
+	return core.ClaudeHookStatus{Event: event, State: core.ClaudeHookState(state), Path: path, Reason: core.ClaudeHookReason(reason)}, nil
 }
 
 // planClaudeHooks reads the settings file and plans it as the CLI does,

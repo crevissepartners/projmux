@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,6 +65,20 @@ const (
 	CoordinationHookCommand        = "exec projmux internal claude-message-reply >/dev/null 2>&1 # " + CoordinationManagedMarker
 	CoordinationBoundaryCommand    = "exec projmux internal claude-message-boundary >/dev/null 2>&1 # " + CoordinationManagedMarker
 )
+
+// The events whose entry projmux integration writes with a marker of its own,
+// next to the ingest entry.
+const (
+	EventPreToolUse        = "PreToolUse"
+	EventPermissionRequest = "PermissionRequest"
+)
+
+// isManagedCommand reports a command hook whose command carries one of
+// markers: how integration and status recognize their own wiring.
+func isManagedCommand(hook map[string]any, markers ...string) bool {
+	command, _ := hook["command"].(string)
+	return hook["type"] == "command" && slices.ContainsFunc(markers, func(marker string) bool { return strings.Contains(command, marker) })
+}
 
 // LegacyHookRoute is the removed ingest route a marker-owned v0.10.1 file
 // still carries.
@@ -180,11 +195,11 @@ func PlanHooks(remove, includeCoordination bool, path, current string, installEv
 		// The question channel rides on explicit integration only, like the
 		// coordination callbacks above. It holds nothing open for an Agent that
 		// was not opted in with `projmux agent question enable`.
-		hooks["PreToolUse"] = append(entrySlice(hooks["PreToolUse"]), QuestionManagedEntry())
+		hooks[EventPreToolUse] = append(entrySlice(hooks[EventPreToolUse]), QuestionManagedEntry())
 		// The permission hook is its own PermissionRequest entry next to the
 		// ingest entry. It decides nothing unless agent-approval-answering is
 		// `projmux`.
-		hooks["PermissionRequest"] = append(entrySlice(hooks["PermissionRequest"]), PermissionManagedEntry())
+		hooks[EventPermissionRequest] = append(entrySlice(hooks[EventPermissionRequest]), PermissionManagedEntry())
 	}
 	next, err := EncodeSettings(settings)
 	if err != nil {
@@ -263,12 +278,11 @@ func entriesWithoutManaged(value any, event, path string) ([]any, bool, string, 
 				continue
 			}
 			command, _ := hook["command"].(string)
-			if hook["type"] == "command" && strings.Contains(command, QuestionManagedMarker) {
+			if isManagedCommand(hook, QuestionManagedMarker) {
 				removed, removedQuestion = true, true
 				continue
 			}
-			if hook["type"] == "command" && (strings.Contains(command, HookManagedMarker) || strings.Contains(command, PermissionManagedMarker) ||
-				strings.Contains(command, CoordinationManagedMarker) || strings.Contains(command, PriorCoordinationV2Marker) || strings.Contains(command, PriorCoordinationManagedMarker)) {
+			if isManagedCommand(hook, HookManagedMarker, PermissionManagedMarker, CoordinationManagedMarker, PriorCoordinationV2Marker, PriorCoordinationManagedMarker) {
 				removed = true
 				continue
 			}

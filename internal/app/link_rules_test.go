@@ -279,3 +279,23 @@ func TestLinkRulesCLIDegradedOptionsParity(t *testing.T) {
 		t.Fatalf("registry changed: %v", err)
 	}
 }
+
+// The CLI stores its rule files in the directory the SDK names.
+func TestLinkRulesCLIWritesInSDKDir(t *testing.T) {
+	c, sdk, uid, path := linkRulesFixture(t)
+	dir, err := sdk.ProjectLinkRulesDir()
+	if err != nil || dir != filepath.Dir(path) {
+		t.Fatalf("dir %q %v, want %q", dir, err, filepath.Dir(path))
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("naming the directory created it: %v", err)
+	}
+	c.stdin = strings.NewReader(cliLinkRulesInput)
+	if _, err := runLinkRules(c, "set", "uid:"+uid, "-"); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != uid+links.FileExt {
+		t.Fatalf("entries %v %v", entries, err)
+	}
+}

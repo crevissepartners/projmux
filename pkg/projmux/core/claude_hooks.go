@@ -47,3 +47,53 @@ type ApplyClaudeHooksResult struct {
 	Path    string
 	Action  string
 }
+
+// ClaudeHookEvent is a Claude Code event with a projmux hook of its own.
+type ClaudeHookEvent string
+
+const (
+	// ClaudeHookQuestion is the AskUserQuestion entry that lets projmux
+	// answer a question.
+	ClaudeHookQuestion ClaudeHookEvent = "PreToolUse"
+	// ClaudeHookPermission is the entry that lets projmux answer a permission
+	// request.
+	ClaudeHookPermission ClaudeHookEvent = "PermissionRequest"
+)
+
+// ClaudeHookState says whether an event's projmux hook is installed.
+type ClaudeHookState string
+
+const (
+	ClaudeHookInstalled ClaudeHookState = "installed"
+	ClaudeHookMissing   ClaudeHookState = "missing"
+	ClaudeHookUnknown   ClaudeHookState = "unknown"
+)
+
+// ClaudeHookReason says why a state is unknown. These are all its values.
+type ClaudeHookReason string
+
+const (
+	// ClaudeHookHomeUnavailable: there is no home directory to look under.
+	ClaudeHookHomeUnavailable ClaudeHookReason = "home-unavailable"
+	// ClaudeHookSettingsMissing: the settings file does not exist.
+	ClaudeHookSettingsMissing ClaudeHookReason = "settings-missing"
+	// ClaudeHookSettingsUnreadable: the settings file cannot be read.
+	ClaudeHookSettingsUnreadable ClaudeHookReason = "settings-unreadable"
+	// ClaudeHookSettingsInvalid: the content is not blank, null or one JSON
+	// object. A byte order mark or a comment makes it invalid.
+	ClaudeHookSettingsInvalid ClaudeHookReason = "settings-invalid"
+	// ClaudeHookHooksInvalid: the hooks field is not a JSON object.
+	ClaudeHookHooksInvalid ClaudeHookReason = "hooks-invalid"
+	// ClaudeHookEventNotArray: the event's value is not an array.
+	ClaudeHookEventNotArray ClaudeHookReason = "event-not-array"
+)
+
+// ClaudeHookStatus is one event's projmux hook in the settings file at Path.
+// Reason is set only when State is unknown. Path is "" only with
+// ClaudeHookHomeUnavailable.
+type ClaudeHookStatus struct {
+	Event  ClaudeHookEvent
+	State  ClaudeHookState
+	Path   string
+	Reason ClaudeHookReason
+}
