@@ -1065,6 +1065,7 @@ schemaBinding	Client.SendMessage/MessageStatus translate durable exact process b
 sdkCodexCatalog.CatalogRoutes	Public v0 resume candidate SDK closure for external frontends: the CLI resume picker's service discovery with its depth, limit, budgets and Codex catalog; covered by TestListResumeCandidatesMatchesPicker.
 selectorInputError	SDK selector parser input renderer; public resource, profile and Agent SDK adapters preserve resolution text and quoted input values.
 sessionReadRefusal	Public v0 Agent/Project session history SDK closure, consumed by TestExternalAgentSessionsConsumer and covered by TestSDKAgentSessionsCLIParityAndReadOnly and direct read admission tests; no transcript or writer API.
+setItemIDs	Item ID projection of the public v0 question source and stored reads (ListQuestionsWithOptions, ReadStoredQuestions, ReadStoredQuestion); reachable from external consumers rather than the CLI binary; covered by source item ID and stored read tests.
 settingsCommand.rootEntries	Fallback-locale entry point of the settings root entry builder retained as the axis metadata seam.
 settingsInputMessage	SDK input-only error prefix renderer; called by the public SetConfig path and covered by SDK settings refusal parity.
 settingsProvider	Public v0 settings provider list SDK name for external frontends (Backlog 802 Task 5); the binary does not import pkg/projmux, covered by TestListSettingsProvidersEqualsInternal.
