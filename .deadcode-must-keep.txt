@@ -138,6 +138,7 @@ Client.ReadSkill	Public v0 skill read SDK entrypoint or its adapter; retained fo
 Client.ReadSkillFile	Public v0 skill read SDK entrypoint or its adapter; retained for external consumers and exercised by CLI/SDK parity, typed refusals, field coverage and boundary tests.
 Client.ReadStoredQuestion	Public v0 stored question SDK entrypoint or its read (ReadStoredQuestions, ReadStoredQuestion); reachable from external consumers rather than the CLI binary; covered by host-less order, item ID, not-found, read-effect and answer tests.
 Client.ReadStoredQuestions	Public v0 stored question SDK entrypoint or its read (ReadStoredQuestions, ReadStoredQuestion); reachable from external consumers rather than the CLI binary; covered by host-less order, item ID, not-found, read-effect and answer tests.
+Client.ReadUsageDisplay	Public v0 usage display SDK entrypoint; the binary does not import pkg/projmux, covered by TestUsageDisplaySDKCLIParity.
 Client.RecreateProfile	Public v0 bounded profile replacement entrypoint; retained for external consumers and covered by original restoration, admission and error-cause tests.
 Client.RefreshUsage	Public v0 usage refresh SDK entrypoint (Backlog 850); the binary does not import pkg/projmux, covered by TestRefreshUsageSDKCLIParity, TestRefreshUsageUsesCapturedEnvironment and TestRefreshUsageHidesCredentialValues.
 Client.RefreshUsageIfDue	Public v0 periodic usage refresh SDK entrypoint (Backlog 859); the binary does not import pkg/projmux, covered by TestRefreshUsageIfDueEqualsBackgroundRefresh, TestRefreshUsageIfDueDedupsJournalPerClient and TestRefreshUsageIfDueUsesTheCapturedDirectories.
@@ -164,6 +165,7 @@ Client.StopAgent	Public v0 process Stop API; exercised by exact-generation retir
 Client.StopProject	Public v0 Project stop SDK entrypoint; SDK/CLI parity, exact socket/PID/UID guards and external consumer tests.
 Client.SubscribeNotificationChanges	Public v0 notification queue change subscription for external frontends; the binary does not import pkg/projmux, covered by TestSDKSubscribeNotificationChangesReceivesCLIPublish, TestSDKNotificationChangeSocketEqualsCLI and TestSDKNotificationEventsRefusal.
 Client.UnregisterProject	Public v0 Project unregister entrypoint; verified by external consumer and CLI parity tests.
+Client.UsageCacheFile	Public v0 usage cache file path SDK entrypoint; the binary does not import pkg/projmux, covered by TestUsageDisplaySDKCLIParity.
 Client.ValidateAgentGuidance	Public v0 global guidance editing SDK entrypoint or adapter; covered by CLI/SDK parity and GOWORK=off external consumer fixtures.
 Client.ValidateProjectGuidance	Public v0 Project guidance SDK entrypoint; covered by CLI/SDK parity and GOWORK=off external consumer fixtures.
 Client.Version	Public v0 resource SDK entrypoint or its JSON/selection adapter; retained for external consumers and checked by SDK parity, field coverage, and boundary tests.
@@ -218,6 +220,7 @@ Client.previewProcessResume	Public v0 ResumeAgent DryRun closure for external fr
 Client.profileService	Public v0 profile SDK entrypoint or refusal adapter; exercised by CLI parity and GOWORK=off external consumer tests.
 Client.questionAgent	Public v0 Agent question SDK entrypoint/adapter or preserved CLI question adapter for private consumers; exercised by fixture SDK/CLI parity, field coverage and GOWORK=off consumer tests.
 Client.questionService	Public v0 Agent question SDK entrypoint/adapter or preserved CLI question adapter for private consumers; exercised by fixture SDK/CLI parity, field coverage and GOWORK=off consumer tests.
+Client.readUsageCache	Saved usage read shared by the public Client.GetUsage and Client.ReadUsageDisplay; the binary does not import pkg/projmux, covered by TestStoredUsageSDKParity and TestUsageDisplaySDKCLIParity.
 Client.relaunchAgent	Public RelaunchAgent implementation for external SDK consumers; TestExternalRelaunchAgent and TestRelaunchAgentSDKCLIExecutionParity exercise admission and shared execution.
 Client.relaunchLiveness	Public RelaunchAgent failure-observation closure; TestRelaunchLivenessSelectsExactPane injects exact Registry/socket inventory and TestRelaunchAgentSDKStopFailureEvidence checks typed Stop cause, retained plan/recovery and no replay.
 Client.relaunchLivenessOn	Public v0 persona attach/detach SDK closure: observes the stopped Pane on the logical app socket; verified by TestAgentPersonaSDKCLIAppSocketParity and TestRelaunchLivenessSelectsExactPane.
@@ -1130,6 +1133,7 @@ tmuxWindowStatusFormats	Original app rendering adapter retained for independent 
 turnRefusal	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
 unregisterCopy	Public v0 Project unregister JSON projection conversion; verified by Registry, receipt and record parity.
 unsupportedRootsError	The default-endpoint roots refusal helper remains part of the retained installed protocol qualification contract.
+usageDisplayRows	Row adapter of the public Client.ReadUsageDisplay; the binary does not import pkg/projmux, covered by TestUsageDisplaySDKCLIParity.
 usageRefreshFailures	Captured failure token mapping of the public Client.RefreshUsageIfDue; the binary does not import pkg/projmux, covered by TestRefreshUsageIfDueEqualsBackgroundRefresh.
 validOwnerChain	Owner-chain validation is retained inside the pure teardown decision authority.
 validProcessHostEvents	Public v0 process observation SDK closure for external frontends (ReadAgentProcess and ReadAgentProcessEvents); the binary does not import pkg/projmux, covered by TestPublicProcessObserverGenerationGapAndTerminal, TestPublicProcessObserverCancelDoesNotStop, TestPublicProcessFailureCodesAndCauses and TestPublicProcessObserverSettlesAndBoundsReads.

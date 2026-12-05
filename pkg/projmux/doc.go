@@ -162,6 +162,10 @@
 // and is the one entrance that writes the operations journal, below the
 // captured StateDir.
 //
+// ReadUsageDisplay reads that saved state as the status line's usage segment
+// and popup show it, by the same rules, and never collects. UsageCacheFile is
+// the file these reads use, for a caller that watches it.
+//
 // ListNotifications applies the saved queue's severity/source/limit filters;
 // AckNotifications removes one id or all entries under the existing store lock.
 // Queue results own their maps. No attention read, reconcile, push, or sidebar

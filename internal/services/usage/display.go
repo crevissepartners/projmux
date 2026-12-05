@@ -165,8 +165,10 @@ func FilterHUDProjection(projected []usage.Snapshot, prefs HUDPreferences) []usa
 // ProjectHUDSnapshots derives the ambient HUD input without mutating the
 // lossless snapshot/cache identity used by account-inspection surfaces. The
 // explicit HUD capability seam admits Claude/Codex fixed 5h/weekly rows.
-// Named quotas, context, providers without a declared capability (including
-// cached rows from removed adapters), and unknown buckets stay outside.
+// Named quotas, context and providers without a declared capability (including
+// cached rows from removed adapters) stay outside. A bucket does not exclude a
+// row: each provider and window keeps one row, chosen among Codex buckets by
+// preferHUDSnapshot, so an unfamiliar bucket is shown when it is the only one.
 func ProjectHUDSnapshots(snaps []usage.Snapshot) []usage.Snapshot {
 	projected := make([]usage.Snapshot, 0, len(snaps))
 	direct := make(map[string]usage.Snapshot)

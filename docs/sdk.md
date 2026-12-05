@@ -576,6 +576,49 @@ Both functions read nothing, need no Client and never fail. The caller owns
 every returned value; changing it affects no later call
 (`TestUsageHUDProvidersAreCopiedPerCall`).
 
+### Usage display
+
+```go
+display, err := client.ReadUsageDisplay(ctx, core.UsageDisplayRequest{})
+file, err := client.UsageCacheFile()
+```
+
+`ReadUsageDisplay` reads the saved state `GetUsage` reads, for the same enabled
+providers, and returns what the CLI's usage displays show from it, chosen by the
+rules the CLI uses. It never collects usage or calls a provider, and refuses as
+`GetUsage` does; it adds no refusal code.
+
+| Field | Meaning |
+| --- | --- |
+| `HUD` | The windows of the status bar's usage segment, in its order, before the bar leaves any out for lack of width |
+| `Rows` | The rows the usage popup lists, in its order. Visibility does not filter them |
+| `Unsupported` | The enabled providers without usage support, with the label the popup shows |
+| `LastSync`, `LastSyncSource` | The popup's sync time and where it comes from: `core.UsageSyncSourceLastCollect`, `core.UsageSyncSourceCacheMTime`, or `""` when unknown |
+| `SyncStale` | Whether the popup dims that time as old, at the time of the read (more than one minute) |
+| `CacheModTime` | The cache file's modification time; zero when it is missing |
+
+Each `core.UsageDisplayRow` carries the saved `Snapshot`, the `WindowLabel` the
+popup and `agent usage` show, and `Fallback`, the classification of that
+snapshot's source: a Codex row read from the fallback source (the status bar
+marks the provider label, not each window). `WindowLabel` is cut to at most 72
+runes, and only the bucket and the metadata names in it are escaped: an unknown
+window value is kept as saved, so a caller that draws the label escapes it for
+its own output. The model label is
+`projmux.UsageModelLabel(row.Snapshot.Model)`. The status bar segment names a
+window by `Snapshot.Window`.
+
+`UsageDisplayRequest.Visible` chooses the HUD rows. nil uses the visibility saved
+in Settings, as the status bar does. A function is asked once per provider with
+window `""` (false hides all of that provider's windows) and once per window with
+its `UsageHUDWindow.Key`.
+
+`UsageCacheFile` returns the file both reads use, for a caller that watches it;
+the file need not exist. It lies in `Options.UsageStateDir`, or
+`StateDir/usage`. The SDK does not read `PROJMUX_USAGE_STATE_DIR`, so a caller
+that shares the CLI's overridden directory passes it as `UsageStateDir`.
+
+Pinned against the CLI by `TestUsageDisplaySDKCLIParity`.
+
 ### Claude approval request id judgement
 
 `projmux.IsClaudeApprovalRequestID(id)` reports whether `id` has the shape of a
