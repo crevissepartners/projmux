@@ -124,6 +124,7 @@ projmux agent topic set <text> [<agent-ref>] [--agent <ref>]
 projmux agent stop <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]...
 projmux agent mark-offline <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o <mode>]
 projmux agent resume <ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--model <model>] [--effort <level>] [--dialogue-reply-only] [--wait-for-peer] [--detach] [-o <mode>] [-- <prompt>]
+projmux agent resume <ref> --dry-run [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]
 projmux agent relaunch <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--profile <name>|none] [--instructions <name>|none] [--model <model>] [--effort <level>] [--reset <item>[,...]|all] [--host tmux|process] [--detach] [--yes] [--dry-run] [--socket <name> | --socket-path <absolute>] [-o json] [-- <prompt>]
 projmux agent turn start|steer <agent-ref> -- <text>
 projmux agent turn deliver <agent-ref> -- <text>
@@ -522,6 +523,7 @@ Allowed effects:
 
 ```
 projmux agent resume <ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--model <model>] [--effort <level>] [--dialogue-reply-only] [--wait-for-peer] [--detach] [-o <mode>] [-- <prompt>]
+projmux agent resume <ref> --dry-run [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]
 ```
 
 Reconnect the recorded conversation; supported paths can apply current profile settings and explicit model/effort. The Agent stays the same; tmux creates a new Pane, process keeps its Pane with a new generation.
@@ -557,6 +559,8 @@ Resume refusals are process-resume-not-resumable (no resumable record or unknown
 Process Codex resumes the recorded thread when a mismatched attention binding belongs to the same Agent and Pane and exact supervisor Wait evidence proves that older generation retired. Attention transfers after owned child birth, before provider initialization, so failed initialization can be retried. Without that proof it refuses before reserving a generation or invoking the provider. process-resume-attention-binding-mismatch reports recordedGeneration and attentionGeneration; Registry, Agent, conversation, and attention records remain unchanged. Inspect the Agent and resolve the attention ownership conflict before retrying; a terminal attention badge alone is not retirement evidence. Matching or absent attention records retain the existing resume behavior.
 
 Tmux resume retains its existing syntax and detached behavior; process prompt and output options do not apply.
+
+--dry-run previews whether a process Agent can resume now and changes nothing: no Registry or claim write, no provider and no tmux object. It reports resumable, the existing refusal token (process-resume-not-resumable, process-resume-owned, process-resume-refused) with its reason, the recorded generation and conversation ID, whether the owner was lost, and whether a prompt is required. A refusal is an answer with exit 0; an unresolved reference fails as usual. It does not check the provider binary, workspace, profile, instructions or attention ownership, so the resume can still refuse for those. It takes -o json; tmux Agents are refused as a usage error.
 
 A Codex CLI resume reapplies the Agent's current Profile sandbox and approval. Codex CLI cannot apply approval=untrusted; that resume is refused before creating a Pane.
 

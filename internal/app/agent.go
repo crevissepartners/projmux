@@ -273,6 +273,40 @@ func (c *agentCommand) Run(args []string, stdout, stderr io.Writer) error {
 	}
 }
 
+// resumeFlags are the values of the `agent resume` flags.
+type resumeFlags struct {
+	dialogueReplyOnly *bool
+	waitForPeer       *bool
+	detach            *bool
+	dryRun            *bool
+	model             *string
+	effort            *string
+}
+
+// registerResumeFlags and splitResumePrompt are how `agent resume` argv is read,
+// by the command and by the check that runs before it (parseResumeDryRun). Each
+// caller registers the Agent selector and output flags first, where the synopsis
+// guard can read their kind.
+func registerResumeFlags(fs *flag.FlagSet) resumeFlags {
+	var r resumeFlags
+	r.dialogueReplyOnly = fs.Bool(claudeDialogueReplyOnlyFlag, false, "claude only: resume this UID into the isolated reply-only activation and record it, so every later resume stays reply-only; qualification required")
+	r.model = fs.String("model", "", "claude or codex: model name this resume runs; recorded on the Agent")
+	r.effort = fs.String("effort", "", "claude or codex: effort level, recorded on the Agent: "+strings.Join(claudeEffortLevels, "|"))
+	r.waitForPeer = fs.Bool("wait-for-peer", false, "process only: claim and wait for a peer first frame")
+	r.detach = fs.Bool("detach", false, "process only: resume under an independent owner")
+	r.dryRun = fs.Bool("dry-run", false, "process only: report whether this resume would be admitted, without changing anything")
+	return r
+}
+
+// splitResumePrompt separates the prompt after an argument terminator that
+// follows the Agent reference.
+func splitResumePrompt(fs *flag.FlagSet, args []string) (head, prompt []string) {
+	if boundary := slices.Index(args, argumentTerminator); boundary > 0 && processResumeHasReference(fs, args[:boundary]) {
+		return args[:boundary], args[boundary+1:]
+	}
+	return args, nil
+}
+
 // runResume resolves and gates one Agent resume.
 //
 // Two properties are the point of this route:
@@ -306,6 +340,8 @@ func (c *agentCommand) Run(args []string, stdout, stderr io.Writer) error {
 // records it is resumed into it without the flag too (prepareResume), and a
 // --model or --effort, which that fixed launch cannot carry, is refused.
 //
+// --dry-run previews a process resume and writes nothing; see runResumeDryRun.
+//
 // Every refusal below happens against a read-only registry snapshot, so a failed
 // resume opens no transaction, creates no tmux object, and starts no
 // conversation of any kind.
@@ -318,16 +354,10 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error 
 	flags := resourceQueryFlags{kind: coremetadata.KindAgent}
 	flags.register(fs)
 	flags.registerOutput(fs)
-	dialogueReplyOnly := fs.Bool(claudeDialogueReplyOnlyFlag, false, "claude only: resume this UID into the isolated reply-only activation and record it, so every later resume stays reply-only; qualification required")
-	model := fs.String("model", "", "claude or codex: model name this resume runs; recorded on the Agent")
-	effort := fs.String("effort", "", "claude or codex: effort level, recorded on the Agent: "+strings.Join(claudeEffortLevels, "|"))
-	waitForPeer := fs.Bool("wait-for-peer", false, "process only: claim and wait for a peer first frame")
-	detach := fs.Bool("detach", false, "process only: resume under an independent owner")
-	head := args
-	var prompt []string
-	if boundary := slices.Index(args, argumentTerminator); boundary > 0 && processResumeHasReference(fs, args[:boundary]) {
-		head, prompt = args[:boundary], args[boundary+1:]
-	}
+	registered := registerResumeFlags(fs)
+	dialogueReplyOnly, model, effort := registered.dialogueReplyOnly, registered.model, registered.effort
+	waitForPeer, detach, dryRun := registered.waitForPeer, registered.detach, registered.dryRun
+	head, prompt := splitResumePrompt(fs, args)
 	refs, err := parseWithPositionals(fs, head)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -355,6 +385,12 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error 
 	agent, ok := registry.Agent(match.UID)
 	if !ok {
 		return fmt.Errorf("%s: resolved uid %q is no longer in the registry", spelling, match.UID)
+	}
+	if *dryRun {
+		if *model != "" || *effort != "" || *dialogueReplyOnly || *waitForPeer || len(prompt) > 0 {
+			return usageError("agent resume: --dry-run takes no --model, --effort, --dialogue-reply-only, --wait-for-peer or prompt")
+		}
+		return c.runResumeDryRun(flags, registry, *agent, stdout)
 	}
 	notices := c.lifecycleNotices(fs, prompt)
 	if *detach {

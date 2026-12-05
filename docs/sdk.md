@@ -1911,6 +1911,35 @@ retried. A committed generation that later exits retains its actual termination
 record; a child-free claim does not prove provider birth or a response.
 
 
+### Resume preview
+
+`ResumeAgentRequest{Ref: "uid:agent-…", DryRun: true}` asks whether a process
+Agent can resume now, with the judgement `agent resume --dry-run` uses, and
+changes nothing: no Registry or claim write, no provider process and no tmux
+object. `Options.ProjmuxExecutable` is not needed. The result carries only
+`Preview`, a `core.AgentResumePreview` whose JSON is the CLI's `-o json` output:
+
+| Field | Meaning |
+| --- | --- |
+| `agentUID` | The selected Agent. |
+| `resumable` | The stored records admit this resume. |
+| `code`, `reason` | When not resumable, the token (`process-resume-not-resumable`, `process-resume-owned` or `process-resume-refused`) and the refusal text. |
+| `binding` | The generation recorded on the process Pane; zero when no single process Pane records one. |
+| `conversationID` | The recorded Claude session or Codex thread. |
+| `hostLost` | The admitted resume recovers an Agent whose host and provider are both absent. |
+| `promptRequired` | The resume needs a first prompt (process Claude). |
+
+A resume refusal is a successful preview with `resumable: false`. An unresolved
+reference returns the usual refusal. `Detach` is accepted, `HostLost` applies as
+it does to a resume, and a nonzero `Binding` that differs from the recorded one
+returns `resume-plan-invalid`. Any other launch input, and a tmux Agent, returns
+`resume-request-invalid`.
+
+The preview covers the stored record, the deferred claim and the owner's kernel
+identity. It does not check the provider binary, workspace, profile,
+instructions or attention ownership, and the state can change afterwards, so a
+resume can still refuse.
+
 ### Process relaunch and execution host moves
 
 `RelaunchAgentRequest{Ref: "uid:agent-…", Detach: true}` restarts an existing
