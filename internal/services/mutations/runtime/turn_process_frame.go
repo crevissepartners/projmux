@@ -122,9 +122,9 @@ func widestNewProcessBinding() metadata.ProcessBinding {
 // CheckNewProcessAgentTurnInput applies the same frame rule to a first turn
 // start of an Agent that does not exist yet, with identifiers as long as a
 // create makes them and a session id of MaxClaudeSessionID bytes. Its answer
-// covers a session id that JSON encodes without escapes (Claude issues UUIDs)
-// and uids and generations of the generators' length, the reused Project and
-// Window included; the host and the Registry admit wider ones, which are not
+// covers a session id and binding ids, the reused Project and Window included,
+// that JSON encodes without escapes within the length a create makes (Claude
+// issues UUIDs). The host and the Registry admit wider ones, which are not
 // covered. A create itself writes its first message to the provider without
 // this frame and accepts longer ones.
 func CheckNewProcessAgentTurnInput(text string) error {

@@ -24,3 +24,11 @@ type AgentResumePreview struct {
 	// PromptRequired reports that this resume needs a first user prompt.
 	PromptRequired bool `json:"promptRequired"`
 }
+
+// PreviewResumeRequest asks for the resume preview of several process Agents.
+type PreviewResumeRequest struct {
+	// Refs follow ResumeAgentRequest.Ref, one Agent each.
+	Refs     []string
+	// HostLost applies to every Ref, as ResumeAgentRequest.HostLost does.
+	HostLost ResumeHostLostPolicy
+}

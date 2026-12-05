@@ -63,6 +63,14 @@ func TestWidestNewProcessBindingCoversGenerators(t *testing.T) {
 	if err := processTurnFrameFits(envelope); err == nil {
 		t.Fatal("an escaped session id fit the longest admitted input; the documented guarantee can be widened")
 	}
+	// The same holds for a binding id a create reuses: a Window uid of the
+	// minted length with one escaped character is outside the guarantee.
+	reused := made
+	reused.WindowUID = made.WindowUID[:len(made.WindowUID)-1] + "&"
+	envelope = newProcessTurnEnvelope(reused, session, "", processTurnAction("start"), processTurnOperationPlaceholder(), strings.Repeat("a", length))
+	if err := processTurnFrameFits(envelope); err == nil {
+		t.Fatal("an escaped Window uid fit the longest admitted input; the documented guarantee can be widened")
+	}
 }
 
 // A degraded snapshot can record on one Agent the Pane of another. The other

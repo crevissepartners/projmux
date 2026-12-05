@@ -331,7 +331,7 @@ func (c *Client) deleteProcess(ctx context.Context, req core.DeleteRequest, reg 
 	// Like the CLI, only an Agent plan is limited to one exact uid; a process
 	// Window or Pane is admitted by its virtual-Window shape.
 	if plan.Kind == metadata.KindAgent && (!plan.ExactUID || len(plan.Targets) != 1) {
-		return out, deleteRefusal(CodeDeleteRuntimeRefused, mutationruntime.ProcessDeleteRefusal("process-delete-refused", "", "delete agent requires one exact uid: Agent reference"))
+		return out, deleteRefusal(CodeDeleteRuntimeRefused, exactAgentDeleteRefusal())
 	}
 	if req.SocketPath != "" && !filepath.IsAbs(req.SocketPath) {
 		return out, &Refusal{Code: CodeRuntimeRequestInvalid, message: "DeleteRequest.SocketPath must be absolute"}
@@ -378,6 +378,10 @@ func (c *Client) deleteProcess(ctx context.Context, req core.DeleteRequest, reg 
 	}
 	out.Notice = strings.TrimSuffix(warnings.String(), "\n")
 	return out, nil
+}
+
+func exactAgentDeleteRefusal() error {
+	return mutationruntime.ProcessDeleteRefusal("process-delete-refused", "", "delete agent requires one exact uid: Agent reference")
 }
 
 // projectDeleteProcesses copies only the CLI-visible fields of the classified

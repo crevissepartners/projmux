@@ -1019,6 +1019,27 @@ prepared launch sidecar. The handle rows and the kernel observation are read
 one after another, not as one atomic snapshot, and a handle older than a
 rewritten Registry judges the rows it holds.
 
+## Classify a process Agent before stopping it
+
+`client.PreflightStopAgentFromPrepared(ctx, handle, "uid:…")` returns a
+`core.ProcessStopPreflight`: the Agent, Pane and Window uids, the recorded
+process binding, the observed owner runtime (`running`, `offline` or `unknown`)
+and its evidence. It is the classification `projmux delete agent` makes of a
+process Agent before it stops or removes it. `StopAgent` and `projmux agent
+stop` do not make this classification and are unchanged. The Registry comes from
+the handle and the Registry file is not read again; the deferred claim, the
+retirement record and the kernel identity of the owner and child are read.
+Nothing is written or signaled, the Agent is not held, and delete protection is
+not applied.
+
+A classification refusal has the delete's own text and code,
+`process-delete-refused`, `process-host-unavailable` or
+`process-delete-stop-unconfirmed`, with a zero preflight; `errors.As` with
+`*projmux.StopPreflightError` reaches the observed `Runtime`. The reference must
+be one exact `uid:`, as for the delete
+(`TestPreflightStopAgentFromPreparedEqualsDeleteClassification`,
+`TestPreparedResumeAndStopPreflightRefusals`).
+
 ## Delete a headless Agent
 
 `Client.Delete(ctx, core.DeleteRequest{Kind: core.KindAgent, Ref: "uid:...",
@@ -1156,11 +1177,11 @@ whose Pane records another Agent or Pane (`TestSDKTurnInputSizeEqualsProcessSend
 `projmux.CheckNewAgentTurnInput(text)` applies the same turn-envelope rule to a
 first turn start of a process Agent that does not exist yet, with identifiers as
 long as a create makes them and a session id of the longest length a host
-accepts. A text it admits fits that first input when the provider's session id is
-one JSON encodes without escapes (Claude issues UUIDs) and the uids and
-generation have the length projmux mints, those of the reused Project and Window
-included; wider encodings are not covered. It does not judge the create itself: a
-create writes its first message to the provider without this envelope and accepts
+accepts. A text it admits fits that first input when the session id and every
+binding id, those of the reused Project and Window included, are ids JSON encodes
+without escapes within the length a create makes (Claude issues UUIDs and projmux
+uids need no escape); wider encodings are not covered. It does not judge the
+create itself: a create writes its first message to the provider without this envelope and accepts
 longer ones, up to the 1 MiB provider frame limit
 (`TestCheckNewAgentTurnInput`, `TestWidestNewProcessBindingCoversGenerators`).
 
@@ -1972,6 +1993,27 @@ The preview covers the stored record, the deferred claim and the owner's kernel
 identity. It does not check the provider binary, workspace, profile,
 instructions or attention ownership, and the state can change afterwards, so a
 resume can still refuse.
+
+#### Several Agents from one prepared snapshot
+
+`client.PreviewResumeFromPrepared(ctx, handle, core.PreviewResumeRequest{Refs,
+HostLost})` returns one `ResumePreviewItem{Ref, Preview, Err}` for each Ref, in
+order, with the answer `DryRun` gives for the same `HostLost`. The Registry comes
+from the handle and the Registry file is not read again; the deferred claim of
+each Agent and the kernel identity of a recorded owner are still read. A Ref
+that cannot be judged, such as an unknown or tmux Agent, is that item's `Err`
+with the `DryRun` code and does not affect the others. An unknown `HostLost`, a
+handle that was not prepared by this state root and a canceled context return an
+error and no items (`TestPreviewResumeFromPreparedEqualsDryRun`).
+
+`handle.ResumeCandidateCode(agentUID)` is the judgement of the records alone:
+`""` for a resume candidate, otherwise `process-resume-not-resumable` or
+`process-resume-refused`. `ok` is false, with an empty code, only for a handle
+that was not prepared or a uid with no Agent row. It reads no file or kernel
+identity and does not validate the Registry, so `""` is not an admission: a live
+claim or owner or a damaged Registry can still refuse, and an Agent that lost its
+host reads as not a candidate although a resume may recover it
+(`TestResumeCandidateCode`).
 
 ### Process relaunch and execution host moves
 

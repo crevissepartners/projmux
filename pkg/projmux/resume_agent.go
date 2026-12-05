@@ -10,7 +10,6 @@ import (
 
 	"github.com/crevissepartners/projmux/internal/config"
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
-	"github.com/crevissepartners/projmux/internal/core/selector"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/codexappserver"
 	"github.com/crevissepartners/projmux/internal/integrations/tmux"
 	"github.com/crevissepartners/projmux/internal/services/mutations"
@@ -63,24 +62,18 @@ func (c *Client) resumeAgent(ctx context.Context, req core.ResumeAgentRequest, r
 	if err != nil {
 		return result, resourceRefusal(err)
 	}
-	resolution, err := resources.Resolve(reg, metadata.RuntimeObservation{}, nil, metadata.KindAgent, query)
+	agent, process, err := resumeTarget(reg, query)
 	if err != nil {
-		return result, resourceRefusal(err)
+		return result, err
 	}
-	if err := resources.Enforce(selector.Target{Verb: selector.VerbResume, Kind: metadata.KindAgent}, query, resolution); err != nil {
-		return result, resourceRefusal(err)
-	}
-	agent, _ := reg.Agent(resolution.Matches[0].UID)
-	for _, pane := range reg.PanesOf(agent.Metadata.UID) {
-		if pane.Spec.Runtime.EffectiveKind() == metadata.RuntimeProcess {
-			if req.DryRun {
-				return c.previewProcessResume(ctx, req, agent.Metadata.UID, reg)
-			}
-			return c.resumeProcessAgent(ctx, req, *agent, reg)
+	if process {
+		if req.DryRun {
+			return c.previewProcessResume(ctx, req, agent.Metadata.UID, reg)
 		}
+		return c.resumeProcessAgent(ctx, req, *agent, reg)
 	}
 	if req.DryRun {
-		return result, &Refusal{Code: CodeResumeRequestInvalid, AgentUID: agent.Metadata.UID, message: "ResumeAgentRequest.DryRun requires a process Agent"}
+		return result, resumeDryRunNeedsProcess(agent.Metadata.UID)
 	}
 	if req.Detach || req.WaitForPeer || req.Prompt != "" || req.Binding != (core.ProcessBinding{}) || req.HostLost != "" {
 		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "ResumeAgentRequest process inputs require a process Agent"}
