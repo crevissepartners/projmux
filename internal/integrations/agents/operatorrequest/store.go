@@ -1,11 +1,11 @@
 // Package operatorrequest is the durable store of operator message requests.
 //
 // A request holds one operator message that has not been sent. Nothing is sent
-// when a request is stored; a person approves it from a client signed in with a
-// browser session, and only then does the approval path send it, once. Every
-// transition is decided under one exclusive file lock, and a request that
-// reached delivering never leaves it for anything but delivered or failed, so a
-// message is never sent twice for one approval.
+// when a request is stored; a person approves it from an approving client (a
+// browser session is one example), and only then does the approval path send
+// it, once. Every transition is decided under one exclusive file lock, and a
+// request that reached delivering never leaves it for anything but delivered
+// or failed, so a message is never sent twice for one approval.
 package operatorrequest
 
 import (

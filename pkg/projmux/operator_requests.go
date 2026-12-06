@@ -45,7 +45,9 @@ type OperatorRequestState string
 // The states of an operator request. Pending becomes delivering when an
 // approval claims it; delivering ends as delivered or failed. A request nobody
 // approved in time reads as expired. Delivering is never claimed again, so a
-// send cut short is not repeated; a person queues a new request.
+// send cut short is not repeated under the same ID. Its outcome is unconfirmed,
+// and a new request for the same text may deliver it twice; read MessageStatus
+// only when a message ref is known.
 const (
 	OperatorRequestPending    OperatorRequestState = "pending"
 	OperatorRequestDelivering OperatorRequestState = "delivering"

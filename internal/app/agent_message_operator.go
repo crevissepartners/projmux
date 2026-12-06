@@ -63,13 +63,17 @@ func writeOperatorRequestEnd(spelling string, record operatorrequest.Record, std
 	case operatorrequest.StateFailed:
 		detail = record.Failure
 	case operatorrequest.StateDelivering:
-		detail = "approved; the send did not finish and is not repeated"
+		detail = "approved, but the delivery result is unconfirmed; the same request is never sent again"
 	}
 	if _, err := fmt.Fprintf(stdout, "%s\t%s\t%s\n", record.ID, record.State, detail); err != nil {
 		return err
 	}
 	if record.State == operatorrequest.StateDelivered {
 		return nil
+	}
+	if record.State == operatorrequest.StateDelivering {
+		return fmt.Errorf("%s: operator message approved but delivery result unconfirmed: request=%s state=%s; the same request is not sent again, and a new request may deliver the text twice",
+			spelling, record.ID, record.State)
 	}
 	return fmt.Errorf("%s: operator message not delivered: request=%s state=%s", spelling, record.ID, record.State)
 }

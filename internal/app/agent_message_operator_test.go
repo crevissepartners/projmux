@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -220,6 +221,27 @@ func TestOperatorSendWaitReadsTheRequestToItsEnd(t *testing.T) {
 		}
 		if stdout != peer.String() || !strings.Contains(stdout, "source=operator (cli-approved)") {
 			t.Fatalf("stdout = %q, want the peer receipt line %q", stdout, peer.String())
+		}
+	})
+	t.Run("wait ends while delivering and the one approval then succeeds", func(t *testing.T) {
+		f := newOperatorFixture(t)
+		var claimed operatorrequest.Record
+		f.cmd.messageSleep = func(_ context.Context, d time.Duration) error {
+			if records, _ := f.store.List(); claimed.ID == "" && len(records) == 1 && records[0].State == operatorrequest.StatePending {
+				claimed, _ = f.store.Claim(records[0].ID, records[0].BodySHA256)
+			}
+			f.clock.advance(d)
+			return nil
+		}
+		stdout, _, err := runRoute(t, f.cmd, "message", "send", "uid:"+f.agentUID, "--operator", "--wait", "1s", "--", "hi")
+		if err == nil || !strings.Contains(stdout, "\tdelivering\tapproved, but the delivery result is unconfirmed") ||
+			!strings.Contains(err.Error(), "unconfirmed") || strings.Contains(err.Error(), "not delivered") {
+			t.Fatalf("stdout = %q err = %v", stdout, err)
+		}
+		receipt, _ := json.Marshal(operatorDelivered("message-1").Receipt)
+		done, err := f.store.Finish(claimed.ID, operatorrequest.StateDelivered, receipt, 99, "")
+		if err != nil || done.State != operatorrequest.StateDelivered {
+			t.Fatalf("the original approval could not finish after the wait ended: %+v %v", done, err)
 		}
 	})
 	t.Run("failed approval prints its failure with a nonzero exit", func(t *testing.T) {

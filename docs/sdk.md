@@ -1885,7 +1885,10 @@ The queue is one private file under the state directory (mode 0600, one
 exclusive lock). A request is `pending` until an approval claims it, then
 `delivering`, then `delivered` or `failed`; a pending request past its deadline
 reads as `expired`. A request that reached `delivering` is never claimed again,
-so a send cut short is not repeated; queue a new request instead.
+so the same request is never sent again automatically. Its outcome is then
+unknown, not failed: queueing a new request for the same text can deliver it
+twice, so read the target Agent's messages (or `MessageStatus` when a message
+ref is known) before deciding.
 
 - `Client.ListOperatorRequests(ctx)` returns every request, oldest first, with
   the full body, its `BodySHA256`, the target Agent UID, the requester's pid,
@@ -1907,7 +1910,8 @@ so a send cut short is not repeated; queue a new request instead.
   send that ran but whose result could not be recorded returns
   `CodeOperatorRequestRecordFailed` together with the receipt: the message may
   have been sent, so read the result and `MessageStatus` before queueing it
-  again; the request stays `delivering` and is never claimed again. A target
+  again with the same text unless you accept a possible duplicate; the request
+  stays `delivering` and is never claimed again. A target
   that is gone or not Claude ends the request as `failed` and is not retried.
   This is the one SDK entry whose only caller is a client that has confirmed
   the person. The SDK does not check a session or authenticate anyone: that the
