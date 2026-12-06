@@ -22,6 +22,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentapproval"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/operatorrequest"
 	inttmux "github.com/crevissepartners/projmux/internal/integrations/tmux"
 	"github.com/crevissepartners/projmux/internal/services/questions"
 	intpicker "github.com/crevissepartners/projmux/internal/ui/picker"
@@ -88,6 +89,10 @@ type agentCommand struct {
 	controlTimeout         time.Duration
 	messageExplicitRelease bool // only the SDK's new eight-argument internal release
 	messageStore           agentMessageStore
+	// operatorRequests is the queue of operator messages awaiting approval.
+	operatorRequests *operatorrequest.Store
+	// operatorGuard judges the caller's lineage. Nil reads the real ancestry.
+	operatorGuard func() error
 	messagePaths           agentMessagePaths
 	messageNow             func() time.Time
 	messageSleep           func(context.Context, time.Duration) error
@@ -193,6 +198,7 @@ func newAgentCommand() *agentCommand {
 	if paths, err := config.DefaultPathsFromEnv(); err == nil {
 		command.messagePaths = defaultAgentMessagePaths(paths)
 		command.messageStore = newAgentMessageStore(paths.StateDir)
+		command.operatorRequests = operatorrequest.NewStore(paths.StateDir)
 		command.messageRoute = liveAgentMessageRouteResolver{registryPath: command.messagePaths.registryPath}
 	}
 	return command

@@ -243,6 +243,10 @@ func (c *agentCommand) runMessageSend(args []string, stdout, stderr io.Writer) e
 	fs.DurationVar(&ttl, "ttl", 10*time.Minute, "delivery deadline")
 	var sourceRef string
 	fs.StringVar(&sourceRef, "source", "", "explicit source Agent ref; anchors the source instead of inheriting the active Pane")
+	var operator bool
+	var wait time.Duration
+	fs.BoolVar(&operator, "operator", false, "queue the text as operator input for approval in a web client signed in with a browser session; sends nothing")
+	fs.DurationVar(&wait, "wait", 0, "with --operator, wait this long for the request to end")
 	positionals, err := parseWithPositionals(fs, args[:separator])
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -255,6 +259,18 @@ func (c *agentCommand) runMessageSend(args []string, stdout, stderr io.Writer) e
 	}
 	if ttl <= 0 || ttl > coremessage.MaxTTL {
 		return usageError(fmt.Sprintf("%s: --ttl must be greater than zero and at most %s", spelling, coremessage.MaxTTL))
+	}
+	if !operator && wait != 0 {
+		return usageError(spelling + ": --wait requires --operator")
+	}
+	if operator {
+		if sourceRef != "" || replyTo != "" || messageRef != "" {
+			return usageError(spelling + ": --operator cannot be combined with --source, --reply-to, or --message-ref")
+		}
+		if wait < 0 {
+			return usageError(spelling + ": --wait must not be negative")
+		}
+		return c.runOperatorMessage(context.Background(), spelling, positionals[0], args[separator+1], ttl, wait, stdout)
 	}
 	service := c.peerMessageService()
 	service.AllowImplicitSource = true

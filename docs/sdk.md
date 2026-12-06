@@ -1871,6 +1871,54 @@ anything is written; a Codex Agent takes operator input as native turns instead.
 `errors.Is`, including through wrapping. `SendMessage` never sends operator
 input.
 
+### Operator requests
+
+`projmux agent message send <agent-ref> --operator [--ttl <duration>] [--wait
+<duration>] -- <text>` sends nothing. It queues one operator request and prints
+its ID; a person approves it later in a client signed in with a browser session,
+and only that approval sends the message, once. The CLI has no approve or reject
+command. An unapproved request expires at its deadline (default ten minutes,
+at most 24 hours) and nothing is sent, so a build whose client does not know
+this feature leaves every request to expire.
+
+The queue is one private file under the state directory (mode 0600, one
+exclusive lock). A request is `pending` until an approval claims it, then
+`delivering`, then `delivered` or `failed`; a pending request past its deadline
+reads as `expired`. A request that reached `delivering` is never claimed again,
+so a send cut short is not repeated; queue a new request instead.
+
+- `Client.ListOperatorRequests(ctx)` returns every request, oldest first, with
+  the full body, its `BodySHA256`, the target Agent UID, the requester's pid,
+  start and terminal as evidence, and the receipt once one exists. It changes
+  nothing. `agent message send --operator --wait` reads the same queue through
+  the same service read.
+- `Client.ApproveOperatorRequest(ctx, projmux.ApproveOperatorRequestRequest{ID:
+  "operator-request-...", BodySHA256: "..."})` is the only path that sends. It
+  claims the request under the store lock only when the request is pending, not
+  past its deadline, and its stored body has the digest the approver was shown;
+  then it sends as `SendOperatorMessage` does, under the operator client
+  `cli-web-approved`, and keeps the receipt on the request. The result is the
+  same `OperatorMessageResult` a direct send returns, and `--wait` prints the
+  stored receipt the way a peer send prints it. A second approval, a late one, a
+  changed body, an unknown ID and an unreadable store each refuse and send
+  nothing, with the codes `CodeOperatorRequestNotPending`,
+  `CodeOperatorRequestExpired`, `CodeOperatorRequestBodyMismatch`,
+  `CodeOperatorRequestNotFound` and `CodeOperatorRequestStoreUnavailable`. A
+  target that is gone or not Claude ends the request as `failed` and is not
+  retried. This is the one SDK entry whose only caller is a client that has
+  confirmed the person; the SDK does not authenticate anyone, so confirm who
+  approves before you call it.
+
+`--operator` is refused when the caller's process ancestry holds a managed
+Agent's process or a provider process (by process name), or when any step of
+the ancestry cannot be read. This is an early refusal, not a boundary: a
+process can rename itself, and one that detaches from its parent (a double
+fork, a service manager) leaves the ancestry. A projmux shell Pane that no
+Agent owns passes. Within one Unix user nothing here is a security boundary: an
+Agent could build a program on this SDK, or edit the queue file or a client's
+session files, and no check in the CLI stops that. Closing it takes an approver
+that runs as another Unix user or holds a secret only the person knows.
+
 ### Read-only message archives
 
 `Client.ReadMessageArchive(ctx)` returns `core.MessageArchive`: live `Records`
