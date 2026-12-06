@@ -73,6 +73,9 @@ var (
 	ErrBodyMismatch = errors.New("operator-request-body-mismatch")
 	ErrUnavailable  = errors.New("operator-request-store-unavailable")
 	ErrTooMany      = errors.New("operator-request-limit")
+	// ErrRecordFailed is the end of an approval whose send ran but whose result
+	// could not be recorded. The message may have been sent; it is not resent.
+	ErrRecordFailed = errors.New("operator-request-record-failed")
 )
 
 // Requester records who asked, as evidence for the approver. It proves nothing.
@@ -118,6 +121,9 @@ type Store struct {
 	now  func() time.Time
 	// rand reads the bytes of a new ID. Nil uses crypto/rand.
 	rand io.Reader
+
+	// maxBytes bounds the file in both directions; zero is maxStoreBytes.
+	maxBytes int
 }
 
 // NewStore returns the store under stateDir.
@@ -140,6 +146,13 @@ func (s *Store) WithRand(r io.Reader) *Store {
 	c := *s
 	c.rand = r
 	return &c
+}
+
+func (s *Store) limit() int {
+	if s.maxBytes > 0 {
+		return s.maxBytes
+	}
+	return maxStoreBytes
 }
 
 // Path is the store file.
@@ -167,13 +180,21 @@ func (s *Store) Create(req NewRequest) (Record, error) {
 	}
 	var out Record
 	err := s.update(func(state *diskState, now time.Time) (bool, error) {
+		// The limits are judged on the view a reader sees: a pending request
+		// past its deadline is expired, and an old end state is gone. Judging the
+		// stored state instead would refuse every new request for good once the
+		// file filled, since nothing else removes those records.
+		state.Records = prune(state.Records, now)
 		pending := 0
 		for _, r := range state.Records {
 			if r.State == StatePending {
 				pending++
 			}
 		}
-		if pending >= MaxPending || len(state.Records) >= MaxRecords {
+		if pending >= MaxPending {
+			return false, ErrTooMany
+		}
+		if len(state.Records) >= MaxRecords && !dropOldestEnded(state) {
 			return false, ErrTooMany
 		}
 		id, err := s.newID()
@@ -359,12 +380,32 @@ func prune(records []Record, now time.Time) []Record {
 		if r.State == StatePending && !now.Before(r.ExpiresAt) {
 			r.State, r.UpdatedAt = StateExpired, r.ExpiresAt
 		}
-		if r.State.Terminal() && now.Sub(r.UpdatedAt) > retention {
+		// A delivering request is an approval that was claimed and never
+		// recorded. After the retention nothing reads it, and a claim of its
+		// ID would find nothing, so the send is still never repeated.
+		if (r.State.Terminal() || r.State == StateDelivering) && now.Sub(r.UpdatedAt) > retention {
 			continue
 		}
 		out = append(out, r)
 	}
 	return out
+}
+
+// dropOldestEnded removes the oldest request that reached an end state to make
+// room, and reports whether it found one. A pending or delivering request is
+// never dropped for room.
+func dropOldestEnded(state *diskState) bool {
+	oldest := -1
+	for i, r := range state.Records {
+		if r.State.Terminal() && (oldest < 0 || r.UpdatedAt.Before(state.Records[oldest].UpdatedAt)) {
+			oldest = i
+		}
+	}
+	if oldest < 0 {
+		return false
+	}
+	state.Records = append(state.Records[:oldest], state.Records[oldest+1:]...)
+	return true
 }
 
 func (s *Store) read() (diskState, error) {
@@ -376,14 +417,22 @@ func (s *Store) read() (diskState, error) {
 }
 
 func (s *Store) load() (diskState, error) {
-	data, err := os.ReadFile(s.path) // #nosec G304 -- explicit private store path.
+	limit := s.limit()
+	file, err := os.Open(s.path) // #nosec G304 -- explicit private store path.
 	if errors.Is(err, os.ErrNotExist) {
 		return diskState{Version: storeVersion}, nil
 	}
 	if err != nil {
 		return diskState{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	if len(data) == 0 || len(data) > maxStoreBytes {
+	defer file.Close()
+	// Read one byte past the bound so an oversized file is refused without
+	// reading all of it.
+	data, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	if err != nil {
+		return diskState{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	if len(data) == 0 || len(data) > limit {
 		return diskState{}, fmt.Errorf("%w: malformed store", ErrUnavailable)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -420,6 +469,10 @@ func (s *Store) store(state diskState) error {
 	data, err := json.Marshal(state)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	// Refuse a file the reader would refuse, and keep the file that is there.
+	if len(data) > s.limit() {
+		return fmt.Errorf("%w: the request file would pass %d bytes", ErrTooMany, s.limit())
 	}
 	dir := filepath.Dir(s.path)
 	tmp, err := os.CreateTemp(dir, ".requests-*.tmp")

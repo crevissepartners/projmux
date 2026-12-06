@@ -14,9 +14,9 @@ import (
 )
 
 // operatorApprovalHint tells a person where the approval happens. The CLI has
-// no approval verb: a request waits for a client signed in with a browser
-// session, and an unapproved request expires without sending anything.
-const operatorApprovalHint = "approval required from a client signed in with a browser session"
+// no approval verb: a request waits for an approving client, and an unapproved
+// request expires without sending anything.
+const operatorApprovalHint = "approval required in an approving client; nothing is sent before then"
 
 // runOperatorMessage queues one operator message and, with wait, reads the
 // request to its end. It never sends: the send happens only on an approval,
@@ -82,7 +82,7 @@ func (c *agentCommand) operatorRequestService() (operatorrequests.Service, error
 	}
 	guard := c.operatorGuard
 	if guard == nil {
-		guard = operatorrequests.CallerCheck{PID: os.Getpid(), Ancestry: localipc.ProcessAncestry,
+		guard = operatorrequests.CallerCheck{PID: os.Getpid(), Ancestry: localipc.ProcessAncestryEnded,
 			Name: localipc.ProcessName, Registry: c.readMessageRegistry}.Check
 	}
 	return operatorrequests.Service{

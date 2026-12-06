@@ -91,7 +91,7 @@ func TestOperatorSendQueuesARequestAndSendsNothing(t *testing.T) {
 		t.Fatalf("records = %+v %v", records, err)
 	}
 	record := records[0]
-	want := record.ID + "\tpending\tapproval required from a client signed in with a browser session\texpires=" +
+	want := record.ID + "\tpending\tapproval required in an approving client; nothing is sent before then\texpires=" +
 		f.clock.read().Add(5*time.Minute).Format(time.RFC3339) + "\n"
 	if stdout != want {
 		t.Fatalf("stdout = %q, want %q", stdout, want)
@@ -108,6 +108,11 @@ func TestOperatorSendQueuesARequestAndSendsNothing(t *testing.T) {
 func TestOperatorSendFlagRulesAreUsageErrors(t *testing.T) {
 	for name, args := range map[string][]string{
 		"source":        {"message", "send", "uid:a", "--operator", "--source", "uid:b", "--", "hi"},
+		"empty source":  {"message", "send", "uid:a", "--operator", "--source=", "--", "hi"},
+		"empty reply":   {"message", "send", "uid:a", "--operator", "--reply-to=", "--", "hi"},
+		"empty ref":     {"message", "send", "uid:a", "--operator", "--message-ref=", "--", "hi"},
+		"zero wait":     {"message", "send", "uid:a", "--wait=0", "--", "hi"},
+		"zero wait ttl": {"message", "send", "uid:a", "--wait=0s", "--ttl", "1m", "--", "hi"},
 		"reply-to":      {"message", "send", "uid:a", "--operator", "--reply-to", "message-1", "--", "hi"},
 		"message-ref":   {"message", "send", "uid:a", "--operator", "--message-ref", "message-1", "--", "hi"},
 		"wait alone":    {"message", "send", "uid:a", "--wait", "1s", "--", "hi"},
@@ -124,6 +129,9 @@ func TestOperatorSendFlagRulesAreUsageErrors(t *testing.T) {
 			}
 			if records, _ := f.store.List(); len(records) != 0 {
 				t.Fatalf("a refused call stored %d requests", len(records))
+			}
+			if len(*f.trace) != 0 {
+				t.Fatalf("a refused call reached the peer message path: %v", *f.trace)
 			}
 		})
 	}
@@ -210,7 +218,7 @@ func TestOperatorSendWaitReadsTheRequestToItsEnd(t *testing.T) {
 		if err := writeAgentMessageReceiptText(&peer, receipt.Receipt, receipt.ContentBytes); err != nil {
 			t.Fatal(err)
 		}
-		if stdout != peer.String() || !strings.Contains(stdout, "source=operator (cli-web-approved)") {
+		if stdout != peer.String() || !strings.Contains(stdout, "source=operator (cli-approved)") {
 			t.Fatalf("stdout = %q, want the peer receipt line %q", stdout, peer.String())
 		}
 	})

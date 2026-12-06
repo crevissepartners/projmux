@@ -116,3 +116,35 @@ func TestProcessAncestryOfThisProcessStartsWithItself(t *testing.T) {
 		t.Fatalf("ProcessAncestry(self) = %v, %v", got, err)
 	}
 }
+
+func TestProcessAncestryEndedSaysWhetherTheWalkReachedTheEndOfTheChain(t *testing.T) {
+	boom := errors.New("boom")
+	long := map[int]int{}
+	for pid := 100; pid <= 100+ProcessAncestryMaxSteps; pid++ {
+		long[pid] = pid + 1
+	}
+	for _, tc := range []struct {
+		name      string
+		parents   map[int]int
+		failAt    map[int]error
+		start     int
+		wantLen   int
+		wantEnded bool
+		wantErr   error
+	}{
+		{"parent of init", map[int]int{10: 5, 5: 2, 2: 1}, nil, 10, 3, true, nil},
+		{"its own parent", map[int]int{10: 10}, nil, 10, 1, true, nil},
+		{"cut at the bound", long, nil, 100, ProcessAncestryMaxSteps, false, nil},
+		{"unreadable step", map[int]int{10: 5, 5: 2}, map[int]error{5: boom}, 10, 1, false, boom},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ended, err := processAncestryEnded(tc.start, ancestryFixture(tc.parents, tc.failAt))
+			if len(got) != tc.wantLen || ended != tc.wantEnded || !errors.Is(err, tc.wantErr) && err != tc.wantErr {
+				t.Fatalf("len=%d ended=%v err=%v; want len=%d ended=%v err=%v", len(got), ended, err, tc.wantLen, tc.wantEnded, tc.wantErr)
+			}
+		})
+	}
+	if got, ended, err := ProcessAncestryEnded(0); err == nil || ended || got == nil || len(got) != 0 {
+		t.Fatalf("ProcessAncestryEnded(0) = %v, %v, %v", got, ended, err)
+	}
+}

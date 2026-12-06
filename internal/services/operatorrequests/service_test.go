@@ -3,6 +3,8 @@ package operatorrequests
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -108,7 +110,7 @@ func TestCreateRefusalsStoreNothing(t *testing.T) {
 		"empty text":     {req: CreateRequest{Target: "one", Payload: "  ", TTL: DefaultTTL}},
 		"ttl zero":       {req: CreateRequest{Target: "one", Payload: "x"}},
 		"ttl over a day": {req: CreateRequest{Target: "one", Payload: "x", TTL: message.MaxTTL + time.Second}},
-		"text too large": {req: CreateRequest{Target: "one", Payload: string(make([]byte, operatorrequest.MaxPayloadBytes+1)), TTL: DefaultTTL}},
+		"text too large": {req: CreateRequest{Target: "one", Payload: string(make([]byte, message.MaxPayloadBytes+1)), TTL: DefaultTTL}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -135,7 +137,7 @@ func TestApproveSendsOnceUnderTheApprovedClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fake.calls.Load() != 1 || fake.last.Client != "cli-web-approved" || fake.last.Target != "uid:agent-one" ||
+	if fake.calls.Load() != 1 || fake.last.Client != "cli-approved" || fake.last.Target != "uid:agent-one" ||
 		fake.last.Payload != "hello" || fake.last.TTL != DefaultTTL {
 		t.Fatalf("send = %d %+v", fake.calls.Load(), fake.last)
 	}
@@ -349,5 +351,62 @@ func TestReadNamesOneRequestOrAll(t *testing.T) {
 	one, err := s.Read(second.ID)
 	if err != nil || len(one) != 1 || one[0].ID != second.ID {
 		t.Fatalf("Read(one) = %+v %v", one, err)
+	}
+}
+
+// A send that ran but whose result cannot be recorded is told apart from a
+// refusal before the send: the result keeps the receipt, the error names the
+// record failure, and the request is never sent again.
+func TestRecordFailureAfterASendKeepsTheReceiptAndNeverResends(t *testing.T) {
+	t.Parallel()
+	s, _, fake := newService(t)
+	record := queue(t, s, "hello")
+	send := s.Send
+	s.Send = func(ctx context.Context, req agentmessages.OperatorSendRequest) (agentmessages.Result, error) {
+		result, err := send(ctx, req)
+		// The store file becomes unreadable between the claim and the record.
+		if writeErr := os.WriteFile(s.Store.Path(), []byte("{"), 0o600); writeErr != nil {
+			t.Error(writeErr)
+		}
+		return result, err
+	}
+	approved, err := s.Approve(context.Background(), record.ID, record.BodySHA256)
+	if !errors.Is(err, operatorrequest.ErrRecordFailed) {
+		t.Fatalf("Approve = %v, want ErrRecordFailed", err)
+	}
+	if errors.Is(err, operatorrequest.ErrUnavailable) {
+		t.Fatalf("a record failure after a send reads as a refusal before it: %v", err)
+	}
+	if approved.Result.Receipt.MessageRef != "message-1" || fake.calls.Load() != 1 {
+		t.Fatalf("result = %+v, sends = %d; want the receipt and one send", approved.Result.Receipt, fake.calls.Load())
+	}
+	if _, err := s.Approve(context.Background(), record.ID, record.BodySHA256); !errors.Is(err, operatorrequest.ErrUnavailable) || fake.calls.Load() != 1 {
+		t.Fatalf("second Approve = %v, sends = %d; want a store refusal and no resend", err, fake.calls.Load())
+	}
+}
+
+func TestCreateRefusesTextTheSendWouldRefuse(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name   string
+		text   string
+		stored bool
+	}{
+		{"4096 bytes", strings.Repeat("a", message.MaxPayloadBytes), true},
+		{"4097 bytes", strings.Repeat("a", message.MaxPayloadBytes+1), false},
+		{"4096 bytes of runes", strings.Repeat("\u00e9", message.MaxPayloadBytes/2), true},
+		{"4098 bytes of runes", strings.Repeat("\u00e9", message.MaxPayloadBytes/2+1), false},
+		{"invalid UTF-8", "a\xffb", false},
+		{"NUL rune", "a\x00b", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			s, _, _ := newService(t)
+			_, err := s.Create(context.Background(), CreateRequest{Target: "one", Payload: test.text, TTL: DefaultTTL})
+			records, _ := s.Read("")
+			if (err == nil) != test.stored || (len(records) == 1) != test.stored {
+				t.Fatalf("Create = %v with %d stored; want stored=%v", err, len(records), test.stored)
+			}
+		})
 	}
 }

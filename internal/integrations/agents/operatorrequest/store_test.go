@@ -309,3 +309,116 @@ func TestIDsComeFromTheInjectedSourceAndAreRefusedWhenItFails(t *testing.T) {
 		t.Fatalf("record = %+v %v", record, err)
 	}
 }
+
+func TestCreateJudgesTheLimitsOnTheViewAReaderSees(t *testing.T) {
+	t.Parallel()
+	t.Run("expired pending requests free their places", func(t *testing.T) {
+		t.Parallel()
+		store, clock := newTestStore(t)
+		for range MaxPending {
+			create(t, store, "hello")
+		}
+		clock.advance(11 * time.Minute)
+		fresh := create(t, store, "fresh")
+		records, err := store.List()
+		if err != nil || len(records) != MaxPending+1 {
+			t.Fatalf("records = %d, %v", len(records), err)
+		}
+		if records[len(records)-1].ID != fresh.ID || records[len(records)-1].State != StatePending {
+			t.Fatalf("the new request is %+v", records[len(records)-1])
+		}
+	})
+	t.Run("a full file of ended requests makes room by dropping the oldest", func(t *testing.T) {
+		t.Parallel()
+		store, clock := newTestStore(t)
+		var first Record
+		for i := range MaxRecords {
+			record := create(t, store, "hello")
+			if i == 0 {
+				first = record
+			}
+			if _, err := store.Claim(record.ID, record.BodySHA256); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Finish(record.ID, StateDelivered, nil, 0, ""); err != nil {
+				t.Fatal(err)
+			}
+			clock.advance(time.Second)
+		}
+		fresh := create(t, store, "fresh")
+		records, err := store.List()
+		if err != nil || len(records) != MaxRecords {
+			t.Fatalf("records = %d, %v; want %d", len(records), err, MaxRecords)
+		}
+		if _, err := store.Get(first.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("the oldest ended request is still there: %v", err)
+		}
+		if got, err := store.Get(fresh.ID); err != nil || got.State != StatePending {
+			t.Fatalf("fresh = %+v %v", got, err)
+		}
+	})
+	t.Run("ended requests past the retention make room on their own", func(t *testing.T) {
+		t.Parallel()
+		store, clock := newTestStore(t)
+		for range MaxRecords {
+			record := create(t, store, "hello")
+			if _, err := store.Claim(record.ID, record.BodySHA256); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Finish(record.ID, StateFailed, nil, 0, "x"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		clock.advance(retention + time.Minute)
+		create(t, store, "fresh")
+		if records, _ := store.List(); len(records) != 1 {
+			t.Fatalf("records = %d, want only the new request", len(records))
+		}
+	})
+	t.Run("claimed requests are never dropped for room", func(t *testing.T) {
+		t.Parallel()
+		store, _ := newTestStore(t)
+		for range MaxRecords {
+			record := create(t, store, "hello")
+			if _, err := store.Claim(record.ID, record.BodySHA256); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := store.Create(NewRequest{Target: "a", Payload: "b", TTL: time.Minute}); !errors.Is(err, ErrTooMany) {
+			t.Fatalf("Create over a file of claimed requests = %v, want ErrTooMany", err)
+		}
+		if records, _ := store.List(); len(records) != MaxRecords {
+			t.Fatalf("records = %d, want %d kept", len(records), MaxRecords)
+		}
+	})
+}
+
+func TestTheFileStaysWithinTheBoundBothWays(t *testing.T) {
+	t.Parallel()
+	store, _ := newTestStore(t)
+	store.maxBytes = 4096
+	first := create(t, store, "first")
+	var refused error
+	for range 40 {
+		if _, refused = store.Create(NewRequest{Target: "agent-target", Payload: string(bytes.Repeat([]byte("x"), 400)), TTL: time.Hour}); refused != nil {
+			break
+		}
+	}
+	if !errors.Is(refused, ErrTooMany) {
+		t.Fatalf("Create past the file bound = %v, want ErrTooMany", refused)
+	}
+	info, err := os.Stat(store.Path())
+	if err != nil || info.Size() > 4096 {
+		t.Fatalf("file = %v bytes, %v; want at most the bound", info.Size(), err)
+	}
+	if got, err := store.Get(first.ID); err != nil || got.Payload != "first" {
+		t.Fatalf("the file that was there was not kept: %+v %v", got, err)
+	}
+	// A file past the bound is refused without being read whole.
+	if err := os.WriteFile(store.Path(), bytes.Repeat([]byte(" "), 4097), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.List(); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("List of an oversized file = %v, want ErrUnavailable", err)
+	}
+}

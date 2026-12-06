@@ -14,7 +14,8 @@ import (
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
-// Codes of the operator request refusals. Each one sends nothing.
+// Codes of the operator request refusals. Each one sends nothing, except
+// CodeOperatorRequestRecordFailed, which follows a send.
 const (
 	// CodeOperatorRequestNotFound is the refusal for an ID no request has.
 	CodeOperatorRequestNotFound Code = "operator-request-not-found"
@@ -28,8 +29,14 @@ const (
 	// digest differs from the stored body.
 	CodeOperatorRequestBodyMismatch Code = "operator-request-body-mismatch"
 	// CodeOperatorRequestStoreUnavailable is the refusal when the request store
-	// cannot be read, locked or written.
+	// cannot be read, locked or written before anything was sent.
 	CodeOperatorRequestStoreUnavailable Code = "operator-request-store-unavailable"
+	// CodeOperatorRequestRecordFailed is the error after the send ran when the
+	// request's result could not be recorded. The message may have been sent:
+	// read the result's Receipt, never queue the same message again on this
+	// code alone, and read an uncertain outcome with MessageStatus. The request
+	// stays delivering and is never claimed again.
+	CodeOperatorRequestRecordFailed Code = "operator-request-record-failed"
 )
 
 // OperatorRequestState is the lifecycle position of one operator request.
@@ -112,7 +119,7 @@ type ApproveOperatorRequestRequest struct {
 // stored body has the digest in BodySHA256. The request is claimed under the
 // store lock before anything is sent, so a second approval, a late approval and
 // a changed body each send nothing. The message is sent as SendOperatorMessage
-// would send it, under the operator client "cli-web-approved", and the request
+// would send it, under the operator client "cli-approved", and the request
 // keeps the receipt. When the error is not nil and the result's Receipt has a
 // MessageRef, the message was accepted and is never resent.
 func (c *Client) ApproveOperatorRequest(ctx context.Context, req ApproveOperatorRequestRequest) (OperatorMessageResult, error) {
@@ -164,6 +171,7 @@ func operatorRequestRefusal(err error, result OperatorMessageResult) error {
 		err  error
 		code Code
 	}{
+		{operatorrequest.ErrRecordFailed, CodeOperatorRequestRecordFailed},
 		{operatorrequest.ErrNotFound, CodeOperatorRequestNotFound},
 		{operatorrequest.ErrNotPending, CodeOperatorRequestNotPending},
 		{operatorrequest.ErrExpired, CodeOperatorRequestExpired},

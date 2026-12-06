@@ -26,8 +26,10 @@ var (
 type CallerCheck struct {
 	// PID is the caller's process id.
 	PID int
-	// Ancestry reads PID and its ancestors, nearest first.
-	Ancestry func(pid int) ([]metadata.ProcessIdentity, error)
+	// Ancestry reads PID and its ancestors, nearest first, and reports whether
+	// the walk reached the end of the chain. A chain cut at the walk's bound is
+	// not complete and is refused.
+	Ancestry func(pid int) (chain []metadata.ProcessIdentity, ended bool, err error)
 	// Name reads the short process name of one pid.
 	Name func(pid int) (string, error)
 	// Registry loads the Agent-owned processes. A load failure refuses.
@@ -54,8 +56,8 @@ func (c CallerCheck) Check() error {
 	if c.Ancestry == nil || c.Name == nil || c.Registry == nil {
 		return ErrCallerUnobservable
 	}
-	chain, err := c.Ancestry(c.PID)
-	if err != nil || len(chain) == 0 {
+	chain, ended, err := c.Ancestry(c.PID)
+	if err != nil || len(chain) == 0 || !ended {
 		return fmt.Errorf("%w: ancestry of pid %d is unreadable", ErrCallerUnobservable, c.PID)
 	}
 	registry, err := c.Registry()

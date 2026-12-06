@@ -245,7 +245,7 @@ func (c *agentCommand) runMessageSend(args []string, stdout, stderr io.Writer) e
 	fs.StringVar(&sourceRef, "source", "", "explicit source Agent ref; anchors the source instead of inheriting the active Pane")
 	var operator bool
 	var wait time.Duration
-	fs.BoolVar(&operator, "operator", false, "queue the text as operator input for approval in a client signed in with a browser session; sends nothing")
+	fs.BoolVar(&operator, "operator", false, "queue the text as operator input that an approving client must approve; sends nothing")
 	fs.DurationVar(&wait, "wait", 0, "with --operator, wait this long for the request to end")
 	positionals, err := parseWithPositionals(fs, args[:separator])
 	if err != nil {
@@ -260,11 +260,15 @@ func (c *agentCommand) runMessageSend(args []string, stdout, stderr io.Writer) e
 	if ttl <= 0 || ttl > coremessage.MaxTTL {
 		return usageError(fmt.Sprintf("%s: --ttl must be greater than zero and at most %s", spelling, coremessage.MaxTTL))
 	}
-	if !operator && wait != 0 {
+	// A flag counts when it was given, not when its value is not the zero value:
+	// an explicit --wait=0 or --source= must not slip into another path.
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if !operator && given["wait"] {
 		return usageError(spelling + ": --wait requires --operator")
 	}
 	if operator {
-		if sourceRef != "" || replyTo != "" || messageRef != "" {
+		if given["source"] || given["reply-to"] || given["message-ref"] {
 			return usageError(spelling + ": --operator cannot be combined with --source, --reply-to, or --message-ref")
 		}
 		if wait < 0 {

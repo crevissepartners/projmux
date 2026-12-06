@@ -134,6 +134,7 @@ func TestOperatorRequestCodesAreTheStoreReasons(t *testing.T) {
 		CodeOperatorRequestExpired:          operatorrequest.ErrExpired,
 		CodeOperatorRequestBodyMismatch:     operatorrequest.ErrBodyMismatch,
 		CodeOperatorRequestStoreUnavailable: operatorrequest.ErrUnavailable,
+		CodeOperatorRequestRecordFailed:     operatorrequest.ErrRecordFailed,
 	} {
 		if string(code) != reason.Error() {
 			t.Errorf("%s != %s", code, reason)

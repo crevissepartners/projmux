@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	message "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/operatorrequest"
@@ -21,8 +22,9 @@ import (
 
 // Client is the operator client name an approved request is sent under. It
 // tells the receiving Agent the message was typed in the CLI and approved by a
-// person in a client signed in with a browser session.
-const Client = "cli-web-approved"
+// person in an approving client. The SDK does not check how that client
+// confirmed the person; that is the caller's responsibility.
+const Client = "cli-approved"
 
 // DefaultTTL is how long a request waits for an approval by default.
 const DefaultTTL = 10 * time.Minute
@@ -66,8 +68,13 @@ func (s Service) Create(ctx context.Context, req CreateRequest) (operatorrequest
 	if strings.TrimSpace(req.Payload) == "" || strings.TrimSpace(req.Target) == "" {
 		return operatorrequest.Record{}, errors.New("operator message requires a target and non-empty text")
 	}
-	if len(req.Payload) > operatorrequest.MaxPayloadBytes {
-		return operatorrequest.Record{}, fmt.Errorf("operator message text is %d bytes; the limit is %d", len(req.Payload), operatorrequest.MaxPayloadBytes)
+	// The limits of the message the approval will send, judged before a person
+	// is asked: text the send would refuse is never queued.
+	if len(req.Payload) > message.MaxPayloadBytes {
+		return operatorrequest.Record{}, fmt.Errorf("operator message text is %d bytes; the limit is %d", len(req.Payload), message.MaxPayloadBytes)
+	}
+	if !utf8.ValidString(req.Payload) || strings.ContainsRune(req.Payload, '\x00') {
+		return operatorrequest.Record{}, errors.New("operator message text must be valid UTF-8 without NUL")
 	}
 	if req.TTL <= 0 || req.TTL > message.MaxTTL {
 		return operatorrequest.Record{}, fmt.Errorf("ttl must be greater than zero and at most %s", message.MaxTTL)
@@ -132,7 +139,9 @@ func (s Service) Approve(ctx context.Context, id, bodySHA256 string) (Approved, 
 	}
 	finished, finishErr := s.Store.Finish(id, state, receipt, result.ContentBytes, failure)
 	if finishErr != nil {
-		return Approved{Record: claimed, Result: result}, errors.Join(sendErr, finishErr)
+		// The send already ran. Say so apart from a refusal before it.
+		return Approved{Record: claimed, Result: result}, errors.Join(sendErr,
+			fmt.Errorf("%w: %v", operatorrequest.ErrRecordFailed, finishErr))
 	}
 	return Approved{Record: finished, Result: result}, sendErr
 }

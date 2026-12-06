@@ -1875,8 +1875,8 @@ input.
 
 `projmux agent message send <agent-ref> --operator [--ttl <duration>] [--wait
 <duration>] -- <text>` sends nothing. It queues one operator request and prints
-its ID; a person approves it later in a client signed in with a browser session,
-and only that approval sends the message, once. The CLI has no approve or reject
+its ID; a person approves it later in an approving client, and only that
+approval sends the message, once. The CLI has no approve or reject
 command. An unapproved request expires at its deadline (default ten minutes,
 at most 24 hours) and nothing is sent, so a build whose client does not know
 this feature leaves every request to expire.
@@ -1897,17 +1897,25 @@ so a send cut short is not repeated; queue a new request instead.
   claims the request under the store lock only when the request is pending, not
   past its deadline, and its stored body has the digest the approver was shown;
   then it sends as `SendOperatorMessage` does, under the operator client
-  `cli-web-approved`, and keeps the receipt on the request. The result is the
+  `cli-approved`, and keeps the receipt on the request. The result is the
   same `OperatorMessageResult` a direct send returns, and `--wait` prints the
   stored receipt the way a peer send prints it. A second approval, a late one, a
   changed body, an unknown ID and an unreadable store each refuse and send
   nothing, with the codes `CodeOperatorRequestNotPending`,
   `CodeOperatorRequestExpired`, `CodeOperatorRequestBodyMismatch`,
   `CodeOperatorRequestNotFound` and `CodeOperatorRequestStoreUnavailable`. A
-  target that is gone or not Claude ends the request as `failed` and is not
-  retried. This is the one SDK entry whose only caller is a client that has
-  confirmed the person; the SDK does not authenticate anyone, so confirm who
-  approves before you call it.
+  send that ran but whose result could not be recorded returns
+  `CodeOperatorRequestRecordFailed` together with the receipt: the message may
+  have been sent, so read the result and `MessageStatus` before queueing it
+  again; the request stays `delivering` and is never claimed again. A target
+  that is gone or not Claude ends the request as `failed` and is not retried.
+  This is the one SDK entry whose only caller is a client that has confirmed
+  the person. The SDK does not check a session or authenticate anyone: that the
+  approver is the person, for example through a browser session, is the
+  caller's responsibility, and the operator client name `cli-approved` records
+  only that the request came from the CLI and was approved through this entry.
+- Text that the message send would refuse (over 4,096 bytes, not valid UTF-8,
+  or holding a NUL) is refused when the request is queued, not at approval.
 
 `--operator` is refused when the caller's process ancestry holds a managed
 Agent's process or a provider process (by process name), or when any step of

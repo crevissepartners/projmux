@@ -36,7 +36,7 @@ func agentPane(owner *metadata.OwnerRef, host, child metadata.ProcessIdentity) m
 
 func check(chain []metadata.ProcessIdentity, ancestryErr error, names map[int]string, panes ...metadata.Pane) error {
 	return CallerCheck{PID: 100,
-		Ancestry: func(int) ([]metadata.ProcessIdentity, error) { return chain, ancestryErr },
+		Ancestry: func(int) ([]metadata.ProcessIdentity, bool, error) { return chain, ancestryErr == nil, ancestryErr },
 		Name:     namesOf(names),
 		Registry: func() (metadata.Registry, error) { return metadata.Registry{Panes: panes}, nil },
 	}.Check()
@@ -118,10 +118,21 @@ func TestCallerThatCannotBeObservedToTheEndIsRefused(t *testing.T) {
 			}
 		})
 	}
+	t.Run("chain cut at the walk bound", func(t *testing.T) {
+		t.Parallel()
+		err := CallerCheck{PID: 100,
+			Ancestry: func(int) ([]metadata.ProcessIdentity, bool, error) { return lineage(), false, nil },
+			Name:     namesOf(humanNames),
+			Registry: func() (metadata.Registry, error) { return metadata.Registry{}, nil },
+		}.Check()
+		if !errors.Is(err, ErrCallerUnobservable) {
+			t.Fatalf("err = %v, want ErrCallerUnobservable", err)
+		}
+	})
 	t.Run("registry unreadable", func(t *testing.T) {
 		t.Parallel()
 		err := CallerCheck{PID: 100,
-			Ancestry: func(int) ([]metadata.ProcessIdentity, error) { return lineage(), nil },
+			Ancestry: func(int) ([]metadata.ProcessIdentity, bool, error) { return lineage(), true, nil },
 			Name:     namesOf(humanNames),
 			Registry: func() (metadata.Registry, error) { return metadata.Registry{}, errors.New("locked") },
 		}.Check()
