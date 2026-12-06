@@ -22,6 +22,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentapproval"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/operatorrequest"
 	inttmux "github.com/crevissepartners/projmux/internal/integrations/tmux"
 	"github.com/crevissepartners/projmux/internal/services/questions"
 	intpicker "github.com/crevissepartners/projmux/internal/ui/picker"
@@ -156,6 +157,11 @@ type agentCommand struct {
 	// claudeProjectsDir is the Claude transcript root `agent sessions
 	// backfill` scans; nil resolves ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects.
 	claudeProjectsDir func() (string, error)
+
+	// operatorRequests is the queue of operator messages awaiting approval.
+	operatorRequests *operatorrequest.Store
+	// operatorGuard judges the caller's lineage. Nil reads the real ancestry.
+	operatorGuard func() error
 }
 
 func newAgentCommand() *agentCommand {
@@ -193,6 +199,7 @@ func newAgentCommand() *agentCommand {
 	if paths, err := config.DefaultPathsFromEnv(); err == nil {
 		command.messagePaths = defaultAgentMessagePaths(paths)
 		command.messageStore = newAgentMessageStore(paths.StateDir)
+		command.operatorRequests = operatorrequest.NewStore(paths.StateDir)
 		command.messageRoute = liveAgentMessageRouteResolver{registryPath: command.messagePaths.registryPath}
 	}
 	return command

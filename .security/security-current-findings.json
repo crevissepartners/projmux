@@ -1,7 +1,7 @@
 {
   "schema": "projmux.security.current-findings.v1",
-  "package_count": 125,
-  "package_set_sha256": "66316d93601622b358027f00c2499f40bf1607ffc6dc36fe361c8b0c701a139b",
+  "package_count": 127,
+  "package_set_sha256": "0744f5e7b9f93e2b9a7b9f9e47319ee0795a9631bb7d9320e7a322f289b1c982",
   "scanners": {
     "gosec": {
       "finding_count": 115,

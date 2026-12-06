@@ -146,3 +146,25 @@ func sameLinuxLiveBirthIgnoringParent(a, b linuxProcessStat) bool {
 	b.parent = a.parent
 	return sameLinuxLiveBirth(a, b)
 }
+
+// ProcessName reads the kernel's short process name (comm) of pid. A process can
+// rename itself, so the name is a hint for an early refusal, never an identity.
+func ProcessName(pid int) (string, error) {
+	return readLinuxProcessName(pid, os.ReadFile)
+}
+
+func readLinuxProcessName(pid int, read func(string) ([]byte, error)) (string, error) {
+	if pid <= 0 {
+		return "", errors.New("process name unavailable")
+	}
+	data, err := read("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return "", errors.New("process name unavailable")
+	}
+	text := string(data)
+	start, end := strings.IndexByte(text, '('), strings.LastIndexByte(text, ')')
+	if start < 0 || end <= start+1 {
+		return "", errors.New("process name unavailable")
+	}
+	return text[start+1 : end], nil
+}

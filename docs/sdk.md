@@ -1871,6 +1871,66 @@ anything is written; a Codex Agent takes operator input as native turns instead.
 `errors.Is`, including through wrapping. `SendMessage` never sends operator
 input.
 
+### Operator requests
+
+`projmux agent message send <agent-ref> --operator [--ttl <duration>] [--wait
+<duration>] -- <text>` sends nothing. It queues one operator request and prints
+its ID; a person approves it later in an approving client, and only that
+approval sends the message, once. The CLI has no approve or reject
+command. An unapproved request expires at its deadline (default ten minutes,
+at most 24 hours) and nothing is sent, so a build whose client does not know
+this feature leaves every request to expire.
+
+The queue is one private file under the state directory (mode 0600, one
+exclusive lock). A request is `pending` until an approval claims it, then
+`delivering`, then `delivered` or `failed`; a pending request past its deadline
+reads as `expired`. A request that reached `delivering` is never claimed again,
+so the same request is never sent again automatically. Its outcome is then
+unknown, not failed: queueing a new request for the same text can deliver it
+twice, so read the target Agent's messages (or `MessageStatus` when a message
+ref is known) before deciding.
+
+- `Client.ListOperatorRequests(ctx)` returns every request, oldest first, with
+  the full body, its `BodySHA256`, the target Agent UID, the requester's pid,
+  start and terminal as evidence, and the receipt once one exists. It changes
+  nothing. `agent message send --operator --wait` reads the same queue through
+  the same service read.
+- `Client.ApproveOperatorRequest(ctx, projmux.ApproveOperatorRequestRequest{ID:
+  "operator-request-...", BodySHA256: "..."})` is the only path that sends. It
+  claims the request under the store lock only when the request is pending, not
+  past its deadline, and its stored body has the digest the approver was shown;
+  then it sends as `SendOperatorMessage` does, under the operator client
+  `cli-approved`, and keeps the receipt on the request. The result is the
+  same `OperatorMessageResult` a direct send returns, and `--wait` prints the
+  stored receipt the way a peer send prints it. A second approval, a late one, a
+  changed body, an unknown ID and an unreadable store each refuse and send
+  nothing, with the codes `CodeOperatorRequestNotPending`,
+  `CodeOperatorRequestExpired`, `CodeOperatorRequestBodyMismatch`,
+  `CodeOperatorRequestNotFound` and `CodeOperatorRequestStoreUnavailable`. A
+  send that ran but whose result could not be recorded returns
+  `CodeOperatorRequestRecordFailed` together with the receipt: the message may
+  have been sent, so read the result and `MessageStatus` before queueing it
+  again with the same text unless you accept a possible duplicate; the request
+  stays `delivering` and is never claimed again. A target
+  that is gone or not Claude ends the request as `failed` and is not retried.
+  This is the one SDK entry whose only caller is a client that has confirmed
+  the person. The SDK does not check a session or authenticate anyone: that the
+  approver is the person, for example through a browser session, is the
+  caller's responsibility, and the operator client name `cli-approved` records
+  only that the request came from the CLI and was approved through this entry.
+- Text that the message send would refuse (over 4,096 bytes, not valid UTF-8,
+  or holding a NUL) is refused when the request is queued, not at approval.
+
+`--operator` is refused when the caller's process ancestry holds a managed
+Agent's process or a provider process (by process name), or when any step of
+the ancestry cannot be read. This is an early refusal, not a boundary: a
+process can rename itself, and one that detaches from its parent (a double
+fork, a service manager) leaves the ancestry. A projmux shell Pane that no
+Agent owns passes. Within one Unix user nothing here is a security boundary: an
+Agent could build a program on this SDK, or edit the queue file or a client's
+session files, and no check in the CLI stops that. Closing it takes an approver
+that runs as another Unix user or holds a secret only the person knows.
+
 ### Read-only message archives
 
 `Client.ReadMessageArchive(ctx)` returns `core.MessageArchive`: live `Records`

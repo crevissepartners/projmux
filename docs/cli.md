@@ -146,6 +146,7 @@ projmux agent usage [--model <codex|claude|all>] [--window <name>] [--json] [--f
 projmux agent capabilities [<agent-ref> | --provider <codex|claude|antigravity>] [-o json] [--json]
 projmux agent models [--provider <claude|codex>] [-o json]
 projmux agent message send <agent-ref> [--source <agent-ref>] [--message-ref <ref>] [--reply-to <ref>] [--ttl <duration>] -- <text>
+projmux agent message send <agent-ref> --operator [--ttl <duration>] [--wait <duration>] -- <text>
 projmux agent message status <message-ref> [-o json]
 projmux agent message qualify <claude-agent-ref> --evidence <absolute-private-json> --confirm-isolated-provider-push -o json [--timeout <duration>]
 projmux agent wait <agent-ref> [--until idle] [--timeout <duration>] [-o json]
@@ -990,6 +991,7 @@ Allowed effects:
 
 ```
 projmux agent message send <agent-ref> [--source <agent-ref>] [--message-ref <ref>] [--reply-to <ref>] [--ttl <duration>] -- <text>
+projmux agent message send <agent-ref> --operator [--ttl <duration>] [--wait <duration>] -- <text>
 projmux agent message status <message-ref> [-o json]
 projmux agent message qualify <claude-agent-ref> --evidence <absolute-private-json> --confirm-isolated-provider-push -o json [--timeout <duration>]
 ```
@@ -1023,6 +1025,7 @@ Allowed effects:
 
 ```
 projmux agent message send <agent-ref> [--source <agent-ref>] [--message-ref <ref>] [--reply-to <ref>] [--ttl <duration>] -- <text>
+projmux agent message send <agent-ref> --operator [--ttl <duration>] [--wait <duration>] -- <text>
 ```
 
 #### `projmux agent message status`

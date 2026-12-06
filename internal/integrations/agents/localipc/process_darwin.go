@@ -36,3 +36,25 @@ func Process(pid int) (coremetadata.ProcessIdentity, int, error) {
 	return coremetadata.ProcessIdentity{PID: pid, OwnerUID: info.Eproc.Ucred.Uid,
 		Start: "darwin:" + strconv.FormatInt(start.Sec, 10) + ":" + strconv.FormatInt(int64(start.Usec), 10)}, int(info.Eproc.Ppid), nil
 }
+
+// ProcessName reads the kernel's short process name (p_comm) of pid. A process
+// can rename itself, so the name is a hint for an early refusal, never an
+// identity.
+func ProcessName(pid int) (string, error) {
+	if pid <= 0 {
+		return "", errors.New("process name unavailable")
+	}
+	infos, err := unix.SysctlKinfoProcSlice("kern.proc.pid", pid)
+	if err != nil || len(infos) != 1 || int(infos[0].Proc.P_pid) != pid {
+		return "", errors.New("process name unavailable")
+	}
+	comm := infos[0].Proc.P_comm
+	end := 0
+	for end < len(comm) && comm[end] != 0 {
+		end++
+	}
+	if end == 0 {
+		return "", errors.New("process name unavailable")
+	}
+	return string(comm[:end]), nil
+}
