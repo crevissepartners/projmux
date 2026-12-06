@@ -112,6 +112,8 @@ func allowedImplementation(p packageData) bool {
 		module + "/internal/core/agentdelivery",
 		module + "/internal/services/agentmessages",
 		module + "/internal/integrations/agents/agentmessage",
+		module + "/internal/integrations/agents/operatorrequest",
+		module + "/internal/services/operatorrequests",
 		module + "/internal/core/controller",
 		module + "/internal/core/sessions",
 		module + "/internal/core/operatorclient",
