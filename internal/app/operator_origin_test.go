@@ -351,7 +351,10 @@ func TestAgentMessageSendFlagSetCannotNameAnOrigin(t *testing.T) {
 		})
 	}
 	slices.Sort(flags)
-	if want := []string{"message-ref", "reply-to", "source", "ttl"}; !slices.Equal(flags, want) {
+	// --operator is a boolean that queues a request which sends nothing and
+	// names no origin: the operator client of an approved request is fixed by
+	// the approval path, not by any flag. --wait only reads that request.
+	if want := []string{"message-ref", "operator", "reply-to", "source", "ttl", "wait"}; !slices.Equal(flags, want) {
 		t.Fatalf("agent message send flags = %v, want %v", flags, want)
 	}
 

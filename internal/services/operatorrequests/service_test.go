@@ -135,7 +135,7 @@ func TestApproveSendsOnceUnderTheApprovedClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fake.calls.Load() != 1 || fake.last.Client != "cli-web-approved" || fake.last.Target != "agent-one" ||
+	if fake.calls.Load() != 1 || fake.last.Client != "cli-web-approved" || fake.last.Target != "uid:agent-one" ||
 		fake.last.Payload != "hello" || fake.last.TTL != DefaultTTL {
 		t.Fatalf("send = %d %+v", fake.calls.Load(), fake.last)
 	}

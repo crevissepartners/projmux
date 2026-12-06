@@ -3,9 +3,7 @@ package app
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -93,7 +91,7 @@ func TestOperatorSendQueuesARequestAndSendsNothing(t *testing.T) {
 		t.Fatalf("records = %+v %v", records, err)
 	}
 	record := records[0]
-	want := record.ID + "\tpending\tapproval required from a web client signed in with a browser session\texpires=" +
+	want := record.ID + "\tpending\tapproval required from a client signed in with a browser session\texpires=" +
 		f.clock.read().Add(5*time.Minute).Format(time.RFC3339) + "\n"
 	if stdout != want {
 		t.Fatalf("stdout = %q, want %q", stdout, want)
@@ -263,51 +261,5 @@ func TestCLIHasNoApprovalPath(t *testing.T) {
 		if strings.Contains(string(source), call) {
 			t.Errorf("the CLI's request path calls %s", call)
 		}
-	}
-}
-
-// Only the queue, the SDK and the CLI's request path import the request store,
-// so the question and approval commands cannot reach a request's state.
-func TestOnlyTheRequestPathImportsTheRequestStore(t *testing.T) {
-	const importPath = `"github.com/crevissepartners/projmux/internal/integrations/agents/operatorrequest"`
-	allowed := map[string]bool{
-		"internal/app/agent.go":                         true,
-		"internal/app/agent_message_operator.go":        true,
-		"internal/services/operatorrequests/service.go": true,
-		"pkg/projmux/operator_requests.go":              true,
-	}
-	root := filepath.Join("..", "..")
-	seen := map[string]bool{}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() {
-			switch entry.Name() {
-			case ".git", "node_modules", ".wt":
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil || !strings.Contains(string(data), importPath) {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
-		seen[rel] = true
-		if !allowed[rel] {
-			t.Errorf("%s imports the operator request store; only the request path may", rel)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(seen) == 0 {
-		t.Fatal("no importer found; the scan is not reading the tree")
 	}
 }

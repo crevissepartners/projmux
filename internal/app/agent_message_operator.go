@@ -16,7 +16,7 @@ import (
 // operatorApprovalHint tells a person where the approval happens. The CLI has
 // no approval verb: a request waits for a client signed in with a browser
 // session, and an unapproved request expires without sending anything.
-const operatorApprovalHint = "approval required from a web client signed in with a browser session"
+const operatorApprovalHint = "approval required from a client signed in with a browser session"
 
 // runOperatorMessage queues one operator message and, with wait, reads the
 // request to its end. It never sends: the send happens only on an approval,

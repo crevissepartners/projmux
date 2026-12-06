@@ -118,7 +118,7 @@ func (s Service) Approve(ctx context.Context, id, bodySHA256 string) (Approved, 
 	if err != nil {
 		return Approved{}, err
 	}
-	result, sendErr := s.Send(ctx, agentmessages.OperatorSendRequest{Client: Client, Target: claimed.Target,
+	result, sendErr := s.Send(ctx, agentmessages.OperatorSendRequest{Client: Client, Target: "uid:" + claimed.Target,
 		Payload: claimed.Payload, TTL: claimed.TTL})
 	state, failure := operatorrequest.StateDelivered, ""
 	if sendErr != nil {

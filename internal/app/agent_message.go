@@ -245,7 +245,7 @@ func (c *agentCommand) runMessageSend(args []string, stdout, stderr io.Writer) e
 	fs.StringVar(&sourceRef, "source", "", "explicit source Agent ref; anchors the source instead of inheriting the active Pane")
 	var operator bool
 	var wait time.Duration
-	fs.BoolVar(&operator, "operator", false, "queue the text as operator input for approval in a web client signed in with a browser session; sends nothing")
+	fs.BoolVar(&operator, "operator", false, "queue the text as operator input for approval in a client signed in with a browser session; sends nothing")
 	fs.DurationVar(&wait, "wait", 0, "with --operator, wait this long for the request to end")
 	positionals, err := parseWithPositionals(fs, args[:separator])
 	if err != nil {
