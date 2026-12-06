@@ -53,12 +53,12 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 	var trace []string
 	store := operatorrequest.NewStore(t.TempDir()).WithClock(clock.read)
 	cmd := &agentCommand{
-		activeTarget: active.lookup,
-		messagePaths: agentMessagePaths{loadRegistry: func() (coremetadata.Registry, error) { return h.registry.Clone(), nil }},
-		messageStore: &traceMessageStore{trace: &trace, base: nil},
-		messageRoute: &traceMessageRouteResolver{trace: &trace},
-		messageNow:   clock.read,
-		messageSleep: func(_ context.Context, d time.Duration) error { clock.advance(d); return nil },
+		activeTarget:     active.lookup,
+		messagePaths:     agentMessagePaths{loadRegistry: func() (coremetadata.Registry, error) { return h.registry.Clone(), nil }},
+		messageStore:     &traceMessageStore{trace: &trace, base: nil},
+		messageRoute:     &traceMessageRouteResolver{trace: &trace},
+		messageNow:       clock.read,
+		messageSleep:     func(_ context.Context, d time.Duration) error { clock.advance(d); return nil },
 		operatorRequests: store,
 		operatorGuard:    func() error { return nil },
 	}
@@ -271,10 +271,10 @@ func TestCLIHasNoApprovalPath(t *testing.T) {
 func TestOnlyTheRequestPathImportsTheRequestStore(t *testing.T) {
 	const importPath = `"github.com/crevissepartners/projmux/internal/integrations/agents/operatorrequest"`
 	allowed := map[string]bool{
-		"internal/app/agent.go":                           true,
-		"internal/app/agent_message_operator.go":          true,
-		"internal/services/operatorrequests/service.go":   true,
-		"pkg/projmux/operator_requests.go":                true,
+		"internal/app/agent.go":                         true,
+		"internal/app/agent_message_operator.go":        true,
+		"internal/services/operatorrequests/service.go": true,
+		"pkg/projmux/operator_requests.go":              true,
 	}
 	root := filepath.Join("..", "..")
 	seen := map[string]bool{}

@@ -100,13 +100,15 @@ func TestCreateRefusalsStoreNothing(t *testing.T) {
 		req  CreateRequest
 		want error
 	}{
-		"agent lineage":    {edit: func(s *Service) { s.Guard = func() error { return guardErr } }, req: CreateRequest{Target: "one", Payload: "x", TTL: DefaultTTL}, want: guardErr},
-		"no guard":         {edit: func(s *Service) { s.Guard = nil }, req: CreateRequest{Target: "one", Payload: "x", TTL: DefaultTTL}, want: ErrCallerUnobservable},
-		"target not found": {edit: func(s *Service) { s.ResolveTarget = func(context.Context, string) (string, error) { return "", errors.New("no such agent") } }, req: CreateRequest{Target: "one", Payload: "x", TTL: DefaultTTL}},
-		"empty text":       {req: CreateRequest{Target: "one", Payload: "  ", TTL: DefaultTTL}},
-		"ttl zero":         {req: CreateRequest{Target: "one", Payload: "x"}},
-		"ttl over a day":   {req: CreateRequest{Target: "one", Payload: "x", TTL: message.MaxTTL + time.Second}},
-		"text too large":   {req: CreateRequest{Target: "one", Payload: string(make([]byte, operatorrequest.MaxPayloadBytes+1)), TTL: DefaultTTL}},
+		"agent lineage": {edit: func(s *Service) { s.Guard = func() error { return guardErr } }, req: CreateRequest{Target: "one", Payload: "x", TTL: DefaultTTL}, want: guardErr},
+		"no guard":      {edit: func(s *Service) { s.Guard = nil }, req: CreateRequest{Target: "one", Payload: "x", TTL: DefaultTTL}, want: ErrCallerUnobservable},
+		"target not found": {edit: func(s *Service) {
+			s.ResolveTarget = func(context.Context, string) (string, error) { return "", errors.New("no such agent") }
+		}, req: CreateRequest{Target: "one", Payload: "x", TTL: DefaultTTL}},
+		"empty text":     {req: CreateRequest{Target: "one", Payload: "  ", TTL: DefaultTTL}},
+		"ttl zero":       {req: CreateRequest{Target: "one", Payload: "x"}},
+		"ttl over a day": {req: CreateRequest{Target: "one", Payload: "x", TTL: message.MaxTTL + time.Second}},
+		"text too large": {req: CreateRequest{Target: "one", Payload: string(make([]byte, operatorrequest.MaxPayloadBytes+1)), TTL: DefaultTTL}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -269,11 +271,9 @@ func TestConcurrentApprovalsSendOnce(t *testing.T) {
 	record := queue(t, s, "hello")
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, _ = s.Approve(context.Background(), record.ID, record.BodySHA256)
-		}()
+		})
 	}
 	wg.Wait()
 	if fake.calls.Load() != 1 {

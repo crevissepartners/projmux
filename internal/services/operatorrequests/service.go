@@ -163,10 +163,7 @@ func (s Service) Await(ctx context.Context, id string, wait time.Duration) (oper
 		if record.State.Terminal() || remaining <= 0 {
 			return record, nil
 		}
-		pause := 250 * time.Millisecond
-		if remaining < pause {
-			pause = remaining
-		}
+		pause := min(remaining, 250*time.Millisecond)
 		if err := s.sleep(ctx, pause); err != nil {
 			return record, err
 		}

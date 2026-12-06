@@ -12,9 +12,9 @@ func TestReadLinuxProcessNameReadsCommBetweenTheOuterParentheses(t *testing.T) {
 		stat string
 		want string
 	}{
-		"plain":                 {"4242 (claude) S 1 4242 4242 0 -1", "claude"},
-		"spaces and parens":     {"7 (tmux: server (x)) S 1 7", "tmux: server (x)"},
-		"version looking comm":  {"9 (2.1.330) S 1 9", "2.1.330"},
+		"plain":                {"4242 (claude) S 1 4242 4242 0 -1", "claude"},
+		"spaces and parens":    {"7 (tmux: server (x)) S 1 7", "tmux: server (x)"},
+		"version looking comm": {"9 (2.1.330) S 1 9", "2.1.330"},
 	} {
 		got, err := readLinuxProcessName(1, func(string) ([]byte, error) { return []byte(test.stat), nil })
 		if err != nil || got != test.want {

@@ -154,13 +154,11 @@ func TestConcurrentApprovalsClaimOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	claimed := make(chan struct{}, approvers)
 	for range approvers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if _, err := store.Claim(record.ID, record.BodySHA256); err == nil {
 				claimed <- struct{}{}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if len(claimed) != 1 {

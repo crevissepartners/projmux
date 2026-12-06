@@ -89,10 +89,6 @@ type agentCommand struct {
 	controlTimeout         time.Duration
 	messageExplicitRelease bool // only the SDK's new eight-argument internal release
 	messageStore           agentMessageStore
-	// operatorRequests is the queue of operator messages awaiting approval.
-	operatorRequests *operatorrequest.Store
-	// operatorGuard judges the caller's lineage. Nil reads the real ancestry.
-	operatorGuard func() error
 	messagePaths           agentMessagePaths
 	messageNow             func() time.Time
 	messageSleep           func(context.Context, time.Duration) error
@@ -161,6 +157,11 @@ type agentCommand struct {
 	// claudeProjectsDir is the Claude transcript root `agent sessions
 	// backfill` scans; nil resolves ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects.
 	claudeProjectsDir func() (string, error)
+
+	// operatorRequests is the queue of operator messages awaiting approval.
+	operatorRequests *operatorrequest.Store
+	// operatorGuard judges the caller's lineage. Nil reads the real ancestry.
+	operatorGuard func() error
 }
 
 func newAgentCommand() *agentCommand {
