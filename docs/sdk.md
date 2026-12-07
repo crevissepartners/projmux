@@ -2763,6 +2763,29 @@ interaction is aged against the current time. The caller owns the result
 `TestPreparedResourceViewsOrderAndUnknownUIDs` and
 `TestPreparedResourceViewsRefusals`).
 
+`Client.GetAgentFromPrepared(ctx, handle, uid)` and
+`Client.ListAgentsFromPrepared(ctx, handle, uids)` return Agents from the handle
+as `core.Agent` values, moved straight from the snapshot rows: no internal copy
+and no JSON round trip, which is what a reader of many Agents pays for in
+`GetResourceViewFromPrepared`. The result is the Agent that view embeds (the
+three read rules apply: an empty workspace takes the owning Project's root, the
+interaction is aged against the current time, and an empty activation state
+reads as not requested), and it encodes to the same bytes. A block that is zero
+after those rules, such as an unknown interaction or a not-requested activation
+with nothing else, is the zero value, as in that view. `uid` is an exact uid. A
+list keeps the order of `uids`, leaves out a uid with no Agent without an error,
+repeats a repeated uid, and gives an empty, non-nil slice when nothing matches.
+The single read refuses an unknown uid with `CodeResourceNotFound`, and a nil or
+zero handle, or one prepared from a different state root, with
+`CodePreparedSnapshotInvalid`. The Registry file is not read again, and the
+caller owns the result: it shares no map, slice or pointer with the handle or
+another result
+(`TestPreparedAgentProjectionEqualsExistingResourceProjection`,
+`TestPreparedAgentProjectionAllocatesLessThanExistingResourceProjection`,
+`TestPreparedAgentProjectionSharesNothing`,
+`TestPreparedAgentProjectionFieldList`, `TestGetAgentFromPreparedEqualsResourceView`
+and `TestGetAgentFromPreparedRefusals`).
+
 `projmux.MatchesProcessWait(binding, receipt)` reports whether `receipt`, a
 `*core.TerminationEvidence` such as a Pane's `status.lastTermination`, is the
 supervisor Wait of exactly the generation `binding` names: supervisor source
