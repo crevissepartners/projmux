@@ -3191,11 +3191,25 @@ for the same error.
 | `ProfileReason(err)` | The profile refusal token and `true`, or `"", false`. |
 | `ProcessDeleteRefusalOf(err)` | The token and runtime of a refused process Agent delete and `true`, or `"", "", false`. The runtime is empty when the refusal names none. |
 
-`PersonaReason`, `ProfileReason` and `ProcessDeleteRefusalOf` find the token on
-the path that returns it: Agent create, relaunch, resume, delete and stop, and
-persona attach and detach. They find nothing where the path returns the token
-as `Code` only (the profile and instructions store calls, and relaunch
-refusals that name the reason in the text), so read `Code` there.
+`PersonaReason`, `ProfileReason` and `ProcessDeleteRefusalOf` read the typed
+cause that the error chain holds, and only that. Where a path returns the
+refusal with its cause (Agent create, relaunch, resume, delete and stop, and
+persona attach and detach) the typed cause is in the chain and is read. Where a
+path returns a token as `Code` only, or the chain holds no typed cause, they
+find nothing: read `Code` there. Two cases differ from what the outer `Code`
+suggests:
+
+- A failed profile restore has the outer `Code` `profile-restore-failed`, and
+  its chain holds the refusal of the failed write, so `ProfileReason` reads that
+  inner token (for example `profile-instructions-not-found`) and returns `true`.
+- A resume of an Agent whose recorded profile is gone has the `Code`
+  `profile-resume-unavailable`, and its chain holds no profile refusal, so
+  `ProfileReason` returns `"", false`.
+
+Refusals can sit side by side in one joined error, so `PersonaReason` and
+`ProfileReason` can both return `true` for the same error. `PersonaReason`
+reports a persona store refusal before a restart-specific refusal, whichever
+order they are joined in.
 
 ### Error shape per path
 
@@ -3208,4 +3222,4 @@ refusals that name the reason in the text), so read `Code` there.
 | `Rename`, selection | `*Refusal` with `Code` only. |
 | `CreateProject` | `*Refusal` with `resource-name-conflict`, `resource-name-invalid` or `resource-name-exhausted`, and no cause. |
 | `CreateWindow`, `CreatePane`, `CreateAgent` | `*Refusal` with the same name codes, and the cause. |
-| Selection by `SetAgentProtection`, `UnregisterProject` and other selector reads | `*Refusal` with `resource-not-found` and no cause. |
+| Selection by `SetAgentProtection`, `UnregisterProject` and other selector reads | `*Refusal` with no cause. `resource-not-found` is the code when nothing matches; an invalid or ambiguous selector has its own code. |

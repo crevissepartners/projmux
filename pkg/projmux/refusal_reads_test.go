@@ -146,6 +146,8 @@ func TestPersonaAndProfileReasonsEqualInternalReads(t *testing.T) {
 		{"restart refusal", busy, "persona-agent-busy", true, "", false},
 		{"profile refusal", scope, "", false, profile.ReasonOutOfScope, true},
 		{"unrelated", errors.New("boom"), "", false, "", false},
+		{"profile restore failure", &profile.RestoreError{Name: "p", BackupPath: "/backup", WriteError: &profile.Error{Reason: profile.ReasonInstructionsNotFound, Name: "p", Detail: "does not exist"}, RestoreError: errors.New("restore failed")}, "", false, profile.ReasonInstructionsNotFound, true},
+		{"profile resume unavailable", &mutationruntime.ProfileResumeError{Name: "p", Reason: "profile-not-found", Detail: "gone"}, "", false, "", false},
 	}
 	paths := []struct {
 		name string
@@ -248,5 +250,53 @@ func TestProcessDeleteRefusalOfEqualsTypedRefusal(t *testing.T) {
 		if token, runtime, ok := ProcessDeleteRefusalOf(err); ok || token != "" || runtime != "" {
 			t.Errorf("ProcessDeleteRefusalOf(%v) = %q %q %v", err, token, runtime, ok)
 		}
+	}
+}
+
+// TestProfileReasonFollowsTypedCausesOnly pins the two profile shapes that read
+// differently at the outer Code and in the chain: a failed restore carries its
+// own Code and the inner write refusal, and a resume of a missing profile has no
+// profile refusal in its chain.
+func TestProfileReasonFollowsTypedCausesOnly(t *testing.T) {
+	inner := &profile.Error{Reason: profile.ReasonInstructionsNotFound, Name: "p", Detail: "does not exist"}
+	err := profileRefusal(&profile.RestoreError{Name: "p", BackupPath: "/backup", WriteError: inner, RestoreError: errors.New("restore failed")})
+	var r *Refusal
+	if !errors.As(err, &r) || r.Code != CodeProfileRestoreFailed {
+		t.Fatalf("restore failure outer refusal: %T %v", err, err)
+	}
+	if reason, ok := ProfileReason(err); !ok || reason != profile.ReasonInstructionsNotFound || reason != profile.ReasonOf(err) {
+		t.Errorf("restore failure ProfileReason %q %v", reason, ok)
+	}
+	err = resumeRefusal(&mutationruntime.ProfileResumeError{Name: "p", Reason: "profile-not-found", Detail: "gone"})
+	r = nil
+	if !errors.As(err, &r) || r.Code != CodeProfileResumeUnavailable {
+		t.Fatalf("resume refusal: %T %v", err, err)
+	}
+	if reason, ok := ProfileReason(err); ok || reason != "" || profile.ReasonOf(err) != "" {
+		t.Errorf("resume ProfileReason %q %v", reason, ok)
+	}
+}
+
+// TestPersonaReasonPrefersStoreRefusalInEitherJoinOrder joins a persona store
+// refusal, a restart refusal and a profile refusal as siblings. PersonaReason
+// reports the store token in either order, and both persona and profile reads
+// can be true for one error.
+func TestPersonaReasonPrefersStoreRefusalInEitherJoinOrder(t *testing.T) {
+	store := &persona.Error{Reason: persona.ReasonNotFound, Name: "reviewer", Detail: "does not exist"}
+	restart := &mutationruntime.AgentPersonaRefusal{Reason: "persona-agent-busy"}
+	scope := &profile.Error{Reason: profile.ReasonOutOfScope, Name: "p", Detail: "is out of scope"}
+	for name, err := range map[string]error{
+		"store first":   errors.Join(store, restart, scope),
+		"restart first": errors.Join(restart, store, scope),
+	} {
+		if reason, ok := PersonaReason(err); !ok || reason != persona.ReasonNotFound {
+			t.Errorf("%s: PersonaReason %q %v", name, reason, ok)
+		}
+		if reason, ok := ProfileReason(err); !ok || reason != profile.ReasonOutOfScope {
+			t.Errorf("%s: ProfileReason %q %v", name, reason, ok)
+		}
+	}
+	if reason, ok := PersonaReason(errors.Join(restart, scope)); !ok || reason != "persona-agent-busy" {
+		t.Errorf("restart with a profile refusal: PersonaReason %q %v", reason, ok)
 	}
 }
