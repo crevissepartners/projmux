@@ -811,7 +811,6 @@ func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 		if identity.ThreadID != p.session || identity.TurnID == "" || len(identity.TurnID) > 256 {
 			return ErrStale
 		}
-		p.endCompactionLocked()
 		if p.turn == identity.TurnID {
 			// The notification for a host-submitted turn can precede its reply.
 			p.emitLocked("provider-event", n.Params, nil)
@@ -823,6 +822,7 @@ func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 		if p.activeCriticalLocked() >= p.host.limits.Events {
 			return ErrBusy
 		}
+		p.endCompactionLocked()
 		p.turn = identity.TurnID
 		c.rememberProviderTurnLocked(p.turn)
 		clear(p.usedRequests)

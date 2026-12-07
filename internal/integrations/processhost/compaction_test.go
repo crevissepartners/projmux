@@ -3,6 +3,7 @@ package processhost
 import (
 	"bytes"
 	"context"
+	"slices"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -160,8 +161,30 @@ func codexHolding(t *testing.T, writes *atomic.Int64) (*CodexHandle, string) {
 	if err := c.Turn(context.Background(), codexAuthority(c), "first", "hold"); err != nil {
 		t.Fatal(err)
 	}
-	s := observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn != "" })
+	// The turn/started notification can be read after the turn/start reply set
+	// the turn. Wait for it so a later injected notification cannot overtake it.
+	s := observeUntil(t, c.handle, func(s Snapshot) bool {
+		return s.Turn != "" && slices.ContainsFunc(eventsOf(c.handle, "provider-event"), func(e Event) bool {
+			return bytes.Contains(e.Raw, []byte(`"turn":{"id":"`+s.Turn+`"}`))
+		})
+	})
 	return c, s.Turn
+}
+
+func turnNotification(method, turn string) codexappserver.Notification {
+	return codexappserver.Notification{Method: method, Params: []byte(`{"threadId":"thread","turn":{"id":"` + turn + `"}}`)}
+}
+
+// The turn/started of the running turn is not a new turn, even read late.
+func TestCodexCompactionSurvivesItsTurnStarted(t *testing.T) {
+	var writes atomic.Int64
+	c, turnID := codexHolding(t, &writes)
+	feedCodex(t, c, compactionItem("item/started", turnID, "compaction-1", "contextCompaction"))
+	started := compactionOf(t, c.handle)
+	feedCodex(t, c, turnNotification("turn/started", turnID))
+	if got := compactionOf(t, c.handle); started == nil || got == nil || !got.StartedAt.Equal(started.StartedAt) {
+		t.Fatalf("running turn ended its compaction: %+v, want %+v", got, started)
+	}
 }
 
 func feedCodex(t *testing.T, c *CodexHandle, n codexappserver.Notification) {
@@ -205,9 +228,6 @@ func TestCodexCompactionFollowsItsItem(t *testing.T) {
 }
 
 func TestCodexCompactionEndsWithTurnAndProvider(t *testing.T) {
-	turnNotification := func(method, turn string) codexappserver.Notification {
-		return codexappserver.Notification{Method: method, Params: []byte(`{"threadId":"thread","turn":{"id":"` + turn + `"}}`)}
-	}
 	for _, tc := range []struct {
 		name string
 		end  func(*testing.T, *CodexHandle, string)
@@ -215,8 +235,14 @@ func TestCodexCompactionEndsWithTurnAndProvider(t *testing.T) {
 		{"turn completed", func(t *testing.T, c *CodexHandle, turn string) {
 			feedCodex(t, c, turnNotification("turn/completed", turn))
 		}},
-		{"turn started", func(t *testing.T, c *CodexHandle, turn string) {
-			feedCodex(t, c, turnNotification("turn/started", turn))
+		{"next turn started", func(t *testing.T, c *CodexHandle, turn string) {
+			// An item that names no turn can outlive the completed one.
+			feedCodex(t, c, turnNotification("turn/completed", turn))
+			feedCodex(t, c, compactionItem("item/started", "", "compaction-2", "contextCompaction"))
+			if compactionOf(t, c.handle) == nil {
+				t.Fatal("compaction did not start")
+			}
+			feedCodex(t, c, turnNotification("turn/started", "next"))
 		}},
 		{"provider exit", func(t *testing.T, c *CodexHandle, _ string) {
 			s, err := c.Observe(binding())
