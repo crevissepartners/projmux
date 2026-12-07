@@ -1748,7 +1748,8 @@ message. A handle `PrepareRegistrySnapshot` did not make, or one of another
 state root, is refused with `CodePreparedSnapshotInvalid`.
 
 `ReadDeferredClaimStates(ctx, DeferredClaimsRequest{Refs, Project, Window, Prepared})`
-reads the claims of several Agents with one Registry read. `Project`, `Window`
+reads the claims of several Agents with one Registry read and one Agent selector
+built for the call, not one per ref. `Project`, `Window`
 and `Prepared` mean what they mean for `ReadDeferredClaimState`; a `Prepared`
 handle reads no Registry at all. It returns one `DeferredClaimResult{Ref, State, Err}`
 per ref, in the order of `Refs`, and each equals what `ReadDeferredClaimState`

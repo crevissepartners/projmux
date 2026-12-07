@@ -75,8 +75,21 @@ func (c *Client) ReadDeferredClaimState(ctx context.Context, req DeferredClaimRe
 // failure returns the zero state, with the refusals ReadDeferredClaimState
 // documents.
 func (c *Client) deferredClaimIn(reg metadata.Registry, query selector.Query) (core.DeferredClaimState, error) {
+	return c.deferredClaimWith(reg, newClaimResolver(reg), query)
+}
+
+// newClaimResolver builds the selector a deferred claim read resolves its
+// Agent with. It clones the Registry, so a read of several Agents builds it
+// once; a test counts the builds through it.
+var newClaimResolver = func(reg metadata.Registry) *selector.Resolver {
+	return resources.NewResolver(reg, metadata.RuntimeObservation{}, nil)
+}
+
+// deferredClaimWith is deferredClaimIn with the selector already built over
+// reg, so a batch read resolves every Ref with one.
+func (c *Client) deferredClaimWith(reg metadata.Registry, resolver *selector.Resolver, query selector.Query) (core.DeferredClaimState, error) {
 	var out core.DeferredClaimState
-	resolution, err := resources.Resolve(reg, metadata.RuntimeObservation{}, nil, metadata.KindAgent, query)
+	resolution, err := resources.ResolveIn(resolver, metadata.KindAgent, query)
 	if err == nil {
 		err = resources.Enforce(selector.Target{Verb: selector.VerbReview, Kind: metadata.KindAgent}, query, resolution)
 	}
