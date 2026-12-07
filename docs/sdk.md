@@ -3222,5 +3222,5 @@ Each row names the code that returns it.
 | `Rename`, transaction failure (`renameRefusal`) | `*Refusal` whose `Code` classifies the cause, with the cause kept. |
 | `Rename`, `UnregisterProject` and `SetAgentProtection`, selection failure (`resourceRefusal`) | `*Refusal` with no cause. `resource-not-found` is the code when nothing matches; an invalid or ambiguous selector has its own code. An error that is not a selector failure is returned unchanged. |
 | `CreateProject` (`projectRefusal`) | `*Refusal` whose `Code` classifies the cause, with no cause kept. |
-| `CreateWindow` and `CreatePane`, a `Name` refused by the input check (`createInputs`) | `*Refusal` with `resource-name-invalid` and no cause, so `IsResourceNameInvalid` is `false`. |
+| `CreateWindow`, `CreatePane` and `CreateAgent` (tmux and process), a `Name` refused by the input check (`createInputs`) | `*Refusal` with `resource-name-invalid` and no cause, so `IsResourceNameInvalid` is `false`. |
 | `CreateWindow`, `CreatePane` and `CreateAgent`, transaction failure (`createRefusal`) | `*Refusal` with the cause kept. |

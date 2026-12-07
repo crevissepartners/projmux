@@ -318,7 +318,7 @@ func TestPersonaReasonPrefersStoreRefusalInEitherJoinOrder(t *testing.T) {
 	}
 }
 
-// TestCreateInputNameRefusalKeepsNoCause calls the public create methods with a
+// TestCreateInputNameRefusalKeepsNoCause calls the public create methods, the tmux and process Agent paths among them, with a
 // name the input check refuses. The refusal has the Code and no cause, so the
 // resource error reads see nothing.
 func TestCreateInputNameRefusalKeepsNoCause(t *testing.T) {
@@ -329,7 +329,9 @@ func TestCreateInputNameRefusalKeepsNoCause(t *testing.T) {
 	ctx := context.Background()
 	_, windowErr := c.CreateWindow(ctx, core.CreateWindowRequest{Project: "uid:project-example", Name: "."})
 	_, paneErr := c.CreatePane(ctx, core.CreatePaneRequest{Project: "uid:project-example", Window: "uid:window-example", Name: "."})
-	for name, err := range map[string]error{"CreateWindow": windowErr, "CreatePane": paneErr} {
+	_, agentErr := c.CreateAgent(ctx, core.CreateAgentRequest{Project: "uid:project-example", Window: "uid:window-example", Name: "."})
+	_, processErr := c.CreateAgent(ctx, core.CreateAgentRequest{Project: "uid:project-example", Host: "process", Detach: true, Name: "."})
+	for name, err := range map[string]error{"CreateWindow": windowErr, "CreatePane": paneErr, "CreateAgent": agentErr, "CreateAgent process": processErr} {
 		var r *Refusal
 		if !errors.As(err, &r) || r.Code != CodeResourceNameInvalid {
 			t.Errorf("%s: %T %v", name, err, err)
