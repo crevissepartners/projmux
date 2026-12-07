@@ -330,7 +330,15 @@ func (r agentProcessRead) snapshot(view runtimeservice.ProcessHostObservation, s
 		Binding: r.public, Provider: view.Provider, State: view.State, Running: view.Turn, Protocol: view.Protocol, Actions: append([]string(nil), view.Actions...), Pending: view.Pending,
 		Attention: r.attention(), OwnerMode: view.OwnerMode, Host: publicProcessIdentity(view.Host), Child: publicProcessIdentity(view.Child),
 		Sequence: sequence, Exit: publicProcessExit(view.Exit),
+		Compaction: publicProcessCompaction(view.Compaction),
 	}
+}
+
+func publicProcessCompaction(compaction *processhost.Compaction) *core.AgentProcessCompaction {
+	if compaction == nil {
+		return nil
+	}
+	return &core.AgentProcessCompaction{StartedAt: compaction.StartedAt}
 }
 
 func (r agentProcessRead) batch(events runtimeservice.ProcessHostEvents) core.AgentProcessEventBatch {

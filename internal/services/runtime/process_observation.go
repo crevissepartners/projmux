@@ -39,6 +39,9 @@ type ProcessHostObservation struct {
 	// Reads are the read requests the owner serves, separate from Actions;
 	// an owner that leaves them out serves none (ProcessHostReads).
 	Reads []string `json:",omitempty"`
+	// Compaction is the context compaction running now. An owner that predates
+	// the field leaves it out.
+	Compaction *processhost.Compaction `json:",omitempty"`
 }
 
 // ProcessSchemaBinding converts a Registry process binding to the host's
