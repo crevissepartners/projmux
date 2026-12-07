@@ -3,6 +3,8 @@ package projmux
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"testing"
 
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -147,6 +149,7 @@ func TestPersonaAndProfileReasonsEqualInternalReads(t *testing.T) {
 		{"profile refusal", scope, "", false, profile.ReasonOutOfScope, true},
 		{"unrelated", errors.New("boom"), "", false, "", false},
 		{"profile restore failure", &profile.RestoreError{Name: "p", BackupPath: "/backup", WriteError: &profile.Error{Reason: profile.ReasonInstructionsNotFound, Name: "p", Detail: "does not exist"}, RestoreError: errors.New("restore failed")}, "", false, profile.ReasonInstructionsNotFound, true},
+		{"profile restore failure from I/O errors", &profile.RestoreError{Name: "p", BackupPath: "/backup", WriteError: &fs.PathError{Op: "write", Path: "/p.toml", Err: errors.New("disk full")}, RestoreError: &os.LinkError{Op: "link", Old: "/backup", New: "/p.toml", Err: errors.New("denied")}}, "", false, "", false},
 		{"profile resume unavailable", &mutationruntime.ProfileResumeError{Name: "p", Reason: "profile-not-found", Detail: "gone"}, "", false, "", false},
 	}
 	paths := []struct {
@@ -266,6 +269,19 @@ func TestProfileReasonFollowsTypedCausesOnly(t *testing.T) {
 	}
 	if reason, ok := ProfileReason(err); !ok || reason != profile.ReasonInstructionsNotFound || reason != profile.ReasonOf(err) {
 		t.Errorf("restore failure ProfileReason %q %v", reason, ok)
+	}
+	pathErr := &fs.PathError{Op: "write", Path: "/p.toml", Err: errors.New("disk full")}
+	linkErr := &os.LinkError{Op: "link", Old: "/backup", New: "/p.toml", Err: errors.New("denied")}
+	err = profileRefusal(&profile.RestoreError{Name: "p", BackupPath: "/backup", WriteError: pathErr, RestoreError: linkErr})
+	r = nil
+	if !errors.As(err, &r) || r.Code != CodeProfileRestoreFailed {
+		t.Fatalf("I/O restore failure outer refusal: %T %v", err, err)
+	}
+	if reason, ok := ProfileReason(err); ok || reason != "" || profile.ReasonOf(err) != "" {
+		t.Errorf("I/O restore failure ProfileReason %q %v", reason, ok)
+	}
+	if !errors.Is(err, pathErr) || !errors.Is(err, linkErr) {
+		t.Errorf("I/O restore failure lost a cause: %v", err)
 	}
 	err = resumeRefusal(&mutationruntime.ProfileResumeError{Name: "p", Reason: "profile-not-found", Detail: "gone"})
 	r = nil

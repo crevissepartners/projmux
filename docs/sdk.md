@@ -3178,32 +3178,32 @@ object, including a byte order mark or a comment), `hooks-invalid` or
 ## Reading the cause of a refusal
 
 A `*Refusal` can hold the error that caused it, and `Refusal.Unwrap` returns it.
-The functions below read that chain. They add no refusal and change no existing
-`Code`, text or JSON; each gives the answer a check on the internal cause gives
-for the same error.
+The functions below look for one typed value anywhere in that chain, as
+`errors.Is` and `errors.As` do. They add no refusal and change no existing
+`Code`, text or JSON; each gives the answer the same check on the internal
+cause gives for the same error.
 
-| Function | Reads |
+| Function | Returns `true` when the chain holds |
 | --- | --- |
-| `IsResourceNotFound(err)` | A resource uid that could not be resolved. |
-| `IsResourceNameConflict(err)` | An explicit name that another resource of the kind already uses. |
-| `IsResourceNameInvalid(err)` | A name that cannot be a stable query key. |
-| `PersonaReason(err)` | The persona refusal token and `true`, or `"", false`. It reads a persona store refusal, then the restart-specific refusals of persona attach, detach and relaunch; a chain with both reports the store refusal. |
-| `ProfileReason(err)` | The profile refusal token and `true`, or `"", false`. |
-| `ProcessDeleteRefusalOf(err)` | The token and runtime of a refused process Agent delete and `true`, or `"", "", false`. The runtime is empty when the refusal names none. |
+| `IsResourceNotFound(err)` | The not-found cause of a resource uid. |
+| `IsResourceNameConflict(err)` | The cause of an explicit name that another resource of the kind already uses. |
+| `IsResourceNameInvalid(err)` | The cause of a name that cannot be a stable query key. |
+| `PersonaReason(err)` | A persona store refusal, or else a restart-specific persona refusal. It returns that refusal's token and `true`, or `"", false`. |
+| `ProfileReason(err)` | A profile refusal. It returns that refusal's token and `true`, or `"", false`. |
+| `ProcessDeleteRefusalOf(err)` | The typed refusal of a process Agent delete. It returns its token and runtime (empty when the refusal names none) and `true`, or `"", "", false`. |
 
-`PersonaReason`, `ProfileReason` and `ProcessDeleteRefusalOf` read the typed
-cause that the error chain holds, and only that. Where a path returns the
-refusal with its cause (Agent create, relaunch, resume, delete and stop, and
-persona attach and detach) the typed cause is in the chain and is read. Where a
-path returns a token as `Code` only, or the chain holds no typed cause, they
-find nothing: read `Code` there. Two cases differ from what the outer `Code`
-suggests:
+Each function reports only a typed value that is in the chain. A path that
+returns the refusal as a `*Refusal` with a `Code` and no cause has no typed value
+for these functions to find: read `Code` there. Whether a path that does keep its
+cause has such a value depends on what failed, not on the path. Examples:
 
-- A failed profile restore has the outer `Code` `profile-restore-failed`, and
-  its chain holds the refusal of the failed write, so `ProfileReason` reads that
-  inner token (for example `profile-instructions-not-found`) and returns `true`.
+- A failed profile restore has the outer `Code` `profile-restore-failed`. Its
+  chain holds the error of the failed write and the error of the failed restore.
+  `ProfileReason` is `true` only when one of them is a profile refusal (for
+  example `profile-instructions-not-found`). When both are I/O errors it
+  returns `"", false`, and both I/O errors stay in the chain.
 - A resume of an Agent whose recorded profile is gone has the `Code`
-  `profile-resume-unavailable`, and its chain holds no profile refusal, so
+  `profile-resume-unavailable`. Its chain holds no profile refusal, so
   `ProfileReason` returns `"", false`.
 
 Refusals can sit side by side in one joined error, so `PersonaReason` and
@@ -3213,13 +3213,13 @@ order they are joined in.
 
 ### Error shape per path
 
-`IsResource*` sees the cause only where the shape below says it is carried.
+`IsResource*` finds a cause only where the shape below says the cause is kept.
 
 | Path | Shape |
 | --- | --- |
 | `Rename`, target check before the transaction (missing Window, Pane or Agent) | The bare not-found cause, not a `*Refusal`. |
-| `Rename`, transaction failure | `*Refusal` with `resource-not-found`, `resource-name-conflict` or `resource-name-invalid`, and the cause. |
-| `Rename`, selection | `*Refusal` with `Code` only. |
-| `CreateProject` | `*Refusal` with `resource-name-conflict`, `resource-name-invalid` or `resource-name-exhausted`, and no cause. |
-| `CreateWindow`, `CreatePane`, `CreateAgent` | `*Refusal` with the same name codes, and the cause. |
+| `Rename`, transaction failure | `*Refusal` whose `Code` classifies the cause, with the cause kept. |
+| `Rename`, selection | `*Refusal` with no cause. |
+| `CreateProject` | `*Refusal` whose `Code` classifies the cause, with no cause kept. |
+| `CreateWindow`, `CreatePane`, `CreateAgent` | `*Refusal` with the cause kept. |
 | Selection by `SetAgentProtection`, `UnregisterProject` and other selector reads | `*Refusal` with no cause. `resource-not-found` is the code when nothing matches; an invalid or ambiguous selector has its own code. |
