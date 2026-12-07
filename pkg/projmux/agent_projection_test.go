@@ -80,6 +80,7 @@ func agentProjectionRegistry() (metadata.Registry, []string) {
 	})
 	add("agent-full", func(a *metadata.Agent) {
 		fillAgentProjectionFields(reflect.ValueOf(a).Elem())
+		a.Metadata.UID, a.Metadata.Name = "agent-full", "agent-full"
 		a.Metadata.OwnerRef = &metadata.OwnerRef{Kind: metadata.KindWindow, UID: "window-p"}
 		a.Status.Phase, a.Status.PaneRef = metadata.PhaseRunning, "pane-p"
 		a.Status.Interaction = metadata.AgentInteraction{Kind: metadata.InteractionIdle, ObservedAt: now, Source: "hook"}
