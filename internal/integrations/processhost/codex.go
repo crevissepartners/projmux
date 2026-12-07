@@ -223,6 +223,7 @@ type codexAdapter struct {
 	// waits. A bounded queue preserves start/interrupt reply ordering.
 	control           chan struct{}
 	awaitingReply     bool                          // guarded by p.mu
+	startedTurn       string                        // guarded by p.mu; last turn/started read
 	replyQueue        []codexappserver.Notification // guarded by p.mu
 	notificationFence chan chan struct{}
 	// FIFO replay horizon: the last Events admitted deliveries, including
@@ -406,6 +407,7 @@ func (c *codexAdapter) deliver(ctx context.Context, a Authority, operation, prom
 		return UserTurnDelivery{WriteAttempted: true}, ErrClosed
 	}
 	if mode == UserTurnStart {
+		p.endCompactionLocked()
 		p.turn = turn
 		c.rememberProviderTurnLocked(turn)
 		p.emitLocked("turn-submitted", nil, nil)
@@ -513,6 +515,7 @@ func (c *codexAdapter) peer(ctx context.Context, a Authority, operation, prompt 
 		return UserTurnDelivery{}, ErrClosed
 	}
 	if mode == UserTurnStart {
+		p.endCompactionLocked()
 		p.turn = turn
 		c.rememberProviderTurnLocked(turn)
 		p.emitLocked("turn-submitted", nil, nil)
@@ -813,6 +816,12 @@ func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 		}
 		if p.turn == identity.TurnID {
 			// The notification for a host-submitted turn can precede its reply.
+			// Its first one is where that turn starts on the wire: a compaction
+			// read before it that does not name the turn belongs to an earlier one.
+			if c.startedTurn != p.turn && p.compactionTurn != p.turn {
+				p.endCompactionLocked()
+			}
+			c.startedTurn = p.turn
 			p.emitLocked("provider-event", n.Params, nil)
 			return nil
 		}
@@ -822,7 +831,8 @@ func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 		if p.activeCriticalLocked() >= p.host.limits.Events {
 			return ErrBusy
 		}
-		p.turn = identity.TurnID
+		p.endCompactionLocked()
+		p.turn, c.startedTurn = identity.TurnID, identity.TurnID
 		c.rememberProviderTurnLocked(p.turn)
 		clear(p.usedRequests)
 		p.emitLocked("provider-turn-started", n.Params, nil)
@@ -831,6 +841,7 @@ func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 			return ErrStale
 		}
 		p.expireLocked()
+		p.endCompactionLocked()
 		p.emitLocked("turn-result", n.Params, nil)
 		p.turn, p.interrupt = "", ""
 		p.interruptAck = false
@@ -839,6 +850,7 @@ func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 		if identity.TurnID != "" && identity.TurnID != p.turn {
 			return ErrStale
 		}
+		c.observeCompactionLocked(n)
 		p.emitLocked("provider-event", n.Params, nil)
 	}
 	return nil

@@ -902,6 +902,9 @@ or provider and never records a Wait.
   (device and inode) is the identity of the socket `ReadAgentProcess` read;
   pass it back as `AgentProcessRequest.OwnerSocket` to refuse a replaced
   socket (a zero `Inode` skips the check).
+- `Compaction` is set while the provider compacts its context, with `StartedAt`
+  as the time the owner observed the start. It is nil otherwise, in a final
+  Snapshot, and from an owner built before the field.
 - An owner proven gone before any read is a `CodeProcessOwnerUnreachable`
   refusal (`ErrProcessOwnerUnreachable`, unchanged) whose `Refusal.Reason` is
   `owner-identity-gone` (recorded owner process absent or reused),

@@ -158,6 +158,18 @@ func codexFixture(mode string) {
 					emit("item/agentMessage/delta", map[string]any{"threadId": "thread", "turnId": current, "delta": "before reply"})
 				}
 			}
+			if len(p.Input) > 0 && p.Input[0].Text == "refuse" {
+				_ = out.Encode(map[string]any{"id": message.ID, "error": map[string]any{"code": -32000, "message": "turn refused"}})
+				continue
+			}
+			if len(p.Input) > 0 && strings.HasPrefix(p.Input[0].Text, "compact-first") {
+				// A compaction ahead of its turn's own start, naming that turn or none.
+				params := map[string]any{"threadId": "thread", "item": map[string]string{"id": "early", "type": "contextCompaction"}, "startedAtMs": 1}
+				if p.Input[0].Text == "compact-first-owned" {
+					params["turnId"] = current
+				}
+				emit("item/started", params)
+			}
 			// Intentionally send the first notification before the turn/start reply.
 			emit("turn/started", map[string]any{"threadId": "thread", "turn": map[string]string{"id": current}})
 			reply(map[string]any{"turn": map[string]string{"id": current}})
@@ -176,7 +188,13 @@ func codexFixture(mode string) {
 				_ = out.Encode(map[string]any{"id": 1, "method": "item/commandExecution/requestApproval", "params": params})
 				params = map[string]any{"threadId": "thread", "turnId": current, "itemId": "question", "isBlocking": true, "questions": []any{map[string]any{"id": "q", "question": "Pick", "options": []any{map[string]string{"label": "A"}, map[string]string{"label": "B"}}}}}
 				_ = out.Encode(map[string]any{"id": "1", "method": "item/tool/requestUserInput", "params": params})
-			case "hold":
+			case "hold", "compact-first", "compact-first-owned":
+			case "compact-hold":
+				emit("item/started", map[string]any{"threadId": "thread", "turnId": current, "item": map[string]string{"id": "compaction", "type": "contextCompaction"}, "startedAtMs": 1})
+			case "compact-idle":
+				// A compaction item that names no turn outlives the completed one.
+				complete()
+				emit("item/started", map[string]any{"threadId": "thread", "item": map[string]string{"id": "compaction", "type": "contextCompaction"}, "startedAtMs": 1})
 			case "flood":
 				for range 1024 {
 					_, _ = os.Stderr.Write([]byte(strings.Repeat("e", 1024)))

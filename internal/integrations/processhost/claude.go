@@ -795,6 +795,7 @@ func (p *Handle) consumeFrame(raw, payload []byte) error {
 		Type          string          `json:"type"`
 		Subtype       string          `json:"subtype"`
 		Session       string          `json:"session_id"`
+		Status        json.RawMessage `json:"status"`
 		RequestID     string          `json:"request_id"`
 		Event         json.RawMessage `json:"event"`
 		ParentToolUse json.RawMessage `json:"parent_tool_use_id"`
@@ -825,6 +826,7 @@ func (p *Handle) consumeFrame(raw, payload []byte) error {
 	switch frame.Type {
 	case "system":
 		if frame.Subtype != "init" {
+			p.observeClaudeCompactionLocked(frame.Subtype, frame.Status)
 			p.emitLocked("provider-event", payload, nil)
 			return nil
 		}
@@ -909,6 +911,7 @@ func (p *Handle) consumeFrame(raw, payload []byte) error {
 		}
 		p.providerTurnFrameLocked()
 		p.expireLocked()
+		p.endCompactionLocked()
 		if len(p.unattributed) > 0 {
 			evidence, _ := json.Marshal(map[string]any{"joinedInputs": p.unattributed})
 			p.emitLocked("joined-input-unattributed", evidence, nil)

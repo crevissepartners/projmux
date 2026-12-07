@@ -155,6 +155,9 @@ type Handle struct {
 	interruptAck           bool
 	usedTurns              map[string]bool
 	usedTurnOrder          []string
+	compaction             *Compaction
+	compactionItem         string // Provider identities of compaction.
+	compactionTurn         string
 	asyncQuestions         []AsyncQuestion
 	asyncQuestionTimer     *time.Timer
 	asyncTimerGeneration   uint64
@@ -202,6 +205,7 @@ type Snapshot struct {
 	Diagnostic                                string
 	Exit                                      *Exit
 	Resume                                    *ResumeHistory
+	Compaction                                *Compaction
 	ownerStopped                              bool
 }
 
@@ -788,6 +792,7 @@ func (p *Handle) snapshotLocked() Snapshot {
 		s.Pending = append(s.Pending, cloneRequest(p.requests[id]))
 	}
 	s.AsyncQuestions = p.asyncSnapshotLocked()
+	s.Compaction = p.compactionSnapshotLocked()
 	return s
 }
 

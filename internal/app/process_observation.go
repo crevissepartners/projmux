@@ -27,6 +27,7 @@ func newProcessHostObservation(binding processhost.Binding, host, child coremeta
 		Turn: snap.Turn != "", Pending: len(snap.Pending),
 		Coordination: claudeCoordinationVersion,
 		Reads:        advertisedProcessHostReads(),
+		Compaction:   snap.Compaction,
 	}
 }
 

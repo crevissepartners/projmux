@@ -38,6 +38,9 @@ type droppedLine struct {
 	size       int
 	fields     map[string]any
 	unreadable string
+	// nullStatus keeps an explicit null status, which ends a compaction where
+	// an absent one says nothing.
+	nullStatus bool
 }
 
 func (d droppedLine) text(path string) string {
@@ -52,7 +55,12 @@ func (d droppedLine) text(path string) string {
 
 // marker is the frame the host reads in place of the line.
 func (d droppedLine) marker(limit int) ([]byte, error) {
-	return d.encode(limit, d.fields)
+	fields := d.fields
+	if d.nullStatus {
+		fields = maps.Clone(fields)
+		fields["status"] = nil
+	}
+	return d.encode(limit, fields)
 }
 
 // payload is the marker an event retains. Like any frame it stays below limit,
@@ -131,6 +139,7 @@ func (r *claudeLines) drop(complete bool) (*droppedLine, error) {
 	dropped := &droppedLine{size: source.size}
 	if ok {
 		dropped.fields, dropped.unreadable = skim.result()
+		dropped.nullStatus = *skim.nullStatus
 	}
 	return dropped, nil
 }
@@ -221,11 +230,14 @@ type frameSkim struct {
 	fields map[string]any
 	// rejected holds the paths whose present value was not retained.
 	rejected map[string]bool
+	// nullStatus says the last root status was an explicit null. It is the only
+	// null remembered, so a line naming many null members retains nothing more.
+	nullStatus *bool
 }
 
 // skimFrame walks one JSON object and keeps only the fields in skimPaths.
 func skimFrame(s *lineSource) (frameSkim, bool) {
-	skim := frameSkim{fields: make(map[string]any), rejected: make(map[string]bool)}
+	skim := frameSkim{fields: make(map[string]any), rejected: make(map[string]bool), nullStatus: new(bool)}
 	if c, ok := s.token(); !ok || c != '{' || !skim.object(s, "") {
 		return skim, false
 	}
@@ -312,6 +324,9 @@ func (k frameSkim) member(s *lineSource, path string) bool {
 	case !ok:
 		return false
 	case literal == "null": // absent, as in a decoded frame
+		if path == "status" {
+			*k.nullStatus = true
+		}
 	case kind == skimBool && (literal == "true" || literal == "false"):
 		k.keep(path, literal == "true")
 	default:
@@ -376,11 +391,13 @@ func (k frameSkim) reject(path string) {
 		return
 	}
 	k.rejected[path] = true
+	*k.nullStatus = *k.nullStatus && path != "status"
 	k.put(path, nil)
 }
 
 func (k frameSkim) keep(path string, value any) {
 	delete(k.rejected, path)
+	*k.nullStatus = *k.nullStatus && path != "status"
 	k.put(path, value)
 }
 

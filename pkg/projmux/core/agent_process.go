@@ -58,6 +58,12 @@ type AgentProcessExit struct {
 	Signal string `json:"signal,omitempty"`
 }
 
+// AgentProcessCompaction is a context compaction a provider is running.
+// StartedAt is when the owner observed its start, in UTC.
+type AgentProcessCompaction struct {
+	StartedAt time.Time `json:"startedAt"`
+}
+
 // AgentProcessSnapshot is one observation of a process Agent's generation.
 // Running reports a provider turn in progress and Pending the number of open
 // control requests; read their display IDs with ListQuestions and
@@ -70,6 +76,8 @@ type AgentProcessExit struct {
 // Running and Actions contains "interrupt". OwnerSocket is the identity of the
 // owner socket this ReadAgentProcess read, nil in a final Snapshot and in an
 // event batch's Snapshot.
+// Compaction is set while the provider compacts its context and nil otherwise,
+// including in a final Snapshot and from an owner that predates the field.
 // Exit is set only from actual Wait evidence. Provider session and connection
 // identifiers, request content and control credentials never appear here;
 // read session IDs with ListAgentSessions.
@@ -88,6 +96,8 @@ type AgentProcessSnapshot struct {
 	OwnerSocket *AgentProcessSocket `json:"ownerSocket,omitempty"`
 	Sequence    uint64              `json:"sequence,omitempty"`
 	Exit        *AgentProcessExit   `json:"exit,omitempty"`
+
+	Compaction *AgentProcessCompaction `json:"compaction,omitempty"`
 }
 
 // AgentProcessEvent is one provider event. Payload is JSON with the same value
