@@ -406,6 +406,7 @@ func (c *codexAdapter) deliver(ctx context.Context, a Authority, operation, prom
 		return UserTurnDelivery{WriteAttempted: true}, ErrClosed
 	}
 	if mode == UserTurnStart {
+		p.endCompactionLocked()
 		p.turn = turn
 		c.rememberProviderTurnLocked(turn)
 		p.emitLocked("turn-submitted", nil, nil)
@@ -513,6 +514,7 @@ func (c *codexAdapter) peer(ctx context.Context, a Authority, operation, prompt 
 		return UserTurnDelivery{}, ErrClosed
 	}
 	if mode == UserTurnStart {
+		p.endCompactionLocked()
 		p.turn = turn
 		c.rememberProviderTurnLocked(turn)
 		p.emitLocked("turn-submitted", nil, nil)

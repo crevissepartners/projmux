@@ -41,10 +41,11 @@ func (p *Handle) compactionSnapshotLocked() *Compaction {
 // observeClaudeCompactionLocked follows the system frames of a Claude
 // compaction. A status frame without a status field says nothing about it.
 func (p *Handle) observeClaudeCompactionLocked(subtype string, status json.RawMessage) {
+	var value string
 	switch {
 	case subtype == "compact_boundary", subtype == "status" && string(status) == "null":
 		p.endCompactionLocked()
-	case subtype == "status" && string(status) == `"compacting"`:
+	case subtype == "status" && json.Unmarshal(status, &value) == nil && value == "compacting":
 		p.startCompactionLocked("")
 	}
 }

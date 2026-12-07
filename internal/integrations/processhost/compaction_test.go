@@ -1,9 +1,12 @@
 package processhost
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -275,5 +278,137 @@ func TestCodexCompactionEndsWithTurnAndProvider(t *testing.T) {
 				t.Fatalf("compaction wrote the Registry: %d, want %d", writes.Load(), bound)
 			}
 		})
+	}
+}
+
+// codexCompacting starts a turn whose fixture answer puts a compaction on the
+// wire, and waits until the host has read it.
+func codexCompacting(t *testing.T, mode, prompt string) *CodexHandle {
+	t.Helper()
+	c, _, _ := codexStart(t, testHost(t, nil), mode)
+	if err := c.Turn(context.Background(), codexAuthority(c), "first", prompt); err != nil {
+		t.Fatal(err)
+	}
+	observeUntil(t, c.handle, func(s Snapshot) bool { return s.Compaction != nil && (s.Turn == "") == (prompt == "compact-idle") })
+	return c
+}
+
+func deliverPeer(c *CodexHandle, operation, envelope string) (UserTurnDelivery, error) {
+	return c.DeliverPeerContext(context.Background(), codexAuthority(c), operation, envelope, func(context.Context) error { return nil })
+}
+
+func TestCodexCompactionEndsWhenTheHostStartsATurn(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start func(*CodexHandle) error
+	}{
+		{"user turn", func(c *CodexHandle) error {
+			return c.Turn(context.Background(), codexAuthority(c), "next", "hold")
+		}},
+		{"peer turn", func(c *CodexHandle) error {
+			d, err := deliverPeer(c, "next", "hold")
+			if err == nil && d.Mode != UserTurnStart {
+				return fmt.Errorf("peer delivery mode %q", d.Mode)
+			}
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := codexCompacting(t, "codex-peer-normal", "compact-idle")
+			if err := tc.start(c); err != nil {
+				t.Fatal(err)
+			}
+			if got := compactionOf(t, c.handle); got != nil {
+				t.Fatalf("compaction left after a new turn: %+v", got)
+			}
+		})
+	}
+}
+
+func TestCodexCompactionSurvivesInputThatStartsNoTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name, prompt string
+		send         func(*testing.T, *CodexHandle)
+	}{
+		{"steer", "compact-hold", func(t *testing.T, c *CodexHandle) {
+			d, err := c.DeliverUserTurn(context.Background(), codexAuthority(c), "steer", "continue")
+			if err != nil || d.Mode != UserTurnSteer {
+				t.Fatalf("steer: %+v %v", d, err)
+			}
+		}},
+		{"peer inject", "compact-hold", func(t *testing.T, c *CodexHandle) {
+			d, err := deliverPeer(c, "inject", "context")
+			if err != nil || d.Mode != PeerHistoryInject {
+				t.Fatalf("inject: %+v %v", d, err)
+			}
+		}},
+		{"refused user turn", "compact-idle", func(t *testing.T, c *CodexHandle) {
+			if err := c.Turn(context.Background(), codexAuthority(c), "next", "refuse"); err == nil {
+				t.Fatal("turn was not refused")
+			}
+		}},
+		{"refused peer turn", "compact-idle", func(t *testing.T, c *CodexHandle) {
+			if _, err := deliverPeer(c, "next", "refuse"); err == nil {
+				t.Fatal("peer turn was not refused")
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := codexCompacting(t, "codex-peer-normal", tc.prompt)
+			started := compactionOf(t, c.handle)
+			tc.send(t, c)
+			if got := compactionOf(t, c.handle); got == nil || !got.StartedAt.Equal(started.StartedAt) {
+				t.Fatalf("input that started no turn changed it: %+v, want %+v", got, started)
+			}
+		})
+	}
+}
+
+// feedClaudeLine passes one line through the bounded reader, as stdout does.
+func feedClaudeLine(t *testing.T, p *Handle, frame string) {
+	t.Helper()
+	lines := &claudeLines{reader: bufio.NewReaderSize(strings.NewReader(frame+"\n"), 4096), limit: p.host.limits.FrameBytes}
+	_, dropped, err := lines.next()
+	if err != nil || dropped == nil {
+		t.Fatalf("line was not over the limit: %v", err)
+	}
+	if err := p.consumeDropped(*dropped); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClaudeCompactionReadsAnOversizeStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+		ends         bool
+	}{
+		{"explicit null", `"status":null,`, true},
+		{"no status", "", false},
+		{"null then replaced", `"status":null,"status":"compacting",`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var writes atomic.Int64
+			p := claudeHolding(t, &writes)
+			feedClaude(t, p, claudeCompacting)
+			large := strings.Repeat("A", p.host.limits.FrameBytes)
+			feedClaudeLine(t, p, `{"type":"system","subtype":"status",`+tc.status+`"session_id":"session","compact_error":"`+large+`"}`)
+			if got := compactionOf(t, p); (got == nil) != tc.ends {
+				t.Fatalf("compaction: %+v, want ended=%t", got, tc.ends)
+			}
+			// The retained event is the same as before: a null status is not added.
+			found := eventsOf(p, "provider-event")
+			if last := found[len(found)-1].Raw; bytes.Contains(last, []byte(`"status":null`)) {
+				t.Fatalf("dropped event gained a field: %s", last)
+			}
+		})
+	}
+}
+
+func TestClaudeCompactionReadsAnEscapedStatus(t *testing.T) {
+	var writes atomic.Int64
+	p := claudeHolding(t, &writes)
+	feedClaude(t, p, `{"type":"system","subtype":"status","status":"compact\u0069ng","session_id":"session"}`)
+	if compactionOf(t, p) == nil {
+		t.Fatal("escaped status did not start a compaction")
 	}
 }
