@@ -48,10 +48,9 @@ func TestReadDeferredClaimStatesEqualsSingleReads(t *testing.T) {
 	if err := os.WriteFile(damaged, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	refs = append(refs, "uid:agent-missing", refs[len(refs)-1])
-	if len(refs) < 3 {
-		t.Fatalf("need at least three refs: %v", refs)
-	}
+	// A ref that selects nothing, a ref that does not parse and a blank ref each
+	// fail alone, between a duplicate of a good one.
+	refs = append(refs, "uid:agent-missing", "uid:", " ", refs[len(refs)-1])
 
 	counts := countSnapshotReads(t, nil)
 	got, err := c.ReadDeferredClaimStates(ctx, DeferredClaimsRequest{Refs: refs})
@@ -81,8 +80,8 @@ func TestReadDeferredClaimStatesEqualsSingleReads(t *testing.T) {
 			missing++
 		}
 	}
-	if refused == 0 || missing == 0 {
-		t.Fatalf("fixture must cover a damaged claim and a missing Agent: %d %d", refused, missing)
+	if refused == 0 || missing < 3 {
+		t.Fatalf("fixture must cover a damaged claim, a missing Agent, a malformed and a blank ref: %d %d", refused, missing)
 	}
 
 	// A prepared handle reads no Registry at all and gives the same results.
@@ -100,6 +99,7 @@ func TestReadDeferredClaimStatesEqualsSingleReads(t *testing.T) {
 }
 
 // Call-level inputs refuse as the single read refuses them and read nothing.
+// A bad ref is not one of them: it is that ref's own result.
 func TestReadDeferredClaimStatesCallRefusals(t *testing.T) {
 	ctx := context.Background()
 	c, _ := graphFixtureClient(t, graphFixtureRegistry(t))
@@ -111,7 +111,6 @@ func TestReadDeferredClaimStatesCallRefusals(t *testing.T) {
 		request DeferredClaimsRequest
 		code    Code
 	}{
-		"blank ref":        {DeferredClaimsRequest{Refs: []string{"uid:agent-a", " "}}, CodeSelectorInvalid},
 		"foreign snapshot": {DeferredClaimsRequest{Refs: []string{"uid:agent-a"}, Prepared: foreign}, CodePreparedSnapshotInvalid},
 		"zero snapshot":    {DeferredClaimsRequest{Refs: []string{"uid:agent-a"}, Prepared: &PreparedRegistrySnapshot{}}, CodePreparedSnapshotInvalid},
 	} {

@@ -2,10 +2,8 @@ package projmux
 
 import (
 	"context"
-	"strings"
 
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
-	"github.com/crevissepartners/projmux/internal/core/selector"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
@@ -34,30 +32,19 @@ type DeferredClaimResult struct {
 // ReadDeferredClaimStates observes the deferred first-input claim of every
 // Agent in req.Refs with one Registry read, instead of one read per Agent.
 // Each result equals what ReadDeferredClaimState returns for that Ref with the
-// same Project and Window, error included, so one Agent's missing, ambiguous
-// or damaged claim does not hide the others. Results keep the order of
+// same Project and Window, error included, so one blank, malformed, missing,
+// ambiguous or damaged Ref does not hide the others. Results keep the order of
 // req.Refs; an empty Refs returns an empty slice and reads nothing.
 //
 // The Registry is read once when Prepared is nil and not at all when it is
 // set. Claim records are read on every call, with no claim guard, and nothing
-// is written. A call-level failure returns no results: a blank Ref, an
-// invalid Project or Window, an unusable Client or handle (the refusals
-// ReadDeferredClaimState gives for them), a Registry that cannot be read, or
-// cancellation, which is checked on entry and before returning success.
+// is written. A call-level failure returns no results: an unusable Client or
+// handle (the refusals ReadDeferredClaimState gives for them), a Registry that
+// cannot be read, or cancellation, which is checked on entry and before
+// returning success.
 func (c *Client) ReadDeferredClaimStates(ctx context.Context, req DeferredClaimsRequest) ([]DeferredClaimResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
-	}
-	queries := make([]selector.Query, len(req.Refs))
-	for i, ref := range req.Refs {
-		if strings.TrimSpace(ref) == "" {
-			return nil, &Refusal{Code: CodeSelectorInvalid, message: "DeferredClaimsRequest.Refs must each name one Agent"}
-		}
-		query, err := mutationQuery(core.KindAgent, ref, req.Project, req.Window, "DeferredClaimsRequest")
-		if err != nil {
-			return nil, resourceRefusal(err)
-		}
-		queries[i] = query
 	}
 	if c.pathsErr != nil {
 		return nil, resourceRefusal(c.pathsErr)
@@ -81,9 +68,14 @@ func (c *Client) ReadDeferredClaimStates(ctx context.Context, req DeferredClaims
 		// Selection clones the Registry, so the shared handle is never written.
 		reg = req.Prepared.registry
 	}
-	for i, query := range queries {
-		state, err := c.deferredClaimIn(reg, query)
-		results[i] = DeferredClaimResult{Ref: req.Refs[i], State: state, Err: err}
+	for i, ref := range req.Refs {
+		result := DeferredClaimResult{Ref: ref}
+		if query, err := deferredClaimQuery(ref, req.Project, req.Window); err != nil {
+			result.Err = err
+		} else {
+			result.State, result.Err = c.deferredClaimIn(reg, query)
+		}
+		results[i] = result
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

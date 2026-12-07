@@ -37,9 +37,14 @@ func preparedReReadsOnOneChangedField(t *testing.T, change func(*store.RegistryF
 	if next == first || refreshed.Reused || counts.loads != 2 {
 		t.Fatalf("one changed identity field reused the handle: same=%v %+v %+v", next == first, counts, refreshed)
 	}
-	// The new handle carries the identity the file now reports, not the old one.
-	if refreshed.Identity != nil && *refreshed.Identity == *reuse.Identity {
-		t.Fatalf("refreshed identity equals the old one: %+v", refreshed.Identity)
+	// Both stats around the read agree, so the new handle carries exactly the
+	// identity the file reports with that one field changed.
+	want := *reuse.Identity
+	changed := store.RegistryFileIdentity{Device: want.Device, Inode: want.Inode, Size: want.Size, ModTimeNanoseconds: want.ModTimeNanoseconds,
+		ChangeTimeSeconds: want.ChangeTimeSeconds, ChangeTimeNanoseconds: want.ChangeTimeNanoseconds}
+	change(&changed)
+	if refreshed.Identity == nil || *refreshed.Identity != publicRegistryFileIdentity(changed) || *refreshed.Identity == want {
+		t.Fatalf("refreshed identity %+v, want %+v (old %+v)", refreshed.Identity, publicRegistryFileIdentity(changed), want)
 	}
 }
 
@@ -57,4 +62,12 @@ func TestPreparedSnapshotReReadsWhenSizeChanges(t *testing.T) {
 
 func TestPreparedSnapshotReReadsWhenModTimeChanges(t *testing.T) {
 	preparedReReadsOnOneChangedField(t, func(i *store.RegistryFileIdentity) { i.ModTimeNanoseconds++ })
+}
+
+func TestPreparedSnapshotReReadsWhenChangeTimeSecondsChanges(t *testing.T) {
+	preparedReReadsOnOneChangedField(t, func(i *store.RegistryFileIdentity) { i.ChangeTimeSeconds++ })
+}
+
+func TestPreparedSnapshotReReadsWhenChangeTimeNanosecondsChanges(t *testing.T) {
+	preparedReReadsOnOneChangedField(t, func(i *store.RegistryFileIdentity) { i.ChangeTimeNanoseconds++ })
 }

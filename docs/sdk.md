@@ -1752,12 +1752,11 @@ reads the claims of several Agents with one Registry read. `Project`, `Window`
 and `Prepared` mean what they mean for `ReadDeferredClaimState`; a `Prepared`
 handle reads no Registry at all. It returns one `DeferredClaimResult{Ref, State, Err}`
 per ref, in the order of `Refs`, and each equals what `ReadDeferredClaimState`
-returns for that ref, error included, so one Agent's missing, ambiguous or
-damaged claim does not hide the others. Only a call-level problem returns an
-error and no results: a blank ref, an invalid `Project` or `Window`, a handle
-that is not usable, a Registry that cannot be read, or a canceled context. An
-empty `Refs` returns an empty slice and reads nothing. Nothing is written and no
-claim guard is taken.
+returns for that ref, error included, so one blank, malformed, missing,
+ambiguous or damaged ref does not hide the others. Only a call-level problem
+returns an error and no results: a handle that is not usable, a Registry that
+cannot be read, or a canceled context. An empty `Refs` returns an empty slice and
+reads nothing. Nothing is written and no claim guard is taken.
 
 ## Notification queue change signals
 
