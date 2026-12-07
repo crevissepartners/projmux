@@ -79,7 +79,7 @@ func agentProjectionRegistry() (metadata.Registry, []string) {
 		a.Spec.Workspace.AdditionalWritableRoots = []string{}
 	})
 	add("agent-full", func(a *metadata.Agent) {
-		fillResourceFields(reflect.ValueOf(a).Elem())
+		fillAgentProjectionFields(reflect.ValueOf(a).Elem())
 		a.Metadata.OwnerRef = &metadata.OwnerRef{Kind: metadata.KindWindow, UID: "window-p"}
 		a.Status.Phase, a.Status.PaneRef = metadata.PhaseRunning, "pane-p"
 		a.Status.Interaction = metadata.AgentInteraction{Kind: metadata.InteractionIdle, ObservedAt: now, Source: "hook"}
@@ -188,7 +188,7 @@ func TestPreparedAgentProjectionSharesNothing(t *testing.T) {
 	}
 	first, _ := projectRegistryAgent(&reg, uid, time.Now())
 	second, _ := projectRegistryAgent(&reg, uid, time.Now())
-	if refs := assertNoSharedMemory(t, reflect.ValueOf(first), reflect.ValueOf(second), "agent"); refs == 0 {
+	if refs := agentProjectionSharedRefs(t, reflect.ValueOf(first), reflect.ValueOf(second), "agent"); refs == 0 {
 		t.Fatal("fixture has no map, slice or pointer to compare")
 	}
 	pristine, err := json.Marshal(first)
@@ -220,24 +220,24 @@ func TestPreparedAgentProjectionSharesNothing(t *testing.T) {
 // projection copies it.
 func TestPreparedAgentProjectionFieldList(t *testing.T) {
 	want := map[string][]string{
-		"Agent":                        {"APIVersion", "Kind", "Metadata", "Spec", "Status"},
-		"ObjectMeta":                   {"UID", "Name", "Labels", "Annotations", "OwnerRef", "CreatedAt"},
-		"OwnerRef":                     {"Kind", "UID"},
-		"AgentSpec":                    {"Provider", "Workspace"},
-		"AgentWorkspace":               {"CWD", "AdditionalWritableRoots"},
-		"AgentStatus":                  {"Phase", "PaneRef", "SessionRef", "Interaction", "Activation", "Progress", "Reason", "LastTermination", "LastTransitionAt"},
-		"AgentInteraction":             {"Kind", "ObservedAt", "Source"},
-		"AgentActivation":              {"State", "ObservedAt", "Source", "Reason"},
-		"AgentProgress":                {"TurnRef", "Activity", "PlanCompleted", "PlanInProgress", "PlanTotal", "PlanTruncated", "ChangedFiles", "FilesTruncated", "ActiveItemCount", "StartedAt", "ObservedAt", "Source"},
-		"AgentSessionRef":              {"Provider", "ObservedAt", "Claude", "Codex", "Antigravity"},
-		"ClaudeSessionRef":             {"SessionID", "TranscriptPath"},
-		"CodexSessionRef":              {"ThreadID", "SessionID", "HasStartedTurn", "Endpoint", "Lifecycle", "HandoverResume"},
-		"CodexEndpointRef":             {"StateDomainID", "EndpointGenerationID"},
-		"CodexGenerationLifecycleRef":  {"State", "Operation"},
-		"CodexGenerationOperationRef":  {"ID", "Endpoint"},
-		"CodexHandoverResumeReceipt":   {"OperationID", "SuccessorEndpoint", "AgentUID", "PaneUID", "PaneRuntimeID", "PaneGeneration", "ThreadID"},
-		"AntigravitySessionRef":        {"ConversationID", "TranscriptPath"},
-		"TerminationEvidence":          {"Source", "Classification", "ObservedAt", "PaneUID", "AgentUID", "Generation", "ExitCode", "Signal", "OperationID"},
+		"Agent":                       {"APIVersion", "Kind", "Metadata", "Spec", "Status"},
+		"ObjectMeta":                  {"UID", "Name", "Labels", "Annotations", "OwnerRef", "CreatedAt"},
+		"OwnerRef":                    {"Kind", "UID"},
+		"AgentSpec":                   {"Provider", "Workspace"},
+		"AgentWorkspace":              {"CWD", "AdditionalWritableRoots"},
+		"AgentStatus":                 {"Phase", "PaneRef", "SessionRef", "Interaction", "Activation", "Progress", "Reason", "LastTermination", "LastTransitionAt"},
+		"AgentInteraction":            {"Kind", "ObservedAt", "Source"},
+		"AgentActivation":             {"State", "ObservedAt", "Source", "Reason"},
+		"AgentProgress":               {"TurnRef", "Activity", "PlanCompleted", "PlanInProgress", "PlanTotal", "PlanTruncated", "ChangedFiles", "FilesTruncated", "ActiveItemCount", "StartedAt", "ObservedAt", "Source"},
+		"AgentSessionRef":             {"Provider", "ObservedAt", "Claude", "Codex", "Antigravity"},
+		"ClaudeSessionRef":            {"SessionID", "TranscriptPath"},
+		"CodexSessionRef":             {"ThreadID", "SessionID", "HasStartedTurn", "Endpoint", "Lifecycle", "HandoverResume"},
+		"CodexEndpointRef":            {"StateDomainID", "EndpointGenerationID"},
+		"CodexGenerationLifecycleRef": {"State", "Operation"},
+		"CodexGenerationOperationRef": {"ID", "Endpoint"},
+		"CodexHandoverResumeReceipt":  {"OperationID", "SuccessorEndpoint", "AgentUID", "PaneUID", "PaneRuntimeID", "PaneGeneration", "ThreadID"},
+		"AntigravitySessionRef":       {"ConversationID", "TranscriptPath"},
+		"TerminationEvidence":         {"Source", "Classification", "ObservedAt", "PaneUID", "AgentUID", "Generation", "ExitCode", "Signal", "OperationID"},
 	}
 	for _, root := range []reflect.Type{reflect.TypeFor[metadata.Agent](), reflect.TypeFor[core.Agent]()} {
 		seen := map[string][]string{}
@@ -339,4 +339,91 @@ func TestGetAgentFromPreparedRefusals(t *testing.T) {
 	if _, err := c.ListAgentsFromPrepared(canceled, prepared, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled list: %v", err)
 	}
+}
+
+// fillAgentProjectionFields sets every exported field, through pointers, slices
+// and maps, to a non-zero value.
+func fillAgentProjectionFields(v reflect.Value) {
+	if v.Type() == reflect.TypeFor[time.Time]() {
+		v.Set(reflect.ValueOf(time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)))
+		return
+	}
+	switch v.Kind() {
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fillAgentProjectionFields(v.Elem())
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Field(i).CanSet() {
+				fillAgentProjectionFields(v.Field(i))
+			}
+		}
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		fillAgentProjectionFields(v.Index(0))
+	case reflect.Map:
+		v.Set(reflect.MakeMap(v.Type()))
+		k, x := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
+		fillAgentProjectionFields(k)
+		fillAgentProjectionFields(x)
+		v.SetMapIndex(k, x)
+	case reflect.String:
+		v.SetString("populated")
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int, reflect.Int32, reflect.Int64:
+		v.SetInt(7)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		v.SetUint(7)
+	}
+}
+
+// agentProjectionSharedRefs walks two equal values and fails when a non-nil
+// pointer, slice or map of a is the same memory as in b. It returns how many
+// references it compared.
+func agentProjectionSharedRefs(t *testing.T, a, b reflect.Value, path string) int {
+	t.Helper()
+	if a.Type() == reflect.TypeFor[time.Time]() {
+		return 0
+	}
+	n := 0
+	switch a.Kind() {
+	case reflect.Pointer:
+		if a.IsNil() {
+			return 0
+		}
+		if a.Pointer() == b.Pointer() {
+			t.Fatalf("%s shares a pointer", path)
+		}
+		return 1 + agentProjectionSharedRefs(t, a.Elem(), b.Elem(), path)
+	case reflect.Slice:
+		if a.IsNil() {
+			return 0
+		}
+		if a.Len() > 0 && a.Pointer() == b.Pointer() {
+			t.Fatalf("%s shares a slice", path)
+		}
+		n++
+		for i := range a.Len() {
+			n += agentProjectionSharedRefs(t, a.Index(i), b.Index(i), path+"[]")
+		}
+	case reflect.Map:
+		if a.IsNil() {
+			return 0
+		}
+		if a.Pointer() == b.Pointer() {
+			t.Fatalf("%s shares a map", path)
+		}
+		n++
+		for iter := a.MapRange(); iter.Next(); {
+			n += agentProjectionSharedRefs(t, iter.Value(), b.MapIndex(iter.Key()), path+"{}")
+		}
+	case reflect.Struct:
+		for i := range a.NumField() {
+			if a.Type().Field(i).IsExported() {
+				n += agentProjectionSharedRefs(t, a.Field(i), b.Field(i), path+"."+a.Type().Field(i).Name)
+			}
+		}
+	}
+	return n
 }
