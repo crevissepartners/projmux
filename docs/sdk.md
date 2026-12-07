@@ -3174,3 +3174,51 @@ carries one `Reason` and is not an error: `home-unavailable`,
 object, including a byte order mark or a comment), `hooks-invalid` or
 `event-not-array`. Any other event is a `CodeClaudeHookEventInvalid`
 (`claude-hook-event-invalid`) refusal. Nothing is written.
+
+## Reading the cause of a refusal
+
+A `*Refusal` can hold the error that caused it, and `Refusal.Unwrap` returns it.
+The functions below look for one typed value anywhere in that chain, as
+`errors.Is` and `errors.As` do. They add no refusal and change no existing
+`Code`, text or JSON; each gives the answer the same check on the internal
+cause gives for the same error.
+
+| Function | Returns `true` when the chain holds |
+| --- | --- |
+| `IsResourceNotFound(err)` | The not-found cause of a resource uid. |
+| `IsResourceNameConflict(err)` | The cause of an explicit name that another resource of the kind already uses. |
+| `IsResourceNameInvalid(err)` | The cause of a name that cannot be a stable query key. |
+| `PersonaReason(err)` | A persona store refusal, or else a restart-specific persona refusal. It returns that refusal's token and `true`, or `"", false`. |
+| `ProfileReason(err)` | A profile refusal. It returns that refusal's token and `true`, or `"", false`. |
+| `ProcessDeleteRefusalOf(err)` | The typed refusal of a process Agent delete. It returns its token and runtime (empty when the refusal names none) and `true`, or `"", "", false`. |
+
+Each function reports only a typed value that is in the chain. A path that
+returns the refusal as a `*Refusal` with a `Code` and no cause has no typed value
+for these functions to find: read `Code` there. Whether a path that does keep its
+cause has such a value depends on what failed, not on the path. Examples:
+
+- A failed profile restore has the outer `Code` `profile-restore-failed`. Its
+  chain holds the error of the failed write and the error of the failed restore.
+  `ProfileReason` is `true` only when one of them is a profile refusal (for
+  example `profile-instructions-not-found`). When both are I/O errors it
+  returns `"", false`, and both I/O errors stay in the chain.
+- A resume of an Agent whose recorded profile is gone has the `Code`
+  `profile-resume-unavailable`. Its chain holds no profile refusal, so
+  `ProfileReason` returns `"", false`.
+
+Refusals can sit side by side in one joined error, so `PersonaReason` and
+`ProfileReason` can both return `true` for the same error. `PersonaReason`
+reports a persona store refusal before a restart-specific refusal, whichever
+order they are joined in.
+
+### Reading a cause
+
+`IsResource*` and the other cause reads return `true` only when the error chain
+holds the matching cause. A `*Refusal` with a given `Code` may hold no cause, so
+do not infer whether a cause is present from the `Code` alone. Two examples:
+
+- A `CreateWindow` request with `Name` `.` is refused with `resource-name-invalid`
+  and no cause, so `IsResourceNameInvalid` is `false`.
+- A `Rename` whose transaction fails on a name that is already in use returns a
+  `*Refusal` with `resource-name-conflict` that keeps the cause, so
+  `IsResourceNameConflict` is `true`.
