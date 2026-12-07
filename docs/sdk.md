@@ -3214,12 +3214,13 @@ order they are joined in.
 ### Error shape per path
 
 `IsResource*` finds a cause only where the shape below says the cause is kept.
+Each row names the code that returns it.
 
 | Path | Shape |
 | --- | --- |
-| `Rename`, target check before the transaction (missing Window, Pane or Agent) | The bare not-found cause, not a `*Refusal`. |
-| `Rename`, transaction failure | `*Refusal` whose `Code` classifies the cause, with the cause kept. |
-| `Rename`, selection | `*Refusal` with no cause. |
-| `CreateProject` | `*Refusal` whose `Code` classifies the cause, with no cause kept. |
-| `CreateWindow`, `CreatePane`, `CreateAgent` | `*Refusal` with the cause kept. |
-| Selection by `SetAgentProtection`, `UnregisterProject` and other selector reads | `*Refusal` with no cause. `resource-not-found` is the code when nothing matches; an invalid or ambiguous selector has its own code. |
+| `Rename`, the target check that runs after selection succeeded (`rename.go` `renameTargetAllowed`, returned unchanged by `Rename`) | The bare not-found cause, not a `*Refusal`. It is returned when a resolved Pane or Agent has no owning Window row. |
+| `Rename`, transaction failure (`renameRefusal`) | `*Refusal` whose `Code` classifies the cause, with the cause kept. |
+| `Rename`, `UnregisterProject` and `SetAgentProtection`, selection failure (`resourceRefusal`) | `*Refusal` with no cause. `resource-not-found` is the code when nothing matches; an invalid or ambiguous selector has its own code. An error that is not a selector failure is returned unchanged. |
+| `CreateProject` (`projectRefusal`) | `*Refusal` whose `Code` classifies the cause, with no cause kept. |
+| `CreateWindow` and `CreatePane`, a `Name` refused by the input check (`createInputs`) | `*Refusal` with `resource-name-invalid` and no cause, so `IsResourceNameInvalid` is `false`. |
+| `CreateWindow`, `CreatePane` and `CreateAgent`, transaction failure (`createRefusal`) | `*Refusal` with the cause kept. |

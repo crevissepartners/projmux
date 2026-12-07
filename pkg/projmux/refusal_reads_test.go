@@ -1,6 +1,7 @@
 package projmux
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -314,5 +315,28 @@ func TestPersonaReasonPrefersStoreRefusalInEitherJoinOrder(t *testing.T) {
 	}
 	if reason, ok := PersonaReason(errors.Join(restart, scope)); !ok || reason != "persona-agent-busy" {
 		t.Errorf("restart with a profile refusal: PersonaReason %q %v", reason, ok)
+	}
+}
+
+// TestCreateInputNameRefusalKeepsNoCause calls the public create methods with a
+// name the input check refuses. The refusal has the Code and no cause, so the
+// resource error reads see nothing.
+func TestCreateInputNameRefusalKeepsNoCause(t *testing.T) {
+	c, err := NewClient(Options{StateDir: t.TempDir(), ConfigDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	_, windowErr := c.CreateWindow(ctx, core.CreateWindowRequest{Project: "uid:project-example", Name: "."})
+	_, paneErr := c.CreatePane(ctx, core.CreatePaneRequest{Project: "uid:project-example", Window: "uid:window-example", Name: "."})
+	for name, err := range map[string]error{"CreateWindow": windowErr, "CreatePane": paneErr} {
+		var r *Refusal
+		if !errors.As(err, &r) || r.Code != CodeResourceNameInvalid {
+			t.Errorf("%s: %T %v", name, err, err)
+			continue
+		}
+		if errors.Unwrap(err) != nil || IsResourceNameInvalid(err) {
+			t.Errorf("%s: the name refusal keeps a cause", name)
+		}
 	}
 }
