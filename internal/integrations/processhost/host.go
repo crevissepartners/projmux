@@ -156,7 +156,9 @@ type Handle struct {
 	usedTurns              map[string]bool
 	usedTurnOrder          []string
 	compaction             *Compaction
-	compactionItem         string // Provider identity of compaction.
+	// Provider identities of compaction: its item and the turn that owns it.
+	compactionItem         string
+	compactionTurn         string
 	asyncQuestions         []AsyncQuestion
 	asyncQuestionTimer     *time.Timer
 	asyncTimerGeneration   uint64

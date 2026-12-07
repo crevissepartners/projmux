@@ -223,6 +223,7 @@ type codexAdapter struct {
 	// waits. A bounded queue preserves start/interrupt reply ordering.
 	control           chan struct{}
 	awaitingReply     bool                          // guarded by p.mu
+	startedTurn       string                        // guarded by p.mu; last turn/started read
 	replyQueue        []codexappserver.Notification // guarded by p.mu
 	notificationFence chan chan struct{}
 	// FIFO replay horizon: the last Events admitted deliveries, including
@@ -815,6 +816,12 @@ func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 		}
 		if p.turn == identity.TurnID {
 			// The notification for a host-submitted turn can precede its reply.
+			// Its first one is where that turn starts on the wire: a compaction
+			// read before it that does not name the turn belongs to an earlier one.
+			if c.startedTurn != p.turn && p.compactionTurn != p.turn {
+				p.endCompactionLocked()
+			}
+			c.startedTurn = p.turn
 			p.emitLocked("provider-event", n.Params, nil)
 			return nil
 		}
@@ -825,7 +832,7 @@ func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 			return ErrBusy
 		}
 		p.endCompactionLocked()
-		p.turn = identity.TurnID
+		p.turn, c.startedTurn = identity.TurnID, identity.TurnID
 		c.rememberProviderTurnLocked(p.turn)
 		clear(p.usedRequests)
 		p.emitLocked("provider-turn-started", n.Params, nil)

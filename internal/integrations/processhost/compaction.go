@@ -15,17 +15,18 @@ type Compaction struct {
 }
 
 // startCompactionLocked records a running compaction. item is the provider's
-// identity for it, empty when the provider names none; a repeated report of the
-// same one keeps its first start.
-func (p *Handle) startCompactionLocked(item string) {
+// identity for it and turn the turn that owns it, each empty when the provider
+// names none; a repeated report of the same one keeps its first start.
+func (p *Handle) startCompactionLocked(item, turn string) {
 	if p.compaction != nil && p.compactionItem == item {
 		return
 	}
-	p.compaction, p.compactionItem = &Compaction{StartedAt: time.Now().UTC()}, item
+	p.compaction = &Compaction{StartedAt: time.Now().UTC()}
+	p.compactionItem, p.compactionTurn = item, turn
 }
 
 func (p *Handle) endCompactionLocked() {
-	p.compaction, p.compactionItem = nil, ""
+	p.compaction, p.compactionItem, p.compactionTurn = nil, "", ""
 }
 
 // compactionSnapshotLocked reports the running compaction only while the
@@ -46,7 +47,7 @@ func (p *Handle) observeClaudeCompactionLocked(subtype string, status json.RawMe
 	case subtype == "compact_boundary", subtype == "status" && string(status) == "null":
 		p.endCompactionLocked()
 	case subtype == "status" && json.Unmarshal(status, &value) == nil && value == "compacting":
-		p.startCompactionLocked("")
+		p.startCompactionLocked("", "")
 	}
 }
 
@@ -57,7 +58,8 @@ func (c *codexAdapter) observeCompactionLocked(n codexappserver.Notification) {
 		return
 	}
 	var event struct {
-		Item struct {
+		TurnID string `json:"turnId"`
+		Item   struct {
 			Type string `json:"type"`
 			ID   string `json:"id"`
 		} `json:"item"`
@@ -67,7 +69,7 @@ func (c *codexAdapter) observeCompactionLocked(n codexappserver.Notification) {
 	}
 	switch {
 	case n.Method == "item/started" && event.Item.Type == "contextCompaction":
-		c.p.startCompactionLocked(event.Item.ID)
+		c.p.startCompactionLocked(event.Item.ID, event.TurnID)
 	case n.Method == "item/completed" && event.Item.ID == c.p.compactionItem:
 		c.p.endCompactionLocked()
 	}

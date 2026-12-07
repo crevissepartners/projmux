@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -364,6 +365,37 @@ func TestCodexCompactionSurvivesInputThatStartsNoTurn(t *testing.T) {
 	}
 }
 
+// The provider can put a compaction and the turn's start on the wire before it
+// answers the request, so both are replayed after the host installed the turn.
+func TestCodexCompactionReplayedBehindATurnStart(t *testing.T) {
+	for _, path := range []string{"user turn", "peer turn"} {
+		for _, tc := range []struct {
+			prompt string
+			kept   bool
+		}{{"compact-first", false}, {"compact-first-owned", true}} {
+			t.Run(path+"/"+tc.prompt, func(t *testing.T) {
+				c, _, _ := codexStart(t, testHost(t, nil), "codex-peer-normal")
+				var err error
+				if path == "user turn" {
+					err = c.Turn(context.Background(), codexAuthority(c), "first", tc.prompt)
+				} else {
+					_, err = deliverPeer(c, "first", tc.prompt)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				read := func(part string) bool {
+					return slices.ContainsFunc(eventsOf(c.handle, "provider-event"), func(e Event) bool { return bytes.Contains(e.Raw, []byte(part)) })
+				}
+				observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn != "" && read(`"early"`) && read(`"turn":{`) })
+				if got := compactionOf(t, c.handle); (got != nil) != tc.kept {
+					t.Fatalf("compaction: %+v, want kept=%t", got, tc.kept)
+				}
+			})
+		}
+	}
+}
+
 // feedClaudeLine passes one line through the bounded reader, as stdout does.
 func feedClaudeLine(t *testing.T, p *Handle, frame string) {
 	t.Helper()
@@ -385,6 +417,9 @@ func TestClaudeCompactionReadsAnOversizeStatus(t *testing.T) {
 		{"explicit null", `"status":null,`, true},
 		{"no status", "", false},
 		{"null then replaced", `"status":null,"status":"compacting",`, false},
+		{"null then an object", `"status":null,"status":{},`, false},
+		{"replaced then null", `"status":"compacting","status":null,`, true},
+		{"nested null", `"response":{"status":null},`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var writes atomic.Int64
@@ -410,5 +445,26 @@ func TestClaudeCompactionReadsAnEscapedStatus(t *testing.T) {
 	feedClaude(t, p, `{"type":"system","subtype":"status","status":"compact\u0069ng","session_id":"session"}`)
 	if compactionOf(t, p) == nil {
 		t.Fatal("escaped status did not start a compaction")
+	}
+}
+
+// A skimmed line keeps no more than the fields it reads, however many distinct
+// null members it names.
+func TestClaudeLinesSkimRetainsNothingPerNullMember(t *testing.T) {
+	var line strings.Builder
+	line.WriteString(`{"status":null`)
+	for i := range 10000 {
+		fmt.Fprintf(&line, `,"member%d":null`, i)
+	}
+	line.WriteString("}\n")
+	skim, ok := skimFrame(&lineSource{reader: bufio.NewReader(strings.NewReader(line.String()))})
+	if !ok || !*skim.nullStatus {
+		t.Fatalf("skim: ok=%t", ok)
+	}
+	state := reflect.ValueOf(skim)
+	for i := range state.NumField() {
+		if field := state.Field(i); field.Kind() == reflect.Map && field.Len() > len(skimPaths) {
+			t.Fatalf("%s holds %d entries", state.Type().Field(i).Name, field.Len())
+		}
 	}
 }
