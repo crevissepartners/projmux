@@ -3,6 +3,7 @@ package projmux
 import (
 	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -214,9 +215,7 @@ func copyAgentStringMap(in map[string]string) map[string]string {
 		return nil
 	}
 	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	return out
 }
 
