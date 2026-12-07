@@ -80,6 +80,11 @@ obtain both directories.
 | `StatusbarGitVisibilityFile()`, `StatusbarClockVisibilityFile()`, `StatusbarProjectVisibilityFile()` | segment visibility leaves |
 | `StatusbarDefaultsFile()`, `LiveResourcesFile()` | central statusbar defaults; live resources toggle |
 
+`Paths.RegistryFile()` is separate from these 15 setting files: it returns the
+Registry file the CLI reads and writes for `StateDir`, pinned by
+`TestPathsRegistryFileEqualsInternal`. It only computes the path; the file need
+not exist.
+
 ### Default Codex model reader
 
 `ListDefaultCodexModels(ctx)` returns the Codex model suggestions from the same
@@ -1742,6 +1747,17 @@ A damaged claim record is refused with `CodeProcessResumeRefused` and the CLI's
 message. A handle `PrepareRegistrySnapshot` did not make, or one of another
 state root, is refused with `CodePreparedSnapshotInvalid`.
 
+`ReadDeferredClaimStates(ctx, DeferredClaimsRequest{Refs, Project, Window, Prepared})`
+reads the claims of several Agents with one Registry read. `Project`, `Window`
+and `Prepared` mean what they mean for `ReadDeferredClaimState`; a `Prepared`
+handle reads no Registry at all. It returns one `DeferredClaimResult{Ref, State, Err}`
+per ref, in the order of `Refs`, and each equals what `ReadDeferredClaimState`
+returns for that ref, error included, so one blank, malformed, missing,
+ambiguous or damaged ref does not hide the others. Only a call-level problem
+returns an error and no results: a handle that is not usable, a Registry that
+cannot be read, or a canceled context. An empty `Refs` returns an empty slice and
+reads nothing. Nothing is written and no claim guard is taken.
+
 ## Notification queue change signals
 
 `SubscribeNotificationChanges(ctx)` returns a `<-chan struct{}` that signals
@@ -2696,6 +2712,24 @@ caller owns, so changing one changes neither the handle nor the next call. The
 methods take no Client, so a handle from another state root is not detected
 here; use it with the Client that prepared it. They read no file and are safe
 for concurrent use.
+
+### Registry file identity and degraded reads
+
+`Client.ReadRegistryFileIdentity(ctx)` returns the `core.RegistryFileIdentity`
+of the Registry file from a stat alone: it opens, reads, locks and repairs
+nothing, so a caller can poll it to notice a rewrite and then read with
+`PrepareRegistrySnapshot` or `ReadRegistrySnapshotCached`. Compare whole values.
+A missing or unstatable file is an error (it wraps the stat failure, so
+`errors.Is(err, os.ErrNotExist)` works), never a zero identity.
+
+`Client.ReadDegradedRegistrySnapshot(ctx)` reads the Registry once, read-only,
+and returns a `core.DegradedRegistrySnapshot`: `Snapshot` holds the same rows
+`ReadRegistrySnapshot` returns, `Degraded` reports that they fail the
+Registry's structural validation, and `Reason` is that validation error's text.
+A Registry that fails validation is not refused, which is what separates this
+read from a refusal-first reader. Malformed, unsupported or lost bytes are still
+refused as `ReadRegistrySnapshot` refuses them, and a first-use missing file
+reads empty and valid. It locks, writes and repairs nothing.
 
 `Client.GetResourceViewFromPrepared(ctx, handle, kind, uid, contexts)` and
 `Client.ListResourceViewsFromPrepared(ctx, handle, kind, uids, contexts)` read

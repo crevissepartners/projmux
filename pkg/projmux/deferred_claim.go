@@ -40,12 +40,9 @@ func (c *Client) ReadDeferredClaimState(ctx context.Context, req DeferredClaimRe
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
-	if strings.TrimSpace(req.Ref) == "" {
-		return out, &Refusal{Code: CodeSelectorInvalid, message: "DeferredClaimRequest.Ref must name one Agent"}
-	}
-	query, err := mutationQuery(core.KindAgent, req.Ref, req.Project, req.Window, "DeferredClaimRequest")
+	query, err := deferredClaimQuery(req.Ref, req.Project, req.Window)
 	if err != nil {
-		return out, resourceRefusal(err)
+		return out, err
 	}
 	if c.pathsErr != nil {
 		return out, resourceRefusal(c.pathsErr)
@@ -64,24 +61,39 @@ func (c *Client) ReadDeferredClaimState(ctx context.Context, req DeferredClaimRe
 		// Selection clones the Registry, so the shared handle is never written.
 		reg = req.Prepared.registry
 	}
+	out, err = c.deferredClaimIn(reg, query)
+	if err != nil {
+		return core.DeferredClaimState{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return core.DeferredClaimState{}, err
+	}
+	return out, nil
+}
+
+// deferredClaimIn reads the claim of the one Agent query selects in reg. A
+// failure returns the zero state, with the refusals ReadDeferredClaimState
+// documents.
+func (c *Client) deferredClaimIn(reg metadata.Registry, query selector.Query) (core.DeferredClaimState, error) {
+	var out core.DeferredClaimState
 	resolution, err := resources.Resolve(reg, metadata.RuntimeObservation{}, nil, metadata.KindAgent, query)
 	if err == nil {
 		err = resources.Enforce(selector.Target{Verb: selector.VerbReview, Kind: metadata.KindAgent}, query, resolution)
 	}
 	if err != nil {
-		return out, resourceRefusal(err)
+		return core.DeferredClaimState{}, resourceRefusal(err)
 	}
 	uid := resolution.Matches[0].UID
 	agent, found := reg.Agent(uid)
 	if !found {
-		return out, fmt.Errorf("resolved uid %q is no longer in the registry", uid)
+		return core.DeferredClaimState{}, fmt.Errorf("resolved uid %q is no longer in the registry", uid)
 	}
 	record, err := runtime.ReadDeferredClaim(runtime.DeferredClaimPath(store.PathFor(c.paths.StateDir), uid))
 	if errors.Is(err, processhost.ErrResumeRefused) {
-		return out, &Refusal{Code: CodeProcessResumeRefused, AgentUID: uid, message: err.Error(), cause: err}
+		return core.DeferredClaimState{}, &Refusal{Code: CodeProcessResumeRefused, AgentUID: uid, message: err.Error(), cause: err}
 	}
 	if err != nil {
-		return out, err
+		return core.DeferredClaimState{}, err
 	}
 	out.AgentUID = uid
 	if record.Nonce != "" {
@@ -93,8 +105,19 @@ func (c *Client) ReadDeferredClaimState(ctx context.Context, req DeferredClaimRe
 		out.RegistryMatch = runtime.DeferredClaimMatches(record, reg, uid)
 		out.Waiting = runtime.DeferredClaimWaiting(record, agent.Spec.Provider, out.Live, out.RegistryMatch)
 	}
-	if err := ctx.Err(); err != nil {
-		return core.DeferredClaimState{}, err
-	}
 	return out, nil
+}
+
+// deferredClaimQuery turns one Ref with its Project and Window scope into the
+// Agent query both claim reads select with, so a refused input is the same
+// refusal in each.
+func deferredClaimQuery(ref, project, window string) (selector.Query, error) {
+	if strings.TrimSpace(ref) == "" {
+		return selector.Query{}, &Refusal{Code: CodeSelectorInvalid, message: "DeferredClaimRequest.Ref must name one Agent"}
+	}
+	query, err := mutationQuery(core.KindAgent, ref, project, window, "DeferredClaimRequest")
+	if err != nil {
+		return selector.Query{}, resourceRefusal(err)
+	}
+	return query, nil
 }
