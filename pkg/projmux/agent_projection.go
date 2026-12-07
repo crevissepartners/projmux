@@ -50,7 +50,9 @@ func (c *Client) ListAgentsFromPrepared(ctx context.Context, prepared *PreparedR
 		return nil, err
 	}
 	now := time.Now()
-	out := make([]core.Agent, 0, len(uids))
+	// Start empty: uids may name few or no Agents, and a list sized by its
+	// input would keep that much memory for a short result.
+	out := make([]core.Agent, 0)
 	for _, uid := range uids {
 		if agent, found := projectPreparedAgent(prepared, uid, now); found {
 			out = append(out, agent)

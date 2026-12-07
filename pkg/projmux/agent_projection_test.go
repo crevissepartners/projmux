@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -79,13 +80,13 @@ func agentProjectionRegistry() (metadata.Registry, []string) {
 		a.Spec.Workspace.AdditionalWritableRoots = []string{}
 	})
 	add("agent-full", func(a *metadata.Agent) {
-		fillAgentProjectionFields(reflect.ValueOf(a).Elem())
-		a.Metadata.UID, a.Metadata.Name = "agent-full", "agent-full"
+		fillAgentProjectionFields(reflect.ValueOf(a).Elem(), new(int))
+		a.Metadata.UID, a.Metadata.Name = "agent-full", "agent-full-name"
 		a.Metadata.OwnerRef = &metadata.OwnerRef{Kind: metadata.KindWindow, UID: "window-p"}
 		a.Status.Phase, a.Status.PaneRef = metadata.PhaseRunning, "pane-p"
 		a.Status.Interaction = metadata.AgentInteraction{Kind: metadata.InteractionIdle, ObservedAt: now, Source: "hook"}
 		a.Status.Activation.State = metadata.ActivationPending
-		a.Status.LastTermination.ObservedAt = now
+		a.Status.LastTermination.ObservedAt = now.Add(-time.Hour)
 		a.Status.LastTermination.ExitCode = new(int)
 		*a.Status.LastTermination.ExitCode = 3
 	})
@@ -343,39 +344,132 @@ func TestGetAgentFromPreparedRefusals(t *testing.T) {
 }
 
 // fillAgentProjectionFields sets every exported field, through pointers, slices
-// and maps, to a non-zero value.
-func fillAgentProjectionFields(v reflect.Value) {
+// and maps, to a non-zero value. Strings, integers and times each get a value
+// no other field has, so a projection that swaps two fields of one type
+// produces a different result. n counts the values handed out.
+func fillAgentProjectionFields(v reflect.Value, n *int) {
 	if v.Type() == reflect.TypeFor[time.Time]() {
-		v.Set(reflect.ValueOf(time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)))
+		*n++
+		v.Set(reflect.ValueOf(time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC).Add(time.Duration(*n) * time.Second)))
 		return
 	}
 	switch v.Kind() {
 	case reflect.Pointer:
 		v.Set(reflect.New(v.Type().Elem()))
-		fillAgentProjectionFields(v.Elem())
+		fillAgentProjectionFields(v.Elem(), n)
 	case reflect.Struct:
 		for i := range v.NumField() {
 			if v.Field(i).CanSet() {
-				fillAgentProjectionFields(v.Field(i))
+				fillAgentProjectionFields(v.Field(i), n)
 			}
 		}
 	case reflect.Slice:
 		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
-		fillAgentProjectionFields(v.Index(0))
+		fillAgentProjectionFields(v.Index(0), n)
 	case reflect.Map:
 		v.Set(reflect.MakeMap(v.Type()))
 		k, x := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
-		fillAgentProjectionFields(k)
-		fillAgentProjectionFields(x)
+		fillAgentProjectionFields(k, n)
+		fillAgentProjectionFields(x, n)
 		v.SetMapIndex(k, x)
 	case reflect.String:
-		v.SetString("populated")
+		*n++
+		v.SetString(fmt.Sprintf("populated-%d", *n))
 	case reflect.Bool:
 		v.SetBool(true)
 	case reflect.Int, reflect.Int32, reflect.Int64:
-		v.SetInt(7)
+		*n++
+		v.SetInt(int64(100 + *n))
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		v.SetUint(7)
+		*n++
+		v.SetUint(uint64(100 + *n))
+	}
+}
+
+// agentProjectionLeaves collects every string, integer and time leaf of a
+// value, map keys included, as comparable text.
+func agentProjectionLeaves(v reflect.Value, out *[]string) {
+	if v.Type() == reflect.TypeFor[time.Time]() {
+		*out = append(*out, v.Interface().(time.Time).UTC().Format(time.RFC3339Nano))
+		return
+	}
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			agentProjectionLeaves(v.Elem(), out)
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				agentProjectionLeaves(v.Field(i), out)
+			}
+		}
+	case reflect.Slice:
+		for i := range v.Len() {
+			agentProjectionLeaves(v.Index(i), out)
+		}
+	case reflect.Map:
+		for iter := v.MapRange(); iter.Next(); {
+			agentProjectionLeaves(iter.Key(), out)
+			agentProjectionLeaves(iter.Value(), out)
+		}
+	case reflect.String:
+		*out = append(*out, "s:"+v.String())
+	case reflect.Int, reflect.Int32, reflect.Int64:
+		*out = append(*out, fmt.Sprintf("i:%d", v.Int()))
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		*out = append(*out, fmt.Sprintf("i:%d", v.Uint()))
+	}
+}
+
+// In the all-fields fixture no two string, integer or time fields hold the
+// same value, so swapping any two same-typed fields in the projection changes
+// the result and fails the comparison with the existing projection.
+func TestPreparedAgentProjectionFullFixtureFieldsAreDistinct(t *testing.T) {
+	reg, _ := agentProjectionRegistry()
+	got, ok := projectRegistryAgent(&reg, "agent-full", time.Now())
+	if !ok {
+		t.Fatal("agent-full: not found")
+	}
+	var leaves []string
+	agentProjectionLeaves(reflect.ValueOf(got), &leaves)
+	seen := map[string]bool{}
+	for _, leaf := range leaves {
+		if seen[leaf] {
+			t.Fatalf("two fields of the all-fields fixture hold %s", leaf)
+		}
+		seen[leaf] = true
+	}
+	if len(leaves) < 60 {
+		t.Fatalf("only %d leaves compared", len(leaves))
+	}
+	swapped := got
+	codex := *swapped.Status.SessionRef.Codex
+	codex.ThreadID, codex.SessionID = codex.SessionID, codex.ThreadID
+	swapped.Status.SessionRef = &core.AgentSessionRef{Provider: got.Status.SessionRef.Provider, Codex: &codex}
+	want, _, _ := lookupPublicResource(reg, metadata.KindAgent, "agent-full")
+	if reflect.DeepEqual(want, swapped) {
+		t.Fatal("swapping the Codex thread and session ids went unnoticed")
+	}
+}
+
+// A uid list that names few Agents does not keep room for every uid.
+func TestListAgentsFromPreparedSizesSparseResultsByTheirLength(t *testing.T) {
+	c, _ := graphFixtureClient(t, graphFixtureRegistry(t))
+	prepared, _ := mustPrepare(t, c, nil)
+	ctx := context.Background()
+	missing := make([]string, 4096)
+	for i := range missing {
+		missing[i] = fmt.Sprintf("agent-missing-%d", i)
+	}
+	none, err := c.ListAgentsFromPrepared(ctx, prepared, missing)
+	if err != nil || none == nil || len(none) != 0 || cap(none) > len(none) {
+		t.Fatalf("no hits: len %d cap %d nil %v err %v", len(none), cap(none), none == nil, err)
+	}
+	known := preparedViewUIDs(t, prepared, core.KindAgent)[0]
+	one, err := c.ListAgentsFromPrepared(ctx, prepared, append(slices.Clone(missing), known))
+	if err != nil || len(one) != 1 || cap(one) >= len(missing) {
+		t.Fatalf("one hit: len %d cap %d err %v", len(one), cap(one), err)
 	}
 }
 
