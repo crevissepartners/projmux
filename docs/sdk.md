@@ -1045,6 +1045,30 @@ be one exact `uid:`, as for the delete
 (`TestPreflightStopAgentFromPreparedEqualsDeleteClassification`,
 `TestPreparedResumeAndStopPreflightRefusals`).
 
+### Exact Wait and process identity judgements
+
+`handle.ProcessWaitRetired(preflight)` answers, from the handle alone, whether
+the exact Wait of the Agent that a `core.ProcessStopPreflight` named is
+recorded: the Agent is offline, its Pane has no activation and still carries the
+preflight's binding, and the Pane and the Agent hold the same termination for
+that binding. It is the check `projmux delete agent` makes after a stop. Only
+`AgentUID`, `PaneUID` and `Binding` of the preflight are read, so the answer of
+`PreflightStopAgentFromPrepared` is the input; judge it against a handle prepared
+after the stop. `false` means the Wait is not proven, including a nil, zero or
+foreign-root handle. Nothing is read from disk or the kernel
+(`TestProcessWaitRetiredEqualsInternal`).
+
+`projmux.ProcessIdentityValid(identity)` reports whether a `core.ProcessIdentity`
+passes the Registry's rule: PID above zero, `Start` non-empty, at most 160 bytes
+and free of CR, LF and NUL; `OwnerUID` is not judged
+(`TestProcessIdentityValidEqualsInternal`).
+
+`ResumeCandidateCode` and `Client.StopAgent` already give what the internal
+resume-candidate token and the exact-generation stop give. One difference to
+know: for a uid with no Agent row the internal token reads
+`process-resume-not-resumable`, while `ResumeCandidateCode` returns `ok` false
+with an empty code.
+
 ## Delete a headless Agent
 
 `Client.Delete(ctx, core.DeleteRequest{Kind: core.KindAgent, Ref: "uid:...",
