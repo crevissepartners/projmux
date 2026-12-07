@@ -108,10 +108,22 @@ func Observe(ctx context.Context, registry metadata.Registry, transport resource
 	return BuildSnapshot(registry, inventory)
 }
 func Resolve(registry metadata.Registry, runtime metadata.RuntimeObservation, contexts *registryview.Projector, kind metadata.Kind, query selector.Query) (selector.Resolution, error) {
-	resolver := selector.NewObserved(registry, runtime)
+	return ResolveIn(NewResolver(registry, runtime, contexts), kind, query)
+}
+
+// NewResolver builds the selector Resolve resolves with. It clones registry, so
+// a caller resolving several queries in one Registry builds it once and passes
+// it to ResolveIn for each.
+func NewResolver(registry metadata.Registry, runtime metadata.RuntimeObservation, contexts *registryview.Projector) *selector.Resolver {
 	if contexts != nil {
-		resolver = selector.NewObservedWithContext(registry, runtime, *contexts)
+		return selector.NewObservedWithContext(registry, runtime, *contexts)
 	}
+	return selector.NewObserved(registry, runtime)
+}
+
+// ResolveIn resolves query with a Resolver NewResolver built, with the result
+// and the classified error Resolve returns for the same inputs.
+func ResolveIn(resolver *selector.Resolver, kind metadata.Kind, query selector.Query) (selector.Resolution, error) {
 	var r selector.Resolution
 	var e error
 	switch kind {

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/core/selector"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
@@ -37,7 +38,8 @@ type DeferredClaimResult struct {
 // req.Refs; an empty Refs returns an empty slice and reads nothing.
 //
 // The Registry is read once when Prepared is nil and not at all when it is
-// set. Claim records are read on every call, with no claim guard, and nothing
+// set, and the Agent selector over it is built once for the call, not once per
+// Ref. Claim records are read on every call, with no claim guard, and nothing
 // is written. A call-level failure returns no results: an unusable Client or
 // handle (the refusals ReadDeferredClaimState gives for them), a Registry that
 // cannot be read, or cancellation, which is checked on entry and before
@@ -68,12 +70,18 @@ func (c *Client) ReadDeferredClaimStates(ctx context.Context, req DeferredClaims
 		// Selection clones the Registry, so the shared handle is never written.
 		reg = req.Prepared.registry
 	}
+	// The selector clones the Registry, so it is built once for the call, when
+	// the first Ref parses, and every Ref is resolved with it.
+	var resolver *selector.Resolver
 	for i, ref := range req.Refs {
 		result := DeferredClaimResult{Ref: ref}
 		if query, err := deferredClaimQuery(ref, req.Project, req.Window); err != nil {
 			result.Err = err
 		} else {
-			result.State, result.Err = c.deferredClaimIn(reg, query)
+			if resolver == nil {
+				resolver = newClaimResolver(reg)
+			}
+			result.State, result.Err = c.deferredClaimWith(reg, resolver, query)
 		}
 		results[i] = result
 	}
