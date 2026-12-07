@@ -3174,3 +3174,38 @@ carries one `Reason` and is not an error: `home-unavailable`,
 object, including a byte order mark or a comment), `hooks-invalid` or
 `event-not-array`. Any other event is a `CodeClaudeHookEventInvalid`
 (`claude-hook-event-invalid`) refusal. Nothing is written.
+
+## Reading the cause of a refusal
+
+A `*Refusal` can hold the error that caused it, and `Refusal.Unwrap` returns it.
+The functions below read that chain. They add no refusal and change no existing
+`Code`, text or JSON; each gives the answer a check on the internal cause gives
+for the same error.
+
+| Function | Reads |
+| --- | --- |
+| `IsResourceNotFound(err)` | A resource uid that could not be resolved. |
+| `IsResourceNameConflict(err)` | An explicit name that another resource of the kind already uses. |
+| `IsResourceNameInvalid(err)` | A name that cannot be a stable query key. |
+| `PersonaReason(err)` | The persona refusal token and `true`, or `"", false`. It reads a persona store refusal, then the restart-specific refusals of persona attach, detach and relaunch; a chain with both reports the store refusal. |
+| `ProfileReason(err)` | The profile refusal token and `true`, or `"", false`. |
+| `ProcessDeleteRefusalOf(err)` | The token and runtime of a refused process Agent delete and `true`, or `"", "", false`. The runtime is empty when the refusal names none. |
+
+`PersonaReason`, `ProfileReason` and `ProcessDeleteRefusalOf` find the token on
+the path that returns it: Agent create, relaunch, resume, delete and stop, and
+persona attach and detach. They find nothing where the path returns the token
+as `Code` only (the profile and instructions store calls, and relaunch
+refusals that name the reason in the text), so read `Code` there.
+
+### Error shape per path
+
+`IsResource*` sees the cause only where the shape below says it is carried.
+
+| Path | Shape |
+| --- | --- |
+| `Rename`, target check before the transaction (missing Window, Pane or Agent) | The bare not-found cause, not a `*Refusal`. |
+| `Rename`, transaction failure | `*Refusal` with `resource-not-found`, `resource-name-conflict` or `resource-name-invalid`, and the cause. |
+| `Rename`, selection | `*Refusal` with `Code` only. |
+| `CreateProject` | `*Refusal` with `resource-name-conflict`, `resource-name-invalid` or `resource-name-exhausted`, and no cause. |
+| `CreateWindow`, `CreatePane`, `CreateAgent` | `*Refusal` with the same name codes, and the cause. |
+| Selection by `SetAgentProtection`, `UnregisterProject` and other selector reads | `*Refusal` with `resource-not-found` and no cause. |
