@@ -49,6 +49,10 @@
 // snapshot's rows without reading the Registry, and reports per row whether
 // the result may be cached. ReadProjectLinkRulesByUID reads one Project's link
 // rules and their file identity without the Registry.
+// ReadRegistryFileIdentity stats the Registry file without reading it, and
+// ReadDegradedRegistrySnapshot reads rows that fail validation as rows plus a
+// verdict instead of a refusal. ReadDeferredClaimStates reads the first-input
+// claims of many Agents with one Registry read.
 //
 // GetAISplitMode and SetAISplitMode preserve the synchronous legacy settings contract and take no context; they do not observe cancellation.
 // SetAISplitMode uses a non-atomic plain write (0644 on creation, subject to umask; existing file mode preserved).

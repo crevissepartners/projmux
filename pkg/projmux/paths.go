@@ -2,6 +2,7 @@ package projmux
 
 import (
 	"github.com/crevissepartners/projmux/internal/config"
+	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
@@ -124,3 +125,8 @@ func (p Paths) StatusbarDefaultsFile() string { return p.configPaths().Statusbar
 // LiveResourcesFile returns the live resources toggle file, the same path the CLI uses for these directories.
 // It only computes the path; the file need not exist.
 func (p Paths) LiveResourcesFile() string { return p.configPaths().LiveResourcesFile() }
+
+// RegistryFile returns the Registry file, the same path the CLI reads and
+// writes for these directories. It only computes the path from StateDir; the
+// file need not exist.
+func (p Paths) RegistryFile() string { return store.PathFor(p.StateDir) }
