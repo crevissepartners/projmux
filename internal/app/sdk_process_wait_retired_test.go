@@ -36,7 +36,9 @@ func TestProcessWaitRetiredEqualsInternal(t *testing.T) {
 		want   bool
 	}{
 		{name: "exact wait recorded on both rows", change: proven, want: true},
-		{name: "no receipt", change: func(_ *coremetadata.Registry, agent *coremetadata.Agent, _ *coremetadata.Pane) { agent.Status.Phase = coremetadata.PhaseOffline }},
+		{name: "no receipt", change: func(_ *coremetadata.Registry, agent *coremetadata.Agent, _ *coremetadata.Pane) {
+			agent.Status.Phase = coremetadata.PhaseOffline
+		}},
 		{name: "agent still running", change: after(func(agent *coremetadata.Agent, _ *coremetadata.Pane) { agent.Status.Phase = coremetadata.PhaseRunning })},
 		{name: "pane still activated", change: after(func(_ *coremetadata.Agent, pane *coremetadata.Pane) {
 			b := pane.Status.ProcessSession.Binding
