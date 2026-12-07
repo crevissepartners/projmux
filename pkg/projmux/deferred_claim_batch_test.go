@@ -12,9 +12,9 @@ import (
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
-// sameRefusal reports that two errors are the same outcome: both nil, or the
+// sameClaimOutcome reports that two errors are the same outcome: both nil, or the
 // same text and the same refusal code.
-func sameRefusal(a, b error) bool {
+func sameClaimOutcome(a, b error) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
@@ -67,7 +67,7 @@ func TestReadDeferredClaimStatesEqualsSingleReads(t *testing.T) {
 	var refused, missing int
 	for i, ref := range refs {
 		want, wantErr := c.ReadDeferredClaimState(ctx, DeferredClaimRequest{Ref: ref})
-		if got[i].Ref != ref || got[i].State != want || !sameRefusal(got[i].Err, wantErr) {
+		if got[i].Ref != ref || got[i].State != want || !sameClaimOutcome(got[i].Err, wantErr) {
 			t.Fatalf("%s: batch %+v, single %+v %v", ref, got[i], want, wantErr)
 		}
 		if got[i].Err != nil && got[i].State != (core.DeferredClaimState{}) {
@@ -93,7 +93,7 @@ func TestReadDeferredClaimStatesEqualsSingleReads(t *testing.T) {
 		t.Fatalf("prepared batch: loads %d, %v", counts.loads, err)
 	}
 	for i := range got {
-		if again[i].Ref != got[i].Ref || again[i].State != got[i].State || !sameRefusal(again[i].Err, got[i].Err) {
+		if again[i].Ref != got[i].Ref || again[i].State != got[i].State || !sameClaimOutcome(again[i].Err, got[i].Err) {
 			t.Fatalf("%s: prepared %+v, read %+v", refs[i], again[i], got[i])
 		}
 	}
