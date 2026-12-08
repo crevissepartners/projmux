@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,26 +23,43 @@ func TestCreateWindowJournalOptInAcrossSDKAndCLI(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			t.Setenv("SHELL", "/bin/sh")
-			journalPath := filepath.Join(t.TempDir(), "operations.jsonl")
-			journal := diagnostics.NewStore(journalPath)
+			state := filepath.Join(t.TempDir(), "projmux")
+			config := filepath.Join(t.TempDir(), "projmux")
+			t.Setenv("XDG_STATE_HOME", filepath.Dir(state))
+			t.Setenv("XDG_CONFIG_HOME", filepath.Dir(config))
+			socket, _ := sdkCreateSocket(t)
+			options := projmux.Options{StateDir: state, ConfigDir: config, HomeDir: home, DefaultShell: "/bin/sh", SocketPath: socket, ProjmuxExecutable: binary}
+			setup, err := projmux.NewClient(options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const project = "sample"
+			if _, err := setup.CreateProject(ctx, core.CreateProjectRequest{Root: t.TempDir(), Name: project}); err != nil {
+				t.Fatal(err)
+			}
+			// Observe the default destination even when the supplied recorder is
+			// nil, so an accidental default recorder cannot write out of view.
+			journal := diagnostics.NewStore(filepath.Join(state, diagnostics.LogDirName, diagnostics.LogFileName))
 			recorder := diagnostics.NewLifecycleRecorder(journal, "outcome-contract", "test", "tmux").Create()
-			req := core.CreateWindowRequest{Project: "sample", Name: "extra"}
-			for _, optIn := range []bool{false, true} {
-				// Fresh Registry and explicit isolated socket, but the same journal
-				// path and request for both recorder modes.
-				state := filepath.Join(t.TempDir(), "projmux")
-				config := filepath.Join(t.TempDir(), "projmux")
-				t.Setenv("XDG_STATE_HOME", filepath.Dir(state))
-				t.Setenv("XDG_CONFIG_HOME", filepath.Dir(config))
-				socket, _ := sdkCreateSocket(t)
-				options := projmux.Options{StateDir: state, ConfigDir: config, HomeDir: home, DefaultShell: "/bin/sh", SocketPath: socket, ProjmuxExecutable: binary}
-				setup, err := projmux.NewClient(options)
-				if err != nil {
-					t.Fatal(err)
+			readWindows := func() []diagnostics.Event {
+				t.Helper()
+				read, err := journal.ReadOnly()
+				if err != nil || read.Malformed != 0 || read.Truncated {
+					t.Fatalf("invalid journal read: %+v, %v", read, err)
 				}
-				if _, err := setup.CreateProject(ctx, core.CreateProjectRequest{Root: t.TempDir(), Name: req.Project}); err != nil {
-					t.Fatal(err)
-				}
+				return slices.DeleteFunc(read.Events, func(event diagnostics.Event) bool {
+					return event.Event != "create.outcome" || event.Operation != "window"
+				})
+			}
+			// Use a fresh Window name for each mode while sharing the state and
+			// journal. Both routes issue the same two requests in each mode.
+			for _, mode := range []struct {
+				name  string
+				optIn bool
+			}{{"extra-nil", false}, {"extra-recorded", true}} {
+				req := core.CreateWindowRequest{Project: project, Name: mode.name}
+				optIn := mode.optIn
+				baseline := len(readWindows())
 				var create func() error
 				if route == "sdk" {
 					if optIn {
@@ -86,25 +104,22 @@ func TestCreateWindowJournalOptInAcrossSDKAndCLI(t *testing.T) {
 						var refusal *projmux.Refusal
 						collision = errors.As(err, &refusal) && refusal.Code == projmux.CodeResourceNameConflict
 					} else {
-						collision = IsUsageError(err) && strings.Contains(err.Error(), `window name "extra" is already used`)
+						collision = IsUsageError(err) && strings.Contains(err.Error(), `window name "`+req.Name+`" is already used`)
 					}
 					if (i == 0 && err != nil) || (i == 1 && !collision) {
 						t.Fatalf("opt-in=%t %s: unexpected create result %v", optIn, wantResult, err)
 					}
-					read, err := diagnostics.NewStore(journalPath).ReadOnly()
-					if err != nil || read.Malformed != 0 || read.Truncated {
-						t.Fatalf("invalid journal read: %+v, %v", read, err)
-					}
+					events := readWindows()
 					wantCount := 0
 					if optIn {
 						wantCount = i + 1
 					}
-					if len(read.Events) != wantCount {
-						t.Fatalf("opt-in=%t %s: got %d journal events, want %d: %+v", optIn, wantResult, len(read.Events), wantCount, read.Events)
+					if delta := len(events) - baseline; delta != wantCount {
+						t.Fatalf("opt-in=%t %s: got %d new journal events, want %d: %+v", optIn, wantResult, delta, wantCount, events)
 					}
 					if optIn {
-						event := read.Events[i]
-						if event.Event != "create.outcome" || event.Component != "create" || event.Operation != "window" || event.Result != wantResult {
+						event := events[baseline+i]
+						if event.Component != "create" || event.Result != wantResult {
 							t.Fatalf("wrong outcome on %s: %+v", wantResult, event)
 						}
 					}
