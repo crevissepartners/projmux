@@ -27,6 +27,7 @@ const (
 	transferFixtureSession = "fixture-conversation"
 	transferFixtureBefore  = "{\"type\":\"user\",\"message\":{\"content\":\"earlier context\"}}\n"
 	transferFixtureAfter   = "{\"type\":\"assistant\",\"message\":{\"content\":\"continued earlier context\"}}\n"
+	transferFixtureBarrier = "wire observation barrier"
 )
 
 func TestClaudeOwnedTransferKeepsConversationAndExactSocketEvidence(t *testing.T) {
@@ -226,6 +227,25 @@ func TestClaudeOwnedTransferKeepsConversationAndExactSocketEvidence(t *testing.T
 	if err != nil || !bytes.Equal(next, raw) || !reflect.DeepEqual(load(), after) || exactTransferSocket(t, ctx, address, host) != targetSocket {
 		t.Fatal("stale request changed target transcript, binding or socket")
 	}
+	// The exact current writer sends a positive control after the refusal.
+	// Its result comes only after the fake provider has logged every frame
+	// preceding and including the barrier on the same ordered input stream.
+	probe, err := callProcessForeground(ctx, address, targetSocket, host, claudeProcessCheck{Foreground: &processForegroundRequest{
+		Authority: processhost.Authority{Binding: binding, Connection: snapshot.Connection, Session: snapshot.Session},
+		Action:    "turn", Operation: "observe-wire", Prompt: transferFixtureBarrier,
+	}})
+	if err != nil || !probe.Accepted {
+		t.Fatalf("exact live writer did not accept the wire barrier: %+v, %v", probe, err)
+	}
+	processCLIUntil(t, ctx, func() bool {
+		got, err := owned.Target.Handle.Observe(binding)
+		return err == nil && got.State == "ready" && got.Turn == ""
+	})
+	wire, err := os.ReadFile(transcript + ".wire")
+	var received transferFixtureFrame
+	if err != nil || json.Unmarshal(wire, &received) != nil || received.Type != "user" || received.Message.Content != transferFixtureBarrier {
+		t.Fatalf("provider received something other than the single accepted barrier: %q, %v", wire, err)
+	}
 
 	owned.Cancel()
 	if err := owned.Wait(ctx); err != nil {
@@ -279,6 +299,11 @@ func exactTransferSocket(t *testing.T, ctx context.Context, path string, birth m
 	return inode
 }
 
+type transferFixtureFrame struct {
+	Type    string
+	Message struct{ Content string }
+}
+
 // Re-executed only by the fixture above, with a private transcript and
 // socket. The resumed provider must use the original ledger and Session ID.
 func TestClaudeTransferContractProvider(t *testing.T) {
@@ -314,10 +339,7 @@ func TestClaudeTransferContractProvider(t *testing.T) {
 	if !input.Scan() {
 		t.Fatal("no transfer input")
 	}
-	var frame struct {
-		Type    string
-		Message struct{ Content string }
-	}
+	var frame transferFixtureFrame
 	if err := json.Unmarshal(input.Bytes(), &frame); err != nil || frame.Type != "user" || frame.Message.Content != "continue" {
 		t.Fatalf("unexpected transfer input: %+v, %v", frame, err)
 	}
@@ -331,6 +353,26 @@ func TestClaudeTransferContractProvider(t *testing.T) {
 	}
 	fmt.Printf("{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":%q}\n", transferFixtureSession)
 	fmt.Printf("{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":%q}\n", transferFixtureSession)
-	_, _ = io.Copy(io.Discard, os.Stdin)
+	for input.Scan() {
+		wire, err := os.OpenFile(transcript+".wire", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = fmt.Fprintln(wire, input.Text())
+		if err := errors.Join(err, wire.Close()); err != nil {
+			t.Fatal(err)
+		}
+		frame = transferFixtureFrame{}
+		if err := json.Unmarshal(input.Bytes(), &frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Type == "user" && frame.Message.Content == transferFixtureBarrier {
+			fmt.Printf("{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":%q}\n", transferFixtureSession)
+			fmt.Printf("{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":%q}\n", transferFixtureSession)
+		}
+	}
+	if err := input.Err(); err != nil {
+		t.Fatal(err)
+	}
 	os.Exit(0)
 }

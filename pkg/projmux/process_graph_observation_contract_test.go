@@ -137,7 +137,7 @@ func TestPreparedProcessGraphUsesObservedOwnerWithoutRefreshing(t *testing.T) {
 		return runtimeservice.Reader{}
 	}
 	t.Cleanup(func() { newResourceGraphReader = previousReader })
-	checkGraph := func(o PreparedGraphOverlay, wantLive bool) {
+	checkGraph := func(t *testing.T, o PreparedGraphOverlay, wantLive bool) {
 		t.Helper()
 		graph := mustResolve(t, f.client, prepared, o)
 		got := graphPane(t, graph, f.pane)
@@ -158,8 +158,8 @@ func TestPreparedProcessGraphUsesObservedOwnerWithoutRefreshing(t *testing.T) {
 			t.Fatalf("non-exact process gained authority: %+v, %+v, %v", got, admitted, err)
 		}
 	}
-	checkGraph(overlay, true)
-	for _, change := range []string{"missing-observation", "partial-key", "old-generation"} {
+	checkGraph(t, overlay, true)
+	for _, change := range []string{"missing-observation", "partial-key", "old-generation", "partial-observation", "old-observation"} {
 		t.Run(change, func(t *testing.T) {
 			o := overlay
 			o.Processes = overlay.Processes.Clone()
@@ -172,8 +172,12 @@ func TestPreparedProcessGraphUsesObservedOwnerWithoutRefreshing(t *testing.T) {
 			case "old-generation":
 				o.Processes.Declared[0].Generation = "previous-generation"
 				o.Processes.Observed[0].Key.Generation = "previous-generation"
+			case "partial-observation":
+				o.Processes.Observed[0].Key.Host = ""
+			case "old-observation":
+				o.Processes.Observed[0].Key.Generation = "previous-generation"
 			}
-			checkGraph(o, false)
+			checkGraph(t, o, false)
 		})
 	}
 	requireGraphSocketNoDial(t, owner)
@@ -212,7 +216,7 @@ func TestPreparedProcessGraphUsesObservedOwnerWithoutRefreshing(t *testing.T) {
 		if _, err := f.client.ReadRegistrySnapshotCached(ctx, &cached); err != nil {
 			t.Fatal(err)
 		}
-		checkGraph(overlay, true) // stays cached until the caller refreshes
+		checkGraph(t, overlay, true) // stays cached until the caller refreshes
 		_, err := f.client.ReadAgentProcess(ctx, req)
 		if phase == "absent" {
 			requireOwnerGone(t, err, ProcessOwnerSocketGone)
