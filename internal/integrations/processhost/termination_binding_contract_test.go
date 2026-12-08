@@ -28,11 +28,11 @@ func TestExit143TerminationEvidenceKeepsExactBinding(t *testing.T) {
 	reg := metadata.NewRegistry()
 	reg.Panes = []metadata.Pane{{
 		Metadata: metadata.ObjectMeta{UID: b.Pane, OwnerRef: &metadata.OwnerRef{Kind: metadata.KindAgent, UID: b.Agent}},
-		Status: metadata.PaneStatus{Activation: metadata.PaneActivation{Kind: metadata.RuntimeProcess, AgentUID: b.Agent, Generation: b.Generation, OperationID: b.Operation}},
+		Status:   metadata.PaneStatus{Activation: metadata.PaneActivation{Kind: metadata.RuntimeProcess, AgentUID: b.Agent, Generation: b.Generation, OperationID: b.Operation}},
 	}}
 	reg.Agents = []metadata.Agent{{
 		Metadata: metadata.ObjectMeta{UID: b.Agent},
-		Status: metadata.AgentStatus{PaneRef: b.Pane},
+		Status:   metadata.AgentStatus{PaneRef: b.Pane},
 	}}
 	outcome, err := (metadata.Mutator{}).RecordTermination(&reg, got)
 	if err != nil || !outcome.Applied {

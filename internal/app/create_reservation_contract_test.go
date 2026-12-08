@@ -65,7 +65,7 @@ func TestProcessCreateCommitsReservationAndCreator(t *testing.T) {
 				projectUID := seed.Project.Metadata.UID
 				existingUID := seed.Windows[0].Metadata.UID
 				opts := processAgentCreateOptions{
-					Project: selector.Ref{Kind: metadata.KindProject, UID: projectUID},
+					Project:  selector.Ref{Kind: metadata.KindProject, UID: projectUID},
 					Provider: aiModeClaude, Name: "worker",
 				}
 				newWindow := windowMode == "new-window"
@@ -91,7 +91,7 @@ func TestProcessCreateCommitsReservationAndCreator(t *testing.T) {
 						t.Fatal(err)
 					}
 					creatorKeys = map[string]string{
-						metadata.AnnotationCreatorBasis: metadata.CreatorBasisOperator,
+						metadata.AnnotationCreatorBasis:  metadata.CreatorBasisOperator,
 						metadata.AnnotationCreatorClient: client,
 					}
 				}
