@@ -24,7 +24,7 @@ func TestProfileInstructionsReverseLookupReflectsRewrites(t *testing.T) {
 	profiles := profile.NewStore(configDir, stateDir)
 	write := func(name, target string) {
 		t.Helper()
-		if _, err := profiles.Write(name, []byte(fmt.Sprintf("instructions = %q\n", target))); err != nil {
+		if _, err := profiles.Write(name, fmt.Appendf(nil, "instructions = %q\n", target)); err != nil {
 			t.Fatal(err)
 		}
 	}
