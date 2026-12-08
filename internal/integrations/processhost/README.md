@@ -221,7 +221,11 @@ committed, so a goal turn opened during resume is admitted in wire order too.
 Failure to drain that queue fails initialization and retires the owned child
 through the same actual Wait cleanup as other initialization failures.
 Foreign threads, overlapping turns, replayed starts within the bounded turn ID
-horizon, and turn frames without a matching start remain protocol failures.
+horizon, and out-of-turn completions and control requests remain protocol
+failures. The host discards ordinary output explicitly naming the bound
+thread and a non-current turn, even when that turn ID is no longer remembered
+or was never admitted. Discarded output cannot change the current turn or
+publish an event.
 Thread token-usage and goal updates may name a completed root turn; these are
 session telemetry and grant no turn or control authority. Turn completion never
 stands in for child Wait or generation retirement.

@@ -639,19 +639,31 @@ func TestCodexResponseRaceExpiryAndDeny(t *testing.T) {
 func TestCodexLateCommandCompletionKeepsHostReady(t *testing.T) {
 	for _, tc := range []struct {
 		name, prompt, wantTurn string
+		previousTurns          int
 	}{
-		{"idle", "late-command-while-idle", ""},
-		{"next-turn", "late-command-during-next-turn", "turn-2"},
+		{"idle", "late-command-while-idle", "", 0},
+		{"next-turn", "late-command-during-next-turn", "turn-2", 1},
+		{"evicted-turn", "late-command-during-next-turn", "turn-10", 9},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, _, _ := codexStart(t, testHost(t, nil), "codex-normal")
+			c, _, _ := codexStart(t, testHost(t, func(_ *Transactions, limits *Limits) { limits.Events = 8 }), "codex-normal")
 			a := codexAuthority(c)
 			before, _ := c.Observe(binding())
-			if tc.wantTurn != "" {
-				if err := c.Turn(context.Background(), a, "root", "complete"); err != nil {
+			for i := range tc.previousTurns {
+				if err := c.Turn(context.Background(), a, fmt.Sprint("previous-", i), "complete"); err != nil {
 					t.Fatal(err)
 				}
 				observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn == "" })
+			}
+			if tc.name == "evicted-turn" {
+				p := c.handle
+				p.mu.Lock()
+				turns := p.adapter.(*codexAdapter).providerTurns
+				evicted := len(turns) == p.host.limits.Events && turns[0] == "turn-2"
+				p.mu.Unlock()
+				if !evicted {
+					t.Fatal("fixture did not displace turn-1 from the bounded replay fence")
+				}
 			}
 			if err := c.Turn(context.Background(), a, "send-late", tc.prompt); err != nil {
 				t.Fatal(err)
@@ -675,6 +687,10 @@ func TestCodexLateCommandCompletionKeepsHostReady(t *testing.T) {
 				}
 			}
 			if tc.wantTurn != "" {
+				d, err := c.DeliverUserTurn(context.Background(), a, "still-active", "continue")
+				if err != nil || d.Mode != UserTurnSteer || d.TurnID != tc.wantTurn {
+					t.Fatalf("host did not steer the existing turn: %+v, %v", d, err)
+				}
 				if err := c.Interrupt(context.Background(), a, tc.wantTurn); err != nil {
 					t.Fatal(err)
 				}
@@ -691,7 +707,7 @@ func TestCodexLateNotificationFences(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, thread, turn, item, requestID string
 		want                                        error
-		foreignThread                               bool
+		wantMessage                                 string
 	}{
 		{name: "late item start", method: "item/started", item: `,"item":{"type":"contextCompaction","id":"old-compaction"}`},
 		{name: "late item completion", method: "item/completed", item: `,"item":{"type":"contextCompaction","id":"current-compaction"}`},
@@ -705,8 +721,12 @@ func TestCodexLateNotificationFences(t *testing.T) {
 			item: `,"itemId":"question","isBlocking":true,"questions":[{"id":"q","question":"Pick","options":[{"label":"A"},{"label":"B"}]}]`},
 		{name: "late async question", method: "item/completed", want: ErrStale,
 			item: `,"item":{"type":"agentMessage","delivery":"async","id":"call_question","questions":[{"title":"Pick","options":["A","B"]}]}`},
-		{name: "foreign thread", method: "item/completed", thread: "other", foreignThread: true},
-		{name: "unopened turn", method: "item/agentMessage/delta", turn: "unopened", want: ErrStale},
+		{name: "foreign thread", method: "item/completed", thread: "other", wantMessage: "codex thread changed"},
+		{name: "unopened turn", method: "item/agentMessage/delta", turn: "unopened"},
+		{name: "unidentified thread", method: "item/agentMessage/delta", thread: "omit", want: ErrStale},
+		{name: "malformed identity", method: "item/agentMessage/delta", item: `,"turnId":[]`, wantMessage: "malformed Codex notification"},
+		{name: "approval without request ID", method: "item/permissions/requestApproval", want: ErrStale},
+		{name: "question without request ID", method: "item/tool/requestUserInput", want: ErrStale},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _, _ := codexStart(t, testHost(t, nil), "codex-normal")
@@ -726,11 +746,14 @@ func TestCodexLateNotificationFences(t *testing.T) {
 			if turn == "" {
 				turn = "old"
 			}
-			raw := json.RawMessage(`{"threadId":"` + thread + `","turnId":"` + turn + `"` + tc.item + `}`)
+			if thread == "omit" {
+				thread = ""
+			}
+			raw := json.RawMessage(fmt.Sprintf(`{"threadId":%q,"turnId":%q%s}`, thread, turn, tc.item))
 			err := adapter.consumeLocked(codexappserver.Notification{Method: tc.method, Params: raw, RequestID: tc.requestID})
-			if tc.foreignThread {
-				if err == nil || err.Error() != "codex thread changed" {
-					t.Fatalf("foreign notification error = %v", err)
+			if tc.wantMessage != "" {
+				if err == nil || err.Error() != tc.wantMessage {
+					t.Fatalf("notification error = %v, want %q", err, tc.wantMessage)
 				}
 			} else if !errors.Is(err, tc.want) {
 				t.Fatalf("notification error = %v, want %v", err, tc.want)

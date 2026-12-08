@@ -75,7 +75,7 @@ func TestCodexProviderTurnFences(t *testing.T) {
 		{"missing turn", "turn/started", "thread", "", false},
 		{"overlapping turn", "turn/started", "thread", "new", true},
 		{"replayed start", "turn/started", "thread", "old", false},
-		{"unopened output", "item/started", "thread", "new", false},
+		{"output with a nested turn instead of a turn ID", "item/started", "thread", "new", false},
 		{"late completion", "turn/completed", "thread", "old", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -95,5 +95,20 @@ func TestCodexProviderTurnFences(t *testing.T) {
 				t.Fatalf("fence: %v turn %q", err, p.turn)
 			}
 		})
+	}
+}
+
+func TestCodexUnopenedOutputIsDiscarded(t *testing.T) {
+	c, _, _ := codexStart(t, testHost(t, nil), "codex-normal")
+	p := c.handle
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	seq := p.seq
+	err := p.adapter.(*codexAdapter).consumeLocked(codexappserver.Notification{
+		Method: "item/started",
+		Params: json.RawMessage(`{"threadId":"thread","turnId":"new","item":{"type":"contextCompaction","id":"not-admitted"}}`),
+	})
+	if err != nil || p.turn != "" || p.compaction != nil || p.seq != seq {
+		t.Fatalf("unopened output was not discarded: %v, turn %q", err, p.turn)
 	}
 }
