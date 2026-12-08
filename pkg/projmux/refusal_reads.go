@@ -50,6 +50,19 @@ func PersonaReason(err error) (string, bool) {
 	return "", false
 }
 
+// AgentPersonaRestartReason returns the reason of the first typed Agent persona
+// restart refusal in err and true, even if the reason is empty. It follows
+// errors.As order through wrappers, including Refusal.Unwrap and joined errors.
+// Store refusals and refusal codes alone do not match. If there is no match or
+// the first match is a nil pointer, it returns "", false.
+func AgentPersonaRestartReason(err error) (reason string, found bool) {
+	var restart *mutationruntime.AgentPersonaRefusal
+	if !errors.As(err, &restart) || restart == nil {
+		return "", false
+	}
+	return restart.Reason, true
+}
+
 // ProfileReason returns the profile refusal token that err carries and true, or
 // "" and false when err carries none. It follows the error chain, including
 // Refusal.Unwrap, and reads the same token for the same error as the CLI does.

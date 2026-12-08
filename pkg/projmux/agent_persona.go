@@ -27,6 +27,7 @@ const (
 	CodePersonaProviderUnsupported Code = "persona-provider-unsupported"
 	CodePersonaAgentBusy           Code = "persona-agent-busy"
 	CodePersonaNoConversation      Code = "persona-no-conversation"
+	CodePersonaSelfTarget          Code = "persona-self-target"
 	CodePersonaUnavailable         Code = "persona-unavailable"
 	CodeProcessRelaunchUnsupported Code = "process-relaunch-unsupported"
 )

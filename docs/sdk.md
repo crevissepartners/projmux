@@ -3242,6 +3242,7 @@ cause gives for the same error.
 | `IsResourceNameConflict(err)` | The cause of an explicit name that another resource of the kind already uses. |
 | `IsResourceNameInvalid(err)` | The cause of a name that cannot be a stable query key. |
 | `PersonaReason(err)` | A persona store refusal, or else a restart-specific persona refusal. It returns that refusal's token and `true`, or `"", false`. |
+| `AgentPersonaRestartReason(err)` | A typed Agent persona restart refusal. It returns the first restart reason in `errors.As` order and `true` even if that reason is empty. Store refusals and codes alone do not match. Compare the reason with `string(CodePersonaSelfTarget)` for the self-target case. |
 | `ProfileReason(err)` | A profile refusal. It returns that refusal's token and `true`, or `"", false`. |
 | `ProcessDeleteRefusalOf(err)` | The typed refusal of a process Agent delete. It returns its token and runtime (empty when the refusal names none) and `true`, or `"", "", false`. |
 
