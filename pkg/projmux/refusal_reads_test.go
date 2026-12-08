@@ -342,3 +342,62 @@ func TestCreateInputNameRefusalKeepsNoCause(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentPersonaRestartReason(t *testing.T) {
+	selfTarget := mutationruntime.PersonaTokens("persona").SelfTarget
+	restart := &mutationruntime.AgentPersonaRefusal{Reason: selfTarget}
+	busy := &mutationruntime.AgentPersonaRefusal{Reason: string(CodePersonaAgentBusy)}
+	empty := &mutationruntime.AgentPersonaRefusal{}
+	store := &persona.Error{Reason: persona.ReasonNotFound}
+	sameTokenStore := &persona.Error{Reason: selfTarget}
+	for _, tt := range []struct {
+		name         string
+		err          error
+		reason       string
+		found        bool
+		legacyReason string
+	}{
+		{name: "nil"},
+		{name: "message only", err: errors.New(selfTarget)},
+		{name: "code only", err: &Refusal{Code: CodePersonaSelfTarget}},
+		{name: "store only with same token", err: sameTokenStore, legacyReason: selfTarget},
+		{name: "bare restart", err: restart, reason: selfTarget, found: true, legacyReason: selfTarget},
+		{name: "wrapped restart", err: fmt.Errorf("attach: %w", restart), reason: selfTarget, found: true, legacyReason: selfTarget},
+		{name: "SDK Refusal cause", err: &Refusal{Code: CodePersonaSelfTarget, cause: restart}, reason: selfTarget, found: true, legacyReason: selfTarget},
+		{name: "store before restart", err: errors.Join(store, restart), reason: selfTarget, found: true, legacyReason: store.Reason},
+		{name: "restart before store", err: errors.Join(restart, store), reason: selfTarget, found: true, legacyReason: store.Reason},
+		{name: "store with same token before restart", err: errors.Join(sameTokenStore, restart), reason: selfTarget, found: true, legacyReason: selfTarget},
+		{name: "first restart in join", err: errors.Join(fmt.Errorf("attach: %w", restart), busy), reason: selfTarget, found: true, legacyReason: selfTarget},
+		{name: "reversed restart join", err: errors.Join(busy, restart), reason: busy.Reason, found: true, legacyReason: busy.Reason},
+		{name: "empty restart", err: empty, found: true},
+		{name: "empty first restart with later nonempty restart", err: errors.Join(empty, busy), found: true},
+		{name: "store and empty first restart", err: errors.Join(store, empty, busy), found: true, legacyReason: store.Reason},
+		{name: "empty first store falls back to restart", err: errors.Join(&persona.Error{}, store, restart), reason: selfTarget, found: true, legacyReason: selfTarget},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if reason, found := AgentPersonaRestartReason(tt.err); reason != tt.reason || found != tt.found {
+				t.Errorf("AgentPersonaRestartReason = (%q, %v), want (%q, %v)", reason, found, tt.reason, tt.found)
+			}
+			if reason, found := PersonaReason(tt.err); reason != tt.legacyReason || found != (tt.legacyReason != "") {
+				t.Errorf("PersonaReason = (%q, %v), want (%q, %v)", reason, found, tt.legacyReason, tt.legacyReason != "")
+			}
+		})
+	}
+}
+
+func TestCodePersonaSelfTarget(t *testing.T) {
+	const code Code = CodePersonaSelfTarget
+	if code != "persona-self-target" || string(code) != mutationruntime.PersonaTokens("persona").SelfTarget {
+		t.Errorf("CodePersonaSelfTarget = %q, want the runtime self-target token %q", code, mutationruntime.PersonaTokens("persona").SelfTarget)
+	}
+}
+
+func TestAgentPersonaRestartReasonTypedNil(t *testing.T) {
+	var missing *mutationruntime.AgentPersonaRefusal
+	restart := &mutationruntime.AgentPersonaRefusal{Reason: string(CodePersonaAgentBusy)}
+	for _, err := range []error{missing, errors.Join(missing, restart)} {
+		if reason, found := AgentPersonaRestartReason(err); reason != "" || found {
+			t.Errorf("AgentPersonaRestartReason with a typed nil first match = (%q, %v), want (%q, false)", reason, found, "")
+		}
+	}
+}
