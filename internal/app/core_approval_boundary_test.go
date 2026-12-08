@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/config"
-	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentapproval"
 	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	intpicker "github.com/crevissepartners/projmux/internal/ui/picker"
