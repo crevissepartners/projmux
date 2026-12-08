@@ -95,6 +95,11 @@ func TestPersonaAttachRespectsExplicitWindowScope(t *testing.T) {
 			if !strings.Contains(err.Error(), "has no owning Project") {
 				t.Fatalf("control-owned Window: %v", err)
 			}
+		} else {
+			want := "--window uid:win-home agent uid:" + personaAttachAgent + " matched no agents"
+			if !IsUsageError(err) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("out-of-scope Agent: %v, want usage error containing %q", err, want)
+			}
 		}
 		f.assertNothingChanged(t, before, annotations)
 	}
