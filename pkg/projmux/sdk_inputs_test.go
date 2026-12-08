@@ -121,7 +121,6 @@ func TestSDKApprovalRefusalCodesDeclared(t *testing.T) {
 		{&agentcontrol.Refusal{Code: "invalid-frame"}, CodeControlInvalidFrame},
 		{&agentcontrol.Refusal{Code: "ambiguous-request"}, CodeControlAmbiguousRequest},
 		{&agentcontrol.Refusal{Code: "unsafe-decision"}, CodeControlUnsafeDecision},
-		{&agentcontrol.Refusal{Code: "future-private-code"}, CodePermissionControlUnavailable},
 		{&agentcontrol.BindingError{Reason: "missing"}, CodePermissionControlUnavailable},
 	}
 	for _, code := range []Code{CodePermissionNotFound, CodePermissionNotPending, CodePermissionExpired, CodePermissionAnsweringOff, CodePermissionProviderUnsupported, CodePermissionDecisionUnavailable, CodeOperatorClientInvalid} {
@@ -136,6 +135,21 @@ func TestSDKApprovalRefusalCodesDeclared(t *testing.T) {
 		wantMessage := fmt.Errorf("recovery: %w", tc.err).Error()
 		if !errors.As(got, &r) || r.Code != tc.want || !declared[r.Code] || got.Error() != wantMessage {
 			t.Fatalf("%v -> %#v, expected declared %q", tc.err, got, tc.want)
+		}
+	}
+	const unknownCode = "fixture-unknown-refusal"
+	const unknownMessage = "fixture control detail"
+	unknown := &agentcontrol.Refusal{Code: unknownCode, Message: unknownMessage}
+	for _, input := range []error{unknown, fmt.Errorf("recovery: %w", unknown)} {
+		got := approvalRefusal(input)
+		var r *Refusal
+		if !errors.As(got, &r) || r.Code != CodePermissionControlUnavailable || !declared[r.Code] {
+			t.Fatalf("%v -> %#v, expected declared %q", input, got, CodePermissionControlUnavailable)
+		}
+		for _, detail := range []string{unknownCode, unknownMessage} {
+			if strings.Contains(got.Error(), detail) {
+				t.Errorf("public error %q exposes %q", got.Error(), detail)
+			}
 		}
 	}
 	if got := approvalRefusal(context.Canceled); got != context.Canceled {
