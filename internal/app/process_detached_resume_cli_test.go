@@ -66,6 +66,87 @@ func awaitDetachedInitialConversation(t *testing.T, ctx context.Context, f proce
 	awaitProcessResumeRecord(t, ctx, f, ref, func(r *coremetadata.ProcessSessionRecord) bool {
 		return r.ConnectionID != "" && (r.SessionID != "" || r.ThreadID != "") && r.TurnID == ""
 	})
+	awaitProcessConversationConfirmed(t, ctx, f, ref)
+}
+
+// The polling context releases init only after the waiter rejects the reserved
+// conversation. This makes early acceptance fail without a scheduling window or
+// a sleep-based assertion that the waiter has not returned yet.
+type detachedInitGateContext struct {
+	context.Context
+	release func()
+}
+
+func (c detachedInitGateContext) Done() <-chan struct{} {
+	c.release()
+	return c.Context.Done()
+}
+
+func TestDetachedInitialConversationWaitsForConfirmationActualCLI(t *testing.T) {
+	f := deferredResumeCLIFixture(t, aiModeClaude)
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	gate := filepath.Join(f.root, "hold-initial-init")
+	if err := os.WriteFile(gate, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(gate)
+	path := filepath.Join(f.root, "provider.py")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := patchFixture(t, string(raw),
+		"  emit({'type':'system','subtype':'init','session_id':'process-session'})\n  if prompt",
+		"  while os.path.exists(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'hold-initial-init')): __import__('time').sleep(.01)\n  emit({'type':'system','subtype':'init','session_id':'process-session'})\n  if prompt")
+	if err = os.WriteFile(path, []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeClaude, "--profile", "none", "--", "first task"))
+	reserved := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool {
+		return r.ConnectionID != "" && r.SessionID != "" && r.TurnID == ""
+	})
+	reg, err := f.store.LoadReadOnly()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, ok := reg.Agent(reserved.Binding.AgentUID)
+	if !ok || agent.Status.SessionRef != nil {
+		t.Fatal("fixture must hold init after SessionStart reservation, before confirmation")
+	}
+	released := false
+	awaitDetachedInitialConversation(t, detachedInitGateContext{Context: ctx, release: func() {
+		if !released {
+			if err := os.Remove(gate); err != nil {
+				t.Fatal(err)
+			}
+			released = true
+		}
+	}}, f, first.ref)
+	if !released {
+		t.Fatal("initial conversation waiter accepted SessionStart reservation before provider confirmation")
+	}
+	reg, err = f.store.LoadReadOnly()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _ = reg.Agent(reserved.Binding.AgentUID)
+	if agent.Status.SessionRef == nil || agent.Status.SessionRef.ConversationID() != reserved.SessionID {
+		t.Fatal("waiter returned without confirmed conversation", agent.Status.SessionRef)
+	}
+	first.shutdown(t)
+	awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool {
+		return r.ResumeState == coremetadata.ProcessResumable && r.SessionID == reserved.SessionID
+	})
+	resumed := startResumeCLIInvocation(t, ctx, f, []string{"agent", "resume", first.ref, "--", "continue same dialogue"})
+	awaitDetachedInitialConversation(t, ctx, f, resumed.ref)
+	current := awaitProcessResumeRecord(t, ctx, f, resumed.ref, func(r *coremetadata.ProcessSessionRecord) bool {
+		return r.ConnectionID != reserved.ConnectionID && r.SessionID == reserved.SessionID
+	})
+	if current.Binding.AgentUID != reserved.Binding.AgentUID {
+		t.Fatal("resume replaced Agent identity")
+	}
+	resumed.shutdown(t)
 }
 
 func TestDetachedProcessResumeSameConversationCLI(t *testing.T) {
