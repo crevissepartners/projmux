@@ -16,9 +16,59 @@ import (
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/persona"
 	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"github.com/crevissepartners/projmux/pkg/projmux"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
+
+func TestPersonaCLIAndSDKResultFieldContract(t *testing.T) {
+	shared := map[string]string{
+		"Action":               "action",
+		"DryRun":               "dryRun",
+		"Outcome":              "outcome",
+		"AgentUID":             "agentUID",
+		"AgentName":            "agentName",
+		"Provider":             "provider",
+		"Phase":                "phase",
+		"Interaction":          "interaction",
+		"PaneUID":              "paneUID,omitempty",
+		"NewPaneUID":           "newPaneUID,omitempty",
+		"CurrentPersona":       "currentPersona,omitempty",
+		"CurrentPersonaDigest": "currentPersonaDigest,omitempty",
+		"NewPersona":           "newPersona,omitempty",
+		"NewPersonaDigest":     "newPersonaDigest,omitempty",
+		"SystemPromptSnapshot": "systemPromptSnapshot",
+		"Restart":              "restart",
+		"ConfirmationRequired": "confirmationRequired",
+		"Unchanged":            "unchanged",
+	}
+	cli := reflect.TypeFor[agentPersonaResult]()
+	projection := reflect.TypeFor[mutationruntime.AgentPersonaProjection]()
+	sdk := reflect.TypeFor[core.AgentPersonaResult]()
+	if cli != projection || cli.NumField() != len(shared) || sdk.NumField() != len(shared)+2 {
+		t.Fatalf("persona result shape changed: CLI %v (%d fields); SDK %v (%d fields)", cli, cli.NumField(), sdk, sdk.NumField())
+	}
+	for name, tag := range shared {
+		c, cliOK := cli.FieldByName(name)
+		s, sdkOK := sdk.FieldByName(name)
+		if !cliOK || !sdkOK || c.Tag.Get("json") != tag || s.Tag.Get("json") != tag || c.Type.Kind() != s.Type.Kind() {
+			t.Errorf("%s: CLI %v, SDK %v, want matching fields with JSON tag %q", name, c, s, tag)
+		}
+	}
+	for _, tail := range []struct {
+		name  string
+		tag   string
+		value reflect.Type
+	}{
+		{"Notices", "notices,omitempty", reflect.TypeFor[[]string]()},
+		{"Recovery", "recovery,omitempty", reflect.TypeFor[string]()},
+	} {
+		field, ok := sdk.FieldByName(tail.name)
+		if !ok || field.Type != tail.value || field.Tag.Get("json") != tail.tag {
+			t.Errorf("SDK %s = %v, want %v with JSON tag %q", tail.name, field, tail.value, tail.tag)
+		}
+	}
+}
 
 func TestPersonaAttachRespectsExplicitWindowScope(t *testing.T) {
 	f := newPersonaAttachFixture(t)
