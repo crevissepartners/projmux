@@ -41,6 +41,14 @@ func codexFixture(mode string) {
 	complete := func() {
 		emit("turn/completed", map[string]any{"threadId": "thread", "turn": map[string]any{"id": current, "status": "completed"}})
 	}
+	lateCommand := func(oldTurn string) {
+		emit("item/completed", map[string]any{
+			"threadId": "thread", "turnId": oldTurn, "completedAtMs": 2,
+			"item": map[string]string{"type": "commandExecution", "id": "late-command", "status": "completed"},
+		})
+		// A same-stream marker proves the adapter read past the late item.
+		emit("thread/tokenUsage/updated", map[string]any{"threadId": "thread", "turnId": oldTurn, "lateItemBarrier": true})
+	}
 	for scanner.Scan() {
 		raw := append([]byte{}, scanner.Bytes()...)
 		if logFile != "" {
@@ -175,6 +183,11 @@ func codexFixture(mode string) {
 			reply(map[string]any{"turn": map[string]string{"id": current}})
 			prompt := p.Input[0].Text
 			switch prompt {
+			case "late-command-while-idle":
+				complete()
+				lateCommand(current)
+			case "late-command-during-next-turn":
+				lateCommand("turn-1")
 			case "goal":
 				complete()
 				root := current
@@ -620,6 +633,57 @@ func TestCodexResponseRaceExpiryAndDeny(t *testing.T) {
 	}
 	if responses != 1 {
 		t.Fatalf("wire responses=%d", responses)
+	}
+}
+
+func TestCodexLateCommandCompletionKeepsHostReady(t *testing.T) {
+	for _, tc := range []struct {
+		name, prompt, wantTurn string
+	}{
+		{"idle", "late-command-while-idle", ""},
+		{"next-turn", "late-command-during-next-turn", "turn-2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, _ := codexStart(t, testHost(t, nil), "codex-normal")
+			a := codexAuthority(c)
+			before, _ := c.Observe(binding())
+			if tc.wantTurn != "" {
+				if err := c.Turn(context.Background(), a, "root", "complete"); err != nil {
+					t.Fatal(err)
+				}
+				observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn == "" })
+			}
+			if err := c.Turn(context.Background(), a, "send-late", tc.prompt); err != nil {
+				t.Fatal(err)
+			}
+			observeUntil(t, c.handle, func(s Snapshot) bool {
+				for _, e := range events(c.handle) {
+					if strings.Contains(string(e.Raw), "\"lateItemBarrier\":true") || e.Kind == "protocol-error" {
+						return true
+					}
+				}
+				return s.Exit != nil
+			})
+			s, _ := c.Observe(binding())
+			if hasEvent(c.handle, "protocol-error") || s.State != "ready" || s.Exit != nil || s.Failure != "" || s.Turn != tc.wantTurn ||
+				s.Connection != before.Connection || s.Session != before.Session || s.PID != before.PID || syscall.Kill(s.PID, 0) != nil {
+				t.Fatalf("late command did not preserve host and turn %q: %+v", tc.wantTurn, s)
+			}
+			for _, e := range events(c.handle) {
+				if strings.Contains(string(e.Raw), "\"late-command\"") {
+					t.Fatalf("late item was published: %s", e.Raw)
+				}
+			}
+			if tc.wantTurn != "" {
+				if err := c.Interrupt(context.Background(), a, tc.wantTurn); err != nil {
+					t.Fatal(err)
+				}
+				observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn == "" })
+			}
+			if err := c.Turn(context.Background(), a, "follow-up", "hold"); err != nil {
+				t.Fatalf("host did not accept a follow-up turn: %v", err)
+			}
+		})
 	}
 }
 
