@@ -41,7 +41,7 @@ func TestApprovalPickerSelectsExactRequestAndRejectsUnofferedDecision(t *testing
 				t.Fatalf("rendered %d pickers, want request and decision", len(picker.rendered))
 			}
 			requests := picker.rendered[0].Items
-			if len(requests) != 2 || requests[1].Value != "1" || !strings.Contains(requests[1].Label, "request=9") {
+			if len(requests) != 2 || requests[1].Value != "1" || !strings.Contains(requests[1].Label, `request="9"`) {
 				t.Fatalf("request picker: %+v", requests)
 			}
 			choices := picker.rendered[1].Items
