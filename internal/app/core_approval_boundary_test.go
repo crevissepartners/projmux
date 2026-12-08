@@ -98,7 +98,7 @@ func TestStoredApprovalReadsPolicyFileAndRefusesCorruptSource(t *testing.T) {
 			return st, nil
 		},
 		approvalAnswering: func() config.AgentApprovalAnswering { return claudePermissionAnsweringFromPaths(paths) },
-		now: time.Now,
+		now:               time.Now,
 	}
 	read := func(path string) string {
 		t.Helper()
