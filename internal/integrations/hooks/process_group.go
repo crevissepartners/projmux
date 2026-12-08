@@ -35,6 +35,39 @@ func killProcessGroup(p *os.Process) error {
 	return err
 }
 
+type hookLaunchSignals struct {
+	signals []os.Signal
+	pending chan os.Signal
+}
+
+// Subscribe before Start can make a separate process group. A caller's
+// ignored signals are left alone, since Notify would un-ignore them.
+func subscribeHookLaunchSignals() hookLaunchSignals {
+	var launch hookLaunchSignals
+	for _, sig := range hookTerminationSignals {
+		if !signal.Ignored(sig) {
+			launch.signals = append(launch.signals, sig)
+		}
+	}
+	if len(launch.signals) != 0 {
+		launch.pending = make(chan os.Signal, 1)
+		signal.Notify(launch.pending, launch.signals...)
+	}
+	return launch
+}
+
+func stopAndReraisePendingSignal(ch chan os.Signal) {
+	if ch == nil {
+		return
+	}
+	signal.Stop(ch)
+	select {
+	case sig := <-ch:
+		reraiseSignal(sig)
+	default:
+	}
+}
+
 // forwardTerminationSignals catches SIGINT, SIGTERM, and SIGHUP while the hook
 // p runs. On a signal it kills the hook's group, stops catching, and re-raises
 // the signal on projmux. On Linux the re-raise targets the calling thread, so
@@ -51,19 +84,26 @@ func killProcessGroup(p *os.Process) error {
 // channels still registered, so the default action only runs once every
 // running hook's group is dead. Process-level handlers elsewhere (e.g.
 // signal.NotifyContext) may see the signal a second time, which they tolerate.
-func forwardTerminationSignals(p *os.Process) (release func()) {
-	var sigs []os.Signal
-	for _, sig := range hookTerminationSignals {
-		if !signal.Ignored(sig) {
-			sigs = append(sigs, sig)
-		}
-	}
-	if len(sigs) == 0 {
+func forwardTerminationSignals(p *os.Process, launch hookLaunchSignals) (release func()) {
+	if launch.pending == nil {
 		return func() {}
 	}
 
 	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, sigs...)
+	// Overlap subscriptions so there is no unhandled gap. Stop waits for
+	// dispatch to quiesce: an early signal isn't stranded in Go's signal
+	// queue while Wait reaps the leader or releases its forwarding scope.
+	signal.Notify(ch, launch.signals...)
+	signal.Stop(launch.pending)
+	select {
+	case sig := <-launch.pending:
+		_ = killProcessGroup(p)
+		signal.Stop(ch)
+		reraiseSignal(sig)
+		return func() {}
+	default:
+	}
+
 	var (
 		mu       sync.Mutex
 		finished bool
@@ -91,11 +131,6 @@ func forwardTerminationSignals(p *os.Process) (release func()) {
 		mu.Unlock()
 		close(done)
 		<-exited
-		signal.Stop(ch)
-		select {
-		case sig := <-ch:
-			reraiseSignal(sig)
-		default:
-		}
+		stopAndReraisePendingSignal(ch)
 	}
 }
