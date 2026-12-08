@@ -650,6 +650,7 @@ func TestProcessResumeSupervisorSpawnFailureCanRetryActualCLI(t *testing.T) {
 			awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool {
 				return r.ConnectionID != "" && (r.SessionID != "" || r.ThreadID != "")
 			})
+			awaitProcessConversationConfirmed(t, ctx, f, first.ref)
 			first.shutdown(t)
 			old := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
 			executable, err := os.Executable()
@@ -826,6 +827,7 @@ func TestDeferredPeerWakeAndKilledClaimantActualCLI(t *testing.T) {
 				awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool {
 					return r.ConnectionID != "" && (r.SessionID != "" || r.ThreadID != "")
 				})
+				awaitProcessConversationConfirmed(t, ctx, f, first.ref)
 				first.shutdown(t)
 				old := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
 				args := f.args("--provider", provider, "--profile", "none", "--model", "stub-model", "--effort", "low", "--name", "source", "--", "source task")
