@@ -848,6 +848,12 @@ func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 		p.trimCriticalLocked()
 	default:
 		if identity.TurnID != "" && identity.TurnID != p.turn {
+			// Output can arrive after its turn ended (for example a command
+			// finishing in the background). Drop it before it can affect the
+			// current turn, but keep rejecting output for unopened turns.
+			if identity.ThreadID != "" && identity.ThreadID == p.session && slices.Contains(c.providerTurns, identity.TurnID) {
+				return nil
+			}
 			return ErrStale
 		}
 		c.observeCompactionLocked(n)

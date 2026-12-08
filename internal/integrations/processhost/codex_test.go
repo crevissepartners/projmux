@@ -687,6 +687,62 @@ func TestCodexLateCommandCompletionKeepsHostReady(t *testing.T) {
 	}
 }
 
+func TestCodexLateNotificationFences(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, thread, turn, item, requestID string
+		want                                        error
+		foreignThread                               bool
+	}{
+		{name: "late item start", method: "item/started", item: `,"item":{"type":"contextCompaction","id":"old-compaction"}`},
+		{name: "late item completion", method: "item/completed", item: `,"item":{"type":"contextCompaction","id":"current-compaction"}`},
+		{name: "late text delta", method: "item/agentMessage/delta", item: `,"itemId":"text","delta":"late"`},
+		{name: "late command output", method: "item/commandExecution/outputDelta", item: `,"itemId":"command","delta":"late"`},
+		{name: "late plan", method: "turn/plan/updated"},
+		{name: "late diff", method: "turn/diff/updated"},
+		{name: "late approval", method: "item/commandExecution/requestApproval", requestID: "1", want: ErrStale,
+			item: `,"itemId":"command","startedAtMs":1,"command":"echo fixture","cwd":"/fixture","availableDecisions":["accept","decline","cancel"]`},
+		{name: "late question", method: "item/tool/requestUserInput", requestID: "1", want: ErrStale,
+			item: `,"itemId":"question","isBlocking":true,"questions":[{"id":"q","question":"Pick","options":[{"label":"A"},{"label":"B"}]}]`},
+		{name: "late async question", method: "item/completed", want: ErrStale,
+			item: `,"item":{"type":"agentMessage","delivery":"async","id":"call_question","questions":[{"title":"Pick","options":["A","B"]}]}`},
+		{name: "foreign thread", method: "item/completed", thread: "other", foreignThread: true},
+		{name: "unopened turn", method: "item/agentMessage/delta", turn: "unopened", want: ErrStale},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, _ := codexStart(t, testHost(t, nil), "codex-normal")
+			p := c.handle
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			adapter := p.adapter.(*codexAdapter)
+			adapter.rememberProviderTurnLocked("old")
+			p.turn = "active"
+			p.startCompactionLocked("current-compaction", p.turn)
+			seq := p.seq
+
+			thread, turn := tc.thread, tc.turn
+			if thread == "" {
+				thread = p.session
+			}
+			if turn == "" {
+				turn = "old"
+			}
+			raw := json.RawMessage(`{"threadId":"` + thread + `","turnId":"` + turn + `"` + tc.item + `}`)
+			err := adapter.consumeLocked(codexappserver.Notification{Method: tc.method, Params: raw, RequestID: tc.requestID})
+			if tc.foreignThread {
+				if err == nil || err.Error() != "codex thread changed" {
+					t.Fatalf("foreign notification error = %v", err)
+				}
+			} else if !errors.Is(err, tc.want) {
+				t.Fatalf("notification error = %v, want %v", err, tc.want)
+			}
+			if p.turn != "active" || p.compactionItem != "current-compaction" || p.compactionTurn != "active" || p.seq != seq ||
+				len(p.requests) != 0 || len(p.asyncQuestions) != 0 {
+				t.Fatalf("notification changed turn, compaction, events, or requests")
+			}
+		})
+	}
+}
+
 func TestCodexTurnRefusalPreservesChildAndSession(t *testing.T) {
 	c, _, log := codexStart(t, testHost(t, nil), "codex-turn-refusal")
 	a := codexAuthority(c)
