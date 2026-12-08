@@ -175,6 +175,7 @@ Client.SetStatusbarResources	Public v0 synchronous statusbar resources save/prep
 Client.StartTurn	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
 Client.SteerTurn	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
 Client.StopAgent	Public v0 process Stop API; exercised by exact-generation retirement, cancellation, explicit roots and external consumer tests.
+Client.StopObservedProcessAgent	Public v0 exact observed process Stop entrypoint for SDK callers, not used by the CLI binary; covered by observed Stop snapshot, barrier, and retirement fixtures.
 Client.StopProject	Public v0 Project stop SDK entrypoint; SDK/CLI parity, exact socket/PID/UID guards and external consumer tests.
 Client.SubscribeNotificationChanges	Public v0 notification queue change subscription for external frontends; the binary does not import pkg/projmux, covered by TestSDKSubscribeNotificationChangesReceivesCLIPublish, TestSDKNotificationChangeSocketEqualsCLI and TestSDKNotificationEventsRefusal.
 Client.UnregisterProject	Public v0 Project unregister entrypoint; verified by external consumer and CLI parity tests.
@@ -1157,6 +1158,7 @@ statusbarUsageBudgetFormat	Original app rendering adapter retained for independe
 statusbarWindowLineFormat	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.
 stopAgentRefusal	Typed SDK Stop failure adapter preserves causes and exact recovery evidence without changing CLI refusal text.
 stopGroup	Internal processhost implementation retained for owned-process and bounded Claude protocol fixture proof before public activation.
+stopObservedProcessAgent	SDK-only observed Stop admission adapter; covered by read count, cancellation, claim release, and retirement fixtures.
 stopPreflightRefusal	Public v0 prepared process resume and stop preview SDK entrypoint or its adapter for external frontends (Backlog 865 Task 8); the binary does not import pkg/projmux, covered by TestPreviewResumeFromPreparedEqualsDryRun, TestPreflightStopAgentFromPreparedEqualsDeleteClassification, TestResumeCandidateCode and TestPreparedResumeAndStopPreflightRefusals.
 tmuxAppConfig	Default-keymap entry point of tmuxAppConfigWithKeymap retained as the generated managed config golden seam.
 tmuxAppConfigWithKeymapThemeAIBadgeStyleDesktopNotifyModeAndLiveResources	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.

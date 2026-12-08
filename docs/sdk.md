@@ -876,6 +876,24 @@ public resume or delete recovery; uncertain retirement is not automatically
 retried. Claim lock admission honors caller cancellation and deadlines, including
 when another birth or claim release holds the guard.
 
+### Stop an observed process Agent
+
+`Client.StopObservedProcessAgent(ctx, binding)` takes all seven fields of the
+`core.ProcessBinding` from a Pane observation and returns only an error. It
+does not select an Agent by name or follow a replacement. If the initial
+Registry read shows that the exact Pane or session is gone or replaced,
+the call succeeds without recording new stop intent. If the Pane still
+holds the same binding but its Agent is missing, success requires an exact
+supervisor Wait on the Pane. Incomplete or ambiguous bindings and a target
+that changes during the shared stop barrier are refused as `stop-agent-stale`.
+
+For a matching Agent, this method waits for the same confirmed retirement or
+claim release as `StopAgent`. Cancellation prevents admission; after admission,
+retirement is bounded by the earlier caller deadline or ten seconds and is not
+interrupted by cancellation alone. An initial no-op can succeed on a canceled
+context. Registry read errors retain their cause, even if the context is
+canceled, and are never treated as absence.
+
 ## Observe a process Agent
 
 `Client.ReadAgentProcess(ctx, core.AgentProcessRequest{Agent: "uid:..."})`
