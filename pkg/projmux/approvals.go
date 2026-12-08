@@ -236,10 +236,10 @@ func approvalRefusal(err error) error {
 		code := Code(control.Code)
 		switch code {
 		case CodeControlStaleEpoch, CodeControlStaleBinding, CodeControlUnavailable, CodeControlInvalidFrame, CodeControlAmbiguousRequest, CodeControlUnsafeDecision:
+			return &Refusal{Code: code, message: err.Error()}
 		default:
-			code = CodePermissionControlUnavailable
+			return &Refusal{Code: CodePermissionControlUnavailable, message: "permission control unavailable"}
 		}
-		return &Refusal{Code: code, message: err.Error()}
 	}
 	var binding *agentcontrol.BindingError
 	if errors.As(err, &binding) {
