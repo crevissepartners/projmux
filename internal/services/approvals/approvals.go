@@ -41,6 +41,14 @@ const (
 	ReasonDecisionUnavailable = "permission-decision-unavailable"
 )
 
+const AnswerDeliveryUncertainWarning = "the decision may or may not have reached Codex"
+
+// AnswerDeliveryUncertain marks a native refusal received after attempting to
+// send a decision, without evidence that it was not delivered.
+type AnswerDeliveryUncertain struct{ error }
+
+func (e *AnswerDeliveryUncertain) Unwrap() error { return errors.Unwrap(e.error) }
+
 type List struct {
 	ReadMode string `json:"readMode,omitempty"`
 	// Provider is claude or codex; it tells which fields a record carries.
@@ -400,7 +408,12 @@ func (c Service) AnswerCodex(ctx context.Context, r Request, reg coremetadata.Re
 	}
 	if err != nil {
 		if !c.reviewNotDelivered(callErr, reviewed) {
-			return AnswerResult{}, fmt.Errorf("%s: %w; the decision may or may not have reached Codex", r.Spelling, err)
+			wrapped := fmt.Errorf("%s: %w; %s", r.Spelling, err, AnswerDeliveryUncertainWarning)
+			var control *agentcontrol.Refusal
+			if errors.As(err, &control) {
+				return AnswerResult{}, &AnswerDeliveryUncertain{wrapped}
+			}
+			return AnswerResult{}, wrapped
 		}
 		if auditErr := store.AppendUncommittedAudit(line, agentapproval.UncommittedSendFailed); auditErr != nil {
 			return AnswerResult{}, fmt.Errorf("%s: %w; the decision did not reach Codex, so the answer did not take effect, but the audit log keeps its %s line: %w", r.Spelling, err, event, auditErr)

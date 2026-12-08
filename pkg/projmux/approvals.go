@@ -238,7 +238,13 @@ func approvalRefusal(err error) error {
 		case CodeControlStaleEpoch, CodeControlStaleBinding, CodeControlUnavailable, CodeControlInvalidFrame, CodeControlAmbiguousRequest, CodeControlUnsafeDecision:
 			return &Refusal{Code: code, message: err.Error()}
 		default:
-			return &Refusal{Code: CodePermissionControlUnavailable, message: "permission control unavailable"}
+			message := "permission control unavailable"
+			// Only the outer marker from AnswerCodex is trusted. An injected
+			// control error can supply arbitrary text and wrapped causes.
+			if _, ok := err.(*approvals.AnswerDeliveryUncertain); ok {
+				message += "; " + approvals.AnswerDeliveryUncertainWarning
+			}
+			return &Refusal{Code: CodePermissionControlUnavailable, message: message}
 		}
 	}
 	var binding *agentcontrol.BindingError
