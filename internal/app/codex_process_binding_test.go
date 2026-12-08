@@ -213,6 +213,20 @@ func newProcessCodexFixtureInDomain(t *testing.T, command func(string, string, [
 	if product := os.Getenv("PMX_TEST_CLI"); product != "" {
 		supervisor.Path = product
 		supervisor.Args = []string{"internal", "process-host-supervisor"}
+	} else {
+		// Skip only the race runtime's exit sleep in the re-executed test
+		// supervisor. Each fixture waits for the child; race detection and
+		// the provider's environment must remain unchanged.
+		options := "GORACE=atexit_sleep_ms=0"
+		supervisor.Env = make([]string, 0, len(env)+1)
+		for _, value := range env {
+			if strings.HasPrefix(value, "GORACE=") {
+				options = value + " atexit_sleep_ms=0"
+				continue
+			}
+			supervisor.Env = append(supervisor.Env, value)
+		}
+		supervisor.Env = append(supervisor.Env, options)
 	}
 	host, err := processhost.NewHost(b.Host, supervisor, tx, limits)
 	if err != nil {
