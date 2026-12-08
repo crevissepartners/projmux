@@ -162,13 +162,24 @@ func TestStopObservedProcessAgentBindingAndReadErrors(t *testing.T) {
 }
 
 func TestStopObservedProcessAgentBarrier(t *testing.T) {
-	for _, mode := range []string{"retired", "replaced", "read-error", "canceled", "canceled-at-barrier"} {
+	for _, mode := range []string{"retired", "replaced", "owner-changed", "duplicate-agent", "read-error", "canceled", "canceled-at-barrier"} {
 		t.Run(mode, func(t *testing.T) {
 			c, reg, uid, puid := sdkStopFixture(t)
 			p, _ := reg.Pane(puid)
 			a, _ := reg.Agent(uid)
 			binding := core.ProcessBinding(p.Status.ProcessSession.Binding)
 			path := store.PathFor(c.paths.StateDir)
+			if mode == "owner-changed" || mode == "duplicate-agent" {
+				activation, err := runtime.ReadProcessRetirement(path, p.Status.ProcessSession.Binding, p.Status.LastTermination)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.Status.Activation = m.PaneActivation{
+					Kind: m.RuntimeProcess, Process: &activation, AgentUID: uid, Generation: binding.Generation, OperationID: binding.OperationID,
+				}
+				p.Status.LastTermination, a.Status.LastTermination = nil, nil
+				a.Status.Phase = m.PhaseRunning
+			}
 			cause := errors.New("read barrier Registry")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -184,6 +195,12 @@ func TestStopObservedProcessAgentBarrier(t *testing.T) {
 					case "replaced":
 						current, _ := next.Pane(puid)
 						current.Status.ProcessSession.Binding.Generation = "replacement"
+					case "owner-changed":
+						current, _ := next.Agent(uid)
+						current.Metadata.OwnerRef.UID = "another-window"
+					case "duplicate-agent":
+						current, _ := next.Agent(uid)
+						next.Agents = append(next.Agents, current.Clone())
 					case "read-error":
 						cancel()
 						return m.Registry{}, &resources.Failure{Code: string(CodeRegistryUnavailable), Cause: cause}
@@ -215,10 +232,10 @@ func TestStopObservedProcessAgentBarrier(t *testing.T) {
 				if err = c.StopObservedProcessAgent(ctx, binding); err != nil {
 					t.Fatalf("public retired stop: %v", err)
 				}
-			case "replaced":
+			case "replaced", "owner-changed", "duplicate-agent":
 				requireObservedStopCode(t, err, CodeStopAgentStale)
-				if reads != 2 {
-					t.Fatalf("barrier read count %d", reads)
+				if reads != 2 || !errors.Is(err, processhost.ErrStale) {
+					t.Fatalf("barrier stale cause %v, count %d", err, reads)
 				}
 			case "read-error":
 				requireObservedStopCode(t, err, CodeRegistryUnavailable)
@@ -407,9 +424,10 @@ func TestStopObservedProcessAgentClaimRelease(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	released, updated := false, false
+	reads := 0
 	s := runtime.ProcessAgentStopper{
 		RegistryPath: path,
-		Load:         func() (m.Registry, error) { return reg.Clone(), nil },
+		Load:         func() (m.Registry, error) { reads++; return reg.Clone(), nil },
 		CallStop: func(context.Context, m.Registry, m.Agent) error {
 			t.Fatal("claim-only release called provider")
 			return nil
@@ -445,7 +463,8 @@ func TestStopObservedProcessAgentClaimRelease(t *testing.T) {
 		},
 	}
 	err = stopObservedProcessAgent(ctx, core.ProcessBinding(p.Status.ProcessSession.Binding), s)
-	if err != nil || !released || !updated || !p.Status.ProcessSession.StopRequested || p.Status.LastTermination != nil || a.Status.LastTermination != nil {
-		t.Fatalf("claim-only release=%v, updated=%v, err=%v", released, updated, err)
+	// Initial read, barrier, read under the claim guard, then release recheck.
+	if err != nil || reads != 4 || !released || !updated || !p.Status.ProcessSession.StopRequested || p.Status.LastTermination != nil || a.Status.LastTermination != nil {
+		t.Fatalf("claim-only release=%v, updated=%v, reads=%d, err=%v", released, updated, reads, err)
 	}
 }

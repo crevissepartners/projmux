@@ -30,63 +30,84 @@ func (c *Client) StopObservedProcessAgent(ctx context.Context, binding core.Proc
 
 func stopObservedProcessAgent(ctx context.Context, binding core.ProcessBinding, stopper mutationruntime.ProcessAgentStopper) error {
 	result := core.StopAgentResult{AgentUID: binding.AgentUID, PaneUID: binding.PaneUID, Binding: binding}
-	stale := func() error { return stopAgentRefusal(processhost.ErrStale, result) }
 	if binding.HostInstanceID == "" || binding.ProjectUID == "" || binding.WindowUID == "" || binding.AgentUID == "" ||
 		binding.PaneUID == "" || binding.Generation == "" || binding.OperationID == "" {
-		return stale()
+		return stopAgentRefusal(processhost.ErrStale, result)
 	}
-	reg, err := stopper.Load()
+	load := stopper.Load
+	reg, err := load()
 	if err != nil {
 		return causalResourceRefusal(err)
 	}
 
+	exact := metadata.ProcessBinding(binding)
+	agent, pane, err := matchObservedProcessAgent(reg, exact)
+	if err != nil || agent == nil {
+		return stopAgentRefusal(err, result)
+	}
+
+	// Check exact ownership and uniqueness on the executor's existing reads.
+	// Only the first observation can establish a no-op; a later loss of the
+	// exact match is stale even when the previous generation has gone away.
+	stopper.Load = func() (metadata.Registry, error) {
+		current, err := load()
+		if err != nil {
+			return metadata.Registry{}, err
+		}
+		if agent, _, err := matchObservedProcessAgent(current, exact); err != nil || agent == nil {
+			return metadata.Registry{}, processhost.ErrStale
+		}
+		return current, nil
+	}
+	err = stopper.StopExplicit(ctx, reg, agent.Clone(), pane.Clone())
+	if _, ok := err.(*resources.Failure); ok {
+		return causalResourceRefusal(err)
+	}
+	return stopAgentRefusal(err, result)
+}
+
+// A nil Agent with no error is evidence of absence or retirement, not an
+// exact match and not authority to control any other Agent.
+func matchObservedProcessAgent(reg metadata.Registry, binding metadata.ProcessBinding) (*metadata.Agent, *metadata.Pane, error) {
 	// The degraded loader permits graph violations, including duplicate UIDs.
 	// Do not infer deletion or replacement from an ambiguous first match.
 	var pane *metadata.Pane
 	for i := range reg.Panes {
 		if reg.Panes[i].Metadata.UID == binding.PaneUID {
 			if pane != nil {
-				return stale()
+				return nil, nil, processhost.ErrStale
 			}
 			pane = &reg.Panes[i]
 		}
 	}
-	exactBinding := metadata.ProcessBinding(binding)
-	if pane == nil || pane.Status.ProcessSession == nil || pane.Status.ProcessSession.Binding != exactBinding {
-		return nil
+	if pane == nil || pane.Status.ProcessSession == nil || pane.Status.ProcessSession.Binding != binding {
+		return nil, nil, nil
 	}
 	owner := pane.Metadata.OwnerRef
 	ownedPane, ambiguous := mutationruntime.ProcessAgentPane(reg, binding.AgentUID)
 	if owner == nil || owner.Kind != metadata.KindAgent || owner.UID != binding.AgentUID || pane.Spec.Role != metadata.PaneRoleAgent ||
 		ambiguous || ownedPane != pane {
-		return stale()
+		return nil, nil, processhost.ErrStale
 	}
 
 	var agent *metadata.Agent
 	for i := range reg.Agents {
 		if reg.Agents[i].Metadata.UID == binding.AgentUID {
 			if agent != nil {
-				return stale()
+				return nil, nil, processhost.ErrStale
 			}
 			agent = &reg.Agents[i]
 		}
 	}
 	if agent == nil {
-		if metadata.MatchesProcessWait(exactBinding, pane.Status.LastTermination) {
-			return nil
+		if metadata.MatchesProcessWait(binding, pane.Status.LastTermination) {
+			return nil, nil, nil
 		}
-		return stale()
+		return nil, nil, processhost.ErrStale
 	}
 	window := agent.Metadata.OwnerRef
 	if window == nil || window.Kind != metadata.KindWindow || window.UID != binding.WindowUID || agent.Status.PaneRef != binding.PaneUID {
-		return stale()
+		return nil, nil, processhost.ErrStale
 	}
-
-	// Only the initial observation can establish a no-op. Reuse the executor
-	// and its initial snapshot; later stale/read failures still reach the caller.
-	err = stopper.StopExplicit(ctx, reg, agent.Clone(), pane.Clone())
-	if _, ok := err.(*resources.Failure); ok {
-		return causalResourceRefusal(err)
-	}
-	return stopAgentRefusal(err, result)
+	return agent, pane, nil
 }
