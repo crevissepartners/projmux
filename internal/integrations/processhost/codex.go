@@ -848,6 +848,15 @@ func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 		p.trimCriticalLocked()
 	default:
 		if identity.TurnID != "" && identity.TurnID != p.turn {
+			// Output can outlive the bounded start replay fence. A same-thread
+			// notification with a top-level turn ID can be discarded without
+			// deciding whether that turn is old or unopened. An approval or
+			// question missing its RPC ID is not an output notification.
+			if identity.ThreadID != "" && identity.Turn.ID == "" {
+				if _, approval, _ := codexappserver.DecodeApprovalEnvelope(n); !approval && n.Method != "item/tool/requestUserInput" {
+					return nil
+				}
+			}
 			return ErrStale
 		}
 		c.observeCompactionLocked(n)

@@ -123,6 +123,11 @@ message is still in progress is refused with `process admission capacity
 exhausted` and exit status 1; wait for the turn to finish, or interrupt it,
 then retry.
 
+If a background command finishes after its turn has ended, the host ignores
+late output that names the same thread and a different turn. It keeps running
+without changing the current turn. Approvals and questions still require the
+current turn.
+
 A Claude Agent follows the turns Claude itself reports. A turn opens with the
 first provider frame, such as `system/init`, and closes with its `result`.
 Claude also opens turns on its own once the conversation exists: a background
