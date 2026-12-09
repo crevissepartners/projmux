@@ -50,6 +50,9 @@ type ProcessDetachedReply struct {
 	Claim                 json.RawMessage         `json:",omitempty"`
 	Result                *ProcessCreateCommitted `json:",omitempty"`
 	ErrorCode             string                  `json:",omitempty"`
+	// Only Launch can certify that a resume refusal came from a complete
+	// initial owner reply, not a partial reply or one after startup.
+	initialResumeRefusal bool
 }
 
 // ProcessDetachedLauncher is the shared typed startup/commit executor. The
@@ -156,6 +159,7 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 	if err = decoder.Decode(&ready); err != nil {
 		return ready, fmt.Errorf("process-detached-startup-handshake-failed: owner pid %d: %w", identity.Owner.PID, errors.Join(err, ctx.Err()))
 	}
+	initialResumeRefusal := ready.Phase == ProcessDetachedResumeRefusedBeforeReservation && ready.Error != ""
 	if ready.Phase == "planned" && ready.Error == "" {
 		if ready.Owner != identity.Owner || l.Admit == nil {
 			return ready, errors.New("process-detached-plan-invalid")
@@ -197,6 +201,7 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 		return ready, err
 	}
 	if ready.Error != "" {
+		ready.initialResumeRefusal = initialResumeRefusal
 		return ready, errors.New(ready.Error)
 	}
 	if ready.Owner != identity.Owner || ready.Binding.Agent == "" {

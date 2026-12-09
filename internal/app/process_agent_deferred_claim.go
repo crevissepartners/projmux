@@ -65,12 +65,19 @@ func (c *agentCommand) checkDeferredClaim(uid string, claim *deferredProcessClai
 }
 
 func (c *agentCommand) claimDeferredProcessAgent(ctx context.Context, options processAgentResumeOptions, replacement ...bool) (*deferredProcessClaim, error) {
+	return c.claimDeferredProcessAgentWithRefusal(ctx, options, nil, replacement...)
+}
+
+func (c *agentCommand) claimDeferredProcessAgentWithRefusal(ctx context.Context, options processAgentResumeOptions, candidateRefused *bool, replacement ...bool) (*deferredProcessClaim, error) {
 	request, err := newProcessAgentResumeRequest(options)
 	if err != nil {
 		return nil, err
 	}
-	candidate, err := c.processResumeCandidate(request)
+	candidate, refused, err := c.readProcessResumeCandidate(request)
 	if err != nil {
+		if candidateRefused != nil {
+			*candidateRefused = refused
+		}
 		return nil, err
 	}
 	explicit := len(replacement) > 0 && replacement[0]

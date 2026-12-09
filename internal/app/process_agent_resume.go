@@ -38,6 +38,7 @@ type processAgentResumeOptions struct {
 type processAgentResumeRequest struct{ options processAgentResumeOptions }
 type processAgentResumeResult struct {
 	settingsApplication     *agentSettingsApplication
+	candidateRefused        bool
 	Binding                 processhost.Binding
 	Handle                  processOwnedHandle
 	Previous                processResumePrevious
@@ -86,12 +87,19 @@ func newProcessAgentResumeRequest(opts processAgentResumeOptions) (processAgentR
 }
 
 func (c *agentCommand) processResumeCandidate(request processAgentResumeRequest) (processResumeCandidate, error) {
+	candidate, _, err := c.readProcessResumeCandidate(request)
+	return candidate, err
+}
+
+// A candidate refusal is read-only, but can certify no effects only when the
+// caller knows this read preceded planning, reconciliation and reservation.
+func (c *agentCommand) readProcessResumeCandidate(request processAgentResumeRequest) (processResumeCandidate, bool, error) {
 	reg, err := c.loadRegistry()
 	if err != nil {
-		return processResumeCandidate{}, MapMetadataError(err)
+		return processResumeCandidate{}, false, MapMetadataError(err)
 	}
 	candidate, err := mutationruntime.ResolveProcessResumeCandidate(reg, c.resumeCandidateRequest(request.options))
-	return candidate, MapMetadataError(err)
+	return candidate, errors.Is(err, processhost.ErrResumeRefused) || errors.Is(err, processhost.ErrStale), MapMetadataError(err)
 }
 
 // resumeCandidateRequest keeps only the claim holder's check in this package;
@@ -113,8 +121,9 @@ func (c *agentCommand) resumeCandidateRequest(opts processAgentResumeOptions) mu
 // reservation rechecks the exact old durable record before replacing generation.
 func (c *agentCommand) resumeProcessAgent(ctx context.Context, request processAgentResumeRequest) (processAgentResumeResult, error) {
 	var result processAgentResumeResult
-	candidate, err := c.processResumeCandidate(request)
+	candidate, refused, err := c.readProcessResumeCandidate(request)
 	if err != nil {
+		result.candidateRefused = refused
 		return result, err
 	}
 	if request.options.requireHostLost {

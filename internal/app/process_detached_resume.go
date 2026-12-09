@@ -111,12 +111,12 @@ func runProcessDetachedResumeOwner(conn net.Conn, encoder *json.Encoder, decoder
 	if err != nil {
 		return err
 	}
-	candidate, err := c.processResumeCandidate(request)
+	candidate, refused, err := c.readProcessResumeCandidate(request)
 	if err != nil {
-		return encodeDetachedResumeError(encoder, identity, processSchemaBinding(wire.Previous), err)
+		return encodeDetachedResumeErrorProof(encoder, identity, processSchemaBinding(wire.Previous), err, refused)
 	}
 	if candidate.Record.Binding != wire.Previous {
-		return encodeDetachedResumeError(encoder, identity, processSchemaBinding(wire.Previous), processhost.ErrStale)
+		return encodeDetachedResumeErrorProof(encoder, identity, processSchemaBinding(wire.Previous), processhost.ErrStale, true)
 	}
 	life, cancel := processForegroundLifetime()
 	defer cancel()
@@ -131,7 +131,7 @@ func runProcessDetachedResumeOwner(conn net.Conn, encoder *json.Encoder, decoder
 		return encodeDetachedResumeError(encoder, identity, result.Binding, result.fail(cause))
 	}
 	if err != nil {
-		return fail(err)
+		return encodeDetachedResumeErrorProof(encoder, identity, result.Binding, result.fail(err), result.candidateRefused)
 	}
 	if err = encoder.Encode(processDetachedReply{Owner: identity, Binding: result.Binding, Phase: "starting"}); err != nil {
 		return fail(err)
@@ -176,7 +176,14 @@ func runProcessDetachedResumeOwner(conn net.Conn, encoder *json.Encoder, decoder
 }
 
 func encodeDetachedResumeError(encoder *json.Encoder, owner coremetadata.ProcessIdentity, binding processhost.Binding, err error) error {
+	return encodeDetachedResumeErrorProof(encoder, owner, binding, err, false)
+}
+
+func encodeDetachedResumeErrorProof(encoder *json.Encoder, owner coremetadata.ProcessIdentity, binding processhost.Binding, err error, noEffects bool) error {
 	reply := processDetachedReply{Owner: owner, Binding: binding, Error: err.Error(), ErrorCode: processResumeErrorCode(err)}
+	if noEffects {
+		reply.Phase = mutationruntime.ProcessDetachedResumeRefusedBeforeReservation
+	}
 	var recipe *sdkcore.ResumeRecipeChangedError
 	if errors.As(err, &recipe) {
 		reply.ErrorDetail, _ = json.Marshal(recipe)
@@ -207,9 +214,10 @@ func detachedResumeCommit(ctx context.Context, decoder *json.Decoder, result *pr
 }
 
 func runDetachedClaimOwner(life context.Context, cancel context.CancelFunc, timer *time.Timer, conn net.Conn, encoder *json.Encoder, decoder *json.Decoder, req processDetachedRequest, identity coremetadata.ProcessIdentity, c *agentCommand) error {
-	claim, err := c.claimDeferredProcessAgent(life, req.Resume.options())
+	var refused bool
+	claim, err := c.claimDeferredProcessAgentWithRefusal(life, req.Resume.options(), &refused)
 	if err != nil {
-		return encodeDetachedResumeError(encoder, identity, processSchemaBinding(req.Resume.Previous), err)
+		return encodeDetachedResumeErrorProof(encoder, identity, processSchemaBinding(req.Resume.Previous), err, refused)
 	}
 	defer func() { _ = claim.Close() }()
 	binding := processSchemaBinding(claim.record.Binding)
