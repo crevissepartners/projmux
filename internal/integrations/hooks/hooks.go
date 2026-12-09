@@ -349,7 +349,7 @@ func (r *Runner) runCommand(ctx context.Context, event Event, c Context, name st
 		err = wait(cmd)
 		release()
 	} else {
-		stopAndReraisePendingSignal(launchSignals.pending)
+		launchSignals.stop().reraise()
 	}
 	prefixed.Flush()
 
