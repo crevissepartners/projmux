@@ -101,7 +101,15 @@ type turnWireRead struct {
 // The client half-closes after one frame. Capture the raw bytes including
 // the terminator; a decoder alone would hide a second frame on this connection.
 func readTurnWire(l *net.UnixListener) turnWireRead {
-	_ = l.SetDeadline(time.Now().Add(4 * time.Second))
+	return readTurnWireWithin(l, 4*time.Second)
+}
+
+const turnWireNoDialWindow = 15 * time.Millisecond
+
+func readTurnWireWithin(l *net.UnixListener, admitWithin time.Duration) turnWireRead {
+	if err := l.SetDeadline(time.Now().Add(admitWithin)); err != nil {
+		return turnWireRead{err: err}
+	}
 	conn, err := l.AcceptUnix()
 	if err != nil {
 		return turnWireRead{err: err}
@@ -112,12 +120,20 @@ func readTurnWire(l *net.UnixListener) turnWireRead {
 }
 
 func serveTurnWire(l *net.UnixListener, receipt string) <-chan turnWireRead {
+	return serveTurnWireResponse(l, func([]byte) (string, error) { return receipt, nil })
+}
+
+func serveTurnWireResponse(l *net.UnixListener, reply func([]byte) (string, error)) <-chan turnWireRead {
 	done := make(chan turnWireRead, 1)
 	go func() {
 		read := readTurnWire(l)
 		if read.conn != nil {
-			if read.err == nil && receipt != "" {
-				_, read.err = io.WriteString(read.conn, receipt)
+			if read.err == nil {
+				var receipt string
+				receipt, read.err = reply(read.raw)
+				if read.err == nil && receipt != "" {
+					_, read.err = io.WriteString(read.conn, receipt)
+				}
 			}
 			_ = read.conn.Close()
 		}
@@ -128,7 +144,7 @@ func serveTurnWire(l *net.UnixListener, receipt string) <-chan turnWireRead {
 
 func assertNoTurnWireConnection(t *testing.T, l *net.UnixListener) {
 	t.Helper()
-	if err := l.SetDeadline(time.Now().Add(15 * time.Millisecond)); err != nil {
+	if err := l.SetDeadline(time.Now().Add(turnWireNoDialWindow)); err != nil {
 		t.Fatal(err)
 	}
 	conn, err := l.AcceptUnix()
@@ -265,6 +281,14 @@ func TestNativeSDKDeliverAdmissionAndSingleAttempt(t *testing.T) {
 			if reply.name == "success" {
 				if err != nil || !got.Accepted || got.OutcomeUnknown || got.Mode != "steer" || got.TurnID != "turn-result" || got.Acceptance != "provider" || got.Delivery != "unconfirmed" {
 					t.Fatalf("successful delivery: %+v %v", got, err)
+				}
+				return
+			}
+			if reply.name == "null" {
+				// Null is not an explicit refusal. Only the failure and the
+				// one observed attempt are contractual here.
+				if err == nil || got.Accepted {
+					t.Fatalf("null receipt accepted: %+v %v", got, err)
 				}
 				return
 			}

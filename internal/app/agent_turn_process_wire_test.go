@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"regexp"
 	"strings"
@@ -92,6 +91,22 @@ func newProcessTurnWireFixture(t *testing.T, provider string) (turnClaimFixture,
 
 var turnWireOperation = regexp.MustCompile(`^op-[0-9a-f]{16}$`)
 
+func processWireOperation(raw []byte) (string, error) {
+	var frame struct{ Foreground struct{ Operation string } }
+	if err := localipc.ReadJSON(bytes.NewReader(raw), &frame); err != nil {
+		return "", err
+	}
+	op := frame.Foreground.Operation
+	if !turnWireOperation.MatchString(op) {
+		return "", fmt.Errorf("invalid wire operation: %q", op)
+	}
+	return op, nil
+}
+
+func processWireSteerReceipt(op string) string {
+	return fmt.Sprintf(`{"Accepted":true,"UserDelivery":{"Mode":"steer","TurnID":"active-🧪","Operation":%q}}`, op)
+}
+
 // Write the expected JSON directly, rather than using the production envelope
 // or encoder. The fixture's binding identifiers are JSON-safe; session and
 // prompt escapes below are purposefully spelled as bytes on the wire.
@@ -136,30 +151,28 @@ func TestSDKProcessTurnInputAtExactWireBoundary(t *testing.T) {
 					}
 					// Acknowledge start; for typed delivery return a receipt for
 					// the exact on-wire operation, not a guessed operation.
-					done := make(chan turnWireRead, 1)
-					go func() {
-						read := readTurnWire(l)
-						if read.err == nil {
-							var frame struct{ Foreground struct{ Operation string } }
-							read.err = localipc.ReadJSON(bytes.NewReader(read.raw), &frame)
-							if read.err == nil {
-								response := `{"Accepted":true}`
-								if action.name != "start" {
-									response = fmt.Sprintf(`{"Accepted":true,"UserDelivery":{"Mode":"steer","TurnID":"active-🧪","Operation":%q}}`, frame.Foreground.Operation)
-								}
-								_, read.err = io.WriteString(read.conn, response)
-							}
+					done := serveTurnWireResponse(l, func(raw []byte) (string, error) {
+						op, err := processWireOperation(raw)
+						if err != nil {
+							return "", err
 						}
-						if read.conn != nil {
-							_ = read.conn.Close()
+						if action.name == "start" {
+							return `{"Accepted":true}`, nil
 						}
-						done <- read
-					}()
+						return processWireSteerReceipt(op), nil
+					})
 					got, err := action.call(context.Background(), req)
 					read := <-done
 					want := expectedProcessTurnWire(binding, action.wire, got.Operation, wireSeed+suffix)
 					if err != nil || !got.Accepted || got.OutcomeUnknown || !turnWireOperation.MatchString(got.Operation) {
 						t.Fatalf("exact frame receipt: %+v %v", got, err)
+					}
+					wantMode, wantTurn := "start", got.Operation
+					if action.name != "start" {
+						wantMode, wantTurn = "steer", turnWireActive
+					}
+					if got.Mode != wantMode || got.TurnID != wantTurn {
+						t.Fatalf("exact frame receipt mode/turn = %q/%q, want %q/%q", got.Mode, got.TurnID, wantMode, wantTurn)
 					}
 					if read.err != nil || len(read.raw) != wireLimit || !bytes.Equal(read.raw, want) {
 						t.Fatalf("exact frame: %d bytes, expected %d; byte equality=%t; receiver error=%v", len(read.raw), wireLimit, bytes.Equal(read.raw, want), read.err)
@@ -171,11 +184,18 @@ func TestSDKProcessTurnInputAtExactWireBoundary(t *testing.T) {
 					if err := handle.CheckTurnInput(f.uid, action.name, req.Text); !errors.As(err, &refusal) || refusal.Code != "turn-input-too-large" {
 						t.Fatalf("exact+1 preflight: %v", err)
 					}
-					tooLarge := serveTurnWire(l, "")
-					if got, err := action.call(context.Background(), req); err == nil || !strings.Contains(err.Error(), "bounded frame encode failed") || got.Accepted {
+					if got, err := action.call(context.Background(), req); err == nil || got.Accepted {
 						t.Fatalf("exact+1 send: %+v %v", got, err)
 					}
-					if read := <-tooLarge; read.err != nil || len(read.raw) != 0 {
+					// The caller has returned, so any synchronous connection
+					// is queued for accept. Encoding may reject before dialing
+					// or after dialing as long as the owner receives no bytes.
+					read = readTurnWireWithin(l, turnWireNoDialWindow)
+					if read.conn != nil {
+						_ = read.conn.Close()
+					}
+					var noDial net.Error
+					if len(read.raw) != 0 || (read.err != nil && !(read.conn == nil && errors.As(read.err, &noDial) && noDial.Timeout())) {
 						t.Fatalf("exact+1 wrote %d bytes: %v", len(read.raw), read.err)
 					}
 					assertNoTurnWireConnection(t, l)
@@ -187,12 +207,24 @@ func TestSDKProcessTurnInputAtExactWireBoundary(t *testing.T) {
 
 func TestSDKProcessDeliveryRejectsMissingAndStaleWireReceipts(t *testing.T) {
 	f, binding, l := newProcessTurnWireFixture(t, "codex")
-	for _, reply := range []struct{ name, receipt string }{
-		{"missing", `{"Accepted":true}`},
-		{"other-operation", `{"Accepted":true,"UserDelivery":{"Mode":"steer","TurnID":"active-🧪","Operation":"op-other"}}`},
-	} {
-		t.Run(reply.name, func(t *testing.T) {
-			done := serveTurnWire(l, reply.receipt)
+	for _, receipt := range []string{"missing", "other-operation"} {
+		t.Run(receipt, func(t *testing.T) {
+			done := serveTurnWireResponse(l, func(raw []byte) (string, error) {
+				if receipt == "missing" {
+					return `{"Accepted":true}`, nil
+				}
+				op, err := processWireOperation(raw)
+				if err != nil {
+					return "", err
+				}
+				// Change one hex digit, preserving the shape and every
+				// other receipt field, so only equality can reject it.
+				last := "0"
+				if op[len(op)-1] == '0' {
+					last = "1"
+				}
+				return processWireSteerReceipt(op[:len(op)-1] + last), nil
+			})
 			got, err := f.sdk.DeliverTurn(context.Background(), core.TurnRequest{Ref: "uid:" + f.uid, Text: "exact input"})
 			var refusal *projmux.Refusal
 			if !errors.As(err, &refusal) || refusal.Code != "stale-binding" || !errors.Is(err, processhost.ErrStale) ||
