@@ -96,8 +96,8 @@ var turnWireOperation = regexp.MustCompile(`^op-[0-9a-f]{16}$`)
 // or encoder. The fixture's binding identifiers are JSON-safe; session and
 // prompt escapes below are purposefully spelled as bytes on the wire.
 func expectedProcessTurnWire(b metadata.ProcessBinding, action, op, escapedText string) []byte {
-	return []byte(fmt.Sprintf(`{"Foreground":{"Authority":{"Binding":{"Host":"%s","Project":"%s","Window":"%s","Agent":"%s","Pane":"%s","Generation":"%s","Operation":"%s"},"Connection":"%s","Session":"thread-\"한\u003c"},"Action":"%s","Operation":"%s","Prompt":"%s","Turn":"active-🧪"}}`+"\n",
-		b.HostInstanceID, b.ProjectUID, b.WindowUID, b.AgentUID, b.PaneUID, b.Generation, b.OperationID, b.OperationID, action, op, escapedText))
+	return fmt.Appendf(nil, `{"Foreground":{"Authority":{"Binding":{"Host":"%s","Project":"%s","Window":"%s","Agent":"%s","Pane":"%s","Generation":"%s","Operation":"%s"},"Connection":"%s","Session":"thread-\"한\u003c"},"Action":"%s","Operation":"%s","Prompt":"%s","Turn":"active-🧪"}}`+"\n",
+		b.HostInstanceID, b.ProjectUID, b.WindowUID, b.AgentUID, b.PaneUID, b.Generation, b.OperationID, b.OperationID, action, op, escapedText)
 }
 
 func TestSDKProcessTurnInputAtExactWireBoundary(t *testing.T) {
