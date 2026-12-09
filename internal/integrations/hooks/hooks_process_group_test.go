@@ -25,6 +25,9 @@ const blockingHookWithChildren = `sleep 300 & echo $! > bg.pid; sh -c 'echo $$ >
 
 const signalHelperEnv = "PROJMUX_HOOKS_SIGNAL_HELPER"
 const signalHelperDirEnv = "PROJMUX_HOOKS_SIGNAL_HELPER_DIR"
+const signalHelperNumberEnv = "PROJMUX_HOOKS_SIGNAL_HELPER_NUMBER"
+const signalHelperPhaseEnv = "PROJMUX_HOOKS_SIGNAL_HELPER_PHASE"
+const signalHelperReadyFile = "signal-ready.pid"
 
 func TestRunnerTimeoutKillsHookProcessGroup(t *testing.T) {
 	t.Parallel()
@@ -123,72 +126,269 @@ func TestRunnerHookRunsInOwnProcessGroup(t *testing.T) {
 	}
 }
 
+func TestRunnerReportsHookStartFailure(t *testing.T) {
+	t.Parallel()
+
+	cwd := t.TempDir()
+	missing := filepath.Join(cwd, "missing-hook")
+	runner := &Runner{Logger: os.Stderr}
+	_, err := runner.runCommand(context.Background(), EventPostCreate, Context{CWD: cwd}, missing, nil,
+		"global", time.Minute, outputLog, (*exec.Cmd).Start, func(*exec.Cmd) error {
+			t.Fatal("Wait called after failed Start")
+			return nil
+		})
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Run() error = %v, want missing executable", err)
+	}
+}
+
 // TestRunnerHookSignalHelperProcess is not a test on its own. It is the child
-// process TestRunnerForwardsTerminationSignalToHookGroup re-executes: it runs a
-// blocking hook that only a signal to this process can end.
+// process the forwarding tests re-execute: it runs a blocking hook that only
+// a signal to this process can end.
 func TestRunnerHookSignalHelperProcess(t *testing.T) {
 	if os.Getenv(signalHelperEnv) != "1" {
 		return
 	}
 	cwd := os.Getenv(signalHelperDirEnv)
-	globalConfigPath := filepath.Join(cwd, "global", "config.toml")
-	writeFileEnsuringDir(t, globalConfigPath, "[hooks.post-create]\nrun = "+strconv.Quote(blockingHookWithChildren))
-	runner := &Runner{GlobalConfigPath: globalConfigPath, Logger: os.Stderr, Timeout: time.Minute}
-	_, err := runner.Run(context.Background(), EventPostCreate, Context{CWD: cwd})
-	fmt.Fprintf(os.Stderr, "helper: Run returned without a signal: %v\n", err)
+	phase := os.Getenv(signalHelperPhaseEnv)
+	if phase == "start-many" || phase == "fail-many" {
+		runHookWithSeveralEarlySignals(t, cwd, phase == "fail-many")
+		return
+	}
+	number, err := strconv.Atoi(os.Getenv(signalHelperNumberEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := syscall.Signal(number)
+	if signal.Ignored(sig) {
+		t.Fatalf("helper inherited ignored signal %v", sig)
+	}
+	ready := func() error {
+		return os.WriteFile(filepath.Join(cwd, signalHelperReadyFile), []byte(strconv.Itoa(os.Getpid())), 0600)
+	}
+	start, wait := (*exec.Cmd).Start, (*exec.Cmd).Wait
+	switch phase {
+	case "start":
+		start = func(cmd *exec.Cmd) error {
+			if err := cmd.Start(); err != nil {
+				return err
+			}
+			// Observe delivery while Start is held open, then unsubscribe
+			// before forwarding can begin. Stop waits for Go's signal dispatch
+			// to quiesce, so a launch subscription must already have the signal.
+			observed := make(chan os.Signal, 1)
+			signal.Notify(observed, sig)
+			defer signal.Stop(observed)
+			if err := ready(); err != nil {
+				return err
+			}
+			fmt.Fprintf(os.Stderr, "helper: observed %v while Start was held\n", <-observed)
+			return nil
+		}
+	case "wait":
+		wait = func(cmd *exec.Cmd) error {
+			// Runner calls Wait only after transferring responsibility to the
+			// running-hook forwarder. PIDs alone don't prove this transition.
+			if err := ready(); err != nil {
+				t.Fatal(err)
+			}
+			return cmd.Wait()
+		}
+	default:
+		t.Fatalf("unknown signal helper phase %q", phase)
+	}
+	runner := &Runner{Logger: os.Stderr}
+	_, err = runner.runCommand(context.Background(), EventPostCreate, Context{CWD: cwd}, "sh",
+		[]string{"-c", blockingHookWithChildren}, "global", time.Minute, outputLog, start, wait)
+	fmt.Fprintf(os.Stderr, "helper: Run returned: %v\n", err)
+	parkAfterHookOnDarwin()
 	os.Exit(3)
+}
+
+func parkAfterHookOnDarwin() {
+	// Unlike Linux, Darwin can return from Run before the process-directed
+	// re-raise takes effect. Only there, wait for the signal or parent cleanup.
+	if runtime.GOOS == "darwin" {
+		_, _ = os.Stdin.Read(make([]byte, 1))
+	}
+}
+
+func runHookWithSeveralEarlySignals(t *testing.T, cwd string, failStart bool) {
+	t.Helper()
+	if signal.Ignored(syscall.SIGHUP) || signal.Ignored(syscall.SIGTERM) {
+		t.Fatal("helper inherited ignored HUP or TERM")
+	}
+	// This caller keeps only HUP subscribed beyond Start. The temporary TERM
+	// observer confirms delivery, then Stop restores TERM's default behavior.
+	hups := make(chan os.Signal, 1)
+	signal.Notify(hups, syscall.SIGHUP)
+	defer signal.Stop(hups)
+
+	wait := (*exec.Cmd).Wait
+	name, args := "sh", []string{"-c", blockingHookWithChildren}
+	if failStart {
+		name, args = filepath.Join(cwd, "missing-hook"), nil
+		wait = func(*exec.Cmd) error {
+			t.Fatal("Wait called after failed Start")
+			return nil
+		}
+	}
+	start := func(cmd *exec.Cmd) error {
+		err := cmd.Start()
+		if failStart {
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("Start error = %v, want missing executable", err)
+			}
+		} else {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := waitForFiles(filepath.Join(cwd, "bg.pid"), filepath.Join(cwd, "fg.pid")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		terms := make(chan os.Signal, 1)
+		signal.Notify(terms, syscall.SIGTERM)
+		defer signal.Stop(terms)
+		for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGHUP, syscall.SIGTERM} {
+			if err := syscall.Kill(os.Getpid(), sig); err != nil {
+				t.Fatal(err)
+			}
+			observed := hups
+			if sig == syscall.SIGTERM {
+				observed = terms
+			}
+			if got := <-observed; got != sig {
+				t.Fatalf("observed %v in Start, want %v", got, sig)
+			}
+		}
+		fmt.Fprintln(os.Stderr, "helper: observed HUP, HUP, TERM while Start was held")
+		return err
+	}
+	runner := &Runner{Logger: os.Stderr}
+	_, err := runner.runCommand(context.Background(), EventPostCreate, Context{CWD: cwd}, name, args,
+		"global", time.Minute, outputLog, start, wait)
+	fmt.Fprintf(os.Stderr, "helper: multi-signal Run returned without TERM: %v\n", err)
+	parkAfterHookOnDarwin()
+	os.Exit(0) // Returning normally is the regression; parent requires SIGTERM.
 }
 
 func TestRunnerForwardsTerminationSignalToHookGroup(t *testing.T) {
 	t.Parallel()
+	runHookSignalTests(t, "wait")
+}
 
+func TestRunnerForwardsEarlyTerminationSignalToHookGroup(t *testing.T) {
+	t.Parallel()
+	runHookSignalTests(t, "start")
+}
+
+func TestRunnerPreservesDistinctLaunchSignals(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"start-many", "fail-many"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			runHookSignalTest(t, phase, syscall.SIGTERM)
+		})
+	}
+}
+
+func runHookSignalTests(t *testing.T, phase string) {
+	t.Helper()
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
 		t.Run(sig.String(), func(t *testing.T) {
 			t.Parallel()
-			if signal.Ignored(sig) {
-				t.Skipf("%v is ignored by this process; the helper would inherit that", sig)
-			}
-
-			cwd := t.TempDir()
-			cleanupHookPidFiles(t, cwd, "bg.pid", "fg.pid")
-			var output bytes.Buffer
-			helper := exec.Command(os.Args[0], "-test.run=^TestRunnerHookSignalHelperProcess$", "-test.count=1")
-			helper.Env = append(os.Environ(), signalHelperEnv+"=1", signalHelperDirEnv+"="+cwd)
-			helper.Stdout = &output
-			helper.Stderr = &output
-			if err := helper.Start(); err != nil {
-				t.Fatalf("start helper: %v", err)
-			}
-			waited := make(chan error, 1)
-			go func() { waited <- helper.Wait() }()
-			exited := false
-			t.Cleanup(func() {
-				if !exited {
-					_ = helper.Process.Kill()
-					<-waited
-				}
-			})
-
-			if err := waitForFiles(filepath.Join(cwd, "bg.pid"), filepath.Join(cwd, "fg.pid")); err != nil {
-				t.Fatalf("%v\nhelper output:\n%s", err, output.String())
-			}
-			bg, fg := readHookPids(t, cwd)
-
-			if err := helper.Process.Signal(sig); err != nil {
-				t.Fatalf("signal helper: %v", err)
-			}
-			select {
-			case <-waited:
-				exited = true
-			case <-time.After(15 * time.Second):
-				t.Fatalf("helper did not exit after %v\nhelper output:\n%s", sig, output.String())
-			}
-			status, ok := helper.ProcessState.Sys().(syscall.WaitStatus)
-			if !ok || !status.Signaled() || status.Signal() != sig {
-				t.Fatalf("helper exit = %v, want death by %v\nhelper output:\n%s", helper.ProcessState, sig, output.String())
-			}
-			waitHookPidsGone(t, bg, fg)
+			runHookSignalTest(t, phase, sig)
 		})
+	}
+}
+
+func runHookSignalTest(t *testing.T, phase string, sig syscall.Signal) {
+	t.Helper()
+	many := phase == "start-many" || phase == "fail-many"
+	cwd := t.TempDir()
+	cleanupHookPidFiles(t, cwd, "bg.pid", "fg.pid")
+	outputPath := filepath.Join(cwd, "helper.log")
+	output, err := os.Create(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = output.Close() })
+	readOutput := func() string {
+		data, _ := os.ReadFile(outputPath)
+		return string(data)
+	}
+	args := []string{os.Args[0], "-test.run=^TestRunnerHookSignalHelperProcess$", "-test.count=1"}
+	var helper *exec.Cmd
+	var ignored []string
+	if signal.Ignored(sig) {
+		ignored = append(ignored, strconv.Itoa(int(sig)))
+	}
+	if many && signal.Ignored(syscall.SIGHUP) {
+		ignored = append(ignored, strconv.Itoa(int(syscall.SIGHUP)))
+	}
+	if len(ignored) > 0 {
+		// Reset only the re-exec's disposition before the Go runtime
+		// observes it. The test runner's inherited state is unchanged.
+		helper = exec.Command("python3", append([]string{"-c",
+			"import os,signal,sys\nfor sig in sys.argv[1].split(','): signal.signal(int(sig),signal.SIG_DFL)\nos.execv(sys.argv[2],sys.argv[2:])",
+			strings.Join(ignored, ",")}, args...)...)
+	} else {
+		helper = exec.Command(args[0], args[1:]...)
+	}
+	helper.Env = append(os.Environ(), signalHelperEnv+"=1", signalHelperDirEnv+"="+cwd,
+		signalHelperNumberEnv+"="+strconv.Itoa(int(sig)), signalHelperPhaseEnv+"="+phase)
+	holdOpen, err := helper.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = holdOpen.Close() })
+	helper.Stdout = output
+	helper.Stderr = output
+	if err := helper.Start(); err != nil {
+		t.Fatalf("start helper: %v", err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- helper.Wait() }()
+	exited := false
+	t.Cleanup(func() {
+		if !exited {
+			_ = helper.Process.Kill()
+			<-waited
+		}
+	})
+
+	var bg, fg int
+	if !many {
+		if err := waitForFiles(filepath.Join(cwd, "bg.pid"), filepath.Join(cwd, "fg.pid"), filepath.Join(cwd, signalHelperReadyFile)); err != nil {
+			t.Fatalf("%v\nhelper output:\n%s", err, readOutput())
+		}
+		if ready := readPidFile(t, filepath.Join(cwd, signalHelperReadyFile)); ready != helper.Process.Pid {
+			t.Fatalf("%s ready in pid %d, want helper %d", phase, ready, helper.Process.Pid)
+		}
+		bg, fg = readHookPids(t, cwd)
+		if err := helper.Process.Signal(sig); err != nil {
+			t.Fatalf("signal helper: %v", err)
+		}
+	}
+	select {
+	case <-waited:
+		exited = true
+	case <-time.After(15 * time.Second):
+		t.Fatalf("helper did not exit after %v\nhelper output:\n%s", sig, readOutput())
+	}
+	status, ok := helper.ProcessState.Sys().(syscall.WaitStatus)
+	if !ok || !status.Signaled() || status.Signal() != sig {
+		t.Fatalf("helper exit = %v, want death by %v\nhelper output:\n%s", helper.ProcessState, sig, readOutput())
+	}
+	if many && !strings.Contains(readOutput(), "helper: observed HUP, HUP, TERM while Start was held") {
+		t.Fatalf("missing Start signal receipt:\n%s", readOutput())
+	}
+	if phase == "start-many" {
+		bg, fg = readHookPids(t, cwd)
+	}
+	if phase != "fail-many" {
+		waitHookPidsGone(t, bg, fg)
 	}
 }
 

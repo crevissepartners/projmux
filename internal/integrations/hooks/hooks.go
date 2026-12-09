@@ -309,10 +309,10 @@ func (r *Runner) runConfigHook(ctx context.Context, event Event, c Context, cfg 
 	if strings.TrimSpace(command) == "" {
 		return RunResult{}, nil
 	}
-	return r.runCommand(ctx, event, c, "sh", []string{"-c", command}, label, timeout, mode)
+	return r.runCommand(ctx, event, c, "sh", []string{"-c", command}, label, timeout, mode, (*exec.Cmd).Start, (*exec.Cmd).Wait)
 }
 
-func (r *Runner) runCommand(ctx context.Context, event Event, c Context, name string, args []string, label string, timeout time.Duration, mode outputMode) (RunResult, error) {
+func (r *Runner) runCommand(ctx context.Context, event Event, c Context, name string, args []string, label string, timeout time.Duration, mode outputMode, start, wait func(*exec.Cmd) error) (RunResult, error) {
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, name, args...)
@@ -342,11 +342,14 @@ func (r *Runner) runCommand(ctx context.Context, event Event, c Context, name st
 	cmd.Stdout = prefixed
 	cmd.Stderr = prefixed
 
-	err := cmd.Start()
+	launchSignals := subscribeHookLaunchSignals()
+	err := start(cmd)
 	if err == nil {
-		release := forwardTerminationSignals(cmd.Process)
-		err = cmd.Wait()
+		release := forwardTerminationSignals(cmd.Process, launchSignals)
+		err = wait(cmd)
 		release()
+	} else {
+		launchSignals.stop().reraise()
 	}
 	prefixed.Flush()
 

@@ -12,7 +12,13 @@ import (
 // hookTerminationSignals are the signals that end projmux while a hook runs.
 // The hook sits in its own process group, so a terminal SIGINT/SIGHUP aimed at
 // projmux's group no longer reaches it; forwardTerminationSignals covers that.
-var hookTerminationSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP}
+var hookTerminationSignals = [...]os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM}
+
+const (
+	hookSighup = iota
+	hookSigint
+	hookSigterm
+)
 
 // startInOwnProcessGroup makes cmd the leader of a new process group and
 // makes context cancellation (timeout or parent cancel) SIGKILL that whole
@@ -35,6 +41,66 @@ func killProcessGroup(p *os.Process) error {
 	return err
 }
 
+type hookSignalSet uint8
+
+// One slot per signal prevents repeated HUPs from crowding out a pending
+// TERM. Like the OS, we coalesce repeats of the same signal.
+type hookSignalInbox [len(hookTerminationSignals)]chan os.Signal
+
+// Subscribe before Start can make a separate process group. A caller's
+// ignored signals are left alone, since Notify would un-ignore them.
+func subscribeHookLaunchSignals() hookSignalInbox {
+	var wanted hookSignalSet
+	for i, sig := range hookTerminationSignals {
+		if !signal.Ignored(sig) {
+			wanted |= 1 << i
+		}
+	}
+	return subscribeHookSignals(wanted)
+}
+
+func subscribeHookSignals(wanted hookSignalSet) (inbox hookSignalInbox) {
+	for i, sig := range hookTerminationSignals {
+		if wanted&(1<<i) != 0 {
+			inbox[i] = make(chan os.Signal, 1)
+			signal.Notify(inbox[i], sig)
+		}
+	}
+	return inbox
+}
+
+func (inbox hookSignalInbox) subscribed() (wanted hookSignalSet) {
+	for i, ch := range inbox {
+		if ch != nil {
+			wanted |= 1 << i
+		}
+	}
+	return wanted
+}
+
+func (inbox hookSignalInbox) stop() (pending hookSignalSet) {
+	for i, ch := range inbox {
+		if ch == nil {
+			continue
+		}
+		signal.Stop(ch)
+		select {
+		case <-ch:
+			pending |= 1 << i
+		default:
+		}
+	}
+	return pending
+}
+
+func (set hookSignalSet) reraise() {
+	for i, sig := range hookTerminationSignals {
+		if set&(1<<i) != 0 {
+			reraiseSignal(sig)
+		}
+	}
+}
+
 // forwardTerminationSignals catches SIGINT, SIGTERM, and SIGHUP while the hook
 // p runs. On a signal it kills the hook's group, stops catching, and re-raises
 // the signal on projmux. On Linux the re-raise targets the calling thread, so
@@ -46,24 +112,29 @@ func killProcessGroup(p *os.Process) error {
 // must be called once Wait has returned; a signal that arrives after that is
 // re-raised without killing the finished hook.
 //
-// Concurrent hooks each register their own channel. Every channel receives the
+// Concurrent hooks each register their own inbox. Every inbox receives the
 // signal, each kills its own group before Stop, and a re-raise reaches the
-// channels still registered, so the default action only runs once every
+// inboxes still registered, so the default action only runs once every
 // running hook's group is dead. Process-level handlers elsewhere (e.g.
 // signal.NotifyContext) may see the signal a second time, which they tolerate.
-func forwardTerminationSignals(p *os.Process) (release func()) {
-	var sigs []os.Signal
-	for _, sig := range hookTerminationSignals {
-		if !signal.Ignored(sig) {
-			sigs = append(sigs, sig)
-		}
-	}
-	if len(sigs) == 0 {
+func forwardTerminationSignals(p *os.Process, launch hookSignalInbox) (release func()) {
+	wanted := launch.subscribed()
+	if wanted == 0 {
 		return func() {}
 	}
 
-	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, sigs...)
+	// Overlap subscriptions so there is no unhandled gap. Stop waits for
+	// dispatch to quiesce: an early signal isn't stranded in Go's signal
+	// queue while Wait reaps the leader or releases its forwarding scope.
+	running := subscribeHookSignals(wanted)
+	if early := launch.stop(); early != 0 {
+		_ = killProcessGroup(p)
+		// A signal arriving during the handoff can appear in both inboxes;
+		// merge by kind so it is re-raised only once.
+		(early | running.stop()).reraise()
+		return func() {}
+	}
+
 	var (
 		mu       sync.Mutex
 		finished bool
@@ -72,17 +143,23 @@ func forwardTerminationSignals(p *os.Process) (release func()) {
 	exited := make(chan struct{})
 	go func() {
 		defer close(exited)
+		var received hookSignalSet
 		select {
-		case sig := <-ch:
-			mu.Lock()
-			if !finished {
-				_ = killProcessGroup(p)
-			}
-			mu.Unlock()
-			signal.Stop(ch)
-			reraiseSignal(sig)
+		case <-running[hookSighup]:
+			received = 1 << hookSighup
+		case <-running[hookSigint]:
+			received = 1 << hookSigint
+		case <-running[hookSigterm]:
+			received = 1 << hookSigterm
 		case <-done:
+			return
 		}
+		mu.Lock()
+		if !finished {
+			_ = killProcessGroup(p)
+		}
+		mu.Unlock()
+		(received | running.stop()).reraise()
 	}()
 
 	return func() {
@@ -91,11 +168,6 @@ func forwardTerminationSignals(p *os.Process) (release func()) {
 		mu.Unlock()
 		close(done)
 		<-exited
-		signal.Stop(ch)
-		select {
-		case sig := <-ch:
-			reraiseSignal(sig)
-		default:
-		}
+		running.stop().reraise()
 	}
 }
