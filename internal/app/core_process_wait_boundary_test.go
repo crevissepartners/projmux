@@ -73,7 +73,7 @@ func TestStoredAgentRelaunchAndPersonaRefusalCauses(t *testing.T) {
 		a, _ := reg.Agent(uid)
 		a.Spec.Provider = aiModeAntigravity
 		a.Status.SessionRef = &coremetadata.AgentSessionRef{
-			Provider: aiModeAntigravity,
+			Provider:    aiModeAntigravity,
 			Antigravity: &coremetadata.AntigravitySessionRef{ConversationID: "other-provider-conversation"},
 		}
 		return nil
@@ -132,9 +132,9 @@ func TestResumeClaimReadbackKeepsExactBirthAndSelectionOrder(t *testing.T) {
 	}
 	before := read(storage.Path())
 	for _, tc := range []struct {
-		name            string
-		live, same      bool
-		edit            func(*mutationruntime.DeferredClaimRecord)
+		name       string
+		live, same bool
+		edit       func(*mutationruntime.DeferredClaimRecord)
 	}{
 		{name: "current", live: true, same: true},
 		{name: "absent PID", same: true, edit: func(r *mutationruntime.DeferredClaimRecord) { r.Process.PID = 1 << 30 }},

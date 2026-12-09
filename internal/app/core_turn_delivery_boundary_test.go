@@ -97,8 +97,8 @@ func TestProcessDeliveryReloadFencesExactWrite(t *testing.T) {
 		}
 		starts++
 		var params struct {
-			ThreadID string `json:"threadId"`
-			Input []struct{ Text string } `json:"input"`
+			ThreadID string                  `json:"threadId"`
+			Input    []struct{ Text string } `json:"input"`
 		}
 		if err = json.Unmarshal(line["params"], &params); err != nil || params.ThreadID != "process-thread" || len(params.Input) != 1 || params.Input[0].Text != req.Text {
 			t.Fatalf("provider received the wrong input: %s, %v", line["params"], err)

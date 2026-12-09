@@ -17,10 +17,10 @@ import (
 
 	"github.com/crevissepartners/projmux/internal/cli"
 	"github.com/crevissepartners/projmux/internal/config"
+	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
-	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/testutil/liveguard"
 )
@@ -81,8 +81,8 @@ func startBoundaryDetachedOwner(t *testing.T, ctx context.Context, f processCrea
 	req := processDetachedRequest{
 		Options: processAgentCreateOptions{
 			Project: selector.Ref{Kind: coremetadata.KindProject, UID: f.project},
-			Window: selector.Ref{Kind: coremetadata.KindWindow, UID: f.window},
-			Name: "owned", Provider: provider, Model: "stub-model", Effort: "low", Payload: []string{"initial task"},
+			Window:  selector.Ref{Kind: coremetadata.KindWindow, UID: f.window},
+			Name:    "owned", Provider: provider, Model: "stub-model", Effort: "low", Payload: []string{"initial task"},
 		},
 		Caller: caller, RegistryPath: f.store.Path(), Output: cli.OutputModeDefault,
 	}
