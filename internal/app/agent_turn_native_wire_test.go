@@ -169,9 +169,9 @@ func TestNativeTurnSDKAndCLISendIdenticalSingleFrames(t *testing.T) {
 		name, text, turn, accepted, stdout string
 		call                               func(*projmux.Client, context.Context, core.TurnRequest) (core.TurnResult, error)
 	}{
-		{"start", nativeTurnText, "turn-2", `{"ok":true,"threadId":"thread-1","turnId":"turn-2"}`, "Send new turn thread=thread-1 turn=turn-2\n", (*projmux.Client).StartTurn},
-		{"steer", nativeTurnText, "turn-1", `{"ok":true,"threadId":"thread-1","turnId":"turn-1","acceptance":"provider","delivery":"unconfirmed"}`, "Steer current turn thread=thread-1 turn=turn-1 acceptance=provider delivery=unconfirmed\n", (*projmux.Client).SteerTurn},
-		{"interrupt", "", "turn-1", `{"ok":true,"threadId":"thread-1","turnId":"turn-1"}`, "Interrupt current turn thread=thread-1 turn=turn-1\n", (*projmux.Client).InterruptTurn},
+		{"start", nativeTurnText, "turn-2", `{"ok":true,"threadId":"thread-1","turnId":"turn-2"}`, "Send new turn thread=\"thread-1\" turn=\"turn-2\"\n", (*projmux.Client).StartTurn},
+		{"steer", nativeTurnText, "turn-1", `{"ok":true,"threadId":"thread-1","turnId":"turn-1","acceptance":"provider","delivery":"unconfirmed"}`, "Steer current turn thread=\"thread-1\" turn=\"turn-1\" acceptance=provider delivery=unconfirmed\n", (*projmux.Client).SteerTurn},
+		{"interrupt", "", "turn-1", `{"ok":true,"threadId":"thread-1","turnId":"turn-1"}`, "Interrupt current turn thread=\"thread-1\" turn=\"turn-1\"\n", (*projmux.Client).InterruptTurn},
 	} {
 		outcomes := []outcome{
 			{name: "accepted", receipt: action.accepted},
