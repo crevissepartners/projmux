@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ func TestPersistedProcessObservationAndAdmissionUseCurrentGeneration(t *testing.
 	}
 	path := store.PathFor(t.TempDir())
 	registry := store.NewStore(path)
+	outsideRoot := t.TempDir()
 	var owner processHostObservation
 	if _, err := registry.Update(func(r *metadata.Registry) error {
 		if err := json.Unmarshal(raw, r); err != nil {
@@ -45,7 +47,10 @@ func TestPersistedProcessObservationAndAdmissionUseCurrentGeneration(t *testing.
 			Binding: processSchemaBinding(activation.Binding), Provider: agent.Spec.Provider,
 			Host: activation.HostProcess, Child: activation.Child, State: "ready",
 		}
-		return nil
+		// The Project and Window selectors must each exclude an Agent
+		// and its Pane. Another Project deliberately reuses the Window
+		// name, whereas the sibling Window is in the selected Project.
+		return seedObservationSelectorOutsideScope(r, outsideRoot)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +125,7 @@ func TestPersistedProcessObservationAndAdmissionUseCurrentGeneration(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			window, err := selector.ParseRef(metadata.KindWindow, "uid:window-01")
+			window, err := selector.ParseRef(metadata.KindWindow, "window-01")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -129,6 +134,9 @@ func TestPersistedProcessObservationAndAdmissionUseCurrentGeneration(t *testing.
 			selectedPanes, err := resolver.ResolvePanes(query)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if got := selectedPanes.UIDs(); !slices.Equal(slices.Sorted(slices.Values(got)), []string{"pane-01", "pane-02"}) {
+				t.Fatalf("scoped Pane UIDs = %v, want only pane-01 and pane-02", got)
 			}
 			matches := 0
 			for _, match := range selectedPanes.Matches {
@@ -143,7 +151,7 @@ func TestPersistedProcessObservationAndAdmissionUseCurrentGeneration(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(selectedAgents.Matches) != 1 || selectedAgents.Matches[0].UID != "agent-01" || string(selectedAgents.Matches[0].Status) != string(tc.status) {
+			if !slices.Equal(selectedAgents.UIDs(), []string{"agent-01"}) || string(selectedAgents.Matches[0].Status) != string(tc.status) {
 				t.Fatalf("scoped process Agent = %+v, want %s", selectedAgents.Matches, tc.status)
 			}
 			match := selectedAgents.Matches[0]
@@ -152,8 +160,8 @@ func TestPersistedProcessObservationAndAdmissionUseCurrentGeneration(t *testing.
 				match.Owner.String() != "project/alpha window/window-01" {
 				t.Fatalf("scoped owner/context = %s / %s / %v", match.Owner, contextJSON, err)
 			}
-			if _, err := inventory.AdmitProcess(*pane, resourcegraph.ProcessTurn); err == nil || !strings.Contains(err.Error(), "process-host-unavailable") {
-				t.Fatalf("%s observation admitted a turn: %v", tc.status, err)
+			if got, err := inventory.AdmitProcess(*pane, resourcegraph.ProcessTurn); got != (resourcegraph.ProcessKey{}) || err == nil || !strings.HasPrefix(err.Error(), "process-host-unavailable: ") {
+				t.Fatalf("%s admission = %+v / %v, want zero key and host-unavailable", tc.status, got, err)
 			}
 			after, err := os.ReadFile(path)
 			if err != nil || !bytes.Equal(after, before) {
@@ -161,4 +169,34 @@ func TestPersistedProcessObservationAndAdmissionUseCurrentGeneration(t *testing.
 			}
 		})
 	}
+}
+
+func seedObservationSelectorOutsideScope(r *metadata.Registry, outsideRoot string) error {
+	mutator := store.DefaultMutator()
+	sibling, _, err := mutator.AddWindow(r, "project-01", metadata.BootstrapWindow{Name: "sibling"}, "/bin/sh", "fixture-sibling")
+	if err != nil {
+		return err
+	}
+	outside, err := mutator.RegisterProject(r, metadata.RegisterProjectOptions{
+		Root: outsideRoot, Name: "outside", OperationID: "fixture-outside",
+		Topology: []metadata.BootstrapWindow{{Name: "window-01"}},
+	})
+	if err != nil {
+		return err
+	}
+	for _, entry := range []struct{ window, name string }{
+		{sibling.Metadata.UID, "sibling-agent"},
+		{outside.Windows[0].Metadata.UID, "outside-agent"},
+	} {
+		agent, err := mutator.CreateAgent(r, entry.window, metadata.CreateAgentOptions{
+			Name: entry.name, Provider: "claude", OperationID: "fixture-" + entry.name,
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := mutator.AttachAgentPane(r, agent.Metadata.UID, metadata.BootstrapPane{Name: entry.name + "-pane"}, "fixture-"+entry.name+"-pane"); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -35,6 +35,7 @@ func TestPreparedHostLostReadsPaneConversationWithoutReplacingAgentSession(t *te
 	stub := identityStub{reads: map[int]int{}}
 	c.processIdentity = stub.read
 	prepared, _ := mustPrepare(t, c, nil)
+	stored := prepared.registry.Clone()
 	rows := prepared.Snapshot()
 	if len(rows.Agents) != 1 || rows.Agents[0].Metadata.UID != "agent-01" {
 		t.Fatalf("prepared Agents = %+v", rows.Agents)
@@ -52,8 +53,11 @@ func TestPreparedHostLostReadsPaneConversationWithoutReplacingAgentSession(t *te
 		got.Binding.Generation != "gen-one" || got.Conversation != "session-from-pane" {
 		t.Fatalf("host-lost verdict = %+v / %v", got, err)
 	}
+	if !reflect.DeepEqual(prepared.registry, stored) {
+		t.Fatal("host-lost read mutated the prepared internal Registry")
+	}
 	if after := prepared.Snapshot(); !reflect.DeepEqual(after, rows) {
-		t.Fatal("host-lost read mutated the prepared Registry")
+		t.Fatal("host-lost read mutated the prepared public snapshot")
 	}
 	if after := snapshotTree(t, root); !reflect.DeepEqual(after, before) {
 		t.Fatal("host-lost read changed the stored tree")
