@@ -35,7 +35,11 @@ func newBoundaryDetachedFixture(t *testing.T, provider string) processCreateCLI 
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
 	t.Setenv("TMUX", "")
 	t.Setenv("TMUX_PANE", "")
-	t.Setenv("CODEX_HOME", filepath.Join(root, ".codex"))
+	codexHome := filepath.Join(root, ".codex")
+	if err := os.Mkdir(codexHome, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", codexHome)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(root, ".claude"))
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
 	liveguard.MarkTest(t)
@@ -172,10 +176,49 @@ func TestExternalDeleteReapsExactDetachedOwner(t *testing.T) {
 			defer cancel()
 			ready, done := startBoundaryDetachedOwner(t, ctx, f, provider)
 			b := ready.Binding
-			reg, err := f.store.LoadReadOnly()
-			if err != nil {
-				t.Fatal(err)
-			}
+			// The owner commit is not a provider-readiness barrier. In the
+			// Claude fixture the real SessionStart hook runs before the first
+			// input is consumed. Prove the current child's registration and
+			// completed first turn before asking the owner to stop.
+			var reg coremetadata.Registry
+			var err error
+			processCLIUntil(t, ctx, func() bool {
+				reg, err = f.store.LoadReadOnly()
+				if err != nil {
+					t.Fatal(err)
+				}
+				p, ok := reg.Pane(b.Pane)
+				if !ok || p.Status.Activation.Process == nil || p.Status.ProcessSession == nil {
+					return false
+				}
+				session, birth := p.Status.ProcessSession, p.Status.Activation.Process
+				if birth.Binding != metadataProcessBinding(b) || birth.HostProcess != ready.Owner {
+					t.Fatal("owner changed before provider readiness")
+				}
+				view, observed := observeProcessHostOwnerContext(ctx, reg, f.store.Path(), *p)
+				if !observed || view.Binding != b || view.State != "ready" || view.Turn || view.Exit != nil {
+					return false
+				}
+				if provider == aiModeCodex {
+					return session.ThreadID == "process-thread"
+				}
+				if session.SessionID != "process-session" || session.ConnectionID == "" {
+					return false
+				}
+				socket := processClaudeHostSocket(f.store.Path(), b.Pane, b.Generation)
+				identity, err := localipc.InspectOwnedSocket(socket)
+				if err != nil {
+					return false
+				}
+				request := claudeProcessCheck{Binding: b, Session: session.SessionID, Lookup: true}
+				var registered claudeProcessCheckResult
+				if err := localipc.ExchangeOwnedJSON(ctx, socket, identity, birth.HostProcess, request, &registered); err != nil {
+					return false
+				}
+				return registered.Valid && registered.Binding == b && registered.Process == birth.Child &&
+					registered.Registration != nil && registered.Registration.Ready &&
+					registered.Registration.Authority.Process == birth.Child && registered.Registration.Authority.SessionID == session.SessionID
+			})
 			a, agentOK := reg.Agent(b.Agent)
 			p, paneOK := reg.Pane(b.Pane)
 			if !agentOK || !paneOK || a.Status.PaneRef != b.Pane || p.Metadata.OwnerUID() != b.Agent || p.Status.Activation.Process == nil {
@@ -189,6 +232,10 @@ func TestExternalDeleteReapsExactDetachedOwner(t *testing.T) {
 			child, ppid, err := localipc.Process(activation.Child.PID)
 			if err != nil || child != activation.Child || ppid <= 0 {
 				t.Fatalf("child identity not pinned by Store and kernel: %+v parent=%d %v", child, ppid, err)
+			}
+			supervisor, supervisorParent, err := localipc.Process(ppid)
+			if err != nil || !supervisor.Valid() || supervisorParent != owner.PID {
+				t.Fatalf("provider parent is not supervised by the exact owner: %+v parent=%d %v", supervisor, supervisorParent, err)
 			}
 			socket := processClaudeHostSocket(f.store.Path(), b.Pane, b.Generation)
 			if provider == aiModeCodex {
