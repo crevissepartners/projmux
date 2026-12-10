@@ -156,10 +156,18 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 		<-done
 		return ready, errors.New("process-detached-owner-identity-unconfirmed")
 	}
-	if err = decoder.Decode(&ready); err != nil {
+	var initialFrame json.RawMessage
+	if err = decoder.Decode(&initialFrame); err == nil {
+		// Keep prefilled recovery identity and partially decoded fields for
+		// the existing failure path. Neither can prove a read-only refusal.
+		err = json.Unmarshal(initialFrame, &ready)
+	}
+	if err != nil {
 		return ready, fmt.Errorf("process-detached-startup-handshake-failed: owner pid %d: %w", identity.Owner.PID, errors.Join(err, ctx.Err()))
 	}
-	initialResumeRefusal := ready.Phase == ProcessDetachedResumeRefusedBeforeReservation && ready.Error != ""
+	var explicit struct{ Owner coremetadata.ProcessIdentity }
+	initialResumeRefusal := ready.Phase == ProcessDetachedResumeRefusedBeforeReservation && ready.Error != "" &&
+		json.Unmarshal(initialFrame, &explicit) == nil && explicit.Owner == identity.Owner
 	if ready.Phase == "planned" && ready.Error == "" {
 		if ready.Owner != identity.Owner || l.Admit == nil {
 			return ready, errors.New("process-detached-plan-invalid")
