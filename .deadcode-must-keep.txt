@@ -446,6 +446,8 @@ LoadStatusbarRowOneVisibilitySet	Internal configuration-generation compatibility
 LoadStatusbarRowOneVisibilityState	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 Localizer.Styled	Styled-fragment lookup retained as the test seam that pins the kind-mismatch error of the live catalog lookup.
 LookupCanonicalRoute	Canonical spelling lookup is retained for route coverage and generated-reference consumers.
+LookupUsageHUDProvider	Pure public SDK lookup; the CLI calls the shared internal rule instead. Covered by TestLookupUsageHUDCapabilities and TestLookupUsageHUDProviderWindowsAreCopied.
+LookupUsageHUDWindow	Pure public SDK lookup; the CLI calls the shared internal rule instead. Covered by TestLookupUsageHUDCapabilities.
 MarkTest	Test-only CLI attribution proof: liveguard.MarkTest names the calling test in the provider stand-in guard log so a PATH codex/claude invocation is attributed to its parent test; called only from process-host CLI tests and covered by TestMarkTestNamesTheCallerInTheGuardLog, TestMarkTestRefusesAParallelTest and TestMarkedWrapperSurvivesAnAllowlistedEnvironment.
 MatchesProcessWait	Public v0 process Wait match SDK entrypoint or its adapter for external frontends (Backlog 865 Task 4); the binary does not import pkg/projmux, covered by TestMatchesProcessWaitEqualsInternal and TestInternalTerminationEvidenceCopiesEveryField.
 Matrix	Whole cardinality table copy retained as the test seam that pins the declared verb-kind cells and their canonical route adoption.
@@ -787,6 +789,7 @@ TmuxWindowUnlinkedHookBody	Internal configuration-generation compatibility entry
 UIDKind	UID prefix reader retained as the test seam that pins the live uidPrefixes mint-and-read contract.
 UIDLen	Public v0 turn input size judgement SDK entrypoint or its adapter for external frontends (Backlog 865 Task 8); the binary does not import pkg/projmux, covered by TestSDKTurnInputSizeEqualsProcessSend, TestCheckTurnInputRefusals, TestCheckNewAgentTurnInput and TestWidestNewProcessBindingCoversGenerators.
 UniqueNonEmptyStrings	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
+UsageErrorSummary	Pure public SDK formatter; the CLI calls the shared internal rule instead. Covered by TestUsageErrorSummary.
 UsageHUDProviders	Public v0 value and judgement SDK name for external frontends (Backlog 820 Task 1); the binary does not import pkg/projmux, covered by TestUsageHUDProvidersEqualInternal and TestUsageHUDProvidersAreCopiedPerCall.
 UsageModelLabel	Public v0 value and judgement SDK name for external frontends (Backlog 820 Task 1); the binary does not import pkg/projmux, covered by TestUsageModelLabelEqualsInternal.
 ValidateKeymapAuthoringChord	Internal keymap/catalog compatibility entrypoint retained for migration, authoring and independent binding-schema regression assertions.
@@ -1188,6 +1191,8 @@ turnRefusal	Public v0 exact turn SDK entrypoint or its external-only execution c
 unregisterCopy	Public v0 Project unregister JSON projection conversion; verified by Registry, receipt and record parity.
 unsupportedRootsError	The default-endpoint roots refusal helper remains part of the retained installed protocol qualification contract.
 usageDisplayRows	Row adapter of the public Client.ReadUsageDisplay; the binary does not import pkg/projmux, covered by TestUsageDisplaySDKCLIParity.
+usageHUDProvider	Provider projection shared by public HUD enumeration and lookup; only called in the SDK, covered by TestUsageHUDProvidersEqualInternal and TestLookupUsageHUDCapabilities.
+usageHUDWindow	Window projection shared by public HUD enumeration and lookup; only called in the SDK, covered by TestUsageHUDProvidersEqualInternal and TestLookupUsageHUDCapabilities.
 usageRefreshFailures	Captured failure token mapping of the public Client.RefreshUsageIfDue; the binary does not import pkg/projmux, covered by TestRefreshUsageIfDueEqualsBackgroundRefresh.
 validOwnerChain	Owner-chain validation is retained inside the pure teardown decision authority.
 validProcessHostEvents	Public v0 process observation SDK closure for external frontends (ReadAgentProcess and ReadAgentProcessEvents); the binary does not import pkg/projmux, covered by TestPublicProcessObserverGenerationGapAndTerminal, TestPublicProcessObserverCancelDoesNotStop, TestPublicProcessFailureCodesAndCauses and TestPublicProcessObserverSettlesAndBoundsReads.

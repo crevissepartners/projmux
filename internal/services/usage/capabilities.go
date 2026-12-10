@@ -58,6 +58,30 @@ func HUDProviderCapabilities() []HUDProviderCapability {
 	return out
 }
 
+// LookupHUDProvider returns the canonical provider capability for a user spelling.
+func LookupHUDProvider(provider string) (HUDProviderCapability, bool) {
+	for _, capability := range HUDProviderCapabilities() {
+		if strings.EqualFold(string(capability.ID), strings.TrimSpace(provider)) {
+			return capability, true
+		}
+	}
+	return HUDProviderCapability{}, false
+}
+
+// LookupHUDWindow returns the canonical window capability for a user spelling.
+func LookupHUDWindow(provider, window string) (HUDWindowCapability, bool) {
+	capability, ok := LookupHUDProvider(provider)
+	if !ok {
+		return HUDWindowCapability{}, false
+	}
+	for _, candidate := range capability.Windows {
+		if strings.EqualFold(candidate.Key, strings.TrimSpace(window)) {
+			return candidate, true
+		}
+	}
+	return HUDWindowCapability{}, false
+}
+
 // ModelDisplayLabel maps a model name to its capitalized HUD label.
 func ModelDisplayLabel(model string) string {
 	switch strings.ToLower(model) {

@@ -561,7 +561,16 @@ public name, CLI output or screen changes.
 | `projmux.CodeProfileOutOfScope` (`profile-out-of-scope`) | The refusal Code of a profile scoped to one Project that is used in another. Pinned equal to the internal reason by `TestPublicClassificationParity` |
 | `projmux.AINewWindowModes()` | The modes a new AI window can open with, in the order refusals name them; the caller owns the returned slice |
 
-### Usage HUD providers and model labels
+### Profile not-applied reasons
+
+`projmux.ProfileNotAppliedCodexCommandRulesUnsupported`
+(`codex-command-rules-unsupported`) identifies profile allow or deny rules
+that a Codex launch did not apply. `projmux.ProfileNotAppliedProviderOptionUnsupported`
+(`provider-option-unsupported`) identifies profile model or effort settings
+that the selected provider did not support. They are launch result reasons,
+not refusal codes.
+
+### Usage HUD helpers
 
 `projmux.UsageHUDProviders()` returns the providers the usage HUD can show as
 `[]core.UsageHUDProvider`, in the order the CLI and Settings list them (Claude,
@@ -577,9 +586,19 @@ name: `Claude` or `Codex` ignoring case, `?` for an empty name, and otherwise
 the name with its first rune upper case and the rest lower case. Pinned equal
 to the CLI label by `TestUsageModelLabelEqualsInternal`.
 
-Both functions read nothing, need no Client and never fail. The caller owns
-every returned value; changing it affects no later call
-(`TestUsageHUDProvidersAreCopiedPerCall`).
+`projmux.LookupUsageHUDProvider(provider)` and
+`projmux.LookupUsageHUDWindow(provider, window)` look up canonical capabilities
+by provider ID and window key. Both trim surrounding whitespace and ignore case.
+An unknown ID or key returns the zero value and false. A returned provider's
+windows are in catalog order and are owned by the caller.
+
+`projmux.UsageErrorSummary(err)` formats a usage load error like the CLI HUD:
+nil yields an empty string, whitespace-only error text yields `unknown`, and
+trimmed text over 72 bytes is shortened to its first 69 bytes followed by
+`...`. Interior newlines are preserved. The cut is by byte, not by rune.
+
+These helpers read no state and need no Client. Changing a returned value
+affects no later call.
 
 ### Usage display
 

@@ -29,20 +29,12 @@ const (
 	// profileReasonOverriddenByFlag is a profile item an explicit create flag
 	// replaced: --instructions/--persona, --model, or --effort.
 	profileReasonOverriddenByFlag = "overridden-by-flag"
-	// profileReasonProviderOptionUnsupported is a profile model or effort on a
-	// provider that takes neither.
-	profileReasonProviderOptionUnsupported = "provider-option-unsupported"
 	// profileReasonPermissionsUnsupported refuses a profile with any
 	// permission on a provider that cannot apply permissions.
 	profileReasonPermissionsUnsupported = "profile-permissions-unsupported-provider"
 	// profileReasonCodexCLIUntrusted refuses a Codex CLI launch because this
 	// Codex version accepts untrusted only on the native app-server lane.
 	profileReasonCodexCLIUntrusted = "codex-cli-untrusted-approval-unsupported"
-	// profileReasonCodexCommandRulesUnsupported is a profile `allow` or
-	// `deny` a Codex Agent is not given. They are Claude permission rules;
-	// Codex has no per-thread rule list a create could hand them to, and the
-	// profile's sandbox and approval are what bound a Codex thread.
-	profileReasonCodexCommandRulesUnsupported = "codex-command-rules-unsupported"
 	// profileReasonLaneUnsupported refuses a profile on the reply-only
 	// activation, whose launch is fixed.
 	profileReasonLaneUnsupported = "profile-lane-unsupported"
