@@ -38,7 +38,7 @@ func TestCLIRelaunchPendingCodexTransferSkipsController(t *testing.T) {
 			record := &codexHostTransferRecord{
 				Version: 1, Source: source, Pane: pane.Clone(), Phase: "restored",
 				Receipt: codexbroker.TransferReceipt{
-					Token: strings.Repeat("a", 64),
+					Token:  strings.Repeat("a", 64),
 					Source: codexbroker.TransferSource{Agent: source.Metadata.UID, Pane: pane.Metadata.UID},
 				},
 			}
