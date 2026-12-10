@@ -135,7 +135,7 @@ print(rows[0][0], rows[0][1], rows[1][0], rows[1][1], cause)
         echo "flush-boundary: precondition unavailable: $unavailable $measure" >&2
         exit 97
       fi
-      echo "flush-boundary-tee $(tee --version 2>&1 | sed -n 1p)" >&2
+      echo "flush-boundary-tee $("${SMOKE_CONTRACT_TEE:-tee}" --version 2>&1 | sed -n 1p)" >&2
       echo "flush-boundary-capacity $measure" >&2
       head -c "$filler" /dev/zero | tr '\0' 'f' >&2
       printf '\n' >&2
@@ -219,8 +219,9 @@ failed=0
 
 # A tee that grows its stdout pipe to 1 MiB before copying, as uutils tee 0.10.0
 # does on the GitHub runner. A refused growth leaves its errno in the note file,
-# and the outer check then skips that fixture by name.
-real_tee="$(command -v tee)"
+# and the outer check then skips that fixture by name. It answers to both names
+# the harness looks for, in front of the copier the harness would have used.
+real_tee="$(command -v gnutee || command -v tee)"
 mkdir "$tmp/shim"
 cat >"$tmp/shim/tee" <<SHIM
 #!/usr/bin/env bash
@@ -239,6 +240,26 @@ except OSError as exc:
 exec "$real_tee" "\$@"
 SHIM
 chmod +x "$tmp/shim/tee"
+cp "$tmp/shim/tee" "$tmp/shim/gnutee"
+
+# A host whose `tee` dies without delivering the stream, as uutils tee 0.10.0
+# does when the user is at the pipe limit, with a working gnutee beside it.
+mkdir "$tmp/dying-tee"
+cat >"$tmp/dying-tee/tee" <<'DYING'
+#!/usr/bin/env bash
+cat >/dev/null
+echo "dying-tee: 2nd pipe should have enough spare" >&2
+exit 101
+DYING
+cat >"$tmp/dying-tee/gnutee" <<GNUTEE
+#!/usr/bin/env bash
+exec "$real_tee" "\$@"
+GNUTEE
+chmod +x "$tmp/dying-tee/tee" "$tmp/dying-tee/gnutee"
+# The same host without a working copier at all.
+mkdir "$tmp/dead-capture"
+cp "$tmp/dying-tee/tee" "$tmp/dead-capture/tee"
+cp "$tmp/dying-tee/tee" "$tmp/dead-capture/gnutee"
 
 run_child() {
   local name="$1" lag="$2" joblog_bytes="${3:-}" tee_bytes="${4:-}" shim="${5:-}" status=0
@@ -253,8 +274,10 @@ run_child() {
   )
   rm -rf "${tmp:?}/$name"
   rm -f "${tmp:?}/$name.enlarge" "${tmp:?}/$name.rc" "${tmp:?}/$name.out" "${tmp:?}/$name.err"
-  if [[ -n "$shim" ]]; then
+  if [[ "$shim" == "shim" ]]; then
     child_env+=(PATH="$tmp/shim:$PATH" PROJMUX_TRACEBACK_GUARD_SHIM="$tmp/$name.enlarge")
+  elif [[ -n "$shim" ]]; then
+    child_env+=(PATH="$tmp/$shim:$PATH")
   fi
   if [[ -n "$joblog_bytes" ]]; then
     child_env+=(PROJMUX_TRACEBACK_GUARD_JOBLOG_BYTES="$joblog_bytes")
@@ -365,7 +388,7 @@ if name == "flush-boundary":
             problems.append(f"the pipes were not normalized to {want_job_log}/{want_tee}: {measured[0]}")
         elif joblog_bytes and int(joblog_bytes) > 65536 and int(fields["job-log-start"]) != int(joblog_bytes):
             problems.append(f"the job-log pipe did not start at {joblog_bytes}: {measured[0]}")
-        elif shim and int(fields["job-log-start"]) != 1048576:
+        elif shim == "shim" and int(fields["job-log-start"]) != 1048576:
             problems.append(f"the shim tee did not leave the job-log pipe at 1 MiB: {measured[0]}")
         elif "f" * int(fields["filler"]) not in err:
             problems.append("the filler block did not reach the job log intact")
@@ -403,6 +426,8 @@ check_case flush-boundary fail "KeyError: 'routeIncarnation'" lag 1048576 16384
 # A tee that grows its stdout pipe to 1 MiB before copying (uutils tee 0.10.0).
 check_case flush-boundary fail "KeyError: 'routeIncarnation'" lag "" "" shim
 check_case flush-boundary fail "KeyError: 'routeIncarnation'" lag "" 16384 shim
+# A `tee` that would lose the stream is never used while gnutee is there.
+check_case flush-boundary fail "KeyError: 'routeIncarnation'" lag "" "" dying-tee
 check_case clean pass
 check_case redirected pass
 check_case before-begin pass
@@ -439,6 +464,24 @@ check_unavailable "flush-boundary tee-input=8192 tee=shim" lag "" 8192 "tee inpu
 check_unavailable "flush-boundary job-log=4096 tee-input=4096" lag 4096 4096 "tee input pipe below four pages 4096"
 check_unavailable "flush-boundary job-log=1048576 tee-input=4096" lag 1048576 4096 "tee input pipe below four pages 4096"
 check_unavailable "flush-boundary tee-input=4096 tee=shim" lag "" 4096 "tee input pipe below four pages 4096" shim
+
+# A capture tee that exits without finishing fails the scenario by that name,
+# not by waiting out the sync budget. The two tees exit independently, so the
+# line may name either stream or both.
+run_child consumed "" "" "" dead-capture
+read -r dead_status <"$tmp/consumed.rc"
+dead_line="$(grep -a -m1 '^E2E_CONTRACT id=L20 guard=output-capture-exited ' "$tmp/consumed.err" || true)"
+dead_streams='^E2E_CONTRACT id=L20 guard=output-capture-exited stream=(stdout|stderr|stdout\+stderr) tee='
+if [[ "$dead_status" == "0" ]] || ! [[ "$dead_line" =~ $dead_streams ]] ||
+  [[ "$dead_line" != *" tee=$tmp/dead-capture/gnutee" ]] ||
+  grep -q 'guard=output-sync-timeout' "$tmp/consumed.err"; then
+  echo "FAIL traceback-guard-contract case dead capture tee: want a failure naming guard=output-capture-exited and $tmp/dead-capture/gnutee, got rc $dead_status" >&2
+  head -c 4000 "$tmp/consumed.err" >&2
+  failed=$((failed + 1))
+else
+  echo "ok dead capture tee rc=$dead_status $dead_line"
+fi
+cases=$((cases + 1))
 
 if [[ "$failed" != "0" ]]; then
   echo "FAIL traceback-guard-contract ($failed of $cases cases)" >&2
