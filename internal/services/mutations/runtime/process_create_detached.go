@@ -165,9 +165,8 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 	if err != nil {
 		return ready, fmt.Errorf("process-detached-startup-handshake-failed: owner pid %d: %w", identity.Owner.PID, errors.Join(err, ctx.Err()))
 	}
-	var explicit struct{ Owner coremetadata.ProcessIdentity }
 	initialResumeRefusal := ready.Phase == ProcessDetachedResumeRefusedBeforeReservation && ready.Error != "" &&
-		json.Unmarshal(initialFrame, &explicit) == nil && explicit.Owner == identity.Owner
+		detachedReplyExplicitOwnerMatches(initialFrame, identity.Owner)
 	if ready.Phase == "planned" && ready.Error == "" {
 		if ready.Owner != identity.Owner || l.Admit == nil {
 			return ready, errors.New("process-detached-plan-invalid")
@@ -242,6 +241,18 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 	}
 	failed = false
 	return ready, nil
+}
+
+func detachedReplyExplicitOwnerMatches(frame json.RawMessage, owner coremetadata.ProcessIdentity) bool {
+	var explicit struct {
+		Owner struct {
+			PID      int     `json:"pid"`
+			OwnerUID *uint32 `json:"ownerUID"` // Zero is valid; missing or null is not proof.
+			Start    string  `json:"start"`
+		}
+	}
+	return json.Unmarshal(frame, &explicit) == nil && explicit.Owner.OwnerUID != nil &&
+		explicit.Owner.PID == owner.PID && *explicit.Owner.OwnerUID == owner.OwnerUID && explicit.Owner.Start == owner.Start
 }
 
 // processDetachedIdentityFailure retains the historical message while making

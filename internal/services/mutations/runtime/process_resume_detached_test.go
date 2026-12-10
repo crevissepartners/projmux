@@ -19,6 +19,26 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
+func TestDetachedResumeExplicitZeroOwnerUID(t *testing.T) {
+	// Use a recorded root identity without starting any privileged process.
+	owner := m.ProcessIdentity{PID: 42, Start: "boot:birth", OwnerUID: 0}
+	for _, tc := range []struct {
+		name, frame string
+		matches     bool
+	}{
+		{name: "explicit-zero", frame: `{"Owner":{"pid":42,"start":"boot:birth","ownerUID":0}}`, matches: true},
+		{name: "omitted", frame: `{"Owner":{"pid":42,"start":"boot:birth"}}`},
+		{name: "null", frame: `{"Owner":{"pid":42,"start":"boot:birth","ownerUID":null}}`},
+		{name: "mismatch", frame: `{"Owner":{"pid":42,"start":"boot:birth","ownerUID":1}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := detachedReplyExplicitOwnerMatches(json.RawMessage(tc.frame), owner); got != tc.matches {
+				t.Fatalf("explicit owner match=%t, want %t", got, tc.matches)
+			}
+		})
+	}
+}
+
 func TestDetachedResumeWireSelectsCleanupPath(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
