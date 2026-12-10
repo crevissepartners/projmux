@@ -66,7 +66,7 @@ const (
 	profileReasonOverriddenByFlag = "overridden-by-flag"
 	// profileReasonProviderOptionUnsupported is a profile model or effort on a
 	// provider that takes neither.
-	profileReasonProviderOptionUnsupported = "provider-Option-unsupported"
+	profileReasonProviderOptionUnsupported = "provider-option-unsupported"
 	// profileReasonPermissionsUnsupported refuses a profile with any
 	// permission on a provider that cannot apply permissions.
 	profileReasonPermissionsUnsupported = "profile-permissions-unsupported-provider"
