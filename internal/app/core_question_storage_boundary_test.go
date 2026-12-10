@@ -15,6 +15,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/codexappserver"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"github.com/crevissepartners/projmux/pkg/projmux"
@@ -182,10 +183,15 @@ func TestStoredQuestionLookupReportsOnlyDamageItMustRead(t *testing.T) {
 }
 
 // The pending question's connection is replaced in the Registry while the real
-// host still holds the old one. The SDK answer is stale and the provider reads
-// no answer. Once the saved connection is back, the same request is answered
-// and the provider reads exactly that one answer.
+// host still holds the old one. The SDK answer is stale. Once the saved
+// connection is back, the same request is answered.
+//
+// What the provider read is counted up to an order marker: a later write to the
+// same provider input, made after the call under test returned. When the
+// provider has read the marker it has read everything written before it, so it
+// read no question answer for the stale call and exactly one for the good one.
 func TestSDKAnswerOnReplacedPendingConnectionHasNoEffect(t *testing.T) {
+	type line = map[string]json.RawMessage
 	for _, provider := range []string{aiModeClaude, aiModeCodex} {
 		t.Run(provider, func(t *testing.T) {
 			ctx := context.Background()
@@ -193,52 +199,49 @@ func TestSDKAnswerOnReplacedPendingConnectionHasNoEffect(t *testing.T) {
 			var path, root string
 			var result processAgentCreateResult
 			var start func()
+			// Both providers hold one more request beside the question. Responding
+			// to it is the first marker; the next turn is the second.
+			var respondOther func(processhost.Snapshot, processhost.Request) error
+			var nextTurn func()
+			var otherResponse, nextTurnInput func(line) bool
+			var questionAnswer func(line) (string, bool)
 			var wantAnswer string
 			if provider == aiModeClaude {
-				// A private copy of the provider script that also logs its input.
+				// A private copy of the provider script: it logs its input, raises a
+				// permission request after the question, and keeps the turn open
+				// when that permission is answered.
 				f := newProcessClaudeFixture(t, func(root, _ string) processhost.Command {
 					script := patchFixture(t, processClaudeProviderFixture, "for line in sys.stdin:\n frame=json.loads(line)\n",
 						"for line in sys.stdin:\n with open(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'wire.jsonl'),'a') as log:log.write(line)\n frame=json.loads(line)\n")
+					script = patchFixture(t, script, "   emit(request);emit(request)\n  elif prompt=='register-again':",
+						"   emit(request);emit(request)\n   emit({'type':'control_request','request_id':'marker','request':{'subtype':'can_use_tool','tool_name':'Bash','input':{'command':'true'}}})\n  elif prompt=='register-again':")
+					script = patchFixture(t, script, " elif frame['type']=='control_response':\n",
+						" elif frame['type']=='control_response':\n  if frame['response']['request_id']=='marker':continue\n")
 					return processhost.Command{Path: "python3", Args: []string{"-u", "-c", script}, Env: append(os.Environ(), "HOME="+root), Dir: root}
 				})
-				wantAnswer = "question-1 allow map[Color?:blue]"
 				binding, path, root = f.binding, f.path, f.root
 				result = processAgentCreateResult{Binding: binding, Handle: f.handle, Provider: provider, registryPath: path}
 				start = func() {
 					f.turn(t, "first", "question")
-					f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 1 })
-				}
-			} else {
-				f := newProcessCodexFixture(t, nil)
-				binding, path, root = f.endpoint.binding, f.path, f.root
-				result = processAgentCreateResult{Binding: binding, Provider: provider, Handle: f.endpoint.handle, codexEndpoint: f.endpoint, registryPath: path}
-				start = func() {
-					f.turn(t, "first", "controls")
 					f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 2 })
 				}
-				wantAnswer = `"1" {"answers":{"q":{"answers":["blue"]}}}`
-			}
-			// providerAnswers is every answer the provider process has read, as
-			// its request ID and content.
-			providerAnswers := func() []string {
-				raw, err := os.ReadFile(filepath.Join(root, "wire.jsonl"))
-				if err != nil && !os.IsNotExist(err) {
-					t.Fatal(err)
+				respondOther = func(s processhost.Snapshot, request processhost.Request) error {
+					return f.handle.Respond(ctx, processhost.Authority{Binding: binding, Connection: s.Connection, Session: s.Session},
+						request, processhost.Response{Deny: "order marker"})
 				}
-				rows, err := processCodexCompleteWire(raw)
-				if err != nil {
-					t.Fatal(err)
+				nextTurn = func() {
+					f.wait(t, func(s processhost.Snapshot) bool { return s.Turn == "" })
+					f.turn(t, "second", "hold")
 				}
-				var answers []string
-				for _, row := range rows {
-					if provider == aiModeCodex {
-						if len(row["result"]) > 0 {
-							answers = append(answers, string(row["id"])+" "+string(row["result"]))
-						}
-						continue
-					}
-					if string(row["type"]) != `"control_response"` {
-						continue
+				otherResponse = func(l line) bool {
+					return string(l["type"]) == `"control_response"` && strings.Contains(string(l["response"]), `"request_id":"marker"`)
+				}
+				nextTurnInput = func(l line) bool {
+					return string(l["type"]) == `"user"` && strings.Contains(string(l["message"]), `"content":"hold"`)
+				}
+				questionAnswer = func(l line) (string, bool) {
+					if string(l["type"]) != `"control_response"` || otherResponse(l) {
+						return "", false
 					}
 					var response struct {
 						RequestID string `json:"request_id"`
@@ -249,12 +252,65 @@ func TestSDKAnswerOnReplacedPendingConnectionHasNoEffect(t *testing.T) {
 							} `json:"updatedInput"`
 						} `json:"response"`
 					}
-					if err := json.Unmarshal(row["response"], &response); err != nil {
+					if err := json.Unmarshal(l["response"], &response); err != nil {
 						t.Fatal(err)
 					}
-					answers = append(answers, fmt.Sprint(response.RequestID, " ", response.Response.Behavior, " ", response.Response.UpdatedInput.Answers))
+					return fmt.Sprint(response.RequestID, " ", response.Response.Behavior, " ", response.Response.UpdatedInput.Answers), true
 				}
-				return answers
+				wantAnswer = "question-1 allow map[Color?:blue]"
+			} else {
+				f := newProcessCodexFixture(t, nil)
+				binding, path, root = f.endpoint.binding, f.path, f.root
+				result = processAgentCreateResult{Binding: binding, Provider: provider, Handle: f.endpoint.handle, codexEndpoint: f.endpoint, registryPath: path}
+				start = func() {
+					f.turn(t, "first", "controls")
+					f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 2 })
+				}
+				respondOther = func(_ processhost.Snapshot, request processhost.Request) error {
+					return f.endpoint.handle.RespondApproval(ctx, f.endpoint.authority(), request, codexappserver.DecisionDecline)
+				}
+				nextTurn = func() {
+					f.wait(t, func(s processhost.Snapshot) bool { return s.Turn == "" })
+					f.turn(t, "second", "hold")
+				}
+				// The approval request ID is the number 1, the question's the string "1".
+				otherResponse = func(l line) bool { return len(l["result"]) > 0 && string(l["id"]) == "1" }
+				nextTurnInput = func(l line) bool {
+					return string(l["method"]) == `"turn/start"` && strings.Contains(string(l["params"]), `"text":"hold"`)
+				}
+				questionAnswer = func(l line) (string, bool) {
+					if len(l["result"]) == 0 || otherResponse(l) {
+						return "", false
+					}
+					return string(l["id"]) + " " + string(l["result"]), true
+				}
+				wantAnswer = `"1" {"answers":{"q":{"answers":["blue"]}}}`
+			}
+			// answersBefore waits until the provider has read the marker and
+			// returns the question answers it read before it.
+			answersBefore := func(marker func(line) bool) []string {
+				for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+					raw, err := os.ReadFile(filepath.Join(root, "wire.jsonl"))
+					if err != nil && !os.IsNotExist(err) {
+						t.Fatal(err)
+					}
+					lines, err := processCodexCompleteWire(raw)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var answers []string
+					for _, l := range lines {
+						if marker(l) {
+							return answers
+						}
+						if answer, ok := questionAnswer(l); ok {
+							answers = append(answers, answer)
+						}
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("the provider never read the order marker: %s", raw)
+					}
+				}
 			}
 			state := filepath.Dir(filepath.Dir(path))
 			paths := config.DefaultPaths(filepath.Join(root, "policy"), state)
@@ -309,9 +365,6 @@ func TestSDKAnswerOnReplacedPendingConnectionHasNoEffect(t *testing.T) {
 			if string(replaced) != string(readCoordinationContractFile(t, path)) {
 				t.Fatal("refused answer changed the Registry")
 			}
-			if got := providerAnswers(); len(got) != 0 {
-				t.Fatalf("refused answer reached the provider: %q", got)
-			}
 
 			if err = os.WriteFile(path, original, 0o600); err != nil {
 				t.Fatal(err)
@@ -320,15 +373,38 @@ func TestSDKAnswerOnReplacedPendingConnectionHasNoEffect(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(views, unchanged) {
 				t.Fatalf("refused answer changed the pending question: %+v, %v", unchanged, err)
 			}
+			snapshot, err = result.Handle.Observe(binding)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other := -1
+			for i, pending := range snapshot.Pending {
+				if pending.Kind != "question" {
+					other = i
+				}
+			}
+			if len(snapshot.Pending) != 2 || other < 0 {
+				t.Fatalf("pending requests = %+v", snapshot.Pending)
+			}
+			if err = respondOther(snapshot, snapshot.Pending[other]); err != nil {
+				t.Fatal(err)
+			}
+			if got := answersBefore(otherResponse); len(got) != 0 {
+				t.Fatalf("refused answer reached the provider: %q", got)
+			}
+			snapshot, err = result.Handle.Observe(binding)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = result.recordProcessSnapshot(snapshot); err != nil {
+				t.Fatal(err)
+			}
 			answered, err := client.AnswerQuestion(ctx, request)
 			if err != nil || answered.QuestionID != views[0].QuestionID {
 				t.Fatalf("answer after restore = %+v, %v", answered, err)
 			}
-			got := providerAnswers()
-			for deadline := time.Now().Add(10 * time.Second); len(got) == 0 && time.Now().Before(deadline); got = providerAnswers() {
-				time.Sleep(5 * time.Millisecond)
-			}
-			if !reflect.DeepEqual(got, []string{wantAnswer}) {
+			nextTurn()
+			if got := answersBefore(nextTurnInput); !reflect.DeepEqual(got, []string{wantAnswer}) {
 				t.Fatalf("provider answers = %q, want %q", got, wantAnswer)
 			}
 		})
