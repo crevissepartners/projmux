@@ -122,8 +122,8 @@ func TestCLICodexApprovalListAndReviewUseRawRequestBoundaries(t *testing.T) {
 				t.Fatalf("got %d decision pickers, want one", len(picker.rendered))
 			}
 			var offered []string
-			for _, entry := range picker.rendered[0].Entries {
-				if decision, ok := strings.CutPrefix(entry.Value, "decision:"); ok {
+			for _, item := range picker.rendered[0].Items {
+				if decision, ok := strings.CutPrefix(item.Value, "decision:"); ok {
 					offered = append(offered, decision)
 				}
 			}
