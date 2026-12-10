@@ -50,6 +50,9 @@ type ProcessDetachedReply struct {
 	Claim                 json.RawMessage         `json:",omitempty"`
 	Result                *ProcessCreateCommitted `json:",omitempty"`
 	ErrorCode             string                  `json:",omitempty"`
+	// Only Launch can certify that a resume refusal came from a complete
+	// initial owner reply, not a partial reply or one after startup.
+	initialResumeRefusal bool
 }
 
 // ProcessDetachedLauncher is the shared typed startup/commit executor. The
@@ -153,9 +156,17 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 		<-done
 		return ready, errors.New("process-detached-owner-identity-unconfirmed")
 	}
-	if err = decoder.Decode(&ready); err != nil {
+	var initialFrame json.RawMessage
+	if err = decoder.Decode(&initialFrame); err == nil {
+		// Keep prefilled recovery identity and partially decoded fields for
+		// the existing failure path. Neither can prove a read-only refusal.
+		err = json.Unmarshal(initialFrame, &ready)
+	}
+	if err != nil {
 		return ready, fmt.Errorf("process-detached-startup-handshake-failed: owner pid %d: %w", identity.Owner.PID, errors.Join(err, ctx.Err()))
 	}
+	initialResumeRefusal := ready.Phase == ProcessDetachedResumeRefusedBeforeReservation && ready.Error != "" &&
+		detachedReplyExplicitOwnerMatches(initialFrame, identity.Owner)
 	if ready.Phase == "planned" && ready.Error == "" {
 		if ready.Owner != identity.Owner || l.Admit == nil {
 			return ready, errors.New("process-detached-plan-invalid")
@@ -197,6 +208,7 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 		return ready, err
 	}
 	if ready.Error != "" {
+		ready.initialResumeRefusal = initialResumeRefusal
 		return ready, errors.New(ready.Error)
 	}
 	if ready.Owner != identity.Owner || ready.Binding.Agent == "" {
@@ -229,6 +241,18 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 	}
 	failed = false
 	return ready, nil
+}
+
+func detachedReplyExplicitOwnerMatches(frame json.RawMessage, owner coremetadata.ProcessIdentity) bool {
+	var explicit struct {
+		Owner struct {
+			PID      int     `json:"pid"`
+			OwnerUID *uint32 `json:"ownerUID"` // Zero is valid; missing or null is not proof.
+			Start    string  `json:"start"`
+		}
+	}
+	return json.Unmarshal(frame, &explicit) == nil && explicit.Owner.OwnerUID != nil &&
+		explicit.Owner.PID == owner.PID && *explicit.Owner.OwnerUID == owner.OwnerUID && explicit.Owner.Start == owner.Start
 }
 
 // processDetachedIdentityFailure retains the historical message while making

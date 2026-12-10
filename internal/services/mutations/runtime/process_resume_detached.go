@@ -42,6 +42,10 @@ const (
 	ProcessResumeHostLostRefuse  = "refuse"
 )
 
+// ProcessDetachedResumeRefusedBeforeReservation is an internal reply phase
+// for a read-only candidate refusal, never a provider or reservation failure.
+const ProcessDetachedResumeRefusedBeforeReservation = "resume-refused-before-reservation"
+
 type ProcessDetachedResumeEnvelope struct {
 	Resume       *ProcessDetachedResumeRequest
 	Output       string
@@ -109,7 +113,7 @@ func LaunchDetachedProcessResume(ctx context.Context, executable string, wire Pr
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), ProcessAgentStopTimeout)
 		defer cancel()
 		var err error
-		cleanupBinding, err = awaitDetachedProcessResumeCleanup(cleanupCtx, load, wire.RegistryPath, *wire.Resume, owner, ready.Binding)
+		cleanupBinding, err = awaitDetachedProcessResumeCleanup(cleanupCtx, load, wire.RegistryPath, *wire.Resume, owner, ready)
 		return err
 	}
 	reply, err := l.Launch(ctx, wire, stdout, stderr)
@@ -150,30 +154,40 @@ func ExecuteDetachedProcessResume(ctx context.Context, frozen ProcessCreateConte
 func AwaitDetachedProcessResumeCleanup(load func() (m.Registry, error), registryPath string, request ProcessDetachedResumeRequest, owner m.ProcessIdentity, binding processhost.Binding) error {
 	ctx, cancel := context.WithTimeout(context.Background(), ProcessAgentStopTimeout)
 	defer cancel()
-	_, err := awaitDetachedProcessResumeCleanup(ctx, load, registryPath, request, owner, binding)
+	_, err := awaitDetachedProcessResumeCleanup(ctx, load, registryPath, request, owner, ProcessDetachedReply{Binding: binding})
 	return err
 }
 
 // No generation is inferred from a PID or newest Registry record alone. A
 // missing startup reply can recover only this request's exact owner witness.
-func awaitDetachedProcessResumeCleanup(ctx context.Context, load func() (m.Registry, error), registryPath string, request ProcessDetachedResumeRequest, owner m.ProcessIdentity, binding processhost.Binding) (processhost.Binding, error) {
+func awaitDetachedProcessResumeCleanup(ctx context.Context, load func() (m.Registry, error), registryPath string, request ProcessDetachedResumeRequest, owner m.ProcessIdentity, reply ProcessDetachedReply) (processhost.Binding, error) {
+	binding := reply.Binding
+	refusedBeforeReservation := reply.initialResumeRefusal && reply.Phase == ProcessDetachedResumeRefusedBeforeReservation &&
+		reply.Owner == owner && owner.Valid() &&
+		request.Agent != "" && request.Agent == request.Previous.AgentUID &&
+		(binding == (processhost.Binding{}) || binding == processResumeHostBinding(request.Previous)) &&
+		reply.ErrorCode == ProcessResumeRefused && reply.Error != "" &&
+		len(reply.Claim) == 0 && reply.Result == nil
 	ticker := time.NewTicker(ProcessAgentStopPoll)
 	defer ticker.Stop()
 	for {
-		reg, err := load()
-		if err == nil {
-			agent, exists := reg.Agent(request.Agent)
-			pane, ambiguous := ProcessAgentPane(reg, request.Agent)
-			if exists && pane != nil && !ambiguous && pane.Status.ProcessSession != nil {
-				b := pane.Status.ProcessSession.Binding
-				if binding == (processhost.Binding{}) && recoveredDetachedResumeBinding(registryPath, request, *agent, *pane, owner) {
-					binding = processResumeHostBinding(b)
-				}
-				settled := agent.Status.Phase == m.PhaseOffline && ((b == request.Previous && pane.Status.Activation.IsZero()) || (b == processCreateSchemaBinding(binding) && m.MatchesProcessWait(b, pane.Status.LastTermination) && m.SameProcessWait(pane.Status.LastTermination, agent.Status.LastTermination)))
-				if settled && ProcessIdentityAbsent(owner, localipc.Process) {
-					return binding, nil
+		settled := refusedBeforeReservation
+		if !refusedBeforeReservation {
+			reg, err := load()
+			if err == nil {
+				agent, exists := reg.Agent(request.Agent)
+				pane, ambiguous := ProcessAgentPane(reg, request.Agent)
+				if exists && pane != nil && !ambiguous && pane.Status.ProcessSession != nil {
+					b := pane.Status.ProcessSession.Binding
+					if binding == (processhost.Binding{}) && recoveredDetachedResumeBinding(registryPath, request, *agent, *pane, owner) {
+						binding = processResumeHostBinding(b)
+					}
+					settled = agent.Status.Phase == m.PhaseOffline && ((b == request.Previous && pane.Status.Activation.IsZero()) || (b == processCreateSchemaBinding(binding) && m.MatchesProcessWait(b, pane.Status.LastTermination) && m.SameProcessWait(pane.Status.LastTermination, agent.Status.LastTermination)))
 				}
 			}
+		}
+		if settled && ProcessIdentityAbsent(owner, localipc.Process) {
+			return binding, nil
 		}
 		select {
 		case <-ctx.Done():

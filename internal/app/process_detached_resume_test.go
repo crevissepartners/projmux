@@ -1,18 +1,111 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/cli"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
+
+func TestDetachedResumeOwnerProvesReadOnlyRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		reads                       int
+		peer, stale, fault, noProof bool
+	}{
+		{name: "initial-owner", reads: 1},
+		{name: "resume-race", reads: 2},
+		{name: "peer-race", reads: 2, peer: true},
+		{name: "stale-binding", reads: 1, stale: true},
+		{name: "registry-read-failure", reads: 2, fault: true, noProof: true},
+		{name: "peer-after-prepare-boundary", reads: 3, peer: true, noProof: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owned, activation := hostLostFixture(t)
+			offline := owned.Clone()
+			pane, _ := offline.Pane(activation.Binding.PaneUID)
+			pane.Status.Activation = coremetadata.PaneActivation{}
+			pane.Status.ProcessSession.ResumeState = coremetadata.ProcessResumable
+			agent, _ := offline.Agent(activation.Binding.AgentUID)
+			agent.Status.Phase = coremetadata.PhaseOffline
+			if err := offline.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			beforeOwned, beforeOffline := owned.Clone(), offline.Clone()
+			previous := activation.Binding
+			wantErr := fmt.Errorf("%s: %w", processResumeOwned, processhost.ErrResumeRefused)
+			wantPhase := mutationruntime.ProcessDetachedResumeRefusedBeforeReservation
+			if tc.noProof {
+				wantPhase = ""
+			}
+			if tc.stale {
+				previous.Generation += "-stale"
+				wantErr = processhost.ErrStale
+			}
+			if tc.fault {
+				// Even an error wrapping the refusal sentinel is not proof
+				// when it came from the Registry loader.
+				wantErr = fmt.Errorf("registry read failed: %w", processhost.ErrResumeRefused)
+			}
+			wantBinding := processSchemaBinding(previous)
+			if tc.reads == 2 && !tc.peer {
+				wantBinding = processhost.Binding{} // prior ordinary resume error result
+			}
+			reads := 0
+			c := &agentCommand{
+				messagePaths: agentMessagePaths{registryPath: filepath.Join(t.TempDir(), "registry", "registry.json")},
+				loadRegistry: func() (coremetadata.Registry, error) {
+					reads++
+					if reads < tc.reads || tc.stale {
+						return offline, nil
+					}
+					if tc.fault {
+						return coremetadata.Registry{}, wantErr
+					}
+					return owned, nil
+				},
+				processIdentity: func(pid int) (coremetadata.ProcessIdentity, int, error) {
+					if pid == activation.HostProcess.PID {
+						return activation.HostProcess, 0, nil
+					}
+					return absentProcess(pid)
+				},
+			}
+			wire := processDetachedResumeRequest{Agent: previous.AgentUID, Previous: previous, WaitForPeer: tc.peer}
+			owner := coremetadata.ProcessIdentity{PID: os.Getpid(), OwnerUID: uint32(os.Getuid()), Start: "refusing-owner"}
+			var output bytes.Buffer
+			err := runProcessDetachedResumeOwner(nil, json.NewEncoder(&output), nil, processDetachedRequest{Resume: &wire}, owner, c)
+			var reply processDetachedReply
+			if decodeErr := json.Unmarshal(output.Bytes(), &reply); decodeErr != nil {
+				t.Fatal(decodeErr)
+			}
+			if reads != tc.reads || reply.Phase != wantPhase || reply.Owner != owner || reply.Binding != wantBinding {
+				t.Fatalf("unexpected refusal proof: reads=%d phase=%q owner=%+v binding=%+v", reads, reply.Phase, reply.Owner, reply.Binding)
+			}
+			if err == nil || err.Error() != wantErr.Error() || reply.Error != wantErr.Error() || reply.ErrorCode != processResumeRefused ||
+				cli.ClassifyFailure(err, IsUsageError(err)).ExitCode != 1 {
+				t.Fatalf("refusal contract changed: error=%v code=%q message=%q", err, reply.ErrorCode, reply.Error)
+			}
+			claim, err := readDeferredClaim(c.deferredClaimPath(previous.AgentUID))
+			if err != nil || claim.Agent != "" || !reflect.DeepEqual(owned, beforeOwned) || !reflect.DeepEqual(offline, beforeOffline) {
+				t.Fatal("refusal modified the claim, owner, Registry or conversation", err)
+			}
+		})
+	}
+}
 
 // A peer selection is persisted before planning/birth. Stop must fence birth
 // without fencing the same claimant's cancelled selection cleanup and Close.
