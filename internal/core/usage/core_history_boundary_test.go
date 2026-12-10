@@ -1,10 +1,12 @@
 package usage
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -76,24 +78,46 @@ func TestHistoryRestartKeepsMinuteDedupAndFilteredReadback(t *testing.T) {
 		t.Fatalf("a restart without the index changed rows: %+v", got)
 	}
 
+	row := func(provider, name, window string, at time.Time, value float64) string {
+		return fmt.Sprintf("%s %s %q %s %v", provider, name, window, at.UTC().Format(time.RFC3339), value)
+	}
+	// series is the three samples one series keeps, one per minute.
+	series := func(provider, name, window string) []string {
+		return []string{
+			row(provider, name, window, start, 1),
+			row(provider, name, window, start.Add(time.Minute), 3),
+			row(provider, name, window, start.Add(2*time.Minute), 5),
+		}
+	}
+	claudeLive := series("claude", "agent.live.count", "")
+	codexLive := series("codex", "agent.live.count", "")
+	codexWeekly := series("codex", "usage.percent", "weekly")
 	for _, test := range []struct {
 		name   string
 		filter HistoryFilter
-		values []float64
+		want   []string
 	}{
-		{"provider", HistoryFilter{Provider: "codex"}, []float64{1, 1, 3, 3, 5, 5}},
-		{"window", HistoryFilter{Window: "weekly"}, []float64{1, 3, 5}},
-		{"metric", HistoryFilter{Metric: "agent.live.count"}, []float64{1, 1, 3, 3, 5, 5}},
+		{"provider", HistoryFilter{Provider: "codex"}, slices.Concat(codexLive, codexWeekly)},
+		{"window", HistoryFilter{Window: "weekly"}, codexWeekly},
+		{"metric", HistoryFilter{Metric: "agent.live.count"}, slices.Concat(claudeLive, codexLive)},
 		{"no-match", HistoryFilter{Provider: "claude", Metric: "usage.percent"}, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			test.filter.Now = end
-			var values []float64
-			for _, point := range read(test.filter) {
-				values = append(values, point.Value)
+			points := read(test.filter)
+			if !slices.IsSortedFunc(points, func(a, b MetricPoint) int { return a.ObservedAt.Compare(b.ObservedAt) }) {
+				t.Fatalf("rows out of time order: %+v", points)
 			}
-			if !reflect.DeepEqual(values, test.values) {
-				t.Fatalf("values %v, want %v", values, test.values)
+			var got []string
+			for _, point := range points {
+				got = append(got, row(point.Provider, point.Name, point.Window, point.ObservedAt, point.Value))
+			}
+			// Rows of one instant have no promised order.
+			want := slices.Clone(test.want)
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Fatalf("rows %q, want %q", got, want)
 			}
 		})
 	}

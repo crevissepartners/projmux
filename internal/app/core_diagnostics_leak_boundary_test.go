@@ -13,13 +13,14 @@ import (
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 )
 
-// diagnosticsBoundaryHome isolates one HOME and returns it with the journal the
-// entrypoint would write there.
+// diagnosticsBoundaryHome isolates one HOME and returns it with the journal
+// file that HOME resolves to. An inherited PROJMUX_CWD is cleared so that no
+// command looks for hooks in a directory outside it.
 func diagnosticsBoundaryHome(t *testing.T) (string, *diagnostics.Store, string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "TMUX", "TMUX_PANE"} {
+	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "TMUX", "TMUX_PANE", "PROJMUX_CWD"} {
 		t.Setenv(name, "")
 	}
 	path, err := diagnostics.DefaultPath(os.Getenv, os.UserHomeDir)
@@ -34,7 +35,8 @@ func diagnosticsBoundaryHome(t *testing.T) (string, *diagnostics.Store, string) 
 	return home, store, path
 }
 
-// runAndRecord runs one command as the entrypoint does and journals its outcome.
+// runAndRecord runs one command through New().Run and records its result with
+// RecordOutcome. It does not run the entrypoint's lifecycle recorder.
 func runAndRecord(t *testing.T, store *diagnostics.Store, args []string) error {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
@@ -46,9 +48,10 @@ func runAndRecord(t *testing.T, store *diagnostics.Store, args []string) error {
 	return commandErr
 }
 
-// TestCommandFailureJournalKeepsNoCallerText requires real command failures,
-// whose error text repeats what the caller supplied, to be journaled with their
-// failure class and a fixed message, and that text to reach no file.
+// TestCommandFailureJournalKeepsNoCallerText requires RecordOutcome, given real
+// command failures whose error text repeats what the caller supplied, to
+// journal their failure class and a fixed message, and that text to reach no
+// file under the isolated HOME.
 func TestCommandFailureJournalKeepsNoCallerText(t *testing.T) {
 	home, store, _ := diagnosticsBoundaryHome(t)
 	const marker = "synthetic-marker-7jd2pz9q"
@@ -105,8 +108,8 @@ func TestCommandFailureJournalKeepsNoCallerText(t *testing.T) {
 	}
 }
 
-// TestReadOnlyCommandSuccessWritesNoJournal requires successful reads to leave
-// no journal behind.
+// TestReadOnlyCommandSuccessWritesNoJournal requires RecordOutcome to write no
+// journal file for successful reads.
 func TestReadOnlyCommandSuccessWritesNoJournal(t *testing.T) {
 	_, store, path := diagnosticsBoundaryHome(t)
 	for _, args := range [][]string{{"config", "providers"}, {"profile", "list"}} {
