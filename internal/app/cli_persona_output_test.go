@@ -96,6 +96,7 @@ func TestCLIPersonaRefusalMatchesSDK(t *testing.T) {
 					addControlReadRoot(t, f.store)
 					control, _ := f.store.registry.Agent("agt-home")
 					control.Spec.Provider = "claude"
+					control.Status.SessionRef = claudeConversationRef(personaResumeConversation)
 					ref, project, window = "uid:agt-home", "", "uid:win-home"
 				}
 				// The SDK and CLI get the same stored Registry and persona root.
@@ -142,6 +143,9 @@ func TestCLIPersonaRefusalMatchesSDK(t *testing.T) {
 				}
 				assertPersonaRefusalCause(t, cliErr, tc.code)
 				want := sdkErr.Error()
+				if ref == "uid:agt-home" && !strings.Contains(want, "window/home has no owning Project in the registry") {
+					t.Fatalf("control-owned Agent refusal = %q; want owning Project refusal", want)
+				}
 				if tc.name == "invalid name" {
 					// SDK request validation returns the core name error directly;
 					// the CLI uses the persona alias and adds its command context.
