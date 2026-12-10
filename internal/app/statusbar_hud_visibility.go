@@ -2,11 +2,12 @@ package app
 
 import (
 	"fmt"
-	"github.com/crevissepartners/projmux/internal/services/tmuxconfig"
 	"strings"
 
 	"github.com/crevissepartners/projmux/internal/app/usagecmd"
 	"github.com/crevissepartners/projmux/internal/config"
+	"github.com/crevissepartners/projmux/internal/services/tmuxconfig"
+	savedusage "github.com/crevissepartners/projmux/internal/services/usage"
 )
 
 type statusbarHUDComponent tmuxconfig.StatusbarHUDComponent
@@ -101,25 +102,11 @@ func (c *settingsCommand) setStatusbarHUDVisibility(component statusbarHUDCompon
 }
 
 func agentUsageProviderCapability(provider string) (usagecmd.HUDProviderCapability, bool) {
-	for _, capability := range usagecmd.HUDProviderCapabilities() {
-		if strings.EqualFold(string(capability.ID), strings.TrimSpace(provider)) {
-			return capability, true
-		}
-	}
-	return usagecmd.HUDProviderCapability{}, false
+	return savedusage.LookupHUDProvider(provider)
 }
 
 func agentUsageWindowCapability(provider, window string) (usagecmd.HUDWindowCapability, bool) {
-	capability, ok := agentUsageProviderCapability(provider)
-	if !ok {
-		return usagecmd.HUDWindowCapability{}, false
-	}
-	for _, candidate := range capability.Windows {
-		if strings.EqualFold(candidate.Key, strings.TrimSpace(window)) {
-			return candidate, true
-		}
-	}
-	return usagecmd.HUDWindowCapability{}, false
+	return savedusage.LookupHUDWindow(provider, window)
 }
 
 func agentUsageVisibilityPath(paths config.Paths, leaf agentUsageVisibilityLeaf) (string, bool) {

@@ -230,8 +230,8 @@ func TestCodexCreateResultsDiscloseAllowDenyModelAndEffortButNotSandboxOrApprova
 		t.Fatal(err)
 	}
 	want := []cli.ReceiptProfileItem{
-		{Item: profileItemAllow, Provider: aiModeCodex, Reason: profileReasonCodexCommandRulesUnsupported},
-		{Item: profileItemDeny, Provider: aiModeCodex, Reason: profileReasonCodexCommandRulesUnsupported},
+		{Item: profileItemAllow, Provider: aiModeCodex, Reason: "codex-command-rules-unsupported"},
+		{Item: profileItemDeny, Provider: aiModeCodex, Reason: "codex-command-rules-unsupported"},
 	}
 	lines := strings.Split(strings.TrimSuffix(stdout, "\n"), "\n")
 	var disclosed []string
@@ -330,7 +330,7 @@ func TestCodexPlainProfileLaunchKeepsModelEffortAndPersonaLaneRules(t *testing.T
 	if tail, want := f.onlyArgvTail(t, aiModeCodex), []string{"-m", "opus", "-c", "model_reasoning_effort=high", "-C", "/srv/alpha"}; !slices.Equal(tail, want) {
 		t.Fatalf("codex exec argv tail = %q, want %q", tail, want)
 	}
-	if strings.Contains(stdout, profileReasonProviderOptionUnsupported) {
+	if strings.Contains(stdout, "provider-option-unsupported") {
 		t.Fatalf("Codex profile model or effort was skipped: %q", stdout)
 	}
 	agent := f.createdAgent(t)
@@ -402,8 +402,8 @@ func TestCodexCLIProfileCreateCarriesPolicyAndDisclosesRules(t *testing.T) {
 				}
 			}
 			if !test.prompt && !slices.Equal(receipt.Profile.NotApplied, []cli.ReceiptProfileItem{
-				{Item: profileItemAllow, Provider: aiModeCodex, Reason: profileReasonCodexCommandRulesUnsupported},
-				{Item: profileItemDeny, Provider: aiModeCodex, Reason: profileReasonCodexCommandRulesUnsupported},
+				{Item: profileItemAllow, Provider: aiModeCodex, Reason: "codex-command-rules-unsupported"},
+				{Item: profileItemDeny, Provider: aiModeCodex, Reason: "codex-command-rules-unsupported"},
 			}) {
 				t.Fatalf("allow/deny disclosure = %+v", receipt.Profile.NotApplied)
 			}

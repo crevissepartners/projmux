@@ -15,6 +15,21 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/usage"
 )
 
+// ErrorSummary compacts a usage load error for display. The limit is in bytes.
+func ErrorSummary(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.TrimSpace(err.Error())
+	if msg == "" {
+		return "unknown"
+	}
+	if len(msg) > 72 {
+		return msg[:69] + "..."
+	}
+	return msg
+}
+
 // HUDVisibility answers whether the HUD shows a provider (window "") or one of
 // its windows (the window's capability key).
 type HUDVisibility func(provider aiprovider.ID, window string) bool

@@ -789,7 +789,7 @@ func statusbarUsagePopupLines(state statusbarUsageState, now time.Time, cols int
 		projmuxpicker.SeparatorLine(cols),
 	}
 	if state.LoadError != nil {
-		lines = append(lines, dimANSI("usage data unavailable: "+statusbarUsageErrorSummary(state.LoadError)))
+		lines = append(lines, dimANSI("usage data unavailable: "+savedusage.ErrorSummary(state.LoadError)))
 	} else if len(rows) == 0 && len(state.Unsupported) == 0 {
 		lines = append(lines, dimANSI("No usage data available yet."))
 	} else {
@@ -1084,20 +1084,6 @@ func statusbarUsagePctANSI(text string, pct float64, width int) string {
 	default:
 		return tealANSI(padded)
 	}
-}
-
-func statusbarUsageErrorSummary(err error) string {
-	if err == nil {
-		return ""
-	}
-	msg := strings.TrimSpace(err.Error())
-	if msg == "" {
-		return "unknown"
-	}
-	if len(msg) > 72 {
-		return msg[:69] + "..."
-	}
-	return msg
 }
 
 func dimANSI(value string) string {
