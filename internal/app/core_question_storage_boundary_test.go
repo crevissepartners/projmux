@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -181,8 +182,9 @@ func TestStoredQuestionLookupReportsOnlyDamageItMustRead(t *testing.T) {
 }
 
 // The pending question's connection is replaced in the Registry while the real
-// host still holds the old one. The SDK answer is stale and reaches nothing:
-// the same question is answerable once the saved connection is back.
+// host still holds the old one. The SDK answer is stale and the provider reads
+// no answer. Once the saved connection is back, the same request is answered
+// and the provider reads exactly that one answer.
 func TestSDKAnswerOnReplacedPendingConnectionHasNoEffect(t *testing.T) {
 	for _, provider := range []string{aiModeClaude, aiModeCodex} {
 		t.Run(provider, func(t *testing.T) {
@@ -191,9 +193,15 @@ func TestSDKAnswerOnReplacedPendingConnectionHasNoEffect(t *testing.T) {
 			var path, root string
 			var result processAgentCreateResult
 			var start func()
-			var wire func() int
+			var wantAnswer string
 			if provider == aiModeClaude {
-				f := newProcessClaudeFixture(t, nil)
+				// A private copy of the provider script that also logs its input.
+				f := newProcessClaudeFixture(t, func(root, _ string) processhost.Command {
+					script := patchFixture(t, processClaudeProviderFixture, "for line in sys.stdin:\n frame=json.loads(line)\n",
+						"for line in sys.stdin:\n with open(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'wire.jsonl'),'a') as log:log.write(line)\n frame=json.loads(line)\n")
+					return processhost.Command{Path: "python3", Args: []string{"-u", "-c", script}, Env: append(os.Environ(), "HOME="+root), Dir: root}
+				})
+				wantAnswer = "question-1 allow map[Color?:blue]"
 				binding, path, root = f.binding, f.path, f.root
 				result = processAgentCreateResult{Binding: binding, Handle: f.handle, Provider: provider, registryPath: path}
 				start = func() {
@@ -208,15 +216,45 @@ func TestSDKAnswerOnReplacedPendingConnectionHasNoEffect(t *testing.T) {
 					f.turn(t, "first", "controls")
 					f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 2 })
 				}
-				wire = func() int {
-					responses := 0
-					for _, n := range f.wire(t) {
-						if len(n["result"]) > 0 {
-							responses++
-						}
-					}
-					return responses
+				wantAnswer = `"1" {"answers":{"q":{"answers":["blue"]}}}`
+			}
+			// providerAnswers is every answer the provider process has read, as
+			// its request ID and content.
+			providerAnswers := func() []string {
+				raw, err := os.ReadFile(filepath.Join(root, "wire.jsonl"))
+				if err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
 				}
+				rows, err := processCodexCompleteWire(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var answers []string
+				for _, row := range rows {
+					if provider == aiModeCodex {
+						if len(row["result"]) > 0 {
+							answers = append(answers, string(row["id"])+" "+string(row["result"]))
+						}
+						continue
+					}
+					if string(row["type"]) != `"control_response"` {
+						continue
+					}
+					var response struct {
+						RequestID string `json:"request_id"`
+						Response  struct {
+							Behavior     string `json:"behavior"`
+							UpdatedInput struct {
+								Answers map[string]string `json:"answers"`
+							} `json:"updatedInput"`
+						} `json:"response"`
+					}
+					if err := json.Unmarshal(row["response"], &response); err != nil {
+						t.Fatal(err)
+					}
+					answers = append(answers, fmt.Sprint(response.RequestID, " ", response.Response.Behavior, " ", response.Response.UpdatedInput.Answers))
+				}
+				return answers
 			}
 			state := filepath.Dir(filepath.Dir(path))
 			paths := config.DefaultPaths(filepath.Join(root, "policy"), state)
@@ -271,8 +309,8 @@ func TestSDKAnswerOnReplacedPendingConnectionHasNoEffect(t *testing.T) {
 			if string(replaced) != string(readCoordinationContractFile(t, path)) {
 				t.Fatal("refused answer changed the Registry")
 			}
-			if wire != nil && wire() != 0 {
-				t.Fatal("refused answer reached the provider")
+			if got := providerAnswers(); len(got) != 0 {
+				t.Fatalf("refused answer reached the provider: %q", got)
 			}
 
 			if err = os.WriteFile(path, original, 0o600); err != nil {
@@ -285,6 +323,13 @@ func TestSDKAnswerOnReplacedPendingConnectionHasNoEffect(t *testing.T) {
 			answered, err := client.AnswerQuestion(ctx, request)
 			if err != nil || answered.QuestionID != views[0].QuestionID {
 				t.Fatalf("answer after restore = %+v, %v", answered, err)
+			}
+			got := providerAnswers()
+			for deadline := time.Now().Add(10 * time.Second); len(got) == 0 && time.Now().Before(deadline); got = providerAnswers() {
+				time.Sleep(5 * time.Millisecond)
+			}
+			if !reflect.DeepEqual(got, []string{wantAnswer}) {
+				t.Fatalf("provider answers = %q, want %q", got, wantAnswer)
 			}
 		})
 	}

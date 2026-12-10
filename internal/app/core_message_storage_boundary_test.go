@@ -11,9 +11,10 @@ import (
 	"github.com/crevissepartners/projmux/pkg/projmux"
 )
 
-// TestMessageArchiveReadsStoredDeliveryEvidence moves real stored records from
-// acceptance into each delivery state and reads the state, reason, unknown
-// outcome and terminal time back through the SDK.
+// TestMessageArchiveReadsStoredDeliveryEvidence leaves real stored records
+// accepted, held, delivered or failed and reads the state, reason, unknown
+// outcome and terminal time back through the SDK. The terminal time is when the
+// terminal event was observed; accepted and held records have none.
 func TestMessageArchiveReadsStoredDeliveryEvidence(t *testing.T) {
 	root := t.TempDir()
 	state := filepath.Join(root, "state")
@@ -40,6 +41,7 @@ func TestMessageArchiveReadsStoredDeliveryEvidence(t *testing.T) {
 		{ref: "message-unknown", event: coremessage.EventFail, reason: "broker-handoff-persist-failed", unknown: true, want: coremessage.StateFailed},
 	}
 	now := time.Now().UTC()
+	observed := now.Add(time.Second)
 	envelopes := map[string]coremessage.Envelope{}
 	for _, tc := range cases {
 		envelope := coremessage.Envelope{
@@ -57,7 +59,7 @@ func TestMessageArchiveReadsStoredDeliveryEvidence(t *testing.T) {
 		}
 		if _, changed, err := store.Apply(tc.ref, coremessage.Event{Kind: tc.event, MessageRef: tc.ref,
 			ConversationRef: envelope.ConversationRef, Target: envelope.Target, Reason: tc.reason,
-			OutcomeUnknown: tc.unknown, ObservedAt: now.Add(time.Second)}); err != nil || !changed {
+			OutcomeUnknown: tc.unknown, ObservedAt: observed}); err != nil || !changed {
 			t.Fatalf("apply %s: changed=%t err=%v", tc.ref, changed, err)
 		}
 	}
@@ -69,14 +71,17 @@ func TestMessageArchiveReadsStoredDeliveryEvidence(t *testing.T) {
 	}
 	for i, tc := range cases {
 		got, envelope := archive.Records[i], envelopes[tc.ref]
-		terminal := tc.want == coremessage.StateDelivered || tc.want == coremessage.StateFailed
+		var terminalAt time.Time
+		if tc.want == coremessage.StateDelivered || tc.want == coremessage.StateFailed {
+			terminalAt = observed
+		}
 		if got.MessageRef != tc.ref || got.ConversationRef != envelope.ConversationRef || got.Operator ||
 			got.Source.AgentUID != envelope.Source.AgentUID || got.Source.Incarnation != envelope.Source.Incarnation ||
 			got.Target.AgentUID != envelope.Target.AgentUID || got.Target.ActivationGeneration != envelope.Target.ActivationGeneration ||
 			got.Payload != envelope.Payload || got.PayloadBytes != len(envelope.Payload) ||
 			got.Delivery.MessageRef != tc.ref || string(got.Delivery.State) != string(tc.want) ||
 			got.Delivery.Reason != tc.reason || got.Delivery.OutcomeUnknown != tc.unknown ||
-			!got.Delivery.AcceptedAt.Equal(now) || got.Delivery.TerminalAt.IsZero() == terminal {
+			!got.Delivery.AcceptedAt.Equal(now) || !got.Delivery.TerminalAt.Equal(terminalAt) {
 			t.Fatalf("%s = %+v", tc.ref, got)
 		}
 		record, found, err := store.Get(tc.ref)

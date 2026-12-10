@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,15 @@ func listNotificationsBothWays(t *testing.T, client *projmux.Client, cmd *notify
 		t.Fatalf("CLI list %v %q, SDK %q", err, out.String(), encodedJSON(t, rows))
 	}
 	return rows
+}
+
+func notificationIDs(rows []core.Notification) []string {
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func TestNotificationListKeepsExpiredEntriesInCLIAndSDK(t *testing.T) {
@@ -126,12 +136,16 @@ func TestNotificationSingleAckLeavesAMalformedQueueUnchanged(t *testing.T) {
 func TestNotificationSingleAckIsWhatTheNextReadShows(t *testing.T) {
 	client, cmd, store := notificationBoundaryFixture(t)
 	seedExpiredNotifications(t, store)
+	rows := listNotificationsBothWays(t, client, cmd)
+	if !slices.Equal(notificationIDs(rows), []string{"first", "second"}) {
+		t.Fatalf("rows before ack = %+v", rows)
+	}
 	n, err := client.AckNotifications(context.Background(), core.NotificationAck{ID: "first"})
 	if err != nil || n != 1 {
 		t.Fatalf("ack = %d, %v", n, err)
 	}
-	rows := listNotificationsBothWays(t, client, cmd)
-	if len(rows) != 1 || rows[0].ID != "second" {
+	rows = listNotificationsBothWays(t, client, cmd)
+	if !slices.Equal(notificationIDs(rows), []string{"second"}) {
 		t.Fatalf("rows after ack = %+v", rows)
 	}
 	before := readCoordinationContractFile(t, store.Path())
@@ -143,7 +157,7 @@ func TestNotificationSingleAckIsWhatTheNextReadShows(t *testing.T) {
 	if !bytes.Equal(before, readCoordinationContractFile(t, store.Path())) {
 		t.Fatal("refused ack changed the queue")
 	}
-	if rows = listNotificationsBothWays(t, client, cmd); len(rows) != 1 || rows[0].ID != "second" {
+	if rows = listNotificationsBothWays(t, client, cmd); !slices.Equal(notificationIDs(rows), []string{"second"}) {
 		t.Fatalf("rows after refusal = %+v", rows)
 	}
 }
