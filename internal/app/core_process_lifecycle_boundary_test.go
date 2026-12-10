@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -47,6 +46,13 @@ func newBoundaryDetachedFixture(t *testing.T, provider string) processCreateCLI 
 	source := processClaudeProviderFixture
 	if provider == aiModeCodex {
 		source = patchFixture(t, processCodexProviderFixture, "import os,sys,json", "import os,sys,json,signal\nsignal.signal(signal.SIGTERM, lambda *_: sys.exit(0))")
+		// Publish only after the provider actually consumed and completed
+		// a turn/start. Keep the observed thread and payload, not a ready bit.
+		source = patchFixture(t, source, "  elif prompt!='hold':complete()", `  elif prompt!='hold':
+   complete()
+   receipt=os.path.join(os.environ['HOME'],'completed-input')
+   with open(receipt+'.tmp','w') as f:f.write(n['params']['threadId']+'\n'+current+'\n'+prompt+'\n')
+   os.replace(receipt+'.tmp', receipt)`)
 	}
 	if err := os.WriteFile(python, []byte(source), 0600); err != nil {
 		t.Fatal(err)
@@ -195,12 +201,24 @@ func TestExternalDeleteReapsExactDetachedOwner(t *testing.T) {
 				if birth.Binding != metadataProcessBinding(b) || birth.HostProcess != ready.Owner {
 					t.Fatal("owner changed before provider readiness")
 				}
+				if provider == aiModeCodex {
+					if session.ThreadID != "process-thread" {
+						return false
+					}
+					raw, err := os.ReadFile(filepath.Join(f.root, "completed-input"))
+					if errors.Is(err, os.ErrNotExist) {
+						return false
+					}
+					if err != nil || string(raw) != "process-thread\nturn-1\ninitial task\n" {
+						t.Fatalf("provider first turn completion = %q, %v", raw, err)
+					}
+				}
 				view, observed := observeProcessHostOwnerContext(ctx, reg, f.store.Path(), *p)
 				if !observed || view.Binding != b || view.State != "ready" || view.Turn || view.Exit != nil {
 					return false
 				}
 				if provider == aiModeCodex {
-					return session.ThreadID == "process-thread"
+					return true // The exact provider completion preceded this idle observation.
 				}
 				if session.SessionID != "process-session" || session.ConnectionID == "" {
 					return false
@@ -250,7 +268,8 @@ func TestExternalDeleteReapsExactDetachedOwner(t *testing.T) {
 				t.Fatal(err)
 			}
 			result, err := deleteProcessAgent(ctx, req)
-			if err != nil || result.Agent != b.Agent || result.Pane != b.Pane || result.Runtime != processDeleteRuntimeStopped || !strings.HasPrefix(result.Evidence, "wait:") {
+			if err != nil || result.Agent != b.Agent || result.Pane != b.Pane || result.Runtime != processDeleteRuntimeStopped ||
+				result.DryRun || result.Evidence != "wait:normal exit=0" {
 				t.Fatalf("exact delete = %+v, %v", result, err)
 			}
 			select {
@@ -261,7 +280,7 @@ func TestExternalDeleteReapsExactDetachedOwner(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("same detached owner never completed")
 			}
-			for _, birth := range []coremetadata.ProcessIdentity{owner, child} {
+			for _, birth := range []coremetadata.ProcessIdentity{owner, supervisor, child} {
 				now, _, readErr := localipc.Process(birth.PID)
 				if (readErr == nil && now == birth) || (readErr != nil && !errors.Is(readErr, localipc.ErrProcessAbsent)) {
 					t.Fatalf("could not prove retirement of %+v: %+v %v", birth, now, readErr)
