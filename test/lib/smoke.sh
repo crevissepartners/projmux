@@ -21,6 +21,9 @@ SMOKE_CONTRACT_SAVED_STDOUT_FD=""
 SMOKE_CONTRACT_SAVED_STDERR_FD=""
 SMOKE_CONTRACT_STDOUT_PIPE_FD=""
 SMOKE_CONTRACT_STDERR_PIPE_FD=""
+SMOKE_CONTRACT_TEE=""
+SMOKE_CONTRACT_STDOUT_TEE_PID=""
+SMOKE_CONTRACT_STDERR_TEE_PID=""
 SMOKE_CONTRACT_GUARD_STREAM=""
 SMOKE_CONTRACT_GUARD_EXCEPTION=""
 
@@ -407,10 +410,21 @@ exit() {
 # background child may still hold the pipe. The same reason rules out a bare
 # `wait` right after smoke_contract_begin: Bash counts the last process
 # substitution among what a bare `wait` waits for when it is still `$!`.
+#
+# GNU tee is preferred where it is installed as gnutee beside another tee.
+# uutils tee 0.10.0 duplicates each chunk between two pipes of its own and
+# panics when that copy is short. A user at the fs.pipe-user-pages-soft limit
+# can get a first pipe of 16 pages and a second one of 2 that cannot be grown,
+# so whether that tee survives depends on how many pipes the rest of the host
+# holds at that moment.
+smoke_contract_tee_command() {
+  command -v gnutee || command -v tee
+}
+
 smoke_contract_output_tee() {
   trap '' INT TERM HUP
   cd / || return 1
-  exec tee -a /dev/fd/3 3>>"$1"
+  exec "$SMOKE_CONTRACT_TEE" -a /dev/fd/3 3>>"$1"
 }
 
 smoke_contract_output_start() {
@@ -425,12 +439,15 @@ smoke_contract_output_start() {
   SMOKE_CONTRACT_OUTPUT_STDERR="$directory/$SMOKE_CONTRACT_ID.stderr"
   : >"$SMOKE_CONTRACT_OUTPUT_STDOUT"
   : >"$SMOKE_CONTRACT_OUTPUT_STDERR"
+  SMOKE_CONTRACT_TEE="$(smoke_contract_tee_command)"
   exec {SMOKE_CONTRACT_SAVED_STDOUT_FD}>&1 {SMOKE_CONTRACT_SAVED_STDERR_FD}>&2
   exec {SMOKE_CONTRACT_STDOUT_PIPE_FD}> >(smoke_contract_output_tee "$SMOKE_CONTRACT_OUTPUT_STDOUT")
+  SMOKE_CONTRACT_STDOUT_TEE_PID="$!"
   # The stderr tee writes to the original stderr and must not keep the stdout
   # pipe open behind the contract shell's back.
   exec {SMOKE_CONTRACT_STDERR_PIPE_FD}> >(smoke_contract_output_tee "$SMOKE_CONTRACT_OUTPUT_STDERR" \
     {SMOKE_CONTRACT_STDOUT_PIPE_FD}>&- >&2)
+  SMOKE_CONTRACT_STDERR_TEE_PID="$!"
   exec 1>&"$SMOKE_CONTRACT_STDOUT_PIPE_FD" 2>&"$SMOKE_CONTRACT_STDERR_PIPE_FD"
   SMOKE_CONTRACT_OUTPUT_ACTIVE=1
 }
@@ -441,9 +458,10 @@ smoke_contract_output_start() {
 # read in order by one tee that writes the job log before the file, so once the
 # token is in the file every byte written to that stream before it is in the
 # file and in the job log too. A token that does not arrive within the scaled
-# budget fails the settle; it never passes silently.
+# budget fails the settle; it never passes silently. A tee that has exited
+# without the token can never deliver it, so that fails at once and is named.
 smoke_contract_output_settle() {
-  local budget_ms started_ms now_ms pending
+  local budget_ms started_ms now_ms pending exited lost
   [[ "$SMOKE_CONTRACT_OUTPUT_ACTIVE" == "1" ]] || return 0
   SMOKE_CONTRACT_OUTPUT_ACTIVE=0
   SMOKE_CONTRACT_OUTPUT_TOKEN="contract-output-sync-$SMOKE_CONTRACT_ID-$$-$RANDOM$RANDOM-$(smoke_now_ms)"
@@ -462,10 +480,22 @@ smoke_contract_output_settle() {
   budget_ms="$(smoke_wait_budget_ms 10)"
   started_ms="$(smoke_now_ms)"
   while :; do
+    # Liveness is read before the files: a tee that was already gone then has
+    # written everything it ever will.
+    exited=""
+    kill -0 "$SMOKE_CONTRACT_STDOUT_TEE_PID" 2>/dev/null || exited="stdout"
+    kill -0 "$SMOKE_CONTRACT_STDERR_TEE_PID" 2>/dev/null || exited="$exited stderr"
     pending=""
     grep -aqF -- "$SMOKE_CONTRACT_OUTPUT_TOKEN" "$SMOKE_CONTRACT_OUTPUT_STDOUT" || pending="stdout"
     grep -aqF -- "$SMOKE_CONTRACT_OUTPUT_TOKEN" "$SMOKE_CONTRACT_OUTPUT_STDERR" || pending="${pending:+$pending+}stderr"
     [[ -n "$pending" ]] || return 0
+    lost=""
+    [[ "$pending" == *stdout* && "$exited" == *stdout* ]] && lost="stdout"
+    [[ "$pending" == *stderr* && "$exited" == *stderr* ]] && lost="${lost:+$lost+}stderr"
+    if [[ -n "$lost" ]]; then
+      echo "E2E_CONTRACT id=$SMOKE_CONTRACT_ID guard=output-capture-exited stream=$lost tee=$SMOKE_CONTRACT_TEE" >&2
+      return 1
+    fi
     now_ms="$(smoke_now_ms)"
     if ((now_ms - started_ms >= budget_ms)); then
       echo "E2E_CONTRACT id=$SMOKE_CONTRACT_ID guard=output-sync-timeout stream=$pending budget_ms=$budget_ms" >&2
