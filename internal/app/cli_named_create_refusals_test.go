@@ -44,7 +44,8 @@ func TestCLINamedCreateRefusalsPreserveProjectAndWindowCounts(t *testing.T) {
 			}
 
 			// On the same route and store, changing only the requested name
-			// must actually register the requested kind.
+			// must actually register the requested kind. A new Project also
+			// registers its initial Window.
 			out, stderr, err := run("created-fixture")
 			if err != nil {
 				t.Fatalf("fresh name: stdout=%q stderr=%q err=%v", out, stderr, err)
@@ -52,9 +53,8 @@ func TestCLINamedCreateRefusalsPreserveProjectAndWindowCounts(t *testing.T) {
 			want := before
 			if tc.kind == "project" {
 				want[0]++
-			} else {
-				want[1]++
 			}
+			want[1]++
 			if after := counts(); after != want {
 				t.Fatalf("Project/Window counts = %v after successful create, want %v", after, want)
 			}
