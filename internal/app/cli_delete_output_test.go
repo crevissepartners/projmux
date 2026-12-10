@@ -69,8 +69,8 @@ func TestCLIDeletePlanAndChildReceiptText(t *testing.T) {
 				ResourceUID: "agt-beta-codex", Kind: "Agent", Evidence: "offline", WindowUID: "win-beta-main", RootKind: metadata.KindProject, RootUID: "prj-beta",
 			}}},
 			target:  "agent/codex uid=agt-beta-codex owner=project/beta window/main\n",
-			dry:     "  registry-only would delete this Agent; no tmux Pane would be killed on socket=-L/projmux evidence=offline owner-window=win-beta-main root=Project/prj-beta preserving owner and siblings\n",
-			commit:  "  registry-only deleted this Agent; no tmux Pane was killed on socket=-L/projmux evidence=offline owner-window=win-beta-main root=Project/prj-beta preserving owner and siblings\n",
+			dry:     "  registry-only would delete this Agent; no tmux Pane would be killed on socket=-L/projmux evidence=offline owner-window=win-beta-main root=project/prj-beta preserving owner and siblings\n",
+			commit:  "  registry-only deleted this Agent; no tmux Pane was killed on socket=-L/projmux evidence=offline owner-window=win-beta-main root=project/prj-beta preserving owner and siblings\n",
 			receipt: "runtime=unchanged focus=unchanged projects=0 windows=0 panes=0 agents=1\n",
 		},
 		{
@@ -101,7 +101,7 @@ func TestCLIDeletePlanAndChildReceiptText(t *testing.T) {
 				if n == 1 {
 					noun = "resource"
 				}
-				verb, body := "would delete", tc.dry
+				verb, body := "would delete", tc.dry+"dry-run: nothing was deleted\n"
 				if !dry {
 					verb, body = "deleting", tc.commit
 				}
