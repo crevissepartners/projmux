@@ -475,24 +475,44 @@ func TestIntentCreateFromAnAgentPaneRecordsTheUIOperatorNotThePaneChain(t *testi
 }
 
 func TestCreateWithoutCreatorProvenanceNeverObservesOrRecordsAmbientCreator(t *testing.T) {
-	t.Parallel()
+	isolateCallerContextCLI(t)
 	if newCreateCommand().processAncestors == nil {
 		t.Fatal("CLI creator observation missing")
 	}
-	for _, declared := range []bool{false, true} {
-		t.Run(strconv.FormatBool(declared), func(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		observe, declare bool
+	}{
+		{name: "provenance-off"},
+		{name: "provenance-off-explicit-creator", declare: true},
+		{name: "provenance-on", observe: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			fx := newCreatorFixture(t)
-			fx.command.withoutCreatorProvenance()
+			paneAncestryReads := 0
+			ancestors := fx.command.processAncestors
+			fx.command.processAncestors = func() ([]int, error) {
+				paneAncestryReads++
+				return ancestors()
+			}
+			if !tc.observe {
+				fx.command.withoutCreatorProvenance()
+			}
 			fx.command.processCreatorAncestors = func() ([]coremetadata.ProcessIdentity, error) {
-				t.Fatal("ambient process ancestry queried")
+				t.Fatal("unexpected process creator lookup")
 				return nil, nil
 			}
 			before := fx.agentUIDs()
-			args := []string{"agent", "--provider", "claude", "--project", "uid:prj-alpha", "--window", "uid:win-alpha-main", "-o", "json"}
-			if declared {
+			args := []string{"create", "agent", "--provider", "claude", "--project", "uid:prj-alpha", "--window", "uid:win-alpha-main", "-o", "json"}
+			if tc.declare {
 				args = append(args, "--creator", "uid:"+fx.creatorAgent)
 			}
-			stdout, stderr, err := runRoute(t, fx.command, args...)
+			app := &App{
+				create:                 fx.command,
+				lookupEnv:              fx.command.lookupEnv,
+				questionOutboxRecovery: func([]string) {}, // No background owner in the fixture.
+			}
+			stdout, stderr, err := runRoute(t, app, args...)
 			if err != nil || stderr != "" || stdout == "" {
 				t.Fatalf("create = stdout %q stderr %q err %v", stdout, stderr, err)
 			}
@@ -500,16 +520,22 @@ func TestCreateWithoutCreatorProvenanceNeverObservesOrRecordsAmbientCreator(t *t
 			if len(agents) != 1 {
 				t.Fatalf("new Agents = %d, want 1", len(agents))
 			}
-			if declared {
-				want := coremetadata.ExplicitCreatorAnnotations(fx.creatorAgent)
-				if !maps.Equal(creatorKeysOf(agents[0].Metadata), want) || !maps.Equal(creatorKeysOf(panes[0].Metadata), want) {
-					t.Fatalf("explicit creator annotations lost: Agent %+v Pane %+v", agents[0].Metadata, panes[0].Metadata)
-				}
-			} else {
+			var want map[string]string
+			wantObservations := 0
+			switch {
+			case tc.observe:
+				want = coremetadata.CreatorAnnotations(fx.creatorAgent, fx.creatorPane)
+				wantObservations = 1
+			case tc.declare:
+				want = coremetadata.ExplicitCreatorAnnotations(fx.creatorAgent)
+			default:
 				assertNoCreatorKeysAnywhere(t, fx.store)
 			}
-			if got := creatorQueryCount(fx.tmux); got != 0 {
-				t.Fatalf("creator queries = %d, want 0", got)
+			if agentKeys, paneKeys := creatorKeysOf(agents[0].Metadata), creatorKeysOf(panes[0].Metadata); !maps.Equal(agentKeys, want) || !maps.Equal(paneKeys, want) {
+				t.Fatalf("creator annotations: Agent=%v Pane=%v, want %v on both", agentKeys, paneKeys, want)
+			}
+			if queries := creatorQueryCount(fx.tmux); queries != wantObservations || paneAncestryReads != wantObservations {
+				t.Fatalf("creator observations: tmux queries=%d pane ancestry reads=%d, want %d each", queries, paneAncestryReads, wantObservations)
 			}
 		})
 	}
