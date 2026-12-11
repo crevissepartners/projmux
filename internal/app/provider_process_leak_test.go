@@ -1,6 +1,7 @@
 package app
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,16 +121,16 @@ func TestProcessesRunningFromFindsAChildStartedUnderRoot(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("process scan needs /proc")
 	}
-	sleepPath, err := exec.LookPath("sleep")
+	catPath, err := exec.LookPath("cat")
 	if err != nil {
-		t.Skipf("no sleep binary: %v", err)
+		t.Fatalf("find cat fixture: %v", err)
 	}
-	data, err := os.ReadFile(sleepPath)
+	data, err := os.ReadFile(catPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	copied := filepath.Join(root, "bin", "sleep")
+	copied := filepath.Join(root, "bin", "cat")
 	if err := os.MkdirAll(filepath.Dir(copied), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -141,8 +142,20 @@ func TestProcessesRunningFromFindsAChildStartedUnderRoot(t *testing.T) {
 		t.Fatalf("before start: found %v, ok %t, err %v; want an empty, successful scan", found, ok, err)
 	}
 
-	child := exec.Command(copied, "30")
+	child := exec.Command(copied, "-u")
+	input, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	response, output, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Close()
+	child.Stdout = output
 	if err := child.Start(); err != nil {
+		_ = output.Close()
 		t.Fatal(err)
 	}
 	reaped := false
@@ -152,6 +165,24 @@ func TestProcessesRunningFromFindsAChildStartedUnderRoot(t *testing.T) {
 			_ = child.Wait()
 		}
 	})
+	if err := output.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start alone does not establish that the copied executable has run
+	// userspace code. Wait for its echo, then keep stdin open so it stays
+	// alive during the scan. The detector is not part of this handshake.
+	if err := response.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	const ready = "x"
+	if _, err := io.WriteString(input, ready); err != nil {
+		t.Fatalf("send readiness byte: %v", err)
+	}
+	var echoed [len(ready)]byte
+	if _, err := io.ReadFull(response, echoed[:]); err != nil || string(echoed[:]) != ready {
+		t.Fatalf("readiness echo: got %q, err %v; want %q", echoed[:], err, ready)
+	}
 
 	found, ok, err := processesRunningFrom(root)
 	if err != nil || !ok {
@@ -164,10 +195,12 @@ func TestProcessesRunningFromFindsAChildStartedUnderRoot(t *testing.T) {
 
 	// Once the child is reaped the same root must scan clean again, which is
 	// the state assertNoProcessRunsFrom accepts.
-	_ = child.Process.Kill()
+	if err := child.Process.Kill(); err != nil {
+		t.Fatalf("kill child: %v", err)
+	}
 	_ = child.Wait()
 	reaped = true
-	if found, _, err := processesRunningFrom(root); err != nil || len(found) != 0 {
-		t.Fatalf("after reap: found %v, err %v; want none", found, err)
+	if found, ok, err := processesRunningFrom(root); err != nil || !ok || len(found) != 0 {
+		t.Fatalf("after reap: found %v, ok %t, err %v; want an empty, successful scan", found, ok, err)
 	}
 }
