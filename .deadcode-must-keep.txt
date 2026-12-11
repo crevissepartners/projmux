@@ -687,6 +687,7 @@ SetUsage	Public v0 route usage SDK entrypoint for external frontends (Backlog 82
 SettingItems	Read-only projection of the settings layer declaration retained as the test seam the settings layer guard seeds every front file from.
 SharedOutputModes	Closed shared -o catalog retained as the test seam that pins catalog closure and contract ordering.
 SkipIfReplacementCollapses	Test-only host probe retained: socket-replacement tests skip only where a same-path replacement shares the original socket identity.
+SkipNestedGoModule	Test-only source audit boundary exercised by TestAuditGoStringLiteralsInDirSkipsNestedGoModules, TestProductLiteralsNamingSkipsNestedGoModules, and TestScanRootSliceTraversalsSkipsNestedGoModules.
 SmokeRoot	Test-only installed qualification API retained for canonical isolated root validation.
 Snapshot.Termination	Owned processhost preparation seam retained for real-process and Claude stream fixture proof before public activation.
 StartDefaultThread	The default-endpoint start wrapper is retained for installed turn-free protocol qualification; generation-pinned product routing uses explicit routes.

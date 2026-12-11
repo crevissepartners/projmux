@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/crevissepartners/projmux/internal/i18n"
 )
 
 // namedClientsNeverInProduct are operator client names no non-test Go file may
@@ -73,7 +75,7 @@ func productLiteralsNaming(t *testing.T, root, name string) (map[string][]string
 					return filepath.SkipDir
 				}
 			}
-			return nil
+			return i18n.SkipNestedGoModule(root, path)
 		}
 		if !strings.HasSuffix(base, ".go") || strings.HasSuffix(base, "_test.go") {
 			return nil
@@ -149,6 +151,45 @@ var (
 		found, _ := productLiteralsNaming(t, root, name)
 		for path, hits := range found {
 			t.Errorf("%s names the operator client %q; pass the client name as a value instead:\n\t%s", path, name, strings.Join(hits, "\n\t"))
+		}
+	}
+}
+
+func TestProductLiteralsNamingSkipsNestedGoModules(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const source = `package probe
+const client = "console"
+`
+	for name, content := range map[string]string{
+		"go.mod":          "module example.com/root\n",
+		"root.go":         source,
+		"nested/go.mod":   "module example.com/nested\n",
+		"nested/probe.go": source,
+		"pkg/probe.go":    source,
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, scanned := productLiteralsNaming(t, root, "console")
+	if scanned != 2 {
+		t.Fatalf("scanned %d files, want 2", scanned)
+	}
+	want := map[string][]string{
+		"root.go":      {`2: "console"`},
+		"pkg/probe.go": {`2: "console"`},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("audit hits = %v, want %v", got, want)
+	}
+	for name, hits := range want {
+		if !slices.Equal(got[name], hits) {
+			t.Errorf("audit hits for %s = %q, want %q", name, got[name], hits)
 		}
 	}
 }
