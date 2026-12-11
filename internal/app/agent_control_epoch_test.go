@@ -123,6 +123,14 @@ func phase6Identity() codexLifecycleIdentity {
 	return codexLifecycleIdentity{AgentUID: "agent-1", PaneUID: "pane-1", RuntimeID: "%7", Generation: "generation-1", ThreadID: "thread-1"}
 }
 
+func TestNativeCodexControlTimeoutRefusalText(t *testing.T) {
+	err := (agentControlResponse{Code: "timeout"}).Error()
+	const want = "native Codex control unavailable (timeout)"
+	if err == nil || err.Error() != want {
+		t.Fatalf("native Codex control refusal = %v, want %q", err, want)
+	}
+}
+
 func TestExactAgentControlDeliverChoosesFromOneLifecycleRead(t *testing.T) {
 	identity := phase6Identity()
 	idle := codexappserver.LifecycleSnapshot{ThreadID: "thread-1", ThreadState: codexappserver.ThreadStateIdle,
