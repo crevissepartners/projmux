@@ -79,8 +79,10 @@ const (
 func TestCLIPersonaChangeArgvResults(t *testing.T) {
 	isolateCallerContextCLI(t)
 	f := newPersonaAttachFixture(t)
-	delete(f.env, "TMUX")
-	f.delete.lookupEnv = f.command.lookupEnv
+	addControlReadRoot(t, f.store)
+	setPersonaArgvCaller(t, f, "agt-home", "pan-home-agent")
+	active := insideTmux("pan-home-agent", "win-home")
+	f.command.activeTarget, f.delete.activeTarget = active.lookup, active.lookup
 	app := &App{agent: f.command, lookupEnv: f.command.lookupEnv}
 	f.writePersona(t, "go-reviewer", personaResumeContent)
 	f.setInteraction(metadata.InteractionInProgress)
@@ -146,6 +148,44 @@ func TestCLIPersonaChangeArgvResults(t *testing.T) {
 			t.Fatalf("detach left annotation %s=%q", key, got)
 		}
 	}
+	if active.calls != 0 {
+		t.Fatalf("explicit Project argv consulted the active target %d times, want 0", active.calls)
+	}
+}
+
+func TestCLIPersonaProjectArgvFromAnotherRoot(t *testing.T) {
+	isolateCallerContextCLI(t)
+	f := newPersonaAttachFixture(t)
+	addControlReadRoot(t, f.store)
+	setPersonaArgvCaller(t, f, "agt-home", "pan-home-agent")
+	f.writePersona(t, "go-reviewer", personaResumeContent)
+	app := &App{agent: f.command, lookupEnv: f.command.lookupEnv}
+
+	for _, tc := range []struct {
+		action      string
+		wantPersona string
+		notice      string
+	}{
+		{"attach", "go-reviewer", personaAttachCLINotice},
+		{"detach", "", personaDetachCLINotice},
+	} {
+		oldPane := f.agent(t).Status.PaneRef
+		args := []string{"agent", "persona", tc.action, "uid:agt-alpha-codex",
+			"--project", "uid:prj-alpha", "--window", "uid:win-alpha-main", "--socket", "isolated", "--yes", "-o", "json"}
+		if tc.action == "attach" {
+			args = append(args, "--", "go-reviewer")
+		}
+		stdout, stderr, err := runRoute(t, app, args...)
+		if err != nil || stderr != tc.notice || !strings.Contains(stdout, `"outcome":"restarted"`) {
+			t.Fatalf("%s from another root: stdout=%q stderr=%q err=%v; want restarted", tc.action, stdout, stderr, err)
+		}
+		agent := f.assertRestartedOnTheSameConversation(t, oldPane)
+		if got := agent.Metadata.Annotations["projmux.io/persona"]; got != tc.wantPersona {
+			t.Fatalf("%s persona = %q, want %q", tc.action, got, tc.wantPersona)
+		}
+		f.deletes.killed = nil
+		f.tmux.calls = nil
+	}
 }
 
 func TestCLIPersonaControlSessionArgvRefusals(t *testing.T) {
@@ -163,14 +203,15 @@ func TestCLIPersonaControlSessionArgvRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPersonaAttachFixture(t)
-			delete(f.env, "TMUX")
-			f.delete.lookupEnv = f.command.lookupEnv
 			addControlReadRoot(t, f.store)
+			setPersonaArgvCaller(t, f, "agt-alpha-codex", "pan-alpha-codex")
 			agent, _ := f.store.registry.Agent("agt-home")
 			agent.Spec.Provider = "claude"
 			agent.Status.SessionRef = claudeConversationRef(personaResumeConversation)
 			f.writePersona(t, "go-reviewer", personaResumeContent)
 			before := f.store.registry.Clone()
+			active := insideTmux("pan-alpha-codex", "win-alpha-main")
+			f.command.activeTarget, f.delete.activeTarget = active.lookup, active.lookup
 			app := &App{agent: f.command, lookupEnv: f.command.lookupEnv}
 
 			// App.Run adds the root's deprecation notice but returns the same
@@ -188,8 +229,29 @@ func TestCLIPersonaControlSessionArgvRefusals(t *testing.T) {
 			assertRefusal("handler", stdout, stderr, err, "")
 			stdout, stderr, err = runRoute(t, app, tc.argv...)
 			assertRefusal("App.Run", stdout, stderr, err, tc.notice)
+			if active.calls != 0 {
+				t.Fatalf("explicit ControlSession argv consulted the active target %d times, want 0", active.calls)
+			}
 		})
 	}
+}
+
+// Give explicit argv an ambient caller Pane to ignore, not an absent target.
+func setPersonaArgvCaller(t *testing.T, f *personaAttachFixture, agentUID, paneUID string) {
+	t.Helper()
+	const paneID = "%46"
+	caller, ok := f.store.registry.Pane(paneUID)
+	if !ok {
+		t.Fatalf("missing caller Pane %q", paneUID)
+	}
+	caller.Status.Activation = selfTargetActivation(agentUID, paneID)
+	if err := f.store.registry.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	f.env["TMUX_PANE"] = paneID
+	f.self.paneUID = paneUID
+	f.self.inside()
+	f.delete.lookupEnv = f.command.lookupEnv
 }
 
 func assertPersonaArgvNoEffects(t *testing.T, f *personaAttachFixture, before metadata.Registry) {

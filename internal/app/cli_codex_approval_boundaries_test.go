@@ -45,43 +45,13 @@ func TestCLICodexApprovalListAndReviewUseRawRequestBoundaries(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-			f := newCodexPermissionFixture(t, config.AgentApprovalAnsweringProjmux)
-			wire := &fakeExactControlWire{}
-			identity := phase6CLIIdentity()
-			epoch := newCodexControlEpoch(wire, identity, "epoch-1", codexappserver.LifecycleSnapshot{
-				ThreadID: identity.ThreadID, ThreadState: codexappserver.ThreadStateWaitingOnApproval,
-				TurnID: "turn-1", TurnState: codexappserver.TurnStateInProgress,
-			}, func(got codexLifecycleIdentity) bool { return got == identity })
+			f, epoch, wire := newCLIApprovalEpochFixture(t)
 			for _, rawID := range tc.rawIDs {
-				n := codexappserver.Notification{
-					Method: tc.method, RequestID: tc.id, RawRequestID: json.RawMessage(rawID),
-					Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"item-1","startedAtMs":1,` + tc.fields + `}`),
-				}
-				if err := epoch.ApplyNotification(n); err != nil {
-					t.Fatal(err)
-				}
+				applyCLIApprovalNotification(t, epoch, tc.method, tc.id, rawID, tc.fields)
 			}
-			// Replace only the in-memory transport: CLI list and review call
-			// the same epoch that decoded the notifications.
-			f.command.controlCall = func(ctx context.Context, _ string, endpoint coremetadata.CodexEndpointRef, got codexLifecycleIdentity, req agentControlRequest) (agentControlResponse, error) {
-				if !endpoint.Same(phase6CLIEndpoint()) || got != identity {
-					t.Fatalf("unexpected control target: endpoint=%+v identity=%+v", endpoint, got)
-				}
-				f.calls = append(f.calls, req)
-				return epoch.Handle(ctx, req), nil
-			}
-			stdout, stderr, err := runRoute(t, f.command, "approval", "list", codexPermissionAgentRef, "-o", "json")
-			if err != nil {
-				t.Fatalf("approval list: stderr=%q err=%v", stderr, err)
-			}
-			var list agentPermissionList
-			if err := json.Unmarshal([]byte(stdout), &list); err != nil {
-				t.Fatal(err)
-			}
+			list := readCLIApprovalList(t, f)
 			if len(list.Requests) != len(tc.rawIDs) {
-				t.Fatalf("approval list = %s, want %d rows", stdout, len(tc.rawIDs))
+				t.Fatalf("approval list = %+v, want %d rows", list.Requests, len(tc.rawIDs))
 			}
 			for _, row := range list.Requests {
 				var details struct {
@@ -132,4 +102,104 @@ func TestCLICodexApprovalListAndReviewUseRawRequestBoundaries(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCLICodexApprovalListProjections(t *testing.T) {
+	t.Run("notification cwd reaches epoch", func(t *testing.T) {
+		_, epoch, _ := newCLIApprovalEpochFixture(t)
+		applyCLIApprovalNotification(t, epoch, "item/commandExecution/requestApproval", "7", `7`,
+			`"command":"true","cwd":"/work/subdir"`)
+		projected := epoch.Handle(context.Background(), agentControlRequest{
+			Operation: agentControlOpApprovals, Identity: phase6CLIIdentity(), Epoch: "epoch-1",
+		})
+		if !projected.OK || len(projected.Approvals) != 1 {
+			t.Fatalf("epoch approval list = %+v, want one approval", projected)
+		}
+		if got := projected.Approvals[0].CWD; got != "/work/subdir" {
+			t.Fatalf("epoch approval cwd = %q, want /work/subdir", got)
+		}
+	})
+
+	t.Run("macOS permissions have empty command fields", func(t *testing.T) {
+		f, epoch, _ := newCLIApprovalEpochFixture(t)
+		applyCLIApprovalNotification(t, epoch, "item/permissions/requestApproval", "odd-profile", `"odd-profile"`,
+			`"cwd":"/work","command":"true","permissions":{"macos":true}`)
+		list := readCLIApprovalList(t, f)
+		if len(list.Requests) != 1 || list.Requests[0].ID != "odd-profile" || list.Requests[0].ToolName != "permissions" {
+			t.Fatalf("approval list = %+v, want one macOS permissions row", list.Requests)
+		}
+		var details struct {
+			CWD     string `json:"cwd"`
+			Command string `json:"command"`
+		}
+		if err := json.Unmarshal(list.Requests[0].ToolInput, &details); err != nil {
+			t.Fatal(err)
+		}
+		if details.CWD != "" || details.Command != "" {
+			t.Fatalf("macOS permissions row cwd=%q command=%q, want both empty", details.CWD, details.Command)
+		}
+	})
+
+	t.Run("mixed request order", func(t *testing.T) {
+		f, epoch, _ := newCLIApprovalEpochFixture(t)
+		applyCLIApprovalNotification(t, epoch, "item/permissions/requestApproval", "odd-profile", `"odd-profile"`,
+			`"cwd":"/work","permissions":{"macos":true}`)
+		applyCLIApprovalNotification(t, epoch, "item/commandExecution/requestApproval", "7", `7`,
+			`"command":"true","cwd":"/work"`)
+		applyCLIApprovalNotification(t, epoch, "item/commandExecution/requestApproval", "7", `"7"`,
+			`"command":"true","cwd":"/work"`)
+		var ids []string
+		for _, row := range readCLIApprovalList(t, f).Requests {
+			ids = append(ids, row.ID)
+		}
+		if want := []string{"7", "7", "odd-profile"}; !slices.Equal(ids, want) {
+			t.Fatalf("approval list order = %q, want %q", ids, want)
+		}
+	})
+}
+
+func newCLIApprovalEpochFixture(t *testing.T) (*codexPermissionFixture, *codexControlEpoch, *fakeExactControlWire) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	f := newCodexPermissionFixture(t, config.AgentApprovalAnsweringProjmux)
+	wire := &fakeExactControlWire{}
+	identity := phase6CLIIdentity()
+	epoch := newCodexControlEpoch(wire, identity, "epoch-1", codexappserver.LifecycleSnapshot{
+		ThreadID: identity.ThreadID, ThreadState: codexappserver.ThreadStateWaitingOnApproval,
+		TurnID: "turn-1", TurnState: codexappserver.TurnStateInProgress,
+	}, func(got codexLifecycleIdentity) bool { return got == identity })
+	// CLI list and review call the same epoch that decoded the notifications.
+	f.command.controlCall = func(ctx context.Context, _ string, endpoint coremetadata.CodexEndpointRef, got codexLifecycleIdentity, req agentControlRequest) (agentControlResponse, error) {
+		if !endpoint.Same(phase6CLIEndpoint()) || got != identity {
+			t.Fatalf("unexpected control target: endpoint=%+v identity=%+v", endpoint, got)
+		}
+		f.calls = append(f.calls, req)
+		return epoch.Handle(ctx, req), nil
+	}
+	return f, epoch, wire
+}
+
+func applyCLIApprovalNotification(t *testing.T, epoch *codexControlEpoch, method, id, rawID, fields string) {
+	t.Helper()
+	n := codexappserver.Notification{
+		Method: method, RequestID: id, RawRequestID: json.RawMessage(rawID),
+		Params: json.RawMessage(`{"threadId":"thread-1","turnId":"turn-1","itemId":"item-1","startedAtMs":1,` + fields + `}`),
+	}
+	if err := epoch.ApplyNotification(n); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readCLIApprovalList(t *testing.T, f *codexPermissionFixture) agentPermissionList {
+	t.Helper()
+	stdout, stderr, err := runRoute(t, f.command, "approval", "list", codexPermissionAgentRef, "-o", "json")
+	if err != nil {
+		t.Fatalf("approval list: stderr=%q err=%v", stderr, err)
+	}
+	var list agentPermissionList
+	if err := json.Unmarshal([]byte(stdout), &list); err != nil {
+		t.Fatalf("decode approval list %q: %v", stdout, err)
+	}
+	return list
 }
