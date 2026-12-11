@@ -79,9 +79,9 @@ const (
 func TestCLIPersonaChangeArgvResults(t *testing.T) {
 	isolateCallerContextCLI(t)
 	f := newPersonaAttachFixture(t)
-	delete(f.env, "TMUX")
-	f.delete.lookupEnv = f.command.lookupEnv
-	active := insideTmux("pan-beta-zsh", "win-beta-main")
+	addControlReadRoot(t, f.store)
+	setPersonaArgvCaller(t, f, "agt-home", "pan-home-agent")
+	active := insideTmux("pan-home-agent", "win-home")
 	f.command.activeTarget, f.delete.activeTarget = active.lookup, active.lookup
 	app := &App{agent: f.command, lookupEnv: f.command.lookupEnv}
 	f.writePersona(t, "go-reviewer", personaResumeContent)
@@ -157,15 +157,7 @@ func TestCLIPersonaProjectArgvFromAnotherRoot(t *testing.T) {
 	isolateCallerContextCLI(t)
 	f := newPersonaAttachFixture(t)
 	addControlReadRoot(t, f.store)
-	caller, _ := f.store.registry.Pane("pan-home-agent")
-	caller.Status.Activation = selfTargetActivation("agt-home", "%77")
-	if err := f.store.registry.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	f.env["TMUX_PANE"] = "%77"
-	f.self.paneUID = "pan-home-agent"
-	f.self.inside()
-	f.delete.lookupEnv = f.command.lookupEnv
+	setPersonaArgvCaller(t, f, "agt-home", "pan-home-agent")
 	f.writePersona(t, "go-reviewer", personaResumeContent)
 	app := &App{agent: f.command, lookupEnv: f.command.lookupEnv}
 
@@ -211,9 +203,8 @@ func TestCLIPersonaControlSessionArgvRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPersonaAttachFixture(t)
-			delete(f.env, "TMUX")
-			f.delete.lookupEnv = f.command.lookupEnv
 			addControlReadRoot(t, f.store)
+			setPersonaArgvCaller(t, f, "agt-alpha-codex", "pan-alpha-codex")
 			agent, _ := f.store.registry.Agent("agt-home")
 			agent.Spec.Provider = "claude"
 			agent.Status.SessionRef = claudeConversationRef(personaResumeConversation)
@@ -243,6 +234,24 @@ func TestCLIPersonaControlSessionArgvRefusals(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Give explicit argv an ambient caller Pane to ignore, not an absent target.
+func setPersonaArgvCaller(t *testing.T, f *personaAttachFixture, agentUID, paneUID string) {
+	t.Helper()
+	const paneID = "%46"
+	caller, ok := f.store.registry.Pane(paneUID)
+	if !ok {
+		t.Fatalf("missing caller Pane %q", paneUID)
+	}
+	caller.Status.Activation = selfTargetActivation(agentUID, paneID)
+	if err := f.store.registry.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	f.env["TMUX_PANE"] = paneID
+	f.self.paneUID = paneUID
+	f.self.inside()
+	f.delete.lookupEnv = f.command.lookupEnv
 }
 
 func assertPersonaArgvNoEffects(t *testing.T, f *personaAttachFixture, before metadata.Registry) {
