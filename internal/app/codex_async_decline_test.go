@@ -71,6 +71,8 @@ func TestAsyncDeclineCLIAndSDKSubmittedReadbackOnce(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			const wantText = "Operator non-answer notice for the original async question set (this is not an answer or a native cancellation acknowledgement):\n" +
+				`{"itemId":"call_color","questions":[{"id":"q1","question":"Which color?","options":[{"label":"cobalt"},{"label":"amber"}],"isOther":true}],"intent":"The operator explicitly declines to answer every question in this set."}`
 			count := 0
 			for line := range bytes.SplitSeq(wire, []byte("\n")) {
 				var m struct {
@@ -89,8 +91,8 @@ func TestAsyncDeclineCLIAndSDKSubmittedReadbackOnce(t *testing.T) {
 					if active {
 						want = "turn/steer"
 					}
-					if m.Method != want || !strings.Contains(input.Text, "call_42babc3b4f8d4f14806598aaf0439781") || !strings.Contains(input.Text, "CORE576 native probe: which color?") || !strings.Contains(input.Text, "explicitly declines to answer every question") || strings.Contains(input.Text, `"answers"`) {
-						t.Fatal(m)
+					if m.Method != want || input.Text != wantText {
+						t.Fatalf("decline input on %s: got %q, want %s with %q", m.Method, input.Text, want, wantText)
 					}
 				}
 			}

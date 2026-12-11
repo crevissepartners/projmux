@@ -22,7 +22,12 @@ import (
 
 func newAsyncAnswerFixture(t *testing.T, active bool, behavior ...string) (*processCodexFixture, *projmux.Client, string) {
 	t.Helper()
-	f := newAsyncProcessFixture(t, nativeAppAsyncFrames[:2], !active, behavior...)
+	const item = `{"type":"agentMessage","id":"call_color","text":"Which color?\n- cobalt\n- amber","phase":"final_answer","memoryCitation":null,"delivery":"async","questions":[{"title":"Which color?","options":["cobalt","amber"]}]}`
+	frames := []string{
+		`{"method":"item/started","params":{"item":` + item + `,"threadId":"thread-color","turnId":"turn-color","startedAtMs":1000},"emittedAtMs":1000}`,
+		`{"method":"item/completed","params":{"item":` + item + `,"threadId":"thread-color","turnId":"turn-color","completedAtMs":1000},"emittedAtMs":1000}`,
+	}
+	f := newAsyncProcessFixture(t, frames, !active, behavior...)
 	b := f.endpoint.binding
 	state := filepath.Dir(filepath.Dir(f.path))
 	f.control.questions = agentquestion.NewStore(state)
@@ -89,8 +94,12 @@ func TestAsyncAnswerCLIAndSDKSubmittedReadbackOnce(t *testing.T) {
 			}
 			wire, _ := os.ReadFile(filepath.Join(f.root, "wire.jsonl"))
 			method := "turn/start"
+			want := "Operator answers to the original async question set:\n" +
+				`{"itemId":"call_color","questions":[{"id":"q1","question":"Which color?","options":[{"label":"cobalt"},{"label":"amber"}],"isOther":true}],"answers":{"q1":"[\"  explicit é answer  \"]"}}`
 			if active {
 				method = "turn/steer"
+				want = "Operator answers to the original async question set:\n" +
+					`{"itemId":"call_color","questions":[{"id":"q1","question":"Which color?","options":[{"label":"cobalt"},{"label":"amber"}],"isOther":true}],"answers":{"q1":"[\"cobalt\"]"}}`
 			}
 			submitted := 0
 			for line := range bytes.SplitSeq(wire, []byte("\n")) {
@@ -102,21 +111,14 @@ func TestAsyncAnswerCLIAndSDKSubmittedReadbackOnce(t *testing.T) {
 						} `json:"input"`
 					} `json:"params"`
 				}
-				if json.Unmarshal(line, &message) != nil || message.Method != method {
+				if json.Unmarshal(line, &message) != nil {
 					continue
 				}
 				for _, input := range message.Params.Input {
 					if strings.Contains(input.Text, "Operator answers") {
 						submitted++
-						if !strings.Contains(input.Text, "call_42babc3b4f8d4f14806598aaf0439781") || !strings.Contains(input.Text, "CORE576 native probe: which color?") {
-							t.Fatal(input.Text)
-						}
-						want := "cobalt"
-						if !active {
-							want = text
-						}
-						if !strings.Contains(input.Text, want) {
-							t.Fatal("answer changed", input.Text)
+						if message.Method != method || input.Text != want {
+							t.Fatalf("answer input on %s: got %q, want %s with %q", message.Method, input.Text, method, want)
 						}
 					}
 				}
