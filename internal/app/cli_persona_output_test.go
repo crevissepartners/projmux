@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -66,6 +68,143 @@ func TestCLIPersonaJSONBytes(t *testing.T) {
 				return // Later steps use this Agent's resulting state.
 			}
 		}
+	}
+}
+
+const (
+	personaAttachCLINotice = "projmux: agent persona attach is deprecated; use `projmux agent relaunch <agent-ref> --instructions <name>` instead.\n"
+	personaDetachCLINotice = "projmux: agent persona detach is deprecated; use `projmux agent relaunch <agent-ref> --instructions none` instead.\n"
+)
+
+func TestCLIPersonaChangeArgvResults(t *testing.T) {
+	isolateCallerContextCLI(t)
+	f := newPersonaAttachFixture(t)
+	delete(f.env, "TMUX")
+	f.delete.lookupEnv = f.command.lookupEnv
+	app := &App{agent: f.command, lookupEnv: f.command.lookupEnv}
+	f.writePersona(t, "go-reviewer", personaResumeContent)
+	f.setInteraction(metadata.InteractionInProgress)
+	initial := f.store.registry.Clone()
+	const digest = "sha256:8673c591e54fe8c2fa8acb372294f5409b3867f20d0581d1162a27a26b832289"
+	const newPersona = `"newPersona":"go-reviewer","newPersonaDigest":"` + digest + `",`
+	const currentPersona = `"currentPersona":"go-reviewer","currentPersonaDigest":"` + digest + `",`
+	const target = `"agentUID":"agt-alpha-codex","agentName":"codex","provider":"claude","phase":"Running","interaction":"in_progress",`
+	const policy = `"systemPromptSnapshot":"off","restart":true,"confirmationRequired":true,"unchanged":false}` + "\n"
+
+	assertResult := func(stage, stdout, stderr string, err error, wantOut, wantErr string) {
+		t.Helper()
+		if err != nil || stdout != wantOut || stderr != wantErr {
+			t.Fatalf("%s: err=%v\nstdout=%q\n  want=%q\nstderr=%q\n  want=%q", stage, err, stdout, wantOut, stderr, wantErr)
+		}
+	}
+	assertRestart := func(oldPane string) metadata.Agent {
+		t.Helper()
+		agent := f.assertRestartedOnTheSameConversation(t, oldPane)
+		if agent.Metadata.OwnerUID() != "win-alpha-main" || len(f.store.registry.Agents) != len(initial.Agents) {
+			t.Fatalf("restart changed Agent ownership or count: owner=%q count=%d", agent.Metadata.OwnerUID(), len(f.store.registry.Agents))
+		}
+		if got := agent.Status.SessionRef.ConversationID(); got != "0b6f3f0e-6c2d-4c1e-9a55-7d1f2c3b4a59" {
+			t.Fatalf("restart returned a different conversation: %q", got)
+		}
+		if got := f.deletes.boundTarget.Args(); !slices.Equal(got, []string{"-L", "isolated"}) {
+			t.Fatalf("closed pane %q via %q, want -L isolated", oldPane, got)
+		}
+		return agent
+	}
+
+	stdout, stderr, err := runRoute(t, app, "agent", "persona", "attach", "uid:agt-alpha-codex",
+		"--project", "uid:prj-alpha", "--window", "uid:win-alpha-main", "--dry-run", "--socket", "isolated", "-o", "json", "--", "go-reviewer")
+	assertResult("dry run", stdout, stderr, err, `{"action":"attach","dryRun":true,"outcome":"would-restart",`+
+		target+`"paneUID":"pan-alpha-codex",`+newPersona+policy, personaAttachCLINotice)
+	assertPersonaArgvNoEffects(t, f, initial)
+
+	stdout, stderr, err = runRoute(t, app, "agent", "persona", "attach", "uid:agt-alpha-codex",
+		"--project", "uid:prj-alpha", "--window", "uid:win-alpha-main", "--yes", "--socket", "isolated", "-o", "json", "--", "go-reviewer")
+	if err != nil {
+		t.Fatalf("attach: stdout=%q stderr=%q err=%v", stdout, stderr, err)
+	}
+	attached := assertRestart("pan-alpha-codex")
+	assertResult("attach", stdout, stderr, err, `{"action":"attach","dryRun":false,"outcome":"restarted",`+
+		target+fmt.Sprintf(`"paneUID":"pan-alpha-codex","newPaneUID":%q,`, attached.Status.PaneRef)+newPersona+policy, personaAttachCLINotice)
+	if name, gotDigest := attached.Metadata.Annotations["projmux.io/persona"], attached.Metadata.Annotations["projmux.io/persona-digest"]; name != "go-reviewer" || gotDigest != digest {
+		t.Fatalf("attached persona = %q (%q), want go-reviewer (%s)", name, gotDigest, digest)
+	}
+
+	f.deletes.killed = nil
+	f.deletes.boundTarget = tmuxTransport{}
+	f.tmux.calls = nil
+	stdout, stderr, err = runRoute(t, app, "agent", "persona", "detach", "uid:agt-alpha-codex",
+		"--project", "uid:prj-alpha", "--window", "uid:win-alpha-main", "--yes", "--socket", "isolated", "-o", "json")
+	if err != nil {
+		t.Fatalf("detach: stdout=%q stderr=%q err=%v", stdout, stderr, err)
+	}
+	detached := assertRestart(attached.Status.PaneRef)
+	assertResult("detach", stdout, stderr, err, `{"action":"detach","dryRun":false,"outcome":"restarted",`+
+		target+fmt.Sprintf(`"paneUID":%q,"newPaneUID":%q,`, attached.Status.PaneRef, detached.Status.PaneRef)+currentPersona+policy, personaDetachCLINotice)
+	for _, key := range []string{"projmux.io/persona", "projmux.io/persona-digest"} {
+		if got, ok := detached.Metadata.Annotations[key]; ok {
+			t.Fatalf("detach left annotation %s=%q", key, got)
+		}
+	}
+}
+
+func TestCLIPersonaControlSessionArgvRefusals(t *testing.T) {
+	isolateCallerContextCLI(t)
+	const attachError = "agent persona attach: agent/codex cannot be resumed: agent resume: window/home has no owning Project in the registry (persona-no-conversation); nothing was changed"
+	for _, tc := range []struct {
+		name        string
+		argv        []string
+		err, notice string
+	}{
+		{"dry run", []string{"agent", "persona", "attach", "uid:agt-home", "--window", "uid:win-home", "--dry-run", "--socket", "isolated", "-o", "json", "--", "go-reviewer"}, attachError, personaAttachCLINotice},
+		{"attach", []string{"agent", "persona", "attach", "uid:agt-home", "--window", "uid:win-home", "--yes", "--socket", "isolated", "-o", "json", "--", "go-reviewer"}, attachError, personaAttachCLINotice},
+		{"detach", []string{"agent", "persona", "detach", "uid:agt-home", "--window", "uid:win-home", "--yes", "--socket", "isolated", "-o", "json"},
+			"agent persona detach: agent/codex cannot be resumed: agent resume: window/home has no owning Project in the registry (persona-no-conversation); nothing was changed", personaDetachCLINotice},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPersonaAttachFixture(t)
+			delete(f.env, "TMUX")
+			f.delete.lookupEnv = f.command.lookupEnv
+			addControlReadRoot(t, f.store)
+			agent, _ := f.store.registry.Agent("agt-home")
+			agent.Spec.Provider = "claude"
+			agent.Status.SessionRef = claudeConversationRef(personaResumeConversation)
+			f.writePersona(t, "go-reviewer", personaResumeContent)
+			before := f.store.registry.Clone()
+			app := &App{agent: f.command, lookupEnv: f.command.lookupEnv}
+
+			// App.Run adds the root's deprecation notice but returns the same
+			// refusal the handler returns, before main prints the error.
+			assertRefusal := func(boundary, stdout, stderr string, err error, wantStderr string) {
+				t.Helper()
+				if err == nil || !IsUsageError(err) || err.Error() != tc.err || stdout != "" || stderr != wantStderr {
+					t.Fatalf("%s: stdout=%q stderr=%q err=%v; want empty stdout, stderr=%q, usage error=%q",
+						boundary, stdout, stderr, err, wantStderr, tc.err)
+				}
+				assertPersonaRefusalCause(t, err, "persona-no-conversation")
+				assertPersonaArgvNoEffects(t, f, before)
+			}
+			stdout, stderr, err := runRoute(t, f.command, tc.argv[1:]...)
+			assertRefusal("handler", stdout, stderr, err, "")
+			stdout, stderr, err = runRoute(t, app, tc.argv...)
+			assertRefusal("App.Run", stdout, stderr, err, tc.notice)
+		})
+	}
+}
+
+func assertPersonaArgvNoEffects(t *testing.T, f *personaAttachFixture, before metadata.Registry) {
+	t.Helper()
+	if !reflect.DeepEqual(f.store.registry, before) || f.store.transactions != 0 || f.store.writes != 0 {
+		t.Fatalf("Registry changed or was opened for writing: transactions=%d writes=%d", f.store.transactions, f.store.writes)
+	}
+	if f.deletes.preflights != 0 || len(f.deletes.killed) != 0 || f.deletes.boundTarget.Present() {
+		t.Fatalf("reached delete runtime: target=%+v preflights=%d killed=%+v", f.deletes.boundTarget, f.deletes.preflights, f.deletes.killed)
+	}
+	if len(f.tmux.calls) != 0 || len(f.launcher.bound) != 0 {
+		t.Fatalf("reached resume runtime: tmux calls=%q bound=%+v", f.tmux.calls, f.launcher.bound)
+	}
+	if files := f.snapshotFiles(t); len(files) != 0 {
+		t.Fatalf("wrote persona snapshots: %v", files)
 	}
 }
 
