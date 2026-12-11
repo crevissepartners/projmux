@@ -6,11 +6,15 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/crevissepartners/projmux/internal/i18n"
 )
 
 // The C-5 sweep table.
@@ -347,7 +351,11 @@ func withinPhase4Boundary(file string) bool {
 func TestRootKindProjectionSitesAreExhaustivelyClassified(t *testing.T) {
 	t.Parallel()
 
-	scanned := scanRootSliceTraversals(t)
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("resolve repository root: %v", err)
+	}
+	scanned := scanRootSliceTraversals(t, root)
 
 	tabled := map[string]rootKindProjectionSite{}
 	for _, site := range rootKindProjectionSites {
@@ -529,17 +537,13 @@ type rootSliceTraversals struct {
 // in the package that needs the module to load, and the question it answers --
 // "which functions walk a root slice" -- is a question about the text. The
 // Source column carries the type judgement instead, where a human can read it.
-func scanRootSliceTraversals(t *testing.T) rootSliceTraversals {
+func scanRootSliceTraversals(t *testing.T, root string) rootSliceTraversals {
 	t.Helper()
 
-	root, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatalf("resolve repository root: %v", err)
-	}
 	out := rootSliceTraversals{projects: map[string]bool{}, controls: map[string]bool{}}
 	fset := token.NewFileSet()
 
-	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -551,7 +555,7 @@ func scanRootSliceTraversals(t *testing.T) rootSliceTraversals {
 			if skipNestedCheckout(root, path, entry) {
 				return fs.SkipDir
 			}
-			return nil
+			return i18n.SkipNestedGoModule(root, path)
 		}
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
@@ -613,4 +617,36 @@ func funcSiteName(fn *ast.FuncDecl) string {
 		return ident.Name + "." + fn.Name.Name
 	}
 	return fn.Name.Name
+}
+
+func TestScanRootSliceTraversalsSkipsNestedGoModules(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const source = `package probe
+
+func projectOnly(registry struct{ Projects []string }) {
+	for range registry.Projects {
+	}
+}
+`
+	for name, content := range map[string]string{
+		"go.mod":          "module example.com/root\n",
+		"root.go":         source,
+		"nested/go.mod":   "module example.com/nested\n",
+		"nested/probe.go": source,
+		"pkg/probe.go":    source,
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := scanRootSliceTraversals(t, root)
+	want := map[string]bool{"root.go:projectOnly": true, "pkg/probe.go:projectOnly": true}
+	if !maps.Equal(got.projects, want) || len(got.controls) != 0 {
+		t.Fatalf("audit sites = %+v, want projects %v and no controls", got, want)
+	}
 }

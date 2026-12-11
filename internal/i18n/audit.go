@@ -155,6 +155,25 @@ func AuditGoStringLiterals(files []StringAuditFile, opts StringAuditOptions) ([]
 	return findings, nil
 }
 
+// SkipNestedGoModule implements the module boundary for source audit walks.
+// Call it for directories only. The walk root always remains in scope.
+func SkipNestedGoModule(root, dir string) error {
+	if dir == root {
+		return nil
+	}
+	info, err := os.Stat(filepath.Join(dir, "go.mod"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fs.SkipDir
+	}
+	return nil
+}
+
 // AuditGoStringLiteralsInDir scans .go files below root.
 func AuditGoStringLiteralsInDir(root string, opts StringAuditOptions) ([]StringAuditFinding, error) {
 	var files []StringAuditFile
@@ -166,9 +185,8 @@ func AuditGoStringLiteralsInDir(root string, opts StringAuditOptions) ([]StringA
 			switch d.Name() {
 			case ".git", ".wt", "vendor", "node_modules":
 				return filepath.SkipDir
-			default:
-				return nil
 			}
+			return SkipNestedGoModule(root, path)
 		}
 		if filepath.Ext(path) != ".go" {
 			return nil

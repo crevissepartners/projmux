@@ -1,8 +1,10 @@
 package i18n
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -118,5 +120,42 @@ func TestRuntimeKoreanAuditAllowsEveryCatalogDataFileAndNothingElse(t *testing.T
 		if got := filter(path); got != scanned {
 			t.Errorf("PathFilter(%q) = %v, want %v", path, got, scanned)
 		}
+	}
+}
+
+func TestAuditGoStringLiteralsInDirSkipsNestedGoModules(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const source = `package probe
+
+func render() {
+	println("설정 열기")
+}
+`
+	for name, content := range map[string]string{
+		"go.mod":          "module example.com/root\n",
+		"root.go":         source,
+		"nested/go.mod":   "module example.com/nested\n",
+		"nested/probe.go": source,
+		"pkg/probe.go":    source,
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := AuditGoStringLiteralsInDir(root, RuntimeKoreanStringAuditOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []StringAuditFinding{
+		{File: "pkg/probe.go", Line: 4, Column: 10, Value: "설정 열기", Classification: "korean-user-facing", Reason: "Korean user-facing candidate"},
+		{File: "root.go", Line: 4, Column: 10, Value: "설정 열기", Classification: "korean-user-facing", Reason: "Korean user-facing candidate"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("audit findings = %+v, want %+v", got, want)
 	}
 }
