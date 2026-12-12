@@ -5,7 +5,7 @@
 
 ### ⚠ BREAKING CHANGES
 
-* **sdk:** the Client methods PrepareAgentResume and ValidateAgentResumePreparation, their request and result types, the refusal codes only they produced, ErrResumeNotPrepared, and the Preparation field of ResumeAgentRequest and ResumeAgentResult are removed from the experimental v0 SDK ([#1785](https://github.com/crevissepartners/projmux/issues/1785))
+* **sdk:** the Client methods PrepareAgentResume and ValidateAgentResumePreparation, the types PrepareAgentResumeRequest, PrepareAgentResumeResult and ValidateAgentResumePreparationRequest, the refusal codes only they produced, and the Preparation field of ResumeAgentRequest and ResumeAgentResult are removed from the experimental v0 SDK ([#1785](https://github.com/crevissepartners/projmux/issues/1785))
 * **sdk:** remove the public SDK wrappers Client.MessageArchiveFiles, ResolveProjectLabelLink, SettingsDirectories and SettingsInputPaths that have no CLI command ([#1756](https://github.com/crevissepartners/projmux/issues/1756)); two other wrappers removed by the same change, MatchesProcessWait and Client.ReadRegistryFileIdentity, are restored in this release
 
 ### Features
