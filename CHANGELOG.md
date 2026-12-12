@@ -5,8 +5,8 @@
 
 ### ⚠ BREAKING CHANGES
 
-* **sdk:** the six Client methods, their request and result types, the refusal codes only they produced, ErrResumeNotPrepared, and the Preparation field of ResumeAgentRequest and ResumeAgentResult are removed from the experimental v0 SDK.
-* **sdk:** remove eight public SDK wrappers that have no CLI command ([#1756](https://github.com/crevissepartners/projmux/issues/1756))
+* **sdk:** the Client methods PrepareAgentResume and ValidateAgentResumePreparation, their request and result types, the refusal codes only they produced, ErrResumeNotPrepared, and the Preparation field of ResumeAgentRequest and ResumeAgentResult are removed from the experimental v0 SDK ([#1785](https://github.com/crevissepartners/projmux/issues/1785))
+* **sdk:** remove the public SDK wrappers Client.MessageArchiveFiles, ResolveProjectLabelLink, SettingsDirectories and SettingsInputPaths that have no CLI command ([#1756](https://github.com/crevissepartners/projmux/issues/1756)); two other wrappers removed by the same change, MatchesProcessWait and Client.ReadRegistryFileIdentity, are restored in this release
 
 ### Features
 
@@ -105,7 +105,6 @@
 * **sdk:** match CLI refusals for busy process steer and child-free deferred claims ([#1765](https://github.com/crevissepartners/projmux/issues/1765)) ([322b67f](https://github.com/crevissepartners/projmux/commit/322b67fe3a22a62e7b5132bcb915b385632bcfc1))
 * **sdk:** resolve the exact tmux route before a Claude turn interrupt as the CLI does ([#1768](https://github.com/crevissepartners/projmux/issues/1768)) ([3c3343e](https://github.com/crevissepartners/projmux/commit/3c3343e8e1aa834c243c5ac037535d7d28eaa063))
 * **sdk:** size sparse agent lists by their results and pin same-typed agent fields ([#1796](https://github.com/crevissepartners/projmux/issues/1796)) ([fb50935](https://github.com/crevissepartners/projmux/commit/fb509357976ddffa3c10d09ede7b443096a49c5d))
-* **sdk:** size sparse agent lists by their results and pin same-typed agent fields in projection tests ([fb50935](https://github.com/crevissepartners/projmux/commit/fb509357976ddffa3c10d09ede7b443096a49c5d))
 * **sdk:** stop a process Agent on a Registry that fails validation, as agent stop does ([#1784](https://github.com/crevissepartners/projmux/issues/1784)) ([7903017](https://github.com/crevissepartners/projmux/commit/790301726b1bf1b20ceaefb87a2a0cc85b4c7399))
 * **test:** attribute unexpected provider guard invocations ([#1700](https://github.com/crevissepartners/projmux/issues/1700)) ([9c84a5b](https://github.com/crevissepartners/projmux/commit/9c84a5b397d13f0ffb8a2026da5271c3b887e47f))
 * **test:** reap SDK fixture processes without sockets ([#1712](https://github.com/crevissepartners/projmux/issues/1712)) ([7f18fcf](https://github.com/crevissepartners/projmux/commit/7f18fcf748dbf17512014fb201513c7d4eac02a6))
