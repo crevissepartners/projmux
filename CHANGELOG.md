@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.1](https://github.com/crevissepartners/projmux/compare/v0.19.0...v0.19.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **npm:** preserve Claude registration hook parent ([#1837](https://github.com/crevissepartners/projmux/issues/1837)) ([cb60049](https://github.com/crevissepartners/projmux/commit/cb600495e62febef4d0beebcbce39fadca17669b))
+
 ## [0.19.0](https://github.com/crevissepartners/projmux/compare/v0.18.0...v0.19.0) (2026-12-12)
 
 
