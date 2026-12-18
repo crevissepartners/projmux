@@ -24,6 +24,11 @@ npm-specific guidance. npm is only an update/install source label here; the
 keybinding flow remains `projmux shell` first, then `projmux setup` and
 `projmux setup terminal` only for terminals that swallow shortcuts.
 
+For the managed tmux Claude SessionStart registration, the npm entrypoint
+executes the resolved binary in place so Claude remains its direct parent.
+Existing hook settings need no rewrite; other invocations retain the Node
+shim and its install residue behavior.
+
 ## Install residue notice
 
 There is no `postinstall` script in this package, and there is no plan to add

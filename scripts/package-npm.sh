@@ -253,6 +253,7 @@ assert_staged_versions
 assert_staged_notices
 
 if [[ "$pack" -eq 1 ]]; then
+  node "$root/npm/claude-registration.test.js" "$out/projmux/npm/projmux.js"
   for dir in \
     "$out/@projmux/linux-x64" \
     "$out/@projmux/linux-arm64" \
