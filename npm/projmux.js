@@ -4,6 +4,7 @@
 ":" //; is_tmux_claude_registration() {
 ":" //;   [ "$#" -eq 2 ] && [ "$1" = internal ] && [ "$2" = claude-endpoint-register ] || return 1
 ":" //;   [ -n "${PMX_INTERNAL_ACTIVATION_PANE_UID:-}" ] && [ -n "${PMX_INTERNAL_ACTIVATION_GENERATION:-}" ] || return 1
+":" //;   [ -n "${PMX_INTERNAL_CLAUDE_REGISTRY_PATH:-}" ] || return 1
 ":" //;   [ -n "${CLAUDE_CODE_MESSAGING_SOCKET:-}" ] && [ -n "${CLAUDE_CODE_MESSAGING_TOKEN:-}" ] || return 1
 ":" //;   [ -z "${PMX_INTERNAL_CLAUDE_PROCESS_BINDING:-}" ] && [ -z "${PMX_INTERNAL_CLAUDE_PROCESS_HOST:-}" ] || return 1
 ":" //; }

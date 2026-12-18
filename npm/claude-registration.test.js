@@ -40,6 +40,7 @@ if (process.env.CONTROL_EXIT) {
   const managed = {
     PMX_INTERNAL_ACTIVATION_PANE_UID: "fixture-pane",
     PMX_INTERNAL_ACTIVATION_GENERATION: "fixture-generation",
+    PMX_INTERNAL_CLAUDE_REGISTRY_PATH: path.join(root, "fixture-registry.json"),
     CLAUDE_CODE_MESSAGING_SOCKET: path.join(root, "fake.sock"),
     CLAUDE_CODE_MESSAGING_TOKEN: "fixture-only-token",
   };
@@ -82,6 +83,8 @@ if (process.env.CONTROL_EXIT) {
   for (const [command, extraEnv, argv] of [
     ["exec projmux --version", managed, ["--version"]],
     [registrationCommand, {}],
+    [registrationCommand, { ...managed, PMX_INTERNAL_CLAUDE_REGISTRY_PATH: "" }],
+    [registrationCommand + " extra", managed, ["internal", "claude-endpoint-register", "extra"]],
     [registrationCommand, { ...managed, PMX_INTERNAL_CLAUDE_PROCESS_BINDING: "{}" }],
     [registrationCommand, { ...managed, PMX_INTERNAL_CLAUDE_PROCESS_HOST: "fixture-host" }],
   ]) {
