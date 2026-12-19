@@ -93,7 +93,7 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if pane.Status.ProcessSession == nil {
+	if pane.Status.ProcessSession == nil || !processBindingOwnedBy(pane.Status.ProcessSession.Binding, agent, pane) {
 		return processhost.ErrStale
 	}
 	s.ClaimReleased = false

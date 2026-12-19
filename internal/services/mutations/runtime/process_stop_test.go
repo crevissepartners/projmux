@@ -201,3 +201,102 @@ func TestProcessAgentStopChildFreeClaim(t *testing.T) {
 	}
 	<-done
 }
+
+// crossedStopFixture gives the selected Agent's Pane the Binding of another
+// Agent and Pane, as a corrupted Registry that still decodes can.
+func crossedStopFixture(mutate func(*m.ProcessBinding)) (m.Registry, m.Agent, m.Pane) {
+	reg, _, p := stopFixture()
+	b := p.Status.ProcessSession.Binding
+	mutate(&b)
+	reg.Panes[0].Status.ProcessSession.Binding = b
+	if reg.Panes[0].Status.Activation.Process != nil {
+		reg.Panes[0].Status.Activation.Process.Binding = b
+	}
+	return reg, reg.Agents[0].Clone(), reg.Panes[0].Clone()
+}
+
+func TestProcessAgentStopRefusesBindingOfAnotherAgentOrPane(t *testing.T) {
+	cases := map[string]func(*m.ProcessBinding){
+		"agent": func(b *m.ProcessBinding) { b.AgentUID = "other-agent" },
+		"pane":  func(b *m.ProcessBinding) { b.PaneUID = "other-pane" },
+	}
+	for name, mutate := range cases {
+		t.Run("running-"+name, func(t *testing.T) {
+			reg, a, p := crossedStopFixture(mutate)
+			loads := 0
+			s := ProcessAgentStopper{RegistryPath: filepath.Join(t.TempDir(), "metadata", "registry.json"),
+				Load: func() (m.Registry, error) { loads++; return reg.Clone(), nil },
+				CallStop: func(context.Context, m.Registry, m.Agent) error {
+					t.Error("Stop requested for another owner's Binding")
+					return nil
+				},
+				Update: func(context.Context, func(*m.Registry) error) (m.Registry, bool, error) {
+					t.Error("stop-requested recorded for another owner's Binding")
+					return m.Registry{}, false, nil
+				}}
+			for _, stop := range []func(context.Context, m.Registry, m.Agent, m.Pane) error{s.StopExact, s.StopExplicit} {
+				if err := stop(context.Background(), reg, a, p); !errors.Is(err, processhost.ErrStale) {
+					t.Fatalf("stop = %v", err)
+				}
+			}
+			if loads != 0 || s.ClaimReleased {
+				t.Fatalf("effects before refusal: loads %d claim %v", loads, s.ClaimReleased)
+			}
+		})
+		t.Run("offline-"+name, func(t *testing.T) {
+			reg, _, original := stopFixture()
+			activation := *original.Status.Activation.Process
+			writeStopWait(&reg)
+			// The Wait evidence and retirement witness belong to the other owner's Binding.
+			b := reg.Panes[0].Status.ProcessSession.Binding
+			mutate(&b)
+			reg.Panes[0].Status.ProcessSession.Binding = b
+			wait := reg.Panes[0].Status.LastTermination
+			wait.AgentUID, wait.PaneUID = b.AgentUID, b.PaneUID
+			activation.Binding = b
+			path := filepath.Join(t.TempDir(), "metadata", "registry.json")
+			if err := WriteProcessRetirement(path, activation, wait); err != nil {
+				t.Fatal(err)
+			}
+			a, p := reg.Agents[0].Clone(), reg.Panes[0].Clone()
+			before := reg.Clone()
+			s := ProcessAgentStopper{RegistryPath: path,
+				Load:         func() (m.Registry, error) { return reg.Clone(), nil },
+				ReadIdentity: func(int) (m.ProcessIdentity, int, error) { return m.ProcessIdentity{}, 0, localipc.ErrProcessAbsent },
+				CallStop:     func(context.Context, m.Registry, m.Agent) error { t.Error("Stop requested"); return nil },
+				Update: func(context.Context, func(*m.Registry) error) (m.Registry, bool, error) {
+					t.Error("stop-requested recorded for another owner's evidence")
+					return m.Registry{}, false, nil
+				}}
+			if err := s.StopExplicit(context.Background(), reg, a, p); !errors.Is(err, processhost.ErrStale) {
+				t.Fatalf("offline stop accepted another owner's evidence: %v", err)
+			}
+			if !reflect.DeepEqual(before, reg) || s.Termination != nil {
+				t.Fatal("refused stop left effects")
+			}
+		})
+	}
+}
+
+func TestCallProcessAgentStopActionRefusesBindingOfAnotherAgent(t *testing.T) {
+	reg, a, _ := crossedStopFixture(func(b *m.ProcessBinding) { b.AgentUID = "other-agent" })
+	// The foreign Binding resolves as a current activation of its own Agent,
+	// so only the ownership check can refuse it before the socket is touched.
+	foreign := reg.Panes[0].Status.ProcessSession.Binding
+	other := reg.Agents[0].Clone()
+	other.Metadata.UID, other.Metadata.Name = foreign.AgentUID, foreign.AgentUID
+	reg.Agents = append(reg.Agents, other)
+	// The Pane the selected Agent points at is owned by that other Agent.
+	reg.Panes[0].Status.Activation.AgentUID = foreign.AgentUID
+	reg.Panes[0].Metadata.OwnerRef = &m.OwnerRef{Kind: m.KindAgent, UID: foreign.AgentUID}
+	reg.Panes[0].Spec.Role = m.PaneRoleAgent
+	reg.Windows = append(reg.Windows, m.Window{Metadata: m.ObjectMeta{UID: "window", Name: "window", OwnerRef: &m.OwnerRef{Kind: m.KindProject, UID: "project"}}})
+	reg.Projects = append(reg.Projects, m.Project{Metadata: m.ObjectMeta{UID: "project", Name: "project"}})
+	if _, _, ok := reg.CurrentProcessActivation(foreign); !ok {
+		t.Fatal("fixture foreign Binding does not resolve as current")
+	}
+	path := filepath.Join(t.TempDir(), "metadata", "registry.json")
+	if err := callProcessAgentStopAction(context.Background(), path, reg, a, "stop", ""); !errors.Is(err, processhost.ErrStale) {
+		t.Fatalf("control = %v", err)
+	}
+}
