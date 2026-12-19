@@ -286,7 +286,12 @@ func TestCallProcessAgentStopActionRefusesBindingOfAnotherAgent(t *testing.T) {
 	other := reg.Agents[0].Clone()
 	other.Metadata.UID, other.Metadata.Name = foreign.AgentUID, foreign.AgentUID
 	reg.Agents = append(reg.Agents, other)
+	// The Pane the selected Agent points at is owned by that other Agent.
 	reg.Panes[0].Status.Activation.AgentUID = foreign.AgentUID
+	reg.Panes[0].Metadata.OwnerRef = &m.OwnerRef{Kind: m.KindAgent, UID: foreign.AgentUID}
+	reg.Panes[0].Spec.Role = m.PaneRoleAgent
+	reg.Windows = append(reg.Windows, m.Window{Metadata: m.ObjectMeta{UID: "window", Name: "window", OwnerRef: &m.OwnerRef{Kind: m.KindProject, UID: "project"}}})
+	reg.Projects = append(reg.Projects, m.Project{Metadata: m.ObjectMeta{UID: "project", Name: "project"}})
 	if _, _, ok := reg.CurrentProcessActivation(foreign); !ok {
 		t.Fatal("fixture foreign Binding does not resolve as current")
 	}
