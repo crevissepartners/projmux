@@ -214,10 +214,8 @@ func TestSuperviseArgvTerminatesItsOwnFlags(t *testing.T) {
 	store := newFakeResourceStore(t)
 	activatePaneFixtureForOperation(t, store, "pan-alpha-log", "", "gen-1", "op-1", "%7")
 	cmd, started := newTestSuperviseCommand(t, store, processOutcome{ExitCode: 0}, nil)
-	err := cmd.Run(argv[3:], nil, nil)
-	var coded superviseExitError
-	if !errors.As(err, &coded) || coded.ExitCode() != 0 {
-		t.Fatalf("supervise exit = %v", err)
+	if err := cmd.Run(argv[3:], nil, nil); err != nil {
+		t.Fatalf("supervise exit = %v, want nil for a clean exit", err)
 	}
 	if len(*started) != 1 || !strings.HasSuffix((*started)[0], "claude --pane-uid spoofed --generation spoofed") {
 		t.Fatalf("started child = %v", *started)
@@ -586,9 +584,15 @@ func TestSupervisePreservesExactExitOutcome(t *testing.T) {
 				runActivation: func([]string, string, superviseSpec) (processOutcome, error) { return test.outcome, nil },
 			}
 			err := cmd.Run([]string{"--pane-uid", "pan-alpha-codex", "--agent-uid", "agt-alpha-codex", "--generation", "gen-exact", "--operation-id", "op-exact", "--", "provider"}, nil, nil)
-			var coded superviseExitError
-			if !errors.As(err, &coded) || coded.ExitCode() != test.code {
-				t.Fatalf("supervise exit = %v, want %d", err, test.code)
+			if test.code == 0 {
+				if err != nil {
+					t.Fatalf("supervise exit = %v, want nil for a clean exit", err)
+				}
+			} else {
+				var coded superviseExitError
+				if !errors.As(err, &coded) || coded.ExitCode() != test.code {
+					t.Fatalf("supervise exit = %v, want %d", err, test.code)
+				}
 			}
 			if store.transactions != 0 || store.writes != 0 {
 				t.Fatalf("post-exit supervisor entered Registry: transactions/writes = %d/%d", store.transactions, store.writes)
@@ -606,8 +610,7 @@ func TestSupervisePreservesExactExitOutcome(t *testing.T) {
 		cmd, started := newTestSuperviseCommand(t, store, processOutcome{}, nil)
 		transactions := store.transactions
 		err := cmd.Run([]string{"--pane-uid", "pan-alpha-log", "--generation", "gen-shell", "--operation-id", "op-shell", "--", "shell"}, nil, nil)
-		var coded superviseExitError
-		if !errors.As(err, &coded) || len(*started) != 1 || store.transactions != transactions {
+		if err != nil || len(*started) != 1 || store.transactions != transactions {
 			t.Fatalf("shell compatibility = err=%v started=%v transactions=%d, want %d", err, *started, store.transactions, transactions)
 		}
 	})
@@ -698,9 +701,15 @@ func TestSuperviseRecordsTheObservedWaitStatus(t *testing.T) {
 			activatePaneFixture(t, store, "pan-alpha-log", "", "gen-exact")
 			cmd, _ := newTestSuperviseCommand(t, store, test.outcome, nil)
 			err := cmd.Run([]string{"--pane-uid", "pan-alpha-log", "--generation", "gen-exact", "--", "sleep", "1"}, nil, nil)
-			var coded superviseExitError
-			if !errors.As(err, &coded) || coded.ExitCode() != test.wantExit {
-				t.Fatalf("supervise exit = %v, want status %d", err, test.wantExit)
+			if test.wantExit == 0 {
+				if err != nil {
+					t.Fatalf("supervise exit = %v, want nil for a clean exit", err)
+				}
+			} else {
+				var coded superviseExitError
+				if !errors.As(err, &coded) || coded.ExitCode() != test.wantExit {
+					t.Fatalf("supervise exit = %v, want status %d", err, test.wantExit)
+				}
 			}
 			receipts := readTestTerminationJournal(t, cmd)
 			if len(receipts) != 1 {
@@ -764,10 +773,8 @@ func TestSupervisorPrewriteDefersGenerationValidationToConvergence(t *testing.T)
 	var warnings strings.Builder
 	cmd.warn = &warnings
 
-	err := cmd.Run([]string{"--pane-uid", "pan-alpha-log", "--generation", "gen-replaced", "--", "sleep", "1"}, nil, nil)
-	var coded superviseExitError
-	if !errors.As(err, &coded) || coded.ExitCode() != 0 {
-		t.Fatalf("supervise exit = %v", err)
+	if err := cmd.Run([]string{"--pane-uid", "pan-alpha-log", "--generation", "gen-replaced", "--", "sleep", "1"}, nil, nil); err != nil {
+		t.Fatalf("supervise exit = %v, want nil for a clean exit", err)
 	}
 	if warnings.Len() != 0 {
 		t.Fatalf("warnings = %q, want lock-free prewrite to defer the guard", warnings.String())
@@ -914,10 +921,8 @@ func TestSuperviseRouteIsReachableThroughTheInternalNamespace(t *testing.T) {
 	activatePaneFixture(t, store, "pan-alpha-log", "", "gen-exact")
 	supervise, _ := newTestSuperviseCommand(t, store, processOutcome{ExitCode: 0}, nil)
 	internal := &internalCommand{supervise: supervise}
-	err := internal.Run([]string{"supervise", "--pane-uid", "pan-alpha-log", "--generation", "gen-exact", "--", "sleep", "1"}, nil, nil)
-	var coded superviseExitError
-	if !errors.As(err, &coded) {
-		t.Fatalf("internal supervise = %v", err)
+	if err := internal.Run([]string{"supervise", "--pane-uid", "pan-alpha-log", "--generation", "gen-exact", "--", "sleep", "1"}, nil, nil); err != nil {
+		t.Fatalf("internal supervise = %v, want nil for a clean exit", err)
 	}
 	if receipts := readTestTerminationJournal(t, supervise); len(receipts) != 1 {
 		t.Fatalf("the namespaced route journaled %#v, want one receipt", receipts)

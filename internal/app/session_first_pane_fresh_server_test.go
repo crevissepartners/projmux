@@ -115,8 +115,8 @@ func TestSuperviseResolvesTheServerDefaultCommandItself(t *testing.T) {
 			cmd, started := newTestSuperviseCommand(t, store, processOutcome{}, nil)
 			cmd.serverPaneDefaults = func() (string, string, error) { return test.shell, test.command, nil }
 			err := cmd.Run([]string{"--pane-uid", "pan-alpha-log", "--generation", "gen-1", "--" + superviseServerDefaultCommandFlag, "--"}, nil, &bytes.Buffer{})
-			if code, ok := err.(superviseExitError); !ok || code.code != 0 {
-				t.Fatalf("supervise = %v", err)
+			if err != nil {
+				t.Fatalf("supervise = %v, want nil for a clean exit", err)
 			}
 			want := strings.Join(append([]string{test.wantArgv0}, test.wantChild...), " ")
 			if len(*started) != 1 || (*started)[0] != want {
