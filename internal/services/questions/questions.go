@@ -248,17 +248,44 @@ func (c Service) projectRecords(result *List, agent coremetadata.Agent, process 
 			for j, option := range question.Options {
 				prompt.Options = append(prompt.Options, Option{Number: j + 1, Label: option.Label, Description: option.Description})
 			}
-			if question.IsSecret {
-				delete(view.Answers, question.ID)
-				if record.Delivery == "async-message" {
-					delete(view.Answers, question.Question)
-					view.CanAnswer, view.CanDecline = false, false
-					view.Disposition = "secret-native-only"
-				}
-			}
 			view.Prompts = append(view.Prompts, prompt)
 		}
+		withholdSecrets(&view, record)
 		result.Questions = append(result.Questions, view)
+	}
+}
+
+// withholdSecrets applies the secret rule to a view projectRecords has filled
+// with the record's prompts. A set with a secret prompt shows only the answers
+// of its other prompts, keyed as the record's store keys them (answerKey, by the
+// record and not by the Agent). A key a secret prompt also has cannot be told
+// apart and is left out, as is a key no prompt has. The record's own answers are
+// not changed. The answer path refuses a Codex held secret answer, so that view
+// is not answerable; an async-message one is native-only.
+func withholdSecrets(view *View, record agentquestion.Record) {
+	secret := map[string]bool{}
+	for _, prompt := range view.Prompts {
+		if prompt.IsSecret {
+			secret[answerKey(record, prompt)] = true
+		}
+	}
+	if len(secret) == 0 {
+		return
+	}
+	kept := map[string]string{}
+	for _, prompt := range view.Prompts {
+		key := answerKey(record, prompt)
+		if answer, ok := record.Answers[key]; ok && !secret[key] {
+			kept[key] = answer
+		}
+	}
+	view.Answers = kept
+	if record.Provider == "codex" && view.Delivery == "held-question" {
+		view.CanAnswer = false
+	}
+	if record.Delivery == "async-message" {
+		view.CanAnswer, view.CanDecline = false, false
+		view.Disposition = "secret-native-only"
 	}
 }
 
