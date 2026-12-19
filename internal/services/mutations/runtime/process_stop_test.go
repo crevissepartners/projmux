@@ -205,7 +205,7 @@ func TestProcessAgentStopChildFreeClaim(t *testing.T) {
 // crossedStopFixture gives the selected Agent's Pane the Binding of another
 // Agent and Pane, as a corrupted Registry that still decodes can.
 func crossedStopFixture(mutate func(*m.ProcessBinding)) (m.Registry, m.Agent, m.Pane) {
-	reg, a, p := stopFixture()
+	reg, _, p := stopFixture()
 	b := p.Status.ProcessSession.Binding
 	mutate(&b)
 	reg.Panes[0].Status.ProcessSession.Binding = b
