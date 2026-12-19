@@ -479,6 +479,56 @@ func auditTreeSnapshot(t *testing.T, root string) []string {
 	return out
 }
 
+// TestDoctorRegistryInvariantAuditAgentLauncherWritesNothing carries acceptance 4
+// through the Agent launcher path. The empty-Registry test above never reaches
+// the launcher, so this one plans a restorable Agent-only Window with the
+// production Settings wiring under an isolated HOME and proves the file tree is
+// unchanged whether the provider is enabled or switched off.
+func TestDoctorRegistryInvariantAuditAgentLauncherWritesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		enabledFile string
+		wantSkipped int
+	}{
+		{name: "provider-enabled", wantSkipped: 0},
+		{name: "provider-disabled", enabledFile: "codex\n", wantSkipped: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry, _ := auditAgentOnlyWindowFixture(t, true)
+			root := t.TempDir()
+			home := filepath.Join(root, "home")
+			stateHome := filepath.Join(root, "state")
+			configHome := filepath.Join(root, "config")
+			for _, dir := range []string{home, stateHome, filepath.Join(configHome, "projmux")} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			t.Setenv("XDG_STATE_HOME", stateHome)
+			t.Setenv("XDG_CONFIG_HOME", configHome)
+			if tc.enabledFile != "" {
+				if err := os.WriteFile(filepath.Join(configHome, "projmux", "ai-enabled-agents"), []byte(tc.enabledFile), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			before := auditTreeSnapshot(t, root)
+			cmd := newDoctorCommand()
+			cmd.readRegistry = func() (coremetadata.Registry, error) { return registry, nil }
+			findings := cmd.evaluateRegistryInvariants()
+			skipped, _ := auditFinding(findings, doctorRegistryRefusalCode("skipped", "window"))
+			if skipped.Count != tc.wantSkipped {
+				t.Fatalf("skipped.window = %d, want %d: %+v", skipped.Count, tc.wantSkipped, findings)
+			}
+			if after := auditTreeSnapshot(t, root); !slices.Equal(before, after) {
+				t.Fatalf("audit changed the filesystem\nbefore: %v\nafter:  %v", before, after)
+			}
+		})
+	}
+}
+
 // TestDoctorRegistryInvariantAuditDegradesWhenTheRegistryCannotBeRead keeps an
 // unreadable Registry a reported finding rather than a failed diagnostic.
 func TestDoctorRegistryInvariantAuditDegradesWhenTheRegistryCannotBeRead(t *testing.T) {
