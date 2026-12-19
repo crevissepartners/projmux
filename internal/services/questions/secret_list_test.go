@@ -56,13 +56,22 @@ func secretListHeld(t *testing.T, st *agentquestion.Store, provider, plainText s
 	return record
 }
 
+// secretListCodexName is the plain answer as a Codex record stores it: a JSON
+// array of the answer text.
+func secretListCodexName() string {
+	encoded, _ := json.Marshal([]string{secretListName})
+	return string(encoded)
+}
+
 func secretListSurfaces(t *testing.T, s Service, agent m.Agent) map[string]View {
 	t.Helper()
 	return secretListSurfacesFor(t, s, agent, true)
 }
 
 // secretListSurfacesFor skips ListWithSource when withSource is false: its
-// source fence only admits an Agent whose provider matches its session.
+// source read refuses an Agent whose provider differs from its session
+// (question-stale), and on a process fixture makes saved held questions not
+// answerable (source.go), so the tests that pin either leave it out.
 func secretListSurfacesFor(t *testing.T, s Service, agent m.Agent, withSource bool) map[string]View {
 	t.Helper()
 	list, err := s.List(context.Background(), agent)
@@ -107,8 +116,8 @@ func TestSecretListHeldClaudeBodyKeyAnswerIsAbsent(t *testing.T) {
 				if _, ok := view.Answers["Token"]; ok {
 					t.Fatalf("%s kept the secret body key: %+v", surface, view.Answers)
 				}
-				if view.Answers["Name"] != secretListName {
-					t.Fatalf("%s lost the plain answer: %+v", surface, view.Answers)
+				if want := map[string]string{"Name": secretListName}; !maps.Equal(view.Answers, want) {
+					t.Fatalf("%s answers = %+v, want exactly %+v", surface, view.Answers, want)
 				}
 			}
 		})
@@ -126,6 +135,12 @@ func TestSecretListHeldCodexIsNotAnswerableAndKeepsNoSecret(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, reg, st, _ := sourceFixture(t)
 			secretListHeld(t, st, "codex", "", answered)
+			// A waiting record holds no answer; an answered one keeps only the
+			// plain prompt's, under its question ID, in the stored encoding.
+			want := map[string]string{}
+			if answered {
+				want["q2"] = secretListCodexName()
+			}
 			for surface, view := range secretListSurfaces(t, s, reg.Agents[0]) {
 				if view.CanAnswer {
 					t.Fatalf("%s offers to answer a Codex held secret question: %+v", surface, view)
@@ -134,6 +149,9 @@ func TestSecretListHeldCodexIsNotAnswerableAndKeepsNoSecret(t *testing.T) {
 					t.Fatalf("%s kept the secret ID key: %+v", surface, view.Answers)
 				}
 				assertNoSecretAnswer(t, surface, view)
+				if !maps.Equal(view.Answers, want) {
+					t.Fatalf("%s answers = %+v, want exactly %+v", surface, view.Answers, want)
+				}
 			}
 		})
 	}
@@ -144,8 +162,8 @@ func TestSecretListHeldCodexIsNotAnswerableAndKeepsNoSecret(t *testing.T) {
 func TestSecretListClaudeHeldWaitingStaysAnswerable(t *testing.T) {
 	s, reg, st, _ := sourceFixture(t)
 	secretListHeld(t, st, "claude", "", false)
-	// ListWithSource is left out: its source fence only admits an Agent whose
-	// provider matches the record's, which this fixture's Codex Agent does not.
+	// ListWithSource is left out: on this process fixture it makes every saved
+	// held question not answerable (source.go), which is not what is pinned here.
 	for surface, view := range secretListSurfacesFor(t, s, reg.Agents[0], false) {
 		if !view.CanAnswer || view.State != agentquestion.StateWaiting {
 			t.Fatalf("%s hides a waiting Claude held secret question: %+v", surface, view)
@@ -191,10 +209,11 @@ func TestSecretListKeepsPlainAnswersAndDropsOverlappingKeys(t *testing.T) {
 // record, so the secret leaves and the plain answer stays in both.
 func TestSecretListChoosesKeysByRecordNotAgentProvider(t *testing.T) {
 	cases := []struct {
-		agentProvider, recordProvider, plainKey string
+		agentProvider, recordProvider string
+		want                          map[string]string
 	}{
-		{"codex", "claude", "Name"},
-		{"claude", "codex", "q2"},
+		{"codex", "claude", map[string]string{"Name": secretListName}},
+		{"claude", "codex", map[string]string{"q2": secretListCodexName()}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.agentProvider+"-agent-"+tc.recordProvider+"-record", func(t *testing.T) {
@@ -203,8 +222,8 @@ func TestSecretListChoosesKeysByRecordNotAgentProvider(t *testing.T) {
 			secretListHeld(t, st, tc.recordProvider, "", true)
 			for surface, view := range secretListSurfacesFor(t, s, reg.Agents[0], tc.agentProvider == "codex") {
 				assertNoSecretAnswer(t, surface, view)
-				if len(view.Answers) != 1 || view.Answers[tc.plainKey] == "" {
-					t.Fatalf("%s answers = %+v, want only %q", surface, view.Answers, tc.plainKey)
+				if !maps.Equal(view.Answers, tc.want) {
+					t.Fatalf("%s answers = %+v, want exactly %+v", surface, view.Answers, tc.want)
 				}
 				if tc.recordProvider == "codex" && view.CanAnswer {
 					t.Fatalf("%s offers a Codex held secret answer: %+v", surface, view)
