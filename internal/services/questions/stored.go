@@ -3,7 +3,6 @@ package questions
 import (
 	"context"
 	"fmt"
-	"maps"
 
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -107,39 +106,11 @@ func answerKey(record agentquestion.Record, prompt Prompt) string {
 }
 
 // projectStored appends the stored view of each record: the shared projection,
-// except that a set holding a secret prompt keeps only the answers of its other
-// prompts, and a Codex held one is not answerable, as answer refuses it. The
-// projection ListQuestions and the CLI read is not changed.
+// which also withholds a secret prompt's answer and a Codex held secret's
+// CanAnswer (withholdSecrets).
 func (c Service) projectStored(list *List, agent coremetadata.Agent, records []agentquestion.Record, byID map[string]agentquestion.CLIAsyncRecord) {
 	for _, record := range records {
-		// The shared projection deletes from the record's own map.
-		saved := maps.Clone(record.Answers)
-		n := len(list.Questions)
 		c.projectRecords(list, agent, false, []agentquestion.Record{record}, byID, true)
-		if len(list.Questions) == n {
-			continue
-		}
-		view := &list.Questions[n]
-		secret := map[string]bool{}
-		for _, prompt := range view.Prompts {
-			if prompt.IsSecret {
-				secret[answerKey(record, prompt)] = true
-			}
-		}
-		if len(secret) == 0 {
-			continue
-		}
-		// A key a secret prompt also has cannot be told apart: it is left out.
-		kept := map[string]string{}
-		for _, prompt := range view.Prompts {
-			if answer, ok := saved[answerKey(record, prompt)]; ok && !secret[answerKey(record, prompt)] {
-				kept[answerKey(record, prompt)] = answer
-			}
-		}
-		view.Answers = kept
-		if record.Provider == "codex" && view.Delivery == "held-question" {
-			view.CanAnswer = false
-		}
 	}
 }
 
