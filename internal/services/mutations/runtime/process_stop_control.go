@@ -27,6 +27,13 @@ type processStopResponse struct {
 	DeleteRefusal                              string
 }
 
+// processBindingOwnedBy reports whether the Binding names exactly this Agent
+// and Pane. A stop must never act on, or accept exit evidence of, a Binding
+// that belongs to another Agent or Pane.
+func processBindingOwnedBy(b coremetadata.ProcessBinding, agent coremetadata.Agent, pane coremetadata.Pane) bool {
+	return b.AgentUID == agent.Metadata.UID && b.PaneUID == pane.Metadata.UID
+}
+
 func CallProcessAgentStop(ctx context.Context, registryPath string, reg coremetadata.Registry, agent coremetadata.Agent) error {
 	return callProcessAgentStopAction(ctx, registryPath, reg, agent, "stop", "")
 }
@@ -39,6 +46,9 @@ func callProcessAgentStopAction(ctx context.Context, registryPath string, reg co
 		return processhost.ErrStale
 	}
 	session := pane.Status.ProcessSession
+	if !processBindingOwnedBy(session.Binding, agent, pane) {
+		return processhost.ErrStale
+	}
 	activation, provider, ok := reg.CurrentProcessActivation(session.Binding)
 	if !ok || provider != agent.Spec.Provider {
 		return processhost.ErrStale
