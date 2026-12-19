@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/resourcegraph"
 	"github.com/crevissepartners/projmux/internal/core/selector"
@@ -234,6 +235,20 @@ func TestDoctorRegistryInvariantAuditKeepsAnUnresumableAgentOnlyWindowSkipped(t 
 	}
 }
 
+// TestDoctorRegistryInvariantAuditKeepsADisabledProviderAgentOnlyWindowSkipped is
+// the other real positive: the Settings gate refuses the provider for
+// activation, so the audit refuses it too, through the same gate.
+func TestDoctorRegistryInvariantAuditKeepsADisabledProviderAgentOnlyWindowSkipped(t *testing.T) {
+	registry, _ := auditAgentOnlyWindowFixture(t, true)
+	cmd := auditDoctor(t, registry)
+	cmd.enabledAgents = func() []config.AIAgentProvider { return []config.AIAgentProvider{config.AIAgentCodex} }
+	findings := cmd.evaluateRegistryInvariants()
+	skipped, ok := auditFinding(findings, doctorRegistryRefusalCode("skipped", "window"))
+	if !ok || skipped.Count != 1 {
+		t.Fatalf("Agent-only Window of a disabled provider was not reported skipped: %+v", findings)
+	}
+}
+
 // TestDoctorRegistryInvariantAuditReportsTheFieldFailureStructure is acceptance
 // 1: the real 2026-08-20 structure has to reach the operator as a count, a
 // resource kind, and a stated reason instead of passing diagnostics as healthy.
@@ -356,14 +371,17 @@ func TestDoctorRegistryInvariantAuditGoldens(t *testing.T) {
 // the planner changes a verdict.
 func TestDoctorRegistryInvariantAuditReusesTheMaterializePredicate(t *testing.T) {
 	registry, _ := auditFixture(t)
+	cmd := auditDoctor(t, registry)
 	target, err := tmuxSocketNameTarget(defaultAppSocket)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]int{}
 	for i := range registry.Projects {
+		// The planner gets the launcher the audit itself plans with: counts are
+		// only comparable when both sides ask the same Agent questions.
 		plan, err := planRegistryTopology(context.Background(), nil, registry,
-			selector.UIDPrefix+registry.Projects[i].Metadata.UID, nil, nil, target, nil)
+			selector.UIDPrefix+registry.Projects[i].Metadata.UID, nil, nil, target, cmd.registryAuditAgentLauncher())
 		if err != nil {
 			t.Fatalf("plan: %v", err)
 		}
@@ -378,7 +396,7 @@ func TestDoctorRegistryInvariantAuditReusesTheMaterializePredicate(t *testing.T)
 		}
 	}
 	got := map[string]int{}
-	for _, finding := range auditDoctor(t, registry).evaluateRegistryInvariants() {
+	for _, finding := range cmd.evaluateRegistryInvariants() {
 		if strings.HasPrefix(finding.Code, doctorRegistryCodePrefix+"fatal.") || strings.HasPrefix(finding.Code, doctorRegistryCodePrefix+"skipped.") {
 			got[finding.Code] = finding.Count
 		}

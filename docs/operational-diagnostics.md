@@ -561,6 +561,11 @@ shapes. Every Registry Project is planned through the shipped topology planner
 with no observed sessions, and the refusals that offline plan records *are* the
 difference. Nothing in the audit re-decides which stored topology can be
 materialized, so the section cannot drift away from the route it describes.
+The audit answers the planner's Agent launcher itself (a read-only Settings
+gate, no prompt files, no tmux), so it judges the same cheap Agent checks
+activation does -- a recorded conversation, an enabled provider, an existing
+directory -- but not the argv stage: a missing provider binary or a prompt file
+that cannot be prepared is reported by activation, not by this section.
 
 The section is read-only in the strongest available sense. The Registry read is
 the zero-write snapshot read, so running diagnostics on a machine that never
