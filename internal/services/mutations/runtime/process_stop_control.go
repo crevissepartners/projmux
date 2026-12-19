@@ -46,7 +46,7 @@ func callProcessAgentStopAction(ctx context.Context, registryPath string, reg co
 		return processhost.ErrStale
 	}
 	session := pane.Status.ProcessSession
-	if !processBindingOwnedBy(session.Binding, agent, pane) {
+	if !processBindingOwnedBy(session.Binding, agent, *pane) {
 		return processhost.ErrStale
 	}
 	activation, provider, ok := reg.CurrentProcessActivation(session.Binding)
