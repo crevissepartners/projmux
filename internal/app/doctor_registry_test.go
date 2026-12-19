@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/resourcegraph"
 	"github.com/crevissepartners/projmux/internal/core/selector"
@@ -152,6 +153,102 @@ func auditFinding(findings []doctorFinding, code string) (doctorFinding, bool) {
 	return doctorFinding{}, false
 }
 
+// auditAgentOnlyWindowFixture is the shape an operator reaches by running an
+// Agent in a Window and closing that Window's shell: the Window's anchor is the
+// Agent's managed Pane and no shell Pane is left. The Agent is Running with the
+// activation the launch recorded, and withSessionRef decides whether a
+// conversation was ever observed for it. The doctor never observes a session, so
+// a Running Agent is what a healthy installation stores.
+func auditAgentOnlyWindowFixture(t *testing.T, withSessionRef bool) (coremetadata.Registry, string) {
+	t.Helper()
+	root := t.TempDir()
+	mutator := auditMutator(root)
+	registry := coremetadata.NewRegistry()
+	project := auditRegisterProject(t, &registry, mutator, root, "audit-agent-only")
+	window := registry.WindowsOf(project.Metadata.UID)[0]
+	shell := registry.PanesOf(window.Metadata.UID)[0]
+	agent, err := mutator.CreateAgent(&registry, window.Metadata.UID, coremetadata.CreateAgentOptions{
+		Provider:    "claude",
+		OperationID: "audit-agent-only",
+	})
+	if err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	pane, err := mutator.AttachAgentPane(&registry, agent.Metadata.UID, coremetadata.BootstrapPane{}, "audit-agent-only-attach")
+	if err != nil {
+		t.Fatalf("attach agent pane: %v", err)
+	}
+	if _, err := mutator.RecordPaneActivation(&registry, pane.Metadata.UID, coremetadata.PaneActivationOptions{
+		Generation: "audit-generation", AgentUID: agent.Metadata.UID, OperationID: "audit-agent-only-launch",
+	}); err != nil {
+		t.Fatalf("record activation: %v", err)
+	}
+	if withSessionRef {
+		if _, _, err := mutator.RecordAgentSessionRef(&registry, agent.Metadata.UID, coremetadata.AgentSessionObservation{
+			Provider: "claude", SessionID: "6f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f",
+		}); err != nil {
+			t.Fatalf("record session ref: %v", err)
+		}
+	}
+	if err := mutator.DeletePane(&registry, shell.Metadata.UID); err != nil {
+		t.Fatalf("delete shell pane: %v", err)
+	}
+	stored, ok := registry.Window(window.Metadata.UID)
+	if !ok || stored.Spec.AnchorPaneRef != pane.Metadata.UID {
+		t.Fatalf("fixture is not an Agent-anchored Window: %+v", stored)
+	}
+	if err := registry.Validate(); err != nil {
+		t.Fatalf("agent-only fixture the product wrote is invalid: %v", err)
+	}
+	return registry, window.Metadata.Name
+}
+
+// TestDoctorRegistryInvariantAuditDoesNotSkipARestorableAgentOnlyWindow is the
+// regression for #1835: a Window whose only Pane is an Agent that activation
+// resumes is not a finding. The audit used to hand the planner no Agent
+// launcher, which refused every Agent before any real check ran.
+func TestDoctorRegistryInvariantAuditDoesNotSkipARestorableAgentOnlyWindow(t *testing.T) {
+	registry, _ := auditAgentOnlyWindowFixture(t, true)
+	findings := auditDoctor(t, registry).evaluateRegistryInvariants()
+	if _, ok := auditFinding(findings, doctorRegistryCodeClean); !ok {
+		t.Fatalf("restorable Agent-only Window did not audit clean: %+v", findings)
+	}
+	for _, finding := range findings {
+		if strings.HasPrefix(finding.Code, doctorRegistryCodePrefix+"fatal.") || strings.HasPrefix(finding.Code, doctorRegistryCodePrefix+"skipped.") {
+			t.Fatalf("restorable Agent-only Window produced %s: %+v", finding.Code, finding)
+		}
+	}
+}
+
+// TestDoctorRegistryInvariantAuditKeepsAnUnresumableAgentOnlyWindowSkipped keeps
+// the real positive: an Agent with no conversation to resume is a Window
+// activation really skips, and the audit still says so.
+func TestDoctorRegistryInvariantAuditKeepsAnUnresumableAgentOnlyWindowSkipped(t *testing.T) {
+	registry, _ := auditAgentOnlyWindowFixture(t, false)
+	findings := auditDoctor(t, registry).evaluateRegistryInvariants()
+	skipped, ok := auditFinding(findings, doctorRegistryRefusalCode("skipped", "window"))
+	if !ok || skipped.Count != 1 {
+		t.Fatalf("Agent-only Window with no conversation was not reported skipped: %+v", findings)
+	}
+	if _, clean := auditFinding(findings, doctorRegistryCodeClean); clean {
+		t.Fatalf("a skipped Window must not also audit clean: %+v", findings)
+	}
+}
+
+// TestDoctorRegistryInvariantAuditKeepsADisabledProviderAgentOnlyWindowSkipped is
+// the other real positive: the Settings gate refuses the provider for
+// activation, so the audit refuses it too, through the same gate.
+func TestDoctorRegistryInvariantAuditKeepsADisabledProviderAgentOnlyWindowSkipped(t *testing.T) {
+	registry, _ := auditAgentOnlyWindowFixture(t, true)
+	cmd := auditDoctor(t, registry)
+	cmd.enabledAgents = func() []config.AIAgentProvider { return []config.AIAgentProvider{config.AIAgentCodex} }
+	findings := cmd.evaluateRegistryInvariants()
+	skipped, ok := auditFinding(findings, doctorRegistryRefusalCode("skipped", "window"))
+	if !ok || skipped.Count != 1 {
+		t.Fatalf("Agent-only Window of a disabled provider was not reported skipped: %+v", findings)
+	}
+}
+
 // TestDoctorRegistryInvariantAuditReportsTheFieldFailureStructure is acceptance
 // 1: the real 2026-08-20 structure has to reach the operator as a count, a
 // resource kind, and a stated reason instead of passing diagnostics as healthy.
@@ -274,14 +371,17 @@ func TestDoctorRegistryInvariantAuditGoldens(t *testing.T) {
 // the planner changes a verdict.
 func TestDoctorRegistryInvariantAuditReusesTheMaterializePredicate(t *testing.T) {
 	registry, _ := auditFixture(t)
+	cmd := auditDoctor(t, registry)
 	target, err := tmuxSocketNameTarget(defaultAppSocket)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]int{}
 	for i := range registry.Projects {
+		// The planner gets the launcher the audit itself plans with: counts are
+		// only comparable when both sides ask the same Agent questions.
 		plan, err := planRegistryTopology(context.Background(), nil, registry,
-			selector.UIDPrefix+registry.Projects[i].Metadata.UID, nil, nil, target, nil)
+			selector.UIDPrefix+registry.Projects[i].Metadata.UID, nil, nil, target, cmd.registryAuditAgentLauncher())
 		if err != nil {
 			t.Fatalf("plan: %v", err)
 		}
@@ -296,7 +396,7 @@ func TestDoctorRegistryInvariantAuditReusesTheMaterializePredicate(t *testing.T)
 		}
 	}
 	got := map[string]int{}
-	for _, finding := range auditDoctor(t, registry).evaluateRegistryInvariants() {
+	for _, finding := range cmd.evaluateRegistryInvariants() {
 		if strings.HasPrefix(finding.Code, doctorRegistryCodePrefix+"fatal.") || strings.HasPrefix(finding.Code, doctorRegistryCodePrefix+"skipped.") {
 			got[finding.Code] = finding.Count
 		}
@@ -377,6 +477,56 @@ func auditTreeSnapshot(t *testing.T, root string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// TestDoctorRegistryInvariantAuditAgentLauncherWritesNothing carries acceptance 4
+// through the Agent launcher path. The empty-Registry test above never reaches
+// the launcher, so this one plans a restorable Agent-only Window with the
+// production Settings wiring under an isolated HOME and proves the file tree is
+// unchanged whether the provider is enabled or switched off.
+func TestDoctorRegistryInvariantAuditAgentLauncherWritesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		enabledFile string
+		wantSkipped int
+	}{
+		{name: "provider-enabled", wantSkipped: 0},
+		{name: "provider-disabled", enabledFile: "codex\n", wantSkipped: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry, _ := auditAgentOnlyWindowFixture(t, true)
+			root := t.TempDir()
+			home := filepath.Join(root, "home")
+			stateHome := filepath.Join(root, "state")
+			configHome := filepath.Join(root, "config")
+			for _, dir := range []string{home, stateHome, filepath.Join(configHome, "projmux")} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			t.Setenv("XDG_STATE_HOME", stateHome)
+			t.Setenv("XDG_CONFIG_HOME", configHome)
+			if tc.enabledFile != "" {
+				if err := os.WriteFile(filepath.Join(configHome, "projmux", "ai-enabled-agents"), []byte(tc.enabledFile), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			before := auditTreeSnapshot(t, root)
+			cmd := newDoctorCommand()
+			cmd.readRegistry = func() (coremetadata.Registry, error) { return registry, nil }
+			findings := cmd.evaluateRegistryInvariants()
+			skipped, _ := auditFinding(findings, doctorRegistryRefusalCode("skipped", "window"))
+			if skipped.Count != tc.wantSkipped {
+				t.Fatalf("skipped.window = %d, want %d: %+v", skipped.Count, tc.wantSkipped, findings)
+			}
+			if after := auditTreeSnapshot(t, root); !slices.Equal(before, after) {
+				t.Fatalf("audit changed the filesystem\nbefore: %v\nafter:  %v", before, after)
+			}
+		})
+	}
 }
 
 // TestDoctorRegistryInvariantAuditDegradesWhenTheRegistryCannotBeRead keeps an

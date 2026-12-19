@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/crevissepartners/projmux/internal/config"
+	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/resourcegraph"
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	inttmux "github.com/crevissepartners/projmux/internal/integrations/tmux"
@@ -104,6 +106,60 @@ func (doctorOfflineTmuxRunner) Run(context.Context, string, ...string) ([]byte, 
 	return nil, errDoctorRegistryAuditOffline
 }
 
+// doctorAuditAgentLauncher is the Agent launcher the audit hands the planner.
+//
+// The planner refuses every Agent before any real check when it has no
+// launcher, so a Window whose only Pane is a resumable Agent was counted as one
+// activation skips. The audit therefore answers the launcher seam itself, and
+// only far enough for the planner's own cheap checks (conversation id, session
+// ref, provider, enabled-agents gate, cwd) to run exactly as activation runs
+// them. It writes nothing and reaches no tmux server: the Settings gate is a
+// read without the ambient message the production launcher shows, and the argv
+// stage answers with a placeholder because building the real argv prepares
+// prompt files. The audit therefore does not judge that stage (binary present,
+// prompt files preparable); activation reports it when it happens.
+//
+// The optional launcher seams (settings, guidance, link rules, resume model) are
+// deliberately not implemented: each of them reads or writes beyond what the
+// audit may touch.
+type doctorAuditAgentLauncher struct {
+	enabled func() []config.AIAgentProvider
+}
+
+var _ topologyAgentLauncher = doctorAuditAgentLauncher{}
+
+func (l doctorAuditAgentLauncher) RequireAgentEnabled(provider string) error {
+	mode, ok := aiModeProvider(provider)
+	if !ok {
+		return nil
+	}
+	enabled := config.DefaultAIEnabledAgents
+	if l.enabled != nil {
+		enabled = l.enabled()
+	}
+	if aiEnabledAgentsContains(enabled, mode) {
+		return nil
+	}
+	return errors.New(disabledAIAgentLaunchMessage(provider, aiSplitLaunchCanonical))
+}
+
+func (doctorAuditAgentLauncher) PlanAgentLaunch(provider string, _ coremetadata.AgentWorkspace, _ []string) (string, []string, error) {
+	return provider, []string{provider}, nil
+}
+
+func (doctorAuditAgentLauncher) PlanAgentResume(provider string, _ coremetadata.AgentWorkspace, _ string, _ map[string]string) (agentResumeLaunch, error) {
+	return agentResumeLaunch{title: provider, argv: []string{provider}}, nil
+}
+
+func (doctorAuditAgentLauncher) BindAgentPaneOnRoute(context.Context, tmuxCommandRunner, agentPaneBinding) error {
+	return errDoctorRegistryAuditOffline
+}
+
+// registryAuditAgentLauncher is the one launcher the audit plans with.
+func (c *doctorCommand) registryAuditAgentLauncher() topologyAgentLauncher {
+	return doctorAuditAgentLauncher{enabled: c.enabledAgents}
+}
+
 // evaluateRegistryInvariants counts the admission difference between what the
 // Registry writer accepts and what the materializer can build.
 //
@@ -139,7 +195,7 @@ func (c *doctorCommand) evaluateRegistryInvariants() []doctorFinding {
 	reasons := map[string]map[string]int{}
 	for i := range registry.Projects {
 		plan, err := planRegistryTopology(ctx, runner, registry,
-			selector.UIDPrefix+registry.Projects[i].Metadata.UID, reconciler, nil, target, nil)
+			selector.UIDPrefix+registry.Projects[i].Metadata.UID, reconciler, nil, target, c.registryAuditAgentLauncher())
 		if err != nil || plan == nil {
 			return []doctorFinding{doctorRegistryUnavailableFinding()}
 		}
