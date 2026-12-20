@@ -813,6 +813,7 @@ WriteShellAppConfig	Internal configuration-generation compatibility entrypoint r
 WriteTmuxAppConfig	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 WriteUsage	Public v0 route usage SDK entrypoint for external frontends (Backlog 822 Task 1); the binary does not import pkg/projmux, covered by TestPublicUsageEqualsCatalogRoute and TestPublicUsageEdges.
 accountRefusal	Public v0 provider account catalog SDK entrypoint or refusal adapter retained for external consumers; covered by CLI/SDK parity, public field coverage, and GOWORK=off consumer fixtures.
+agentCommand.acceptDeferredUserTurn	Test-only wrapper of the deferred first-input accept (claim read, then the shared stop and live check) retained for TestDeferredClaudeRelaunchGoUserWinsPendingSlotActualCLI, which calls it under a held claim guard; the CLI runs acceptDeferredUserClaim.
 agentCommand.callProcessForegroundAction	Existing typed process foreground caller retained for external consumer compatibility and isolated process receipt parity tests; no additional delivery policy.
 agentCommand.callProcessUserDelivery	Typed caller retained for an external foreign-owned Codex user-input consumer to obtain actual Mode/Operation/TurnID once, without replay or fallback; explicit public Turn intent stays unchanged.
 agentCommand.callProcessUserInput	Existing typed process foreground caller retained for external consumer compatibility and isolated process receipt parity tests; no additional delivery policy.

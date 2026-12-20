@@ -283,10 +283,8 @@ func (c *agentCommand) runTurnInput(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if args[0] == "start" {
-		if handled, err := c.startDeferredUserTurn(reg, a, text, stdout); handled || err != nil {
-			return err
-		}
+	if handled, err := c.startDeferredUserTurn(args[0], reg, a, text, stdout); handled || err != nil {
+		return err
 	}
 	r, err := c.turnService().Execute(context.Background(), reg, a, mutationruntime.TurnRequest{Action: args[0], Text: text})
 	if err != nil {
