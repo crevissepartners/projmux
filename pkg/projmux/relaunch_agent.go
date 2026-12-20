@@ -82,110 +82,105 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 		return out, resourceRefusal(err)
 	}
 	target, _ := reg.Agent(selected.Matches[0].UID)
-	processSource := false
-	for _, p := range reg.PanesOf(target.Metadata.UID) {
-		if p.Spec.Runtime.EffectiveKind() == metadata.RuntimeProcess {
-			processSource = true
-		}
-	}
-	// An unfinished Codex host transfer journal takes precedence over the
-	// ordinary tmux relaunch, as in the CLI; only the executable's CLI code
-	// refuses or recovers it.
-	pendingTransfer := false
-	if target.Spec.Provider == "codex" {
-		_, statErr := os.Lstat(runtime.CodexHostTransferPath(c.paths.StateDir, target.Metadata.UID))
-		pendingTransfer = !errors.Is(statErr, os.ErrNotExist)
-	}
-	if q.AllowHostLost && (!processSource || pendingTransfer || (q.Host != "" && q.Host != "process")) {
-		return out, &Refusal{Code: CodeRelaunchRequestInvalid, AgentUID: target.Metadata.UID, message: "RelaunchAgentRequest.AllowHostLost recovers a process Agent on its own host only"}
-	}
-	if q.Prepare && (!processSource || pendingTransfer || metadata.NormalizeProvider(target.Spec.Provider) != "claude" || strings.TrimSpace(q.Prompt) != "" || !q.Detach || (q.Host != "" && q.Host != "process")) {
-		return out, &Refusal{Code: CodeRelaunchRequestInvalid, AgentUID: target.Metadata.UID, message: "RelaunchAgentRequest.Prepare requires a same-host process Claude relaunch with Detach and an empty Prompt"}
-	}
-	if processSource || pendingTransfer || (q.Host != "" && q.Host != "tmux") {
-		if processSource && q.Host != "tmux" {
-			q.SocketPath = requestSocket
-		}
-		return c.relaunchProcessAgent(ctx, q, target.Clone(), reg, pendingTransfer)
-	}
-	if q.Detach || q.Prompt != "" || q.Binding != (core.ProcessBinding{}) {
-		return out, &Refusal{Code: CodeRelaunchRequestInvalid, message: "RelaunchAgentRequest process inputs require a process destination or source"}
-	}
-
-	refuse := func(reason, detail string) error {
-		return &Refusal{Code: Code(reason), message: fmt.Sprintf("agent relaunch: agent/%s %s (%s); nothing was changed", target.Metadata.Name, detail, reason)}
-	}
-	provider := metadata.NormalizeProvider(target.Spec.Provider)
-	if provider == "" && target.Status.SessionRef != nil {
-		provider = metadata.NormalizeProvider(target.Status.SessionRef.Provider)
-	}
-	if provider != "claude" && provider != "codex" {
-		return out, refuse(string(CodeRelaunchProviderUnsupported), fmt.Sprintf("is a %q Agent; --model and --effort apply only to --provider claude or codex", target.Spec.Provider))
-	}
-	if err := (runtime.AgentInputFields{Prefix: "RelaunchAgentRequest"}).RequireLaunchOptions("agent relaunch", provider, q.Model, q.Effort, false, "nothing was changed"); err != nil {
-		return out, &Refusal{Code: CodeRelaunchRequestInvalid, message: err.Error(), cause: err}
-	}
-	tokens := runtime.AgentRestartTokens{Busy: string(CodeRelaunchAgentBusy), NoConversation: string(CodeRelaunchNoConversation), Phase: func(p metadata.AgentPhase) string {
-		return fmt.Sprintf("is %s; only a Running, Offline, or Failed Agent is relaunched", p)
-	}}
-	p := runtime.AgentRestartPlan{Target: target.Clone(), Provider: provider, Interaction: target.EffectiveInteraction(time.Now()).Kind}
-	if err := p.CheckTarget(reg, tokens, refuse); err != nil {
-		return out, err
-	}
-	settings := runtime.AgentSettingsRequest{Model: q.Model, Effort: q.Effort, Profile: q.Profile, Instructions: q.Instructions, Reset: q.Reset, Source: metadata.SettingSourceRelaunch}
-	paths := func() (config.Paths, error) { return c.paths, nil }
-	guidance := &runtime.GuidanceService{Paths: paths}
-	err = p.Plan(settings, runtime.AgentRestartPlanning{
-		Tokens: tokens, Refuse: refuse,
-		Predict: func(pane string) (runtime.AgentResumePlan, error) {
-			predicted := reg.Clone()
-			if pane != "" {
-				s := mutations.NewStore("")
-				if err := s.Mutator().DeletePane(&predicted, pane); err != nil {
-					return runtime.AgentResumePlan{}, err
-				}
-			}
-			a, ok := predicted.Agent(target.Metadata.UID)
-			if !ok {
-				return runtime.AgentResumePlan{}, errors.New("target Agent disappeared")
-			}
-			plan, err := runtime.BuildAgentResumePlan("agent resume", predicted, a)
-			if err != nil {
-				return plan, err
-			}
-			project, _ := predicted.Project(plan.ProjectUID)
-			plan.Workspace, err = runtime.ResolveAgentWorkspaceFor("agent resume", predicted, *project, plan.Provider, plan.Workspace.CWD, plan.Workspace.AdditionalWritableRoots)
-			return plan, err
-		},
-		ResolveSettings: func(plan runtime.AgentResumePlan, q runtime.AgentSettingsRequest) (runtime.AgentSettingsLaunch, error) {
-			// A Codex relaunch plans its prompt parts and managed base as the CLI
-			// tmux relaunch does.
-			if provider == "codex" {
-				q, _, _ = runtime.RelaunchSettingsRequest(q, runtime.RelaunchSettingsTarget{Provider: provider, Host: "tmux", Project: plan.Project, Annotations: target.Metadata.Annotations}, guidance)
-			} else if !plan.DialogueReplyOnly {
-				q = q.WithPromptParts(guidance.PlanAgentGuidance(provider, target.Metadata.Annotations), guidance.PlanProjectLinks(provider, plan.Project, target.Metadata.Annotations))
-			}
-			settings, err := runtime.ResolveAgentSettings(c.paths, provider, target.Metadata.Annotations, q)
-			if provider == "codex" && err == nil {
-				settings.ManagedBase, err = guidance.PlanManagedCodexBase(plan.Project, target.Metadata.UID, target.Metadata.Annotations, settings)
-			}
-			return settings, err
-		},
-		PreflightCodex: func(plan runtime.AgentResumePlan, s runtime.AgentSettingsLaunch) error {
-			if _, _, err := runtime.NativeCodexResumeProfile(paths, s.LaunchAnnotations(plan.Annotations), plan.ProjectUID); err != nil {
-				return refuse(string(CodeRelaunchNoConversation), "cannot be resumed: "+err.Error())
-			}
-			if err := runtime.ValidateStoredCodexNativeResumeRoute(plan.Ref); err != nil {
-				return refuse(string(CodeRelaunchNoConversation), "cannot be resumed: "+err.Error())
-			}
-			return relaunchCodexPolicy(plan, s, paths, refuse)
+	verdict, err := runtime.JudgeRelaunchRoute(runtime.RelaunchRouteRequest{
+		Surface: runtime.RelaunchSurfaceSDK, Registry: reg, Target: *target,
+		Host: q.Host, Detach: q.Detach, PromptGiven: q.Prompt != "", PromptHasText: strings.TrimSpace(q.Prompt) != "", BindingGiven: q.Binding != (core.ProcessBinding{}),
+		AllowHostLost: q.AllowHostLost, Prepare: q.Prepare,
+		PendingCodexTransfer: func() (bool, error) {
+			_, statErr := os.Lstat(runtime.CodexHostTransferPath(c.paths.StateDir, target.Metadata.UID))
+			return !errors.Is(statErr, os.ErrNotExist), nil
 		},
 	})
 	if err != nil {
 		return out, err
 	}
+	switch verdict.Refusal {
+	case runtime.RelaunchRefusalHostLostScope:
+		return out, &Refusal{Code: CodeRelaunchRequestInvalid, AgentUID: target.Metadata.UID, message: "RelaunchAgentRequest.AllowHostLost recovers a process Agent on its own host only"}
+	case runtime.RelaunchRefusalPrepareScope:
+		return out, &Refusal{Code: CodeRelaunchRequestInvalid, AgentUID: target.Metadata.UID, message: "RelaunchAgentRequest.Prepare requires a same-host process Claude relaunch with Detach and an empty Prompt"}
+	case runtime.RelaunchRefusalProcessInputs:
+		return out, &Refusal{Code: CodeRelaunchRequestInvalid, message: "RelaunchAgentRequest process inputs require a process destination or source"}
+	}
+	if verdict.Route == runtime.RelaunchRouteProcess {
+		if verdict.ProcessSource && q.Host != "tmux" {
+			q.SocketPath = requestSocket
+		}
+		return c.relaunchProcessAgent(ctx, q, target.Clone(), reg, verdict.PendingTransfer)
+	}
+
+	refuse := func(reason, detail string) error {
+		return &Refusal{Code: Code(reason), message: fmt.Sprintf("agent relaunch: agent/%s %s (%s); nothing was changed", target.Metadata.Name, detail, reason)}
+	}
+	tokens := runtime.AgentRestartTokens{Busy: string(CodeRelaunchAgentBusy), NoConversation: string(CodeRelaunchNoConversation), Phase: func(p metadata.AgentPhase) string {
+		return fmt.Sprintf("is %s; only a Running, Offline, or Failed Agent is relaunched", p)
+	}}
+	settings := runtime.AgentSettingsRequest{Model: q.Model, Effort: q.Effort, Profile: q.Profile, Instructions: q.Instructions, Reset: q.Reset, Source: metadata.SettingSourceRelaunch}
+	paths := func() (config.Paths, error) { return c.paths, nil }
+	guidance := &runtime.GuidanceService{Paths: paths}
+	provider := runtime.RelaunchAgentProvider(*target)
+	judgment, err := runtime.JudgeTmuxRelaunch(runtime.TmuxRelaunchRequest{
+		Registry: reg, Target: target.Clone(), Interaction: target.EffectiveInteraction(time.Now()).Kind,
+		Fields:              runtime.AgentInputFields{Prefix: "RelaunchAgentRequest"},
+		ProviderUnsupported: string(CodeRelaunchProviderUnsupported),
+		Model:               q.Model, Effort: q.Effort, Settings: settings, DryRun: q.DryRun,
+		Tokens: tokens, Refuse: refuse,
+		Planning: runtime.AgentRestartPlanning{
+			Predict: func(pane string) (runtime.AgentResumePlan, error) {
+				predicted := reg.Clone()
+				if pane != "" {
+					s := mutations.NewStore("")
+					if err := s.Mutator().DeletePane(&predicted, pane); err != nil {
+						return runtime.AgentResumePlan{}, err
+					}
+				}
+				a, ok := predicted.Agent(target.Metadata.UID)
+				if !ok {
+					return runtime.AgentResumePlan{}, errors.New("target Agent disappeared")
+				}
+				plan, err := runtime.BuildAgentResumePlan("agent resume", predicted, a)
+				if err != nil {
+					return plan, err
+				}
+				project, _ := predicted.Project(plan.ProjectUID)
+				plan.Workspace, err = runtime.ResolveAgentWorkspaceFor("agent resume", predicted, *project, plan.Provider, plan.Workspace.CWD, plan.Workspace.AdditionalWritableRoots)
+				return plan, err
+			},
+			ResolveSettings: func(plan runtime.AgentResumePlan, q runtime.AgentSettingsRequest) (runtime.AgentSettingsLaunch, error) {
+				// A Codex relaunch plans its prompt parts and managed base as the CLI
+				// tmux relaunch does.
+				if provider == "codex" {
+					q, _, _ = runtime.RelaunchSettingsRequest(q, runtime.RelaunchSettingsTarget{Provider: provider, Host: "tmux", Project: plan.Project, Annotations: target.Metadata.Annotations}, guidance)
+				} else if !plan.DialogueReplyOnly {
+					q = q.WithPromptParts(guidance.PlanAgentGuidance(provider, target.Metadata.Annotations), guidance.PlanProjectLinks(provider, plan.Project, target.Metadata.Annotations))
+				}
+				settings, err := runtime.ResolveAgentSettings(c.paths, provider, target.Metadata.Annotations, q)
+				if provider == "codex" && err == nil {
+					settings.ManagedBase, err = guidance.PlanManagedCodexBase(plan.Project, target.Metadata.UID, target.Metadata.Annotations, settings)
+				}
+				return settings, err
+			},
+			PreflightCodex: func(plan runtime.AgentResumePlan, s runtime.AgentSettingsLaunch) error {
+				if _, _, err := runtime.NativeCodexResumeProfile(paths, s.LaunchAnnotations(plan.Annotations), plan.ProjectUID); err != nil {
+					return refuse(string(CodeRelaunchNoConversation), "cannot be resumed: "+err.Error())
+				}
+				if err := runtime.ValidateStoredCodexNativeResumeRoute(plan.Ref); err != nil {
+					return refuse(string(CodeRelaunchNoConversation), "cannot be resumed: "+err.Error())
+				}
+				return relaunchCodexPolicy(plan, s, paths, refuse)
+			},
+		},
+	})
+	var launchOptions *runtime.TmuxRelaunchLaunchOptionsError
+	if errors.As(err, &launchOptions) {
+		return out, &Refusal{Code: CodeRelaunchRequestInvalid, message: launchOptions.Error(), cause: launchOptions.Err}
+	}
+	if err != nil {
+		return out, err
+	}
+	p := judgment.Plan
 	out = core.RelaunchAgentResult{AgentUID: target.Metadata.UID, AgentName: target.Metadata.Name, Provider: provider, Phase: core.AgentPhase(target.Status.Phase), Interaction: string(p.Interaction), PaneUID: p.PaneUID, ConversationID: p.Resume.ConversationID, CurrentModel: target.Metadata.Annotations[metadata.AnnotationAgentModel], CurrentEffort: target.Metadata.Annotations[metadata.AnnotationAgentEffort], DryRun: q.DryRun, Restart: p.Running, ConfirmationRequired: p.ConfirmationRequired(), CurrentSettings: publicRelaunchSettings(p.Settings.Resolution.Current), NewSettings: publicRelaunchSettings(p.Settings.Resolution.New), RelaunchReasons: append([]string{}, p.Settings.Resolution.Reasons...)}
-	out.Outcome = p.RelaunchDisposition(settings, q.DryRun)
+	out.Outcome = judgment.Disposition
 	if out.Outcome == "unchanged" {
 		out.Unchanged = true
 		out.Restart = false

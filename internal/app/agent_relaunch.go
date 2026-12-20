@@ -185,28 +185,37 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) erro
 }
 
 func (c *agentCommand) dispatchRelaunch(registry coremetadata.Registry, target coremetadata.Agent, request agentRelaunchRequest, stdout, stderr io.Writer) error {
-	if err := refuseRelaunchDetach(registry, target, request); err != nil {
+	verdict, err := mutationruntime.JudgeRelaunchRoute(mutationruntime.RelaunchRouteRequest{
+		Surface: mutationruntime.RelaunchSurfaceCLI, Registry: registry, Target: target,
+		Host: request.host, Detach: request.detach, PromptGiven: len(request.prompt) > 0,
+		PendingCodexTransfer: func() (bool, error) {
+			_, pending, err := c.pendingCodexHostTransfer(target)
+			return pending != nil, err
+		},
+		Admit: func() (bool, error) {
+			_, handled, err := c.processRuntime.admit(registry, target.Status.PaneRef, resourcegraph.ProcessRelaunch)
+			return handled, err
+		},
+	})
+	if err != nil {
 		return err
 	}
-	// An offline source still has a tmux recipe. Its pending host-transfer
-	// journal must take precedence over the ordinary same-host relaunch route.
-	if _, pending, err := c.pendingCodexHostTransfer(target); err != nil {
-		return err
-	} else if pending != nil {
-		return c.runCodexHostRelaunch(registry, target, request, stdout, stderr)
-	}
-	current := relaunchCurrentHost(registry, target)
-	if request.host != "" && request.host != current {
-		return c.runHostRelaunch(registry, target, request, stdout, stderr)
-	}
-	if pane, ambiguous := processResumePane(registry, target.Metadata.UID); pane != nil && !ambiguous && (target.Spec.Provider == aiModeClaude || target.Spec.Provider == aiModeCodex) {
-		return c.runProcessRelaunch(registry, target, *pane, request, stdout, stderr)
-	}
-	if _, handled, err := c.processRuntime.admit(registry, target.Status.PaneRef, resourcegraph.ProcessRelaunch); handled {
-		return err
-	}
-	if len(request.prompt) > 0 {
+	switch verdict.Refusal {
+	case mutationruntime.RelaunchRefusalDetachNeedsProcess:
+		return usageError("agent relaunch: --detach requires a process destination; nothing was changed")
+	case mutationruntime.RelaunchRefusalPromptNeedsProcess:
 		return usageError("agent relaunch: a first prompt applies only to process agents; nothing was changed")
+	}
+	switch verdict.Route {
+	case mutationruntime.RelaunchRouteCodexHostTransfer:
+		return c.runCodexHostRelaunch(registry, target, request, stdout, stderr)
+	case mutationruntime.RelaunchRouteHostChange:
+		return c.runHostRelaunch(registry, target, request, stdout, stderr)
+	case mutationruntime.RelaunchRouteProcess:
+		pane, _ := processResumePane(registry, target.Metadata.UID)
+		return c.runProcessRelaunch(registry, target, *pane, request, stdout, stderr)
+	case mutationruntime.RelaunchRouteHandled:
+		return nil
 	}
 	return c.runTmuxRelaunch(registry, target, request, stdout, stderr)
 }
@@ -214,7 +223,7 @@ func (c *agentCommand) dispatchRelaunch(registry coremetadata.Registry, target c
 // refuseRelaunchDetach is the first relaunch refusal: a detached relaunch
 // needs a process destination.
 func refuseRelaunchDetach(registry coremetadata.Registry, target coremetadata.Agent, request agentRelaunchRequest) error {
-	if request.detach && cmp.Or(request.host, relaunchCurrentHost(registry, target)) != "process" {
+	if mutationruntime.RelaunchDetachNeedsProcess(registry, target.Metadata.UID, request.host, request.detach) {
 		return usageError("agent relaunch: --detach requires a process destination; nothing was changed")
 	}
 	return nil
@@ -231,18 +240,22 @@ func (c *agentCommand) runTmuxRelaunch(registry coremetadata.Registry, target co
 	provider := mutationruntime.RelaunchAgentProvider(target)
 	restart := c.newAgentRestart(spelling, registry, target, provider, relaunchTokens, refuse)
 	restart.comparesPromptParts = true
-	if provider != aiModeClaude && provider != aiModeCodex {
-		return refuse(relaunchReasonProviderUnsupported, fmt.Sprintf("is a %q Agent; --model and --effort apply only to --provider %s or %s", target.Spec.Provider, aiModeClaude, aiModeCodex))
+	judgment, err := mutationruntime.JudgeTmuxRelaunch(mutationruntime.TmuxRelaunchRequest{
+		Registry: registry, Target: target, Interaction: restart.interaction,
+		ProviderUnsupported: relaunchReasonProviderUnsupported,
+		Model:               request.model, Effort: request.effort, Settings: request.settings().shared(), DryRun: request.dryRun,
+		Tokens: restart.sharedTokens(), Refuse: refuse,
+		Planning: c.restartPlanning(restart, request.socket),
+	})
+	var launchOptions *mutationruntime.TmuxRelaunchLaunchOptionsError
+	if errors.As(err, &launchOptions) {
+		return launchOptions.Err
 	}
-	if err := requireLaunchOptions(spelling, provider, request.model, request.effort, false, "nothing was changed"); err != nil {
+	if err != nil {
 		return err
 	}
-	if err := restart.checkTarget(); err != nil {
-		return err
-	}
-	if err := c.plan(restart, request.settings(), request.socket); err != nil {
-		return err
-	}
+	restart.running, restart.paneUID, restart.paneName = judgment.Plan.Running, judgment.Plan.PaneUID, judgment.Plan.PaneName
+	restart.settings = localAgentSettingsLaunch(judgment.Plan.Settings)
 	settings := restart.settings.resolution
 	running := restart.running
 	result := agentRelaunchResult{
@@ -252,7 +265,7 @@ func (c *agentCommand) runTmuxRelaunch(registry coremetadata.Registry, target co
 		CurrentEffort: target.Metadata.Annotations[coremetadata.AnnotationAgentEffort], CurrentModel: target.Metadata.Annotations[coremetadata.AnnotationAgentModel],
 		NewEffort: request.effort, NewModel: request.model,
 		Restart:              running,
-		ConfirmationRequired: restart.confirmationRequired(),
+		ConfirmationRequired: judgment.ConfirmationRequired,
 		CurrentSettings:      settings.Current,
 		NewSettings:          settings.New,
 		RelaunchReasons:      append([]string{}, settings.Reasons...),
@@ -263,16 +276,13 @@ func (c *agentCommand) runTmuxRelaunch(registry coremetadata.Registry, target co
 	// requested, not necessarily the one the provider runs now (a `/model`
 	// switch inside the session is not observed), so matching the record
 	// cannot prove nothing would change.
-	if restart.sharedRestart().RelaunchDisposition(request.settings().shared(), request.dryRun) == personaOutcomeUnchanged {
+	if judgment.Disposition == personaOutcomeUnchanged {
 		result.Outcome, result.Unchanged, result.Restart, result.ConfirmationRequired = personaOutcomeUnchanged, true, false, false
 		result.NewPaneUID = restart.paneUID
 		return writeAgentRelaunchResult(stdout, request, result)
 	}
 	if request.dryRun {
-		result.Outcome = personaOutcomeWouldResume
-		if running {
-			result.Outcome = personaOutcomeWouldRestart
-		}
+		result.Outcome = judgment.Disposition
 		return writeAgentRelaunchResult(stdout, request, result)
 	}
 	var beforeStop func() error
