@@ -82,14 +82,19 @@ func (c *Client) turn(ctx context.Context, req core.TurnRequest, action string) 
 	// A Claude start for a resumable Agent with a live claim is the command's
 	// deferred first-input lane, which starts a provider lifetime. SDK input
 	// never enters it. Every other call ignores the claim, as the command does.
-	if action == "start" && a.Spec.Provider == "claude" && runtime.ProcessResumeCandidateToken(reg, a.Metadata.UID) == "" {
-		claim, err := runtime.ReadDeferredClaim(runtime.DeferredClaimPath(store.PathFor(c.paths.StateDir), a.Metadata.UID))
-		if err != nil {
-			return out, turnRefusal(err, out)
-		}
-		if !claim.StopRequested && runtime.DeferredClaimLive(claim) {
-			return out, &Refusal{Code: CodeTurnDeferredUnsupported, AgentUID: a.Metadata.UID, message: "SDK turn control does not start a child-free deferred claim"}
-		}
+	verdict, err := runtime.JudgeDeferredFirstInput(runtime.DeferredFirstInputJudgment{
+		Action:   action,
+		Registry: reg,
+		Agent:    *a,
+		ReadClaim: func() (runtime.DeferredClaimRecord, error) {
+			return runtime.ReadDeferredClaim(runtime.DeferredClaimPath(store.PathFor(c.paths.StateDir), a.Metadata.UID))
+		},
+	})
+	if err != nil {
+		return out, turnRefusal(err, out)
+	}
+	if verdict.Lane == runtime.DeferredFirstInputDeferred {
+		return out, &Refusal{Code: CodeTurnDeferredUnsupported, AgentUID: a.Metadata.UID, message: "SDK turn control does not start a child-free deferred claim"}
 	}
 	if pane, ok := reg.Pane(a.Status.PaneRef); ok {
 		out.Generation = pane.Status.Activation.Generation

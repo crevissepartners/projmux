@@ -14,6 +14,7 @@ import (
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
 const deferredUserDeadline = 30 * time.Second
@@ -193,15 +194,35 @@ func (claim *deferredProcessClaim) takeDeferredInput(ctx context.Context) (*defe
 	return input, nil
 }
 
-func (c *agentCommand) startDeferredUserTurn(reg coremetadata.Registry, agent coremetadata.Agent, text string, stdout io.Writer) (bool, error) {
-	if agent.Spec.Provider != aiModeClaude || processResumeCandidateToken(reg, agent.Metadata.UID) != "" {
-		return false, nil
-	}
-	unlock, err := lockDeferredClaim(c.deferredClaimPath(agent.Metadata.UID))
+func (c *agentCommand) startDeferredUserTurn(action string, reg coremetadata.Registry, agent coremetadata.Agent, text string, stdout io.Writer) (bool, error) {
+	var unlock func()
+	verdict, err := mutationruntime.JudgeDeferredFirstInput(mutationruntime.DeferredFirstInputJudgment{
+		Action:   action,
+		Registry: reg,
+		Agent:    agent,
+		ReadClaim: func() (deferredClaimRecord, error) {
+			path := c.deferredClaimPath(agent.Metadata.UID)
+			release, err := lockDeferredClaim(path)
+			if err != nil {
+				return deferredClaimRecord{}, err
+			}
+			unlock = release
+			return readDeferredClaim(path)
+		},
+	})
 	if err != nil {
+		if unlock != nil {
+			unlock()
+		}
 		return true, err
 	}
-	input, handled, err := c.acceptDeferredUserTurn(agent.Metadata.UID, text)
+	if verdict.Lane != mutationruntime.DeferredFirstInputDeferred {
+		if unlock != nil {
+			unlock()
+		}
+		return false, nil
+	}
+	input, handled, err := c.acceptDeferredUserClaim(agent.Metadata.UID, text, verdict.Claim)
 	unlock()
 	if err != nil || !handled {
 		return handled, err
@@ -245,9 +266,15 @@ func (c *agentCommand) acceptDeferredUserTurn(uid, text string) (*deferredUserIn
 	if err != nil {
 		return nil, true, err
 	}
-	if claim.StopRequested || !deferredClaimLive(claim) {
+	if !mutationruntime.DeferredClaimStartsFirstInput(claim) {
 		return nil, false, nil
 	}
+	return c.acceptDeferredUserClaim(uid, text, claim)
+}
+
+// acceptDeferredUserClaim carries the deferred lane once the judgment chose it
+// for the claim read under the claim guard.
+func (c *agentCommand) acceptDeferredUserClaim(uid, text string, claim deferredClaimRecord) (*deferredUserInput, bool, error) {
 	registry, err := c.loadRegistry()
 	if err != nil {
 		return nil, true, err
