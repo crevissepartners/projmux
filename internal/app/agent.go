@@ -451,9 +451,10 @@ func (c *agentCommand) resumeResolvedAgent(fs *flag.FlagSet, flags resourceQuery
 }
 
 // prepareResume fixes one rebind of agent from the read-only registry: the
-// resume plan and the Agent's effective workspace. It reads nothing but
-// registry and writes nothing, so `agent persona` can run it against a
-// predicted registry before it changes anything.
+// resume plan and the Agent's effective workspace. It reads the registry
+// snapshot and checks the real workspace paths, and it writes and launches
+// nothing, so `agent persona` can run it against a predicted registry before it
+// changes anything.
 func (c *agentCommand) prepareResume(spelling string, registry coremetadata.Registry, agent *coremetadata.Agent, retiringProcess ...bool) (agentResumePlan, error) {
 	plan, _, err := mutationruntime.PrepareAgentResume(mutationruntime.ResumeAgentPreparation{Spelling: spelling, Registry: registry, Agent: agent, Retiring: retiringProcess, ResolveWorkspace: c.resolveWorkspace})
 	if err != nil {

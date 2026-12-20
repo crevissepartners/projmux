@@ -3,6 +3,7 @@ package runtime
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -64,21 +65,24 @@ func TestJudgeResumeAgentTable(t *testing.T) {
 
 		wantText string
 
+		wantUsage bool
+
 		wantAfter int
 
 		wantResolve int
 	}{
 		{name: "pass", wantStage: ResumeAgentNone, wantAfter: 1, wantResolve: 1},
-		{name: "validate phase", mutate: func(_ *coremetadata.Registry, a *coremetadata.Agent) { a.Status.Phase = coremetadata.PhaseRunning }, wantStage: ResumeAgentValidate, wantText: "resume only rebinds"},
-		{name: "validate reply only launch fixed", mutate: resumeJudgeReplyOnly, model: "opus", wantStage: ResumeAgentValidate, wantText: "reply-only-launch-fixed"},
-		{name: "validate before plan", mutate: resumeJudgeRunningWithoutRef, wantStage: ResumeAgentValidate, wantText: "resume only rebinds"},
+		{name: "validate phase", mutate: func(_ *coremetadata.Registry, a *coremetadata.Agent) { a.Status.Phase = coremetadata.PhaseRunning }, wantUsage: true, wantStage: ResumeAgentValidate, wantText: "resume only rebinds"},
+		{name: "validate reply only launch fixed", mutate: resumeJudgeReplyOnly, model: "opus", wantUsage: true, wantStage: ResumeAgentValidate, wantText: "reply-only-launch-fixed"},
+		{name: "validate before plan", mutate: resumeJudgeRunningWithoutRef, wantUsage: true, wantStage: ResumeAgentValidate, wantText: "resume only rebinds"},
 		{name: "plan no session ref", mutate: func(_ *coremetadata.Registry, a *coremetadata.Agent) { a.Status.SessionRef = nil }, wantStage: ResumeAgentPlan, wantText: "no provider session ref"},
 		{name: "plan provider mismatch", mutate: func(_ *coremetadata.Registry, a *coremetadata.Agent) { a.Spec.Provider = "codex" }, wantStage: ResumeAgentPlan, wantText: "mismatched conversation"},
 		{name: "plan surviving pane", mutate: resumeJudgeSurvivingPane, wantStage: ResumeAgentPlan, wantText: "still owns managed pane"},
-		{name: "plan dangling anchor", mutate: resumeJudgeNoAnchor, wantStage: ResumeAgentPlan, wantText: "no anchorPaneRef"},
+		{name: "plan dangling anchor", mutate: resumeJudgeNoAnchor, wantUsage: true, wantStage: ResumeAgentPlan, wantText: "no anchorPaneRef"},
 		{name: "after plan step", afterErr: true, wantStage: ResumeAgentAfterPlan, wantText: "route unavailable", wantAfter: 1},
 		{name: "project disappeared", dropProject: true, wantStage: ResumeAgentProject, wantText: "disappeared", wantAfter: 1},
 		{name: "workspace", workspaceErr: true, wantStage: ResumeAgentWorkspace, wantText: "workspace refused", wantAfter: 1, wantResolve: 1},
+		{name: "order after plan step before project", afterErr: true, dropProject: true, wantStage: ResumeAgentAfterPlan, wantText: "route unavailable", wantAfter: 1},
 		{name: "order after plan step before workspace", afterErr: true, workspaceErr: true, wantStage: ResumeAgentAfterPlan, wantText: "route unavailable", wantAfter: 1},
 		{name: "order plan before after plan step", mutate: func(_ *coremetadata.Registry, a *coremetadata.Agent) { a.Status.SessionRef = nil }, afterErr: true, workspaceErr: true, wantStage: ResumeAgentPlan, wantText: "no provider session ref"},
 	}
@@ -117,6 +121,9 @@ func TestJudgeResumeAgentTable(t *testing.T) {
 			}
 			if tc.wantText != "" && !strings.Contains(err.Error(), tc.wantText) {
 				t.Fatalf("err = %q, want it to contain %q", err, tc.wantText)
+			}
+			if err != nil && coremetadata.IsUsageError(err) != tc.wantUsage {
+				t.Fatalf("usage error = %t, want %t (err %v)", coremetadata.IsUsageError(err), tc.wantUsage, err)
 			}
 			if after != tc.wantAfter || resolve != tc.wantResolve {
 				t.Fatalf("after plan calls = %d, workspace calls = %d; want %d and %d", after, resolve, tc.wantAfter, tc.wantResolve)
@@ -176,6 +183,12 @@ func TestJudgeResumeAgentMergesTheRequest(t *testing.T) {
 				return coremetadata.AgentWorkspace{CWD: owner.Spec.Root + "/resolved"}, nil
 			}
 			plan, stage, err := JudgeResumeAgent(in)
+			if tc.reply && runtime.GOOS != "linux" {
+				if stage != ResumeAgentValidate || err == nil || !strings.Contains(err.Error(), "requires Linux") || gotProvider != "" {
+					t.Fatalf("judgment = %q, %v, resolver read %q; want a validate refusal that needs Linux and no workspace read", stage, err, gotProvider)
+				}
+				return
+			}
 			if stage != ResumeAgentNone || err != nil {
 				t.Fatalf("judgment = %q, %v; want a pass", stage, err)
 			}

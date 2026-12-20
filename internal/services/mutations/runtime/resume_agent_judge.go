@@ -53,9 +53,10 @@ type ResumeAgentPreparation struct {
 
 // PrepareAgentResume fixes one rebind of an Agent from the read-only registry:
 // the resume plan, the caller's own step, the owning Project, the Agent's
-// effective workspace, and the reply-only activation it records. It reads
-// nothing but the registry and writes nothing. The first refusal wins and names
-// its stage; nothing after it is read.
+// effective workspace, and the reply-only activation it records. It reads the
+// Registry snapshot and checks the real workspace paths (os.Stat and
+// EvalSymlinks), and it writes and launches nothing. The first refusal wins and
+// names its stage; nothing after it is read.
 func PrepareAgentResume(in ResumeAgentPreparation) (AgentResumePlan, ResumeAgentStage, error) {
 	plan, err := BuildAgentResumePlan(in.Spelling, in.Registry, in.Agent, in.Retiring...)
 	if err != nil {
