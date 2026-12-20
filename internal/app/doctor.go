@@ -47,6 +47,10 @@ type doctorCommand struct {
 	// diagnostics on a machine that never created a Project does not create the
 	// state directory as a side effect.
 	readRegistry func() (coremetadata.Registry, error)
+	// enabledAgents is the Settings enabled-agents read the invariant audit's
+	// Agent launcher answers its gate from. A nil seam means the defaults, so a
+	// stub never reads the machine's own Settings.
+	enabledAgents func() []config.AIAgentProvider
 	// codexEndpointDomain resolves the existing canonical Codex state root without creating it.
 	codexEndpointDomain func() (string, error)
 	// hookRecords reads the tail of the provider hook ingest log. It is one
@@ -181,6 +185,7 @@ func newDoctorCommand() *doctorCommand {
 	c.resolveGeneratedConfig = func() (string, error) { return doctorGeneratedConfigPath(c.getenv, os.UserHomeDir) }
 	c.readGeneratedConfig = doctorReadRegularFileBounded
 	c.readRegistry = snapshotResourceRegistry
+	c.enabledAgents = func() []config.AIAgentProvider { return aiEnabledAgents(os.UserHomeDir, c.getenv) }
 	c.codexEndpointDomain = func() (string, error) {
 		return defaultCodexStateDomainID(c.getenv, os.UserHomeDir)
 	}
