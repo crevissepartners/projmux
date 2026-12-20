@@ -6,24 +6,31 @@ import (
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
-func (c *deleteCommand) deleteExecutor(target tmuxTransport) *mutationruntime.DeleteExecutor {
-	e := &mutationruntime.DeleteExecutor{Windows: c.windows, NewOperationID: c.newOperationID, MapError: MapMetadataError, Via: c.deletionVia(), Actor: func(r *coremetadata.Registry) DeletionActor { return c.observeDeletionActor(target, r) }}
+func (c *deleteCommand) deleteExecutor(kind coremetadata.Kind, target tmuxTransport) *mutationruntime.DeleteExecutor {
+	spec := mutationruntime.DeleteExecutorSpec{
+		Kind:           kind,
+		Windows:        c.windows,
+		NewOperationID: c.newOperationID,
+		MapError:       MapMetadataError,
+		Via:            c.deletionVia(),
+		Actor:          func(r *coremetadata.Registry) DeletionActor { return c.observeDeletionActor(target, r) },
+	}
 	if c.store != nil {
-		e.Process = c.windowProcessDeleter().shared()
-		e.Mutate = c.store.mutate
-		e.Update = c.store.update
-		e.Mutator = c.store.mutator
-		e.StateDir = c.store.stateDir
+		spec.Process = c.windowProcessDeleter().shared()
+		spec.Mutate = c.store.mutate
+		spec.Update = c.store.update
+		spec.Mutator = c.store.mutator
+		spec.StateDir = c.store.stateDir
 	}
 	if c.panes != nil {
-		e.Panes = mutationruntime.PaneDeleteRuntime{Preflight: c.panes.preflight, PrepareReplacements: c.panes.prepareReplacements, RollbackReplacements: c.panes.rollbackReplacements, Kill: c.panes.kill, TombstoneSelfKill: c.panes.tombstoneSelfKill, RestoreSelfKill: c.panes.restoreSelfKill}
+		spec.Panes = mutationruntime.PaneDeleteRuntime{Preflight: c.panes.preflight, PrepareReplacements: c.panes.prepareReplacements, RollbackReplacements: c.panes.rollbackReplacements, Kill: c.panes.kill, TombstoneSelfKill: c.panes.tombstoneSelfKill, RestoreSelfKill: c.panes.restoreSelfKill}
 		if batch, ok := c.panes.(interface {
 			KillAll(context.Context, []paneLiveDeleteTarget) (int, error)
 		}); ok {
-			e.Panes.KillAll = batch.KillAll
+			spec.Panes.KillAll = batch.KillAll
 		}
 	}
-	return e
+	return mutationruntime.NewDeleteExecutor(spec)
 }
 
 // windowProcessDeleter is the process Agent deleter a Window delete uses to
@@ -37,19 +44,20 @@ func (c *deleteCommand) windowProcessDeleter() *processAgentDeleter {
 	return d
 }
 
-// windowProcessTargets reads the process Agents a Window plan holds, for the
-// dry run and the confirmation text. It is best effort: a classification that
-// cannot be read is refused later by the executor, never here.
-func (c *deleteCommand) windowProcessTargets(registry coremetadata.Registry, plan deletePlan) []processDeleteTarget {
-	if c.store == nil {
-		return nil
+// deletePanePreflight is the live Pane half the shared judgment pins and asks:
+// this command's Pane runtime, bound to its route anchor when it has one.
+type deletePanePreflight struct {
+	panes  paneDeleteRuntime
+	anchor string
+}
+
+func (p deletePanePreflight) UseExactTarget(target tmuxTransport) {
+	p.panes.useExactTarget(target)
+	if anchored, ok := p.panes.(interface{ UseRouteAnchor(string) }); ok {
+		anchored.UseRouteAnchor(p.anchor)
 	}
-	d := c.windowProcessDeleter()
-	var out []processDeleteTarget
-	for _, uid := range mutationruntime.ProcessDeleteAgentUIDs(registry, mutationruntime.DeletePlan(plan)) {
-		if t, err := d.classify(registry, uid); err == nil {
-			out = append(out, t)
-		}
-	}
-	return out
+}
+
+func (p deletePanePreflight) Preflight(ctx context.Context, registry coremetadata.Registry, plan deletePlan) (paneLiveDeletePlan, error) {
+	return p.panes.preflight(ctx, registry, plan)
 }

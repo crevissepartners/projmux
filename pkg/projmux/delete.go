@@ -125,8 +125,8 @@ func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, 
 	if err := resources.Enforce(selector.Target{Verb: selector.VerbDelete, Kind: metadata.Kind(req.Kind)}, query, resolution); err != nil {
 		return out, resourceRefusal(err)
 	}
-	plan := mutationruntime.DeletePlan(mutations.BuildDeletePlan(reg, metadata.Kind(req.Kind), resolution))
-	if err := mutations.ValidateDeleteProtection(reg, mutations.DeletePlan(plan)); err != nil {
+	plan, err := mutationruntime.PlanDelete(reg, metadata.Kind(req.Kind), resolution)
+	if err != nil {
 		return out, deleteRefusal(CodeAgentProtected, err)
 	}
 	switch req.Kind {
@@ -140,9 +140,6 @@ func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, 
 	if err := unregisterCopy(mutations.PreviewDelete(mutations.DeletePlan(plan)), &out.Plan); err != nil {
 		return out, err
 	}
-	if mutationruntime.IsProcessAgentPlan(reg, plan) || mutationruntime.IsVirtualProcessPlan(reg, plan) {
-		return c.deleteProcess(ctx, req, reg, plan, out)
-	}
 	// A Pane or Agent plan that mixes tmux and process resources is refused by
 	// the live preflight below, with the CLI's own text. A Window plan is not:
 	// the executor stops the running process Agents it holds first.
@@ -150,8 +147,28 @@ func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, 
 	if socket == "" && socketName == "" {
 		socket = c.runtimeSocketPath
 	}
-	target, err := mutationruntime.ResolveDeleteTarget("delete "+strings.ToLower(string(req.Kind)), socketName, socket, nil)
-	if err != nil {
+	// Getenv is intentionally nil: no caller Pane or inherited transport is read.
+	windows := &mutationruntime.TmuxWindowDeleteRuntime{Runner: runner}
+	panes := &mutationruntime.TmuxPaneDeleteRuntime{Runner: runner}
+	admit := func(j mutationruntime.DeleteJudgment) error {
+		return deleteTmuxOnly(reg, plan, false, j.Pane.RegistryOnly)
+	}
+	judgment, stage, err := mutationruntime.JudgeDelete(ctx, mutationruntime.DeleteJudgeInput{
+		Registry:   reg,
+		Plan:       plan,
+		Spelling:   "delete " + strings.ToLower(string(req.Kind)),
+		Socket:     socketName,
+		SocketPath: socket,
+		Window:     windows,
+		Pane:       panes,
+		Classifier: mutationruntime.NewProcessAgentDeleter(store.PathFor(c.paths.StateDir)),
+		Admit:      admit,
+	})
+	if judgment.Route != mutationruntime.DeleteRouteTmux {
+		return c.deleteProcess(ctx, req, reg, plan, out)
+	}
+	switch stage {
+	case mutationruntime.DeleteStageTransport:
 		if mixed := deleteTmuxOnly(reg, plan, true, nil); mixed != nil {
 			return out, mixed
 		}
@@ -168,29 +185,16 @@ func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, 
 			message = "DeleteRequest.SocketPath or Options.SocketPath is required"
 		}
 		return out, &Refusal{Code: code, message: message, cause: err}
-	}
-	// Getenv is intentionally nil: no caller Pane or inherited transport is read.
-	windows := &mutationruntime.TmuxWindowDeleteRuntime{Runner: runner}
-	panes := &mutationruntime.TmuxPaneDeleteRuntime{Runner: runner}
-	var live mutationruntime.WindowLiveDeletePlan
-	var paneLive mutationruntime.PaneLiveDeletePlan
-	if req.Kind == core.KindWindow {
-		windows.UseExactTarget(target)
-		live, err = windows.Preflight(ctx, reg, plan)
-	} else {
-		panes.UseExactTarget(target)
-		paneLive, err = panes.Preflight(ctx, reg, plan)
-	}
-	if err != nil {
+	case mutationruntime.DeleteStagePreflight:
 		if deleteTmuxOnly(reg, plan, true, nil) != nil {
 			// The CLI refuses this plan with exactly this text.
 			return out, &Refusal{Code: CodeDeleteProcessUnsupported, message: err.Error(), cause: err}
 		}
 		return out, deleteRefusal(CodeDeleteRuntimeRefused, err)
-	}
-	if err := deleteTmuxOnly(reg, plan, false, paneLive.RegistryOnly); err != nil {
+	case mutationruntime.DeleteStageAdmit:
 		return out, err
 	}
+	live, paneLive := judgment.Window, judgment.Pane
 	if err := unregisterCopy(live.Targets, &out.Windows); err != nil {
 		return out, err
 	}
@@ -203,30 +207,20 @@ func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, 
 	if req.Kind == core.KindWindow {
 		// Like the CLI dry run, name the process Agents the Window plan stops.
 		// A classification that cannot be read is refused by the executor.
-		classifier := mutationruntime.NewProcessAgentDeleter(store.PathFor(c.paths.StateDir))
-		var held []mutationruntime.ProcessDeleteTarget
-		for _, uid := range mutationruntime.ProcessDeleteAgentUIDs(reg, plan) {
-			if t, err := classifier.Classify(reg, uid); err == nil {
-				held = append(held, t)
-			}
-		}
-		out.Processes = projectDeleteProcesses(held)
+		out.Processes = projectDeleteProcesses(judgment.Held)
 	}
 	if req.DryRun {
 		return out, nil
 	}
-	if mutationruntime.NeedsDeleteConfirmation(plan, paneLive) && !req.Confirm {
+	if judgment.NeedsConfirmation && !req.Confirm {
 		return out, &Refusal{Code: CodeConfirmationRequired, message: "DeleteRequest.Confirm is required; use DryRun to review the deletion plan first"}
 	}
 	s := mutations.NewStore(store.PathFor(c.paths.StateDir))
 	var warnings bytes.Buffer
-	e := mutationruntime.DeleteExecutor{Windows: windows, Panes: mutationruntime.PaneDeleteRuntime{Preflight: panes.Preflight, PrepareReplacements: panes.PrepareReplacements, RollbackReplacements: panes.RollbackReplacements, Kill: panes.Kill, KillAll: panes.KillAll}, Update: s.Update, Mutator: s.Mutator, Via: mutations.DeletionViaSDK, StateDir: func() (string, error) { return c.paths.StateDir, nil }, Warnings: &warnings, Allow: func(r metadata.Registry, p mutationruntime.DeletePlan) error {
+	allow := func(r metadata.Registry, p mutationruntime.DeletePlan) error {
 		return deleteTmuxOnly(r, p, false, paneLive.RegistryOnly)
-	}}
-	if req.Kind == core.KindWindow {
-		e.Process = mutationruntime.NewProcessAgentDeleter(store.PathFor(c.paths.StateDir))
 	}
-	e.Mutate = func(kind metadata.Kind, uids []string, apply func(*metadata.Registry, metadata.Mutator) error) error {
+	mutate := func(kind metadata.Kind, uids []string, apply func(*metadata.Registry, metadata.Mutator) error) error {
 		_, err := s.Update(func(r *metadata.Registry) error {
 			for _, uid := range uids {
 				if _, _, ok := resources.ResourceFor(*r, kind, uid); !ok {
@@ -237,6 +231,19 @@ func (c *Client) deleteOnTransport(ctx context.Context, req core.DeleteRequest, 
 		})
 		return err
 	}
+	e := mutationruntime.NewDeleteExecutor(mutationruntime.DeleteExecutorSpec{
+		Kind:     metadata.Kind(req.Kind),
+		Windows:  windows,
+		Panes:    panes.DeleteSeam(),
+		Process:  mutationruntime.NewProcessAgentDeleter(store.PathFor(c.paths.StateDir)),
+		Mutate:   mutate,
+		Update:   s.Update,
+		Mutator:  s.Mutator,
+		StateDir: func() (string, error) { return c.paths.StateDir, nil },
+		Via:      mutations.DeletionViaSDK,
+		Warnings: &warnings,
+		Allow:    allow,
+	})
 	result, err := e.Execute(ctx, "delete "+strings.ToLower(string(req.Kind)), plan, resolution, live, paneLive)
 	out.Committed, out.OperationID, out.Notice = result.Committed, result.OperationID, strings.TrimSuffix(warnings.String(), "\n")
 	if result.Committed {
@@ -330,7 +337,7 @@ func deleteQuery(req core.DeleteRequest) (selector.Query, error) {
 func (c *Client) deleteProcess(ctx context.Context, req core.DeleteRequest, reg metadata.Registry, plan mutationruntime.DeletePlan, out core.DeleteResult) (core.DeleteResult, error) {
 	// Like the CLI, only an Agent plan is limited to one exact uid; a process
 	// Window or Pane is admitted by its virtual-Window shape.
-	if plan.Kind == metadata.KindAgent && (!plan.ExactUID || len(plan.Targets) != 1) {
+	if plan.Kind == metadata.KindAgent && !mutationruntime.ProcessAgentPlanIsExact(plan) {
 		return out, deleteRefusal(CodeDeleteRuntimeRefused, exactAgentDeleteRefusal())
 	}
 	if req.SocketPath != "" && !filepath.IsAbs(req.SocketPath) {

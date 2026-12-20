@@ -5,6 +5,7 @@ import (
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	"github.com/crevissepartners/projmux/internal/services/mutations"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"github.com/crevissepartners/projmux/internal/services/resources"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 	"strings"
@@ -45,9 +46,9 @@ func (c *Client) PreflightDelete(ctx context.Context, req core.DeleteRequest) (c
 	if err := resources.Enforce(selector.Target{Verb: selector.VerbDelete, Kind: metadata.Kind(req.Kind)}, query, resolution); err != nil {
 		return out, resourceRefusal(err)
 	}
-	plan := mutations.BuildDeletePlan(reg, metadata.Kind(req.Kind), resolution)
-	if err := mutations.ValidateDeleteProtection(reg, plan); err != nil {
+	plan, err := mutationruntime.PlanDelete(reg, metadata.Kind(req.Kind), resolution)
+	if err != nil {
 		return out, deleteRefusal(CodeAgentProtected, err)
 	}
-	return out, unregisterCopy(mutations.PreviewDelete(plan), &out.Plan)
+	return out, unregisterCopy(mutations.PreviewDelete(mutations.DeletePlan(plan)), &out.Plan)
 }
