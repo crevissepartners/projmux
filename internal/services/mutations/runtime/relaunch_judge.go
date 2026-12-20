@@ -202,12 +202,13 @@ type TmuxRelaunchRequest struct {
 	// ProviderUnsupported is the refusal token of a provider that takes no
 	// --model or --effort.
 	ProviderUnsupported string
-	Model, Effort       string
-	Settings            AgentSettingsRequest
-	DryRun              bool
-	Tokens              AgentRestartTokens
-	Refuse              func(reason, detail string) error
-	Planning            AgentRestartPlanning
+	// Settings carries the requested Model and Effort too: they are what the
+	// launch options are checked on and what the plan resolves.
+	Settings AgentSettingsRequest
+	DryRun   bool
+	Tokens   AgentRestartTokens
+	Refuse   func(reason, detail string) error
+	Planning AgentRestartPlanning
 }
 
 // TmuxRelaunchLaunchOptionsError carries an invalid --model or --effort so
@@ -238,7 +239,7 @@ func JudgeTmuxRelaunch(in TmuxRelaunchRequest) (TmuxRelaunchJudgment, error) {
 	if provider != "claude" && provider != "codex" {
 		return TmuxRelaunchJudgment{}, in.Refuse(in.ProviderUnsupported, fmt.Sprintf("is a %q Agent; --model and --effort apply only to --provider claude or codex", in.Target.Spec.Provider))
 	}
-	if err := in.Fields.RequireLaunchOptions("agent relaunch", provider, in.Model, in.Effort, false, "nothing was changed"); err != nil {
+	if err := in.Fields.RequireLaunchOptions("agent relaunch", provider, in.Settings.Model, in.Settings.Effort, false, "nothing was changed"); err != nil {
 		return TmuxRelaunchJudgment{}, &TmuxRelaunchLaunchOptionsError{Err: err}
 	}
 	plan := AgentRestartPlan{Target: in.Target, Provider: provider, Interaction: in.Interaction}

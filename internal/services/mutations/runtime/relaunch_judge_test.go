@@ -298,15 +298,15 @@ func TestJudgeTmuxRelaunchGates(t *testing.T) {
 		launchOptions bool
 	}{
 		{name: "provider-unsupported", provider: "other", phase: m.PhaseOffline, wantErr: "provider-unsupported: is a \"other\" Agent", wantCalls: []string{"refuse:provider-unsupported"}},
-		{name: "provider-unsupported-before-launch-options", provider: "other", phase: m.PhaseOffline, edit: func(_ *tmuxRelaunchFixture, r *TmuxRelaunchRequest) { r.Effort = "bogus" }, wantErr: "provider-unsupported", wantCalls: []string{"refuse:provider-unsupported"}},
+		{name: "provider-unsupported-before-launch-options", provider: "other", phase: m.PhaseOffline, edit: func(_ *tmuxRelaunchFixture, r *TmuxRelaunchRequest) { r.Settings.Effort = "bogus" }, wantErr: "provider-unsupported", wantCalls: []string{"refuse:provider-unsupported"}},
 		{name: "provider-from-session-ref", provider: "", phase: m.PhaseOffline, edit: func(f *tmuxRelaunchFixture, r *TmuxRelaunchRequest) {
 			f.agent.Status.SessionRef = &m.AgentSessionRef{Provider: "claude", Claude: &m.ClaudeSessionRef{SessionID: "s"}}
 			r.Target = f.agent
 		}, wantCalls: []string{"predict:", "settings"}},
-		{name: "launch-option-effort", provider: "claude", phase: m.PhaseOffline, edit: func(_ *tmuxRelaunchFixture, r *TmuxRelaunchRequest) { r.Effort = "bogus" }, wantErr: "effort", launchOptions: true},
-		{name: "launch-option-model", provider: "codex", phase: m.PhaseOffline, edit: func(_ *tmuxRelaunchFixture, r *TmuxRelaunchRequest) { r.Model = "bad model" }, wantErr: "is not a model name", launchOptions: true},
+		{name: "launch-option-effort", provider: "claude", phase: m.PhaseOffline, edit: func(_ *tmuxRelaunchFixture, r *TmuxRelaunchRequest) { r.Settings.Effort = "bogus" }, wantErr: "effort", launchOptions: true},
+		{name: "launch-option-model", provider: "codex", phase: m.PhaseOffline, edit: func(_ *tmuxRelaunchFixture, r *TmuxRelaunchRequest) { r.Settings.Model = "bad model" }, wantErr: "is not a model name", launchOptions: true},
 		{name: "launch-option-prefix", provider: "claude", phase: m.PhaseOffline, edit: func(_ *tmuxRelaunchFixture, r *TmuxRelaunchRequest) {
-			r.Effort, r.Fields = "bogus", AgentInputFields{Prefix: "RelaunchAgentRequest"}
+			r.Settings.Effort, r.Fields = "bogus", AgentInputFields{Prefix: "RelaunchAgentRequest"}
 		}, wantErr: "RelaunchAgentRequest", launchOptions: true},
 		{name: "no-conversation", provider: "claude", phase: m.PhaseOffline, edit: func(f *tmuxRelaunchFixture, r *TmuxRelaunchRequest) {
 			f.agent.Status.SessionRef = nil

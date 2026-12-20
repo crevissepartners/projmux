@@ -243,7 +243,7 @@ func (c *agentCommand) runTmuxRelaunch(registry coremetadata.Registry, target co
 	judgment, err := mutationruntime.JudgeTmuxRelaunch(mutationruntime.TmuxRelaunchRequest{
 		Registry: registry, Target: target, Interaction: restart.interaction,
 		ProviderUnsupported: relaunchReasonProviderUnsupported,
-		Model:               request.model, Effort: request.effort, Settings: request.settings().shared(), DryRun: request.dryRun,
+		Settings:            request.settings().shared(), DryRun: request.dryRun,
 		Tokens: restart.sharedTokens(), Refuse: refuse,
 		Planning: c.restartPlanning(restart, request.socket),
 	})

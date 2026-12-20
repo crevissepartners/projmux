@@ -123,7 +123,7 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 		Registry: reg, Target: target.Clone(), Interaction: target.EffectiveInteraction(time.Now()).Kind,
 		Fields:              runtime.AgentInputFields{Prefix: "RelaunchAgentRequest"},
 		ProviderUnsupported: string(CodeRelaunchProviderUnsupported),
-		Model:               q.Model, Effort: q.Effort, Settings: settings, DryRun: q.DryRun,
+		Settings:            settings, DryRun: q.DryRun,
 		Tokens: tokens, Refuse: refuse,
 		Planning: runtime.AgentRestartPlanning{
 			Predict: func(pane string) (runtime.AgentResumePlan, error) {
@@ -179,7 +179,7 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 		return out, err
 	}
 	p := judgment.Plan
-	out = core.RelaunchAgentResult{AgentUID: target.Metadata.UID, AgentName: target.Metadata.Name, Provider: provider, Phase: core.AgentPhase(target.Status.Phase), Interaction: string(p.Interaction), PaneUID: p.PaneUID, ConversationID: p.Resume.ConversationID, CurrentModel: target.Metadata.Annotations[metadata.AnnotationAgentModel], CurrentEffort: target.Metadata.Annotations[metadata.AnnotationAgentEffort], DryRun: q.DryRun, Restart: p.Running, ConfirmationRequired: p.ConfirmationRequired(), CurrentSettings: publicRelaunchSettings(p.Settings.Resolution.Current), NewSettings: publicRelaunchSettings(p.Settings.Resolution.New), RelaunchReasons: append([]string{}, p.Settings.Resolution.Reasons...)}
+	out = core.RelaunchAgentResult{AgentUID: target.Metadata.UID, AgentName: target.Metadata.Name, Provider: provider, Phase: core.AgentPhase(target.Status.Phase), Interaction: string(p.Interaction), PaneUID: p.PaneUID, ConversationID: p.Resume.ConversationID, CurrentModel: target.Metadata.Annotations[metadata.AnnotationAgentModel], CurrentEffort: target.Metadata.Annotations[metadata.AnnotationAgentEffort], DryRun: q.DryRun, Restart: p.Running, ConfirmationRequired: judgment.ConfirmationRequired, CurrentSettings: publicRelaunchSettings(p.Settings.Resolution.Current), NewSettings: publicRelaunchSettings(p.Settings.Resolution.New), RelaunchReasons: append([]string{}, p.Settings.Resolution.Reasons...)}
 	out.Outcome = judgment.Disposition
 	if out.Outcome == "unchanged" {
 		out.Unchanged = true
