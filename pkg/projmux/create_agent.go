@@ -237,23 +237,14 @@ func (c *Client) checkCreateAgent(ctx context.Context, req core.CreateAgentReque
 		}
 	}
 	planner.Provider = provider
-	for _, err := range []error{fields.RequireInteractiveOnlyProvider("create agent", provider, settings.InteractiveOnly), fields.RequireLaunchOptions("create agent", provider, settings.Model, settings.Effort, settings.DialogueReplyOnly, "nothing was created"), fields.RequirePersonaLane("create agent", provider, settings), fields.RequireProfileLane("create agent", settings.Profile, settings.DialogueReplyOnly), fields.RequireDialogueMode(provider, settings.DialogueReplyOnly, settings.Payload), mutationruntime.RefuseStatelessAgentWorkspace(provider, req.Cwd, req.AddDirs)} {
-		if err != nil {
-			return checked, createRefusal(err, "CreateAgentRequest")
-		}
-	}
+	lanes := mutationruntime.CreateAgentLanes{Fields: fields, Spelling: "create agent", Provider: provider, Settings: &planner.Settings, Cwd: req.Cwd, AddDirs: req.AddDirs}
 	if !resume {
-		if err = planner.SettingsService().ResolveCreateProfile("create agent", provider, &planner.Settings); err != nil {
-			return checked, createRefusal(err, "CreateAgentRequest")
+		lanes.ResolveProfile = func(s *mutationruntime.AgentSettingsFlags) error {
+			return planner.SettingsService().ResolveCreateProfile("create agent", provider, s)
 		}
 	}
-	if planner.Settings.ProfileLaunch.Active() {
-		if err = fields.RequireLaunchOptions("create agent", provider, planner.Settings.Model, planner.Settings.Effort, settings.DialogueReplyOnly, "nothing was created"); err != nil {
-			return checked, createRefusal(err, "CreateAgentRequest")
-		}
-		if err = fields.RequirePersonaLane("create agent", provider, planner.Settings); err != nil {
-			return checked, createRefusal(err, "CreateAgentRequest")
-		}
+	if _, err := mutationruntime.JudgeCreateAgentLanes(lanes); err != nil {
+		return checked, createRefusal(err, "CreateAgentRequest")
 	}
 	if _, err := mutationruntime.DeclaredAgentCreator(&reg, creator, "create agent", fields.Option("creator")); err != nil {
 		return checked, &Refusal{Code: CodeCreateCreatorInvalid, message: err.Error(), cause: err}
