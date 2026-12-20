@@ -14,6 +14,7 @@ import (
 	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/diagnostics"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 )
 
@@ -213,10 +214,8 @@ func TestSuperviseArgvTerminatesItsOwnFlags(t *testing.T) {
 	store := newFakeResourceStore(t)
 	activatePaneFixtureForOperation(t, store, "pan-alpha-log", "", "gen-1", "op-1", "%7")
 	cmd, started := newTestSuperviseCommand(t, store, processOutcome{ExitCode: 0}, nil)
-	err := cmd.Run(argv[3:], nil, nil)
-	var coded superviseExitError
-	if !errors.As(err, &coded) || coded.ExitCode() != 0 {
-		t.Fatalf("supervise exit = %v", err)
+	if err := cmd.Run(argv[3:], nil, nil); err != nil {
+		t.Fatalf("supervise exit = %v, want nil for a clean exit", err)
 	}
 	if len(*started) != 1 || !strings.HasSuffix((*started)[0], "claude --pane-uid spoofed --generation spoofed") {
 		t.Fatalf("started child = %v", *started)
@@ -585,9 +584,15 @@ func TestSupervisePreservesExactExitOutcome(t *testing.T) {
 				runActivation: func([]string, string, superviseSpec) (processOutcome, error) { return test.outcome, nil },
 			}
 			err := cmd.Run([]string{"--pane-uid", "pan-alpha-codex", "--agent-uid", "agt-alpha-codex", "--generation", "gen-exact", "--operation-id", "op-exact", "--", "provider"}, nil, nil)
-			var coded superviseExitError
-			if !errors.As(err, &coded) || coded.ExitCode() != test.code {
-				t.Fatalf("supervise exit = %v, want %d", err, test.code)
+			if test.code == 0 {
+				if err != nil {
+					t.Fatalf("supervise exit = %v, want nil for a clean exit", err)
+				}
+			} else {
+				var coded superviseExitError
+				if !errors.As(err, &coded) || coded.ExitCode() != test.code {
+					t.Fatalf("supervise exit = %v, want %d", err, test.code)
+				}
 			}
 			if store.transactions != 0 || store.writes != 0 {
 				t.Fatalf("post-exit supervisor entered Registry: transactions/writes = %d/%d", store.transactions, store.writes)
@@ -605,11 +610,68 @@ func TestSupervisePreservesExactExitOutcome(t *testing.T) {
 		cmd, started := newTestSuperviseCommand(t, store, processOutcome{}, nil)
 		transactions := store.transactions
 		err := cmd.Run([]string{"--pane-uid", "pan-alpha-log", "--generation", "gen-shell", "--operation-id", "op-shell", "--", "shell"}, nil, nil)
-		var coded superviseExitError
-		if !errors.As(err, &coded) || len(*started) != 1 || store.transactions != transactions {
+		if err != nil || len(*started) != 1 || store.transactions != transactions {
 			t.Fatalf("shell compatibility = err=%v started=%v transactions=%d, want %d", err, *started, store.transactions, transactions)
 		}
 	})
+}
+
+// TestSuperviseCleanExitIsNotJournaledAsAnError pins C-1: a child that ends
+// with status 0 and no signal is not a failure, so the top-level outcome
+// recorder must not write an error-level command.outcome for it. A non-zero
+// status or a signal keeps returning the coded error and its error event.
+func TestSuperviseCleanExitIsNotJournaledAsAnError(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name       string
+		outcome    processOutcome
+		wantCode   int
+		wantErrors int
+	}{
+		{name: "exit zero", outcome: processOutcome{ExitCode: 0}},
+		{name: "exit 42", outcome: processOutcome{ExitCode: 42}, wantCode: 42, wantErrors: 1},
+		{name: "exit 17", outcome: processOutcome{ExitCode: 17}, wantCode: 17, wantErrors: 1},
+		{name: "signal TERM", outcome: processOutcome{Signal: "TERM", SignalNumber: 15}, wantCode: 143, wantErrors: 1},
+		{name: "signal HUP", outcome: processOutcome{Signal: "HUP", SignalNumber: 1}, wantCode: 129, wantErrors: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			store := newFakeResourceStore(t)
+			activatePaneFixture(t, store, "pan-alpha-log", "", "gen-exact")
+			cmd, _ := newTestSuperviseCommand(t, store, test.outcome, nil)
+			args := []string{"internal", "supervise", "--pane-uid", "pan-alpha-log", "--generation", "gen-exact", "--", "sleep", "1"}
+			err := cmd.Run(args[2:], nil, nil)
+			if test.wantErrors == 0 {
+				if err != nil {
+					t.Fatalf("supervise of a clean exit = %v, want nil", err)
+				}
+			} else {
+				var coded superviseExitError
+				if !errors.As(err, &coded) || coded.ExitCode() != test.wantCode {
+					t.Fatalf("supervise exit = %v, want status %d", err, test.wantCode)
+				}
+			}
+
+			journal := diagnostics.NewStore(filepath.Join(t.TempDir(), "events.jsonl"))
+			if recordErr := diagnostics.RecordOutcome(journal, args, "supervise-outcome", "test", "tmux", time.Now(), err, false, false); recordErr != nil {
+				t.Fatalf("RecordOutcome() error = %v", recordErr)
+			}
+			events, readErr := journal.Read()
+			if readErr != nil {
+				t.Fatalf("journal.Read() error = %v", readErr)
+			}
+			errorEvents := 0
+			for _, event := range events {
+				if event.Event == "command.outcome" && event.Level == "error" {
+					errorEvents++
+				}
+			}
+			if errorEvents != test.wantErrors {
+				t.Fatalf("error-level command.outcome events = %d, want %d: %#v", errorEvents, test.wantErrors, events)
+			}
+		})
+	}
 }
 
 // TestSuperviseRecordsTheObservedWaitStatus is the schema half of the process
@@ -639,9 +701,15 @@ func TestSuperviseRecordsTheObservedWaitStatus(t *testing.T) {
 			activatePaneFixture(t, store, "pan-alpha-log", "", "gen-exact")
 			cmd, _ := newTestSuperviseCommand(t, store, test.outcome, nil)
 			err := cmd.Run([]string{"--pane-uid", "pan-alpha-log", "--generation", "gen-exact", "--", "sleep", "1"}, nil, nil)
-			var coded superviseExitError
-			if !errors.As(err, &coded) || coded.ExitCode() != test.wantExit {
-				t.Fatalf("supervise exit = %v, want status %d", err, test.wantExit)
+			if test.wantExit == 0 {
+				if err != nil {
+					t.Fatalf("supervise exit = %v, want nil for a clean exit", err)
+				}
+			} else {
+				var coded superviseExitError
+				if !errors.As(err, &coded) || coded.ExitCode() != test.wantExit {
+					t.Fatalf("supervise exit = %v, want status %d", err, test.wantExit)
+				}
 			}
 			receipts := readTestTerminationJournal(t, cmd)
 			if len(receipts) != 1 {
@@ -705,10 +773,8 @@ func TestSupervisorPrewriteDefersGenerationValidationToConvergence(t *testing.T)
 	var warnings strings.Builder
 	cmd.warn = &warnings
 
-	err := cmd.Run([]string{"--pane-uid", "pan-alpha-log", "--generation", "gen-replaced", "--", "sleep", "1"}, nil, nil)
-	var coded superviseExitError
-	if !errors.As(err, &coded) || coded.ExitCode() != 0 {
-		t.Fatalf("supervise exit = %v", err)
+	if err := cmd.Run([]string{"--pane-uid", "pan-alpha-log", "--generation", "gen-replaced", "--", "sleep", "1"}, nil, nil); err != nil {
+		t.Fatalf("supervise exit = %v, want nil for a clean exit", err)
 	}
 	if warnings.Len() != 0 {
 		t.Fatalf("warnings = %q, want lock-free prewrite to defer the guard", warnings.String())
@@ -855,10 +921,8 @@ func TestSuperviseRouteIsReachableThroughTheInternalNamespace(t *testing.T) {
 	activatePaneFixture(t, store, "pan-alpha-log", "", "gen-exact")
 	supervise, _ := newTestSuperviseCommand(t, store, processOutcome{ExitCode: 0}, nil)
 	internal := &internalCommand{supervise: supervise}
-	err := internal.Run([]string{"supervise", "--pane-uid", "pan-alpha-log", "--generation", "gen-exact", "--", "sleep", "1"}, nil, nil)
-	var coded superviseExitError
-	if !errors.As(err, &coded) {
-		t.Fatalf("internal supervise = %v", err)
+	if err := internal.Run([]string{"supervise", "--pane-uid", "pan-alpha-log", "--generation", "gen-exact", "--", "sleep", "1"}, nil, nil); err != nil {
+		t.Fatalf("internal supervise = %v, want nil for a clean exit", err)
 	}
 	if receipts := readTestTerminationJournal(t, supervise); len(receipts) != 1 {
 		t.Fatalf("the namespaced route journaled %#v, want one receipt", receipts)

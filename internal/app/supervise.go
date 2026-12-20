@@ -181,7 +181,13 @@ func (c *superviseCommand) Run(args []string, stdout, stderr io.Writer) error {
 	}
 
 	c.recordOutcome(spec, outcome, stderr)
-	return superviseExitError{code: outcome.exitStatus()}
+	// A child that ended without a signal and with status 0 finished
+	// normally. Returning nil keeps the supervisor's own exit status 0 while
+	// the top-level outcome recorder stops journaling it as an error.
+	if code := outcome.exitStatus(); code != 0 {
+		return superviseExitError{code: code}
+	}
+	return nil
 }
 
 // resolveServerDefaultCommand is defaultPaneCommand read from inside the Pane.
