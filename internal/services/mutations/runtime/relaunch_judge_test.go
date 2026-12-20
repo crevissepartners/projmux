@@ -315,7 +315,10 @@ func TestJudgeTmuxRelaunchGates(t *testing.T) {
 		{name: "phase-refused", provider: "claude", phase: m.PhasePending, wantErr: "no-conversation: is Pending", wantCalls: []string{"refuse:no-conversation"}},
 		{name: "running-without-pane-row", provider: "claude", phase: m.PhaseRunning, edit: func(f *tmuxRelaunchFixture, r *TmuxRelaunchRequest) { r.Registry = m.NewRegistry() }, wantErr: "managed pane \"pane-uid\" is not in the registry", wantCalls: []string{"refuse:no-conversation"}},
 		{name: "prediction-refused", provider: "claude", phase: m.PhaseOffline, edit: func(f *tmuxRelaunchFixture, r *TmuxRelaunchRequest) {
-			r.Planning.Predict = func(string) (AgentResumePlan, error) { f.calls = append(f.calls, "predict"); return AgentResumePlan{}, errors.New("no recipe") }
+			r.Planning.Predict = func(string) (AgentResumePlan, error) {
+				f.calls = append(f.calls, "predict")
+				return AgentResumePlan{}, errors.New("no recipe")
+			}
 		}, wantErr: "no-conversation: cannot be resumed: no recipe", wantCalls: []string{"predict", "refuse:no-conversation"}},
 		{name: "settings-refused", provider: "claude", phase: m.PhaseOffline, edit: func(f *tmuxRelaunchFixture, r *TmuxRelaunchRequest) {
 			r.Planning.ResolveSettings = func(AgentResumePlan, AgentSettingsRequest) (AgentSettingsLaunch, error) {
@@ -323,7 +326,10 @@ func TestJudgeTmuxRelaunchGates(t *testing.T) {
 			}
 		}, wantErr: "no-conversation: cannot be resumed: no settings", wantCalls: []string{"predict:", "refuse:no-conversation"}},
 		{name: "codex-preflight-before-self-target", provider: "codex", phase: m.PhaseRunning, edit: func(f *tmuxRelaunchFixture, r *TmuxRelaunchRequest) {
-			r.Planning.PreflightCodex = func(AgentResumePlan, AgentSettingsLaunch) error { f.calls = append(f.calls, "codex"); return errors.New("preflight") }
+			r.Planning.PreflightCodex = func(AgentResumePlan, AgentSettingsLaunch) error {
+				f.calls = append(f.calls, "codex")
+				return errors.New("preflight")
+			}
 		}, wantErr: "preflight", wantCalls: []string{"predict:pane-uid", "settings", "codex"}},
 		{name: "self-target-last", provider: "claude", phase: m.PhaseRunning, edit: func(f *tmuxRelaunchFixture, r *TmuxRelaunchRequest) {
 			r.Planning.SelfTarget = func() error { f.calls = append(f.calls, "self"); return errors.New("self target") }
