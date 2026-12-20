@@ -112,7 +112,7 @@ func TestJudgeCreateAgentLanesTable(t *testing.T) {
 			if tc.wantText != "" && !strings.Contains(err.Error(), tc.wantText) {
 				t.Fatalf("err = %q, want it to contain %q", err, tc.wantText)
 			}
-			if tc.wantSteps != nil && !slices.Equal(steps, tc.wantSteps) {
+			if !slices.Equal(steps, tc.wantSteps) {
 				t.Fatalf("steps = %v, want %v", steps, tc.wantSteps)
 			}
 		})
@@ -165,7 +165,7 @@ func TestJudgeCreateAgentLanesReadsNothingAfterTheFirstRefusal(t *testing.T) {
 }
 
 // TestCreateAgentLaneOptionPrefix pins that the prefix of the field spelling
-// reaches every lane refusal, which is how the SDK words them.
+// reaches the interactive-only refusal, which is how the SDK words it.
 func TestCreateAgentLaneOptionPrefix(t *testing.T) {
 	settings := AgentSettingsFlags{InteractiveOnly: true}
 	_, err := JudgeCreateAgentLanes(CreateAgentLanes{
