@@ -79,25 +79,19 @@ func (c *Client) resumeAgent(ctx context.Context, req core.ResumeAgentRequest, r
 		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "ResumeAgentRequest process inputs require a process Agent"}
 	}
 	fields := mutationruntime.AgentInputFields{Prefix: "ResumeAgentRequest"}
-	if err := mutationruntime.ValidateResumeAgent("agent resume", agent, req.Model, req.Effort, req.DialogueReplyOnly, fields); err != nil {
-		return result, resumeRefusal(err)
-	}
-	plan, err := mutationruntime.BuildAgentResumePlan("agent resume", reg, agent)
+	plan, stage, err := mutationruntime.JudgeResumeAgent(mutationruntime.ResumeAgentJudgment{
+		ResumeAgentPreparation: mutationruntime.ResumeAgentPreparation{Spelling: "agent resume", Registry: reg, Agent: agent, AfterPlan: resumeStoredCodexRoute},
+		Fields:                 fields,
+		Model:                  req.Model,
+		Effort:                 req.Effort,
+		DialogueReplyOnly:      req.DialogueReplyOnly,
+	})
 	if err != nil {
-		return result, &Refusal{Code: CodeResumePlanInvalid, message: err.Error(), cause: err}
-	}
-	if plan.Provider == "codex" {
-		if routeErr := mutationruntime.ValidateStoredCodexNativeResumeRoute(plan.Ref); routeErr != nil {
-			return result, resumeRefusal(mutationruntime.NativeResumePreparationRefusal("agent resume", routeErr))
+		if stage == mutationruntime.ResumeAgentPlan {
+			return result, &Refusal{Code: CodeResumePlanInvalid, message: err.Error(), cause: err}
 		}
-	}
-	project, _ := reg.Project(plan.ProjectUID)
-	plan.Workspace, err = mutationruntime.ResolveAgentWorkspaceFor("agent resume", reg, *project, plan.Provider, plan.Workspace.CWD, plan.Workspace.AdditionalWritableRoots)
-	if err != nil {
 		return result, resumeRefusal(err)
 	}
-	plan.DialogueReplyOnly = metadata.RecordsDialogueReplyOnly(agent.Metadata.Annotations) || req.DialogueReplyOnly
-	plan.ModelOverride, plan.EffortOverride = req.Model, req.Effort
 	socket := req.SocketPath
 	if socket == "" {
 		socket = c.runtimeSocketPath
@@ -110,6 +104,18 @@ func (c *Client) resumeAgent(ctx context.Context, req core.ResumeAgentRequest, r
 		return result, &Refusal{Code: CodeExecutableInvalid, message: "Options.ProjmuxExecutable must name an existing executable file", cause: err}
 	}
 	return c.resumeAgentPlan(ctx, plan, socket, runner)
+}
+
+// resumeStoredCodexRoute refuses a stored Codex route up front, which only the
+// SDK does; the CLI refuses it later inside its rebind.
+func resumeStoredCodexRoute(plan mutationruntime.AgentResumePlan) error {
+	if plan.Provider != "codex" {
+		return nil
+	}
+	if routeErr := mutationruntime.ValidateStoredCodexNativeResumeRoute(plan.Ref); routeErr != nil {
+		return mutationruntime.NativeResumePreparationRefusal("agent resume", routeErr)
+	}
+	return nil
 }
 
 // resumeAgentPlan keeps the existing rebind transaction shared with relaunch.
