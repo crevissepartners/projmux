@@ -32,7 +32,8 @@ type DeferredFirstInputJudgment struct {
 }
 
 // DeferredFirstInputVerdict is the lane the judgment chose. Claim is the
-// record ReadClaim returned and is zero when the judgment never read it.
+// record ReadClaim returned. It is zero when the judgment never read the claim,
+// and it is zero when the read failed: only a successful read returns it.
 type DeferredFirstInputVerdict struct {
 	Lane  DeferredFirstInputLane
 	Claim DeferredClaimRecord
@@ -45,9 +46,9 @@ func DeferredClaimStartsFirstInput(claim DeferredClaimRecord) bool {
 }
 
 // JudgeDeferredFirstInput is the one order of the deferred first-input lane
-// decision: the action is start, the provider is Claude, the Agent is not a
-// process resume candidate, then the claim is read and must be neither stopping
-// nor dead. A read error is returned as ReadClaim gave it. The CLI and the SDK
+// decision: the action is start, the provider is Claude, the Agent is a
+// process resume candidate (its resume token is empty), and only then is the
+// claim read; it must be neither stopping nor dead. A read error is returned as ReadClaim gave it. The CLI and the SDK
 // both call it. The claim guard, the refusal, and everything the lane does
 // stay with the caller.
 func JudgeDeferredFirstInput(in DeferredFirstInputJudgment) (DeferredFirstInputVerdict, error) {
