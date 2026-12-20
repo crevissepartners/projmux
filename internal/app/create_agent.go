@@ -128,52 +128,37 @@ func (c *createCommand) runResourceAgent(shortcutProvider string, args []string,
 	if err != nil {
 		return err
 	}
-	// An argv-only refusal, so it lands before the Settings gate, the scope
-	// derivation, and the transaction: `--interactive-only` names a Codex-only
-	// lane, and silently ignoring it on another provider would let an operator
-	// believe they had opted out of something that was never there.
-	if err := requireInteractiveOnlyProvider(spelling, provider, flags); err != nil {
-		return err
-	}
-	if err := requireClaudeLaunchOptions(spelling, provider, flags); err != nil {
-		return err
-	}
-	if err := requirePersonaLane(spelling, provider, flags); err != nil {
-		return err
-	}
-	if err := requireProfileLane(spelling, flags); err != nil {
-		return err
-	}
-	if err := requireClaudeDialogueMode(provider, flags.dialogueReplyOnly, flags.payload); err != nil {
-		return err
-	}
-	// A --cwd or --add-dir value no state can rescue is refused here, before
-	// the Registry lock, under the route's own Usage block; the resolver inside
-	// the transaction keeps the checks that need the Registry or the filesystem.
-	if err := refuseStatelessAgentWorkspace(provider, flags.cwd, flags.addDirs); err != nil {
-		printCreateAgentUsage(stderr, shortcutProvider)
-		return err
-	}
-	if flags.dialogueReplyOnly {
-		if _, ok := c.agents.(claudeDialogueLauncher); !ok {
-			return errors.New("claude reply-only launcher is unavailable")
-		}
-	}
-	// The profile is resolved after every argv-only refusal, since it reads
-	// the profile files. (Only a canonical create that omits --provider has
-	// read it already, in resolveCreateProvider, because there the profile
-	// names the provider those refusals judge.) What it merges into the flags
-	// is then held to the same lane checks an explicit flag is.
-	if err := c.resolveCreateProfile(spelling, provider, &flags); err != nil {
-		return err
-	}
-	if flags.profileLaunch.active() {
-		if err := requireClaudeLaunchOptions(spelling, provider, flags); err != nil {
+	// The argv-only refusals and the profile resolution run in the one order
+	// the services judgment owns, shared with the SDK. The CLI keeps what is
+	// its own: the Usage block of a workspace refusal, the reply-only launcher
+	// check, and how the profile is read and merged into its flags.
+	settings := flags.sharedAgentSettingsFlags()
+	stage, err := mutationruntime.JudgeCreateAgentLanes(mutationruntime.CreateAgentLanes{
+		Spelling: spelling,
+		Provider: provider,
+		Settings: &settings,
+		Cwd:      flags.cwd,
+		AddDirs:  flags.addDirs,
+		AfterWorkspace: func() error {
+			if !flags.dialogueReplyOnly {
+				return nil
+			}
+			if _, ok := c.agents.(claudeDialogueLauncher); !ok {
+				return errors.New("claude reply-only launcher is unavailable")
+			}
+			return nil
+		},
+		ResolveProfile: func(s *mutationruntime.AgentSettingsFlags) error {
+			err := c.resolveCreateProfile(spelling, provider, &flags)
+			*s = flags.sharedAgentSettingsFlags()
 			return err
+		},
+	})
+	if err != nil {
+		if stage == mutationruntime.CreateAgentLaneWorkspace {
+			printCreateAgentUsage(stderr, shortcutProvider)
 		}
-		if err := requirePersonaLane(spelling, provider, flags); err != nil {
-			return err
-		}
+		return err
 	}
 	return c.createAgent(spelling, provider, flags, shape, stdout, stderr)
 }
