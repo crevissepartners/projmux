@@ -760,7 +760,7 @@ TmuxMergedUnbindLines	Internal configuration-generation compatibility entrypoint
 TmuxPaneBorderFormat	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 TmuxPaneBorderFormatWithAIBadgeStyle	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 TmuxPaneContextMenuBindings	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
-TmuxPaneDeleteRuntime.DeleteSeam	Pane half of the shared delete executor for the public v0 SDK Client.Delete; the binary does not import pkg/projmux, covered by the SDK/CLI delete parity tests and TestJudgeDelete.
+TmuxPaneDeleteRuntime.DeleteSeam	Pane half of the shared delete executor, called by the public v0 SDK Client.Delete in pkg/projmux/delete.go; the binary does not import pkg/projmux, covered by TestDeletePaneAgentSDKCLIParity.
 TmuxPaneExitHookBody	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 TmuxPaneMenuAction	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 TmuxPaneMenuKill	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
@@ -1013,7 +1013,6 @@ prepareReaper	Internal processhost implementation retained for owned-process and
 preparedResourceView	Public v0 prepared Registry snapshot resource view SDK entrypoint or its adapter for external frontends (Backlog 865 Task 4); the binary does not import pkg/projmux, covered by TestPreparedResourceViewsSDKCLIParity, TestPreparedResourceViewsReadOnlyTheHandle, TestPreparedResourceViewsOrderAndUnknownUIDs and TestPreparedResourceViewsRefusals.
 probeError	Client.SendMessage/MessageStatus distinguish stale, unanswered and unqualified exact Claude route probes.
 probeUnanswered.Error	Client.SendMessage/MessageStatus preserve the existing unanswered Claude probe refusal text through this error.
-processAgentDeleter.classify	Thin process classification adapter retained for exact native runtime-control consumers.
 processAgentDeleter.stopAndWait	Thin runtime adapter retained for exact native owner-control consumer and copied process CLI retirement proof.
 processApproval	Public v0 approval SDK entrypoint or native transport adapter; external consumers use these paths, verified by approval SDK/CLI parity, boundary and field-coverage fixtures.
 processCodexLaunchEnv	Internal dedicated Codex process binding/control/receipt proof; retain until the Task 5 foreground consumer activates this seam.

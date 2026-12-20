@@ -218,11 +218,6 @@ func (d *processAgentDeleter) shared() *mutationruntime.ProcessAgentDeleter {
 	return &mutationruntime.ProcessAgentDeleter{RegistryPath: path, MapError: MapMetadataError, Load: d.store.load, Mutate: d.store.mutate, Alive: d.alive, ReadIdentity: d.readIdentity, Stop: d.stop, WaitLimit: d.waitLimit, StopAdmission: d.stopAdmission, Poll: d.poll}
 }
 
-//lint:ignore U1000 Retain the thin classification adapter for existing internal process-control consumers.
-func (d *processAgentDeleter) classify(r coremetadata.Registry, uid string) (processDeleteTarget, error) {
-	t, err := d.shared().Classify(r, uid)
-	return processDeleteTargetFromShared(t), err
-}
 func (d *processAgentDeleter) classifyPlan(r coremetadata.Registry, p deletePlan) ([]processDeleteTarget, error) {
 	targets, err := d.shared().ClassifyPlan(r, mutationruntime.DeletePlan(p))
 	out := make([]processDeleteTarget, len(targets))

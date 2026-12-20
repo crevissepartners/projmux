@@ -364,17 +364,62 @@ func TestNewDeleteExecutorWiring(t *testing.T) {
 	}
 }
 
-// TestPlanDeleteAppliesProtection pins that PlanDelete refuses what the
-// Registry deletion protection refuses and still returns the expanded plan.
+// TestPlanDeleteAppliesProtection pins that PlanDelete returns the expanded plan
+// together with the Registry deletion protection refusal, for a plain Pane
+// (which keeps its Agent and is allowed), a protected Agent deleted directly,
+// and the Window above it.
 func TestPlanDeleteAppliesProtection(t *testing.T) {
 	f := newJudgeFixture(t)
-	res := selector.Resolution{Kind: m.KindPane, Matches: []selector.Match{{Kind: m.KindPane, UID: f.tmuxPane}}}
-	plan, err := PlanDelete(f.reg, m.KindPane, res)
-	want := DeletePlan(mutations.BuildDeletePlan(f.reg, m.KindPane, res))
-	if !reflect.DeepEqual(plan, want) {
-		t.Fatalf("plan = %+v, want %+v", plan, want)
+	reg := f.reg.Clone()
+	agent, ok := reg.Agent(f.tmuxAgent)
+	if !ok {
+		t.Fatalf("fixture Agent %s missing", f.tmuxAgent)
 	}
-	if wantErr := mutations.ValidateDeleteProtection(f.reg, mutations.DeletePlan(want)); (err == nil) != (wantErr == nil) {
-		t.Fatalf("protection err = %v, want %v", err, wantErr)
+	if agent.Metadata.Labels == nil {
+		agent.Metadata.Labels = map[string]string{}
+	}
+	agent.Metadata.Labels[m.LabelProtected] = "true"
+	if !m.AgentProtected(*agent) {
+		t.Fatal("fixture Agent is not protected")
+	}
+	one := func(kind m.Kind, uid string) selector.Resolution {
+		return selector.Resolution{Kind: kind, Matches: []selector.Match{{Kind: kind, UID: uid}}}
+	}
+	cases := []struct {
+		name      string
+		kind      m.Kind
+		uid       string
+		protected bool
+	}{
+		{"plain-pane-is-allowed", m.KindPane, f.tmuxPane, false},
+		{"protected-agent-direct", m.KindAgent, f.tmuxAgent, true},
+		{"window-above-protected-agent", m.KindWindow, f.tmuxWindow, true},
+		{"unprotected-agent-is-allowed", m.KindAgent, f.paneless, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := one(tc.kind, tc.uid)
+			plan, err := PlanDelete(reg, tc.kind, res)
+			want := DeletePlan(mutations.BuildDeletePlan(reg, tc.kind, res))
+			if !reflect.DeepEqual(plan, want) {
+				t.Fatalf("plan = %+v, want the expanded plan %+v even when protection refuses", plan, want)
+			}
+			if len(plan.Targets) != 1 {
+				t.Fatalf("plan targets = %d, want 1", len(plan.Targets))
+			}
+			if !tc.protected {
+				if err != nil {
+					t.Fatalf("PlanDelete refused an allowed plan: %v", err)
+				}
+				return
+			}
+			var failure *mutations.Failure
+			if !errors.As(err, &failure) || failure.Code != mutations.CodeAgentProtected || failure.AgentUID != f.tmuxAgent {
+				t.Fatalf("err = %v, want agent-protected for %s", err, f.tmuxAgent)
+			}
+			if tc.kind == m.KindWindow && len(plan.Targets[0].Descendants) == 0 {
+				t.Fatal("the refused Window plan lost its cascade")
+			}
+		})
 	}
 }
