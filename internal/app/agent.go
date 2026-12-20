@@ -437,15 +437,16 @@ func (c *agentCommand) resumeResolvedAgent(fs *flag.FlagSet, flags resourceQuery
 	if len(prompt) > 0 {
 		return usageError(fmt.Sprintf("%s accepts at most one Agent reference; got %q", spelling, prompt[0]))
 	}
-	if err := mutationruntime.ValidateResumeAgent(spelling, agent, model, effort, dialogueReplyOnly, mutationruntime.AgentInputFields{}); err != nil {
-		return err
-	}
-	plan, err := c.prepareResume(spelling, registry, agent)
+	shared, _, err := mutationruntime.JudgeResumeAgent(mutationruntime.ResumeAgentJudgment{
+		ResumeAgentPreparation: mutationruntime.ResumeAgentPreparation{Spelling: spelling, Registry: registry, Agent: agent, ResolveWorkspace: c.resolveWorkspace},
+		Model:                  model,
+		Effort:                 effort,
+		DialogueReplyOnly:      dialogueReplyOnly,
+	})
 	if err != nil {
 		return err
 	}
-	plan.dialogueReplyOnly = plan.dialogueReplyOnly || dialogueReplyOnly
-	plan.modelOverride, plan.effortOverride = model, effort
+	plan := localAgentResumePlan(shared)
 	return c.rebind.rebind(spelling, plan, stdout, stderr)
 }
 
@@ -454,26 +455,11 @@ func (c *agentCommand) resumeResolvedAgent(fs *flag.FlagSet, flags resourceQuery
 // registry and writes nothing, so `agent persona` can run it against a
 // predicted registry before it changes anything.
 func (c *agentCommand) prepareResume(spelling string, registry coremetadata.Registry, agent *coremetadata.Agent, retiringProcess ...bool) (agentResumePlan, error) {
-	plan, err := planAgentResume(spelling, registry, agent, retiringProcess...)
+	plan, _, err := mutationruntime.PrepareAgentResume(mutationruntime.ResumeAgentPreparation{Spelling: spelling, Registry: registry, Agent: agent, Retiring: retiringProcess, ResolveWorkspace: c.resolveWorkspace})
 	if err != nil {
 		return agentResumePlan{}, err
 	}
-	project, ok := registry.Project(plan.projectUID)
-	if !ok {
-		return agentResumePlan{}, fmt.Errorf("%s: owning Project %q disappeared", spelling, plan.projectUID)
-	}
-	resolver := c.resolveWorkspace
-	if resolver == nil {
-		resolver = resolveAgentWorkspaceFor
-	}
-	plan.workspace, err = resolver(spelling, registry, *project, plan.provider, plan.workspace.CWD, plan.workspace.AdditionalWritableRoots)
-	if err != nil {
-		return agentResumePlan{}, err
-	}
-	// An Agent that records the reply-only activation is resumed into it
-	// again, whichever command resumes it and whether or not it has a Pane.
-	plan.dialogueReplyOnly = coremetadata.RecordsDialogueReplyOnly(agent.Metadata.Annotations)
-	return plan, nil
+	return localAgentResumePlan(plan), nil
 }
 
 // A process Agent has no provider TUI; its existing answer stores remain the

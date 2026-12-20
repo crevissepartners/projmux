@@ -1009,6 +1009,7 @@ personaResumePlan	Public persona facade resume planning closure; uses existing r
 personaSDKRefusal	Public persona typed refusal closure; SDK admission and failure-state fixtures preserve causes and codes.
 personaSocketName	Public v0 persona attach/detach SDK helper: an empty SocketPath is the logical app socket; verified by TestAgentPersonaSDKCLIAppSocketParity and TestAgentPersonaSDKRefusesExplicitSocketPathWithoutServer.
 pickerOptionsFromCompatPicker	Compat picker option projection retained as the test seam over the live pickercompat.PickerOptions mapping.
+planAgentResume	Preserved CLI wrapper of the resume plan builder: TestProviderResumeArgvAddressesTheConversationAndCarriesNoTurnID and TestPlanAgentResumeReadsOnlyWhatTheHookAlreadyGaveUs in agent_resume_test.go call it directly; agent resume itself now plans through the services JudgeResumeAgent and PrepareAgentResume entries.
 prepareReaper	Internal processhost implementation retained for owned-process and bounded Claude protocol fixture proof before public activation.
 preparedResourceView	Public v0 prepared Registry snapshot resource view SDK entrypoint or its adapter for external frontends (Backlog 865 Task 4); the binary does not import pkg/projmux, covered by TestPreparedResourceViewsSDKCLIParity, TestPreparedResourceViewsReadOnlyTheHandle, TestPreparedResourceViewsOrderAndUnknownUIDs and TestPreparedResourceViewsRefusals.
 probeError	Client.SendMessage/MessageStatus distinguish stale, unanswered and unqualified exact Claude route probes.
