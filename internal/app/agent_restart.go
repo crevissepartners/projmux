@@ -117,7 +117,15 @@ func (r *agentRestart) checkTarget() error {
 // closes the managed Pane on, which is where the self target is judged.
 func (c *agentCommand) plan(r *agentRestart, request agentSettingsRequest, socket deleteSocketFlags) error {
 	p := r.sharedRestart()
-	err := p.Plan(request.shared(), mutationruntime.AgentRestartPlanning{
+	err := p.Plan(request.shared(), c.restartPlanning(r, socket))
+	r.settings = localAgentSettingsLaunch(p.Settings)
+	return err
+}
+
+// restartPlanning is the CLI's hooks of the shared restart plan: its resume
+// prediction, settings resolution, Codex preflight and self target judgment.
+func (c *agentCommand) restartPlanning(r *agentRestart, socket deleteSocketFlags) mutationruntime.AgentRestartPlanning {
+	return mutationruntime.AgentRestartPlanning{
 		Registry: r.registry, Tokens: r.sharedTokens(), Refuse: r.refuse,
 		Predict: func(pane string) (mutationruntime.AgentResumePlan, error) {
 			v, e := c.predictStoppedAgentResume(r.registry, r.target, pane)
@@ -163,9 +171,7 @@ func (c *agentCommand) plan(r *agentRestart, request agentSettingsRequest, socke
 			}
 			return nil
 		},
-	})
-	r.settings = localAgentSettingsLaunch(p.Settings)
-	return err
+	}
 }
 
 // selfTarget is what the self target judgment of a restart observed.
