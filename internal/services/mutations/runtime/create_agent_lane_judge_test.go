@@ -164,8 +164,9 @@ func TestJudgeCreateAgentLanesReadsNothingAfterTheFirstRefusal(t *testing.T) {
 	}
 }
 
-// TestCreateAgentLaneOptionPrefix pins that the prefix of the field spelling
-// reaches the interactive-only refusal, which is how the SDK words it.
+// TestCreateAgentLaneOptionPrefix pins that a field-spelling prefix reaches the
+// interactive-only refusal. The SDK create passes no prefix, so this is the
+// spelling seam only.
 func TestCreateAgentLaneOptionPrefix(t *testing.T) {
 	settings := AgentSettingsFlags{InteractiveOnly: true}
 	_, err := JudgeCreateAgentLanes(CreateAgentLanes{
