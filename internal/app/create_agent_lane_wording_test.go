@@ -40,3 +40,31 @@ func TestCreateAgentLaneRefusalWordingMatchesServices(t *testing.T) {
 		}
 	}
 }
+
+// TestCreateAgentLaneDialogueRefusalMatchesServices pins that the CLI's
+// reply-only check and the services check the shared lane judgment raises
+// refuse the same requests with the same words and the same error class.
+func TestCreateAgentLaneDialogueRefusalMatchesServices(t *testing.T) {
+	providers := []string{"codex", "claude", "antigravity"}
+	payloads := [][]string{nil, {"hello"}}
+	for _, provider := range providers {
+		for _, enabled := range []bool{false, true} {
+			for _, payload := range payloads {
+				cli := requireClaudeDialogueMode(provider, enabled, payload)
+				shared := (mutationruntime.AgentInputFields{}).RequireDialogueMode(provider, enabled, payload)
+				if (cli == nil) != (shared == nil) {
+					t.Fatalf("%s enabled=%v payload=%v: CLI = %v, services = %v", provider, enabled, payload, cli, shared)
+				}
+				if cli == nil {
+					continue
+				}
+				if cli.Error() != shared.Error() {
+					t.Fatalf("%s enabled=%v payload=%v: CLI says %q, services says %q", provider, enabled, payload, cli.Error(), shared.Error())
+				}
+				if coremetadata.IsUsageError(cli) != coremetadata.IsUsageError(shared) {
+					t.Fatalf("%s enabled=%v payload=%v: error classes differ", provider, enabled, payload)
+				}
+			}
+		}
+	}
+}
