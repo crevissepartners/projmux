@@ -760,6 +760,7 @@ TmuxMergedUnbindLines	Internal configuration-generation compatibility entrypoint
 TmuxPaneBorderFormat	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 TmuxPaneBorderFormatWithAIBadgeStyle	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 TmuxPaneContextMenuBindings	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
+TmuxPaneDeleteRuntime.DeleteSeam	Pane half of the shared delete executor for the public v0 SDK Client.Delete; the binary does not import pkg/projmux, covered by the SDK/CLI delete parity tests and TestJudgeDelete.
 TmuxPaneExitHookBody	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 TmuxPaneMenuAction	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 TmuxPaneMenuKill	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
@@ -933,6 +934,7 @@ internalSessionRecord	Public v0 prepared-snapshot Agent/Project session list SDK
 internalSessionRef	Public v0 conversation comparison SDK entrypoint or its adapter for external frontends (Backlog 865 Task 8); the binary does not import pkg/projmux, covered by TestSameConversationEqualsInternal.
 internalSnapshotRegistry	Public v0 supplied-snapshot resource graph SDK entrypoint or its adapter (ObserveResourceGraphFromSnapshot); reachable from external consumers rather than the CLI binary; covered by resolver JSON/process key parity, zero Registry/process probe, ownership and GOWORK=off consumer tests.
 internalTerminationEvidence	Public v0 process Wait match SDK entrypoint or its adapter for external frontends (Backlog 865 Task 4); the binary does not import pkg/projmux, covered by TestMatchesProcessWaitEqualsInternal and TestInternalTerminationEvidenceCopiesEveryField.
+isVirtualDeletePlan	Thin CLI route adapter over runtime.ClassifyDeleteRoute, pinned by TestVirtualProcessPlanAdmitsOnlyProcessWindowsAndPanes.
 isolatedEnvironment	Test-only installed qualification helper retained for CODEX_HOME and tmux identity containment.
 keyBindingSequenceTransportChords	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.
 keySequenceRetireCommandsWithPrefix	Original app rendering adapter retained for independent generated-config assertions; delegates to the shared renderer without changing its inputs.

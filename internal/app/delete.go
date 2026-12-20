@@ -272,8 +272,8 @@ func (c *deleteCommand) runKind(verb, token string, kind coremetadata.Kind, args
 		return usageError(fmt.Sprintf("%s: %s matched no %ss; the whole target set must resolve before anything is deleted",
 			spelling, strings.Join(unmatched, ", "), strings.ToLower(string(kind))))
 	}
-	plan := buildDeletePlan(registry, kind, resolution)
-	if err := mutations.ValidateDeleteProtection(registry, mutations.DeletePlan(plan)); err != nil {
+	plan, err := mutationruntime.PlanDelete(registry, kind, resolution)
+	if err != nil {
 		return err
 	}
 	plan.Unnamed = implicit
@@ -287,48 +287,45 @@ func (c *deleteCommand) runKind(verb, token string, kind coremetadata.Kind, args
 		return c.runProjectUnregister(verb, spelling, plan, resolution, actorRoute, *dryRun, *yes, stdout, stderr)
 	}
 
-	if isVirtualDeletePlan(registry, plan) {
-		return c.runVirtualDelete(spelling, plan, deleteSocketFlags{socket: *socket, socketPath: *socketPath}, *dryRun, *yes, stdout, stderr)
+	judgeIn := mutationruntime.DeleteJudgeInput{
+		Registry:   registry,
+		Plan:       plan,
+		Spelling:   spelling,
+		Socket:     *socket,
+		SocketPath: *socketPath,
+		LookupEnv:  c.lookupEnv,
 	}
-
-	// Process runtime Agents have no tmux half, so their route needs no server.
-	if isProcessAgentPlan(registry, plan) {
-		return c.runProcessAgentDelete(spelling, plan, deleteSocketFlags{socket: *socket, socketPath: *socketPath}, *dryRun, *yes, stdout, stderr)
+	if judgeIn.LookupEnv == nil {
+		judgeIn.LookupEnv = os.Getenv
 	}
-
-	target, err := resolveDeleteTarget(spelling, deleteSocketFlags{socket: *socket, socketPath: *socketPath}, c.lookupEnv)
+	if c.windows != nil {
+		judgeIn.Window = c.windows
+	}
+	if c.panes != nil {
+		judgeIn.Pane = deletePanePreflight{panes: c.panes, anchor: c.routeAnchor}
+	}
+	if kind == coremetadata.KindWindow && c.store != nil {
+		judgeIn.Classifier = c.windowProcessDeleter().shared()
+	}
+	judgment, stage, err := mutationruntime.JudgeDelete(context.Background(), judgeIn)
+	if stage == mutationruntime.DeleteStageTransport {
+		return usageError(err.Error())
+	}
 	if err != nil {
 		return err
 	}
-
-	var livePlan windowLiveDeletePlan
-	var panePlan paneLiveDeletePlan
-	if kind == coremetadata.KindWindow {
-		if c.windows == nil {
-			return errors.New("delete window: live tmux deletion is not configured")
-		}
-		c.windows.UseExactTarget(target)
-		livePlan, err = c.windows.Preflight(context.Background(), registry, plan)
-		if err != nil {
-			return err
-		}
-	} else {
-		if c.panes == nil {
-			return fmt.Errorf("delete %s: live tmux deletion is not configured", token)
-		}
-		c.panes.useExactTarget(target)
-		if anchored, ok := c.panes.(interface{ UseRouteAnchor(string) }); ok {
-			anchored.UseRouteAnchor(c.routeAnchor)
-		}
-		panePlan, err = c.panes.preflight(context.Background(), registry, plan)
-		if err != nil {
-			return err
-		}
+	switch judgment.Route {
+	case mutationruntime.DeleteRouteProcessVirtual:
+		return c.runVirtualDelete(spelling, plan, deleteSocketFlags{socket: *socket, socketPath: *socketPath}, *dryRun, *yes, stdout, stderr)
+	case mutationruntime.DeleteRouteProcessAgent:
+		// Process runtime Agents have no tmux half, so their route needs no server.
+		return c.runProcessAgentDelete(spelling, plan, deleteSocketFlags{socket: *socket, socketPath: *socketPath}, *dryRun, *yes, stdout, stderr)
 	}
 
+	target, livePlan, panePlan := judgment.Target, judgment.Window, judgment.Pane
 	var processTargets []processDeleteTarget
-	if kind == coremetadata.KindWindow {
-		processTargets = c.windowProcessTargets(registry, plan)
+	for _, held := range judgment.Held {
+		processTargets = append(processTargets, processDeleteTargetFromShared(held))
 	}
 	if *dryRun {
 		if err := writeDeletePlan(stdout, spelling, plan, livePlan, panePlan, target, true, false); err != nil {
@@ -336,8 +333,7 @@ func (c *deleteCommand) runKind(verb, token string, kind coremetadata.Kind, args
 		}
 		return writeWindowProcessLines(stdout, processTargets)
 	}
-	needsConfirmation := mutationruntime.NeedsDeleteConfirmation(plan, panePlan)
-	if needsConfirmation {
+	if judgment.NeedsConfirmation {
 		prompt := fmt.Sprintf("%s will remove %d %s and %d descendant resources",
 			spelling, len(plan.Targets), strings.ToLower(string(kind))+plural(len(plan.Targets)), plan.Cascades())
 		if kind == coremetadata.KindWindow {
@@ -358,7 +354,7 @@ func (c *deleteCommand) runKind(verb, token string, kind coremetadata.Kind, args
 		}
 	}
 
-	executor := c.deleteExecutor(target)
+	executor := c.deleteExecutor(kind, target)
 	executor.Warnings = stderr
 	result, err := executor.Execute(context.Background(), spelling, plan, resolution, livePlan, panePlan)
 	if err != nil {

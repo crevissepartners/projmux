@@ -206,7 +206,7 @@ func (d *processAgentDeleter) stopAndWait(ctx context.Context, t processDeleteTa
 }
 
 func isProcessAgentPlan(r coremetadata.Registry, p deletePlan) bool {
-	return mutationruntime.IsProcessAgentPlan(r, mutationruntime.DeletePlan(p))
+	return mutationruntime.ClassifyDeleteRoute(r, p) == mutationruntime.DeleteRouteProcessAgent
 }
 func (d *processAgentDeleter) shared() *mutationruntime.ProcessAgentDeleter {
 	path := ""
@@ -340,7 +340,7 @@ func (c *deleteCommand) runProcessAgentDelete(spelling string, plan deletePlan, 
 	for _, target := range plan.Targets {
 		commands = append(commands, "projmux delete agent uid:"+target.Match.UID)
 	}
-	if !plan.ExactUID || len(plan.Targets) != 1 {
+	if !mutationruntime.ProcessAgentPlanIsExact(plan) {
 		return processDeleteRefusal(processDeleteRefusedToken, "",
 			"%s: process runtime Agents are deleted one exact uid: selector at a time; run `%s --dry-run`, then `--yes`; nothing was changed",
 			spelling, strings.Join(commands, "`, `"))
@@ -435,7 +435,7 @@ func writeProcessDeletePlan(stdout io.Writer, spelling string, plan deletePlan, 
 }
 
 func isVirtualDeletePlan(reg coremetadata.Registry, plan deletePlan) bool {
-	return mutationruntime.IsVirtualProcessPlan(reg, plan)
+	return mutationruntime.ClassifyDeleteRoute(reg, plan) == mutationruntime.DeleteRouteProcessVirtual
 }
 
 func (c *deleteCommand) runVirtualDelete(spelling string, plan deletePlan, flags deleteSocketFlags, dryRun, yes bool, stdout, stderr io.Writer) error {
