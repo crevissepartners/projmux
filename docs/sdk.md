@@ -858,7 +858,9 @@ when the caller needs to require that exact generation; a replacement is refused
 before effects. Tmux Agents and ambiguous process Pane ownership are unsupported.
 
 Like CLI `agent stop`, it reads a Registry that decodes but fails validation, so
-the provider is still asked to stop. Registry writes stay validated: such a stop
+the provider is still asked to stop, except that a Pane whose Binding names
+another Agent or Pane is refused as `stop-agent-stale` before any effect.
+Registry writes stay validated: such a stop
 cannot record a running generation's Wait and returns
 `agent-stop-wait-unconfirmed`. A Registry that does not decode is refused before
 effects.

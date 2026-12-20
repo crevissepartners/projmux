@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -89,6 +90,39 @@ func (f stopParityState) invalidate(t *testing.T) []byte {
 	}
 	if _, err := storage.LoadDegradedReadOnly(); err != nil {
 		t.Fatalf("fixture Registry does not decode: %v", err)
+	}
+	return data
+}
+
+// crossBinding makes the Agent's Pane carry the Binding, Wait and retirement
+// evidence of another Agent, as a corrupted Registry that still decodes can.
+func (f stopParityState) crossBinding(t *testing.T) []byte {
+	t.Helper()
+	data, err := os.ReadFile(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pattern := regexp.MustCompile(`"agentUID":\s*"` + regexp.QuoteMeta(f.agent) + `"`)
+	if !pattern.Match(data) {
+		t.Fatal("fixture has no Binding AgentUID to cross")
+	}
+	data = pattern.ReplaceAll(data, []byte(`"agentUID":"uid-of-another-agent"`))
+	if err := os.WriteFile(f.path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := intmetadata.NewStore(f.path).LoadDegradedReadOnly()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, _ := reg.Pane(f.binding.PaneUID)
+	if pane.Status.ProcessSession.Binding.AgentUID == f.agent {
+		t.Fatal("fixture Binding was not crossed")
+	}
+	retired := func(pid int, start string) metadata.ProcessIdentity {
+		return metadata.ProcessIdentity{PID: pid, OwnerUID: uint32(os.Getuid()), Start: start}
+	}
+	if err := mutationruntime.WriteProcessRetirement(f.path, metadata.ProcessActivation{Binding: pane.Status.ProcessSession.Binding, HostProcess: retired(2000000000, "retired-owner"), Child: retired(2000000001, "retired-child")}, pane.Status.LastTermination); err != nil {
+		t.Fatal(err)
 	}
 	return data
 }
@@ -324,6 +358,23 @@ func TestStopAgentOnInvalidRegistrySDKCLIParity(t *testing.T) {
 		}
 		result, err := sdkState.client(t).StopAgent(context.Background(), core.StopAgentRequest{Ref: "uid:" + sdkState.agent})
 		if err != nil || !result.Stopped || result.ClaimReleased || result.Termination == nil || result.PaneUID != sdkState.binding.PaneUID {
+			t.Errorf("SDK stop = %+v, %v", result, err)
+		}
+		cliState.unchanged(t, cliBytes)
+		sdkState.unchanged(t, sdkBytes)
+	})
+	t.Run("crossed-binding", func(t *testing.T) {
+		cliState, sdkState := newStopParityState(t), newStopParityState(t)
+		cliState.invalidate(t)
+		sdkState.invalidate(t)
+		cliBytes, sdkBytes := cliState.crossBinding(t), sdkState.crossBinding(t)
+		stdout, err := cliState.cli(t)
+		if !errors.Is(err, processhost.ErrStale) || stdout != "" {
+			t.Errorf("CLI stop = %q, %v", stdout, err)
+		}
+		result, err := sdkState.client(t).StopAgent(context.Background(), core.StopAgentRequest{Ref: "uid:" + sdkState.agent})
+		var refusal *projmux.Refusal
+		if !errors.As(err, &refusal) || refusal.Code != "stop-agent-stale" || result.Stopped || result.Termination != nil {
 			t.Errorf("SDK stop = %+v, %v", result, err)
 		}
 		cliState.unchanged(t, cliBytes)
