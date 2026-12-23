@@ -466,6 +466,9 @@ func TestClaudeEndpointDeliveryFenceStaysFreshWhileIdleRegistryGateHolds(t *test
 func TestClaudeEndpointHelperIdleFloorReusesUnchangedRegistry(t *testing.T) {
 	t.Parallel()
 	f, probe, done, _, _ := startClaudeEndpointWithIdleProbe(t, claudeEndpointHeldIdleStat, claudeEndpointIdleRegistryFloor)
+	// The first floor may still fill the kept decode.
+	probe.clock.Add(int64(claudeEndpointIdleRegistryFloor))
+	probe.awaitTicks(t, done, 2)
 	decodes := countRegistryDecodes(t, f.bootstrap.RegistryPath)
 	for range 5 {
 		probe.clock.Add(int64(claudeEndpointIdleRegistryFloor))
@@ -473,35 +476,5 @@ func TestClaudeEndpointHelperIdleFloorReusesUnchangedRegistry(t *testing.T) {
 	}
 	if got := decodes.Load(); got != 0 {
 		t.Fatalf("5 idle floors decoded an unchanged Registry %d times", got)
-	}
-}
-
-// Equal bytes skip the Registry part only while what it reads outside the
-// Registry file still holds.
-func TestClaudeEndpointIdleRegistryGateEvaluatesWhenOutsideStateChanged(t *testing.T) {
-	t.Parallel()
-	var (
-		clock time.Time
-		holds = true
-		loads int
-	)
-	gate := claudeEndpointIdleRegistryGate{
-		stat: func() (intmetadata.RegistryFileIdentity, error) {
-			return intmetadata.RegistryFileIdentity{Inode: 1}, nil
-		},
-		now:       func() time.Time { return clock },
-		floor:     claudeEndpointIdleRegistryFloor,
-		digest:    func() ([sha256.Size]byte, error) { return [sha256.Size]byte{1}, nil },
-		unchanged: func() bool { return holds },
-	}
-	for step, want := range []int{1, 1, 2} {
-		holds = step < 2
-		if !gate.current(func() bool { return true }, func() bool { loads++; return true }) {
-			t.Fatalf("step %d refused a current endpoint", step)
-		}
-		if loads != want {
-			t.Fatalf("step %d: Registry part ran %d times, want %d", step, loads, want)
-		}
-		clock = clock.Add(claudeEndpointIdleRegistryFloor)
 	}
 }

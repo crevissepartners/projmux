@@ -658,10 +658,7 @@ type claudeEndpointIdleRegistryGate struct {
 	// digest, when set, hashes the Registry file bytes. When the floor elapses
 	// with an unchanged stat identity, equal bytes skip the Registry part, so a
 	// stat identity collision still reloads changed bytes within the floor.
-	digest func() ([sha256.Size]byte, error)
-	// unchanged, when set, proves at the floor what the Registry part reads
-	// outside the Registry file. Equal bytes skip that part only while it holds.
-	unchanged func() bool
+	digest    func() ([sha256.Size]byte, error)
 	evaluated bool
 	identity  intmetadata.RegistryFileIdentity
 	at        time.Time
@@ -685,7 +682,7 @@ func (g *claudeEndpointIdleRegistryGate) current(identity, registry func() bool)
 			return true
 		}
 		if g.summed {
-			if sum, sumErr := g.digest(); sumErr == nil && sum == g.sum && (g.unchanged == nil || g.unchanged()) {
+			if sum, sumErr := g.digest(); sumErr == nil && sum == g.sum {
 				g.at = now
 				return true
 			}
@@ -841,8 +838,8 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 		return claudeProcessHostCurrent
 	}
 	identityCurrent := func() bool { return identityState() == claudeProcessHostCurrent }
-	registryCurrent := func() bool {
-		reg, err := store.LoadDegradedReadOnly()
+	registryCurrentFrom := func(load func() (coremetadata.Registry, error)) bool {
+		reg, err := load()
 		if err != nil {
 			return false
 		}
@@ -850,20 +847,15 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 		authority, ok := route.Authority().(coremetadata.ClaudeAuthorityRef)
 		return reason == "" && ok && route.Same(expectedRoute) && route.PaneUID == bootstrap.PaneUID && route.Generation == bootstrap.Generation && authority == bootstrap.Registration.Authority
 	}
+	registryCurrent := func() bool { return registryCurrentFrom(store.LoadDegradedReadOnly) }
 	current := func() bool {
 		return identityCurrent() && registryCurrent()
 	}
+	// The idle check judges at every floor what it has just read, and decodes
+	// it only when those bytes changed.
+	idleRegistryCurrent := func() bool { return registryCurrentFrom(store.LoadDegradedReadOnlyReused) }
 	idleRegistry := claudeEndpointIdleRegistryGate{stat: func() (intmetadata.RegistryFileIdentity, error) { return idle.stat(store) },
-		now: idle.now, floor: idle.floor,
-		digest: func() ([sha256.Size]byte, error) { return intmetadata.FileDigest(bootstrap.RegistryPath) }}
-	if proof := bootstrap.ProcessProof; proof != nil {
-		// A process registration lives in the owner's memory: another helper
-		// can replace it without any Registry write.
-		idleRegistry.unchanged = func() bool {
-			registration, err := lookupClaudeProcessRegistration(*proof)
-			return err == nil && registration.Authority == bootstrap.Registration.Authority
-		}
-	}
+		now: idle.now, floor: idle.floor}
 	dialogueBroker, err := newLiveClaudeDialogueBroker(bootstrap.RegistryPath)
 	if err != nil {
 		return diagnostics.ClaudeRegistrationDialogueBroker
@@ -911,7 +903,7 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 		if !idleRegistry.current(func() bool {
 			state = identityState()
 			return state == claudeProcessHostCurrent
-		}, registryCurrent) {
+		}, idleRegistryCurrent) {
 			if state != claudeProcessHostReadDeadlineUnknown {
 				return diagnostics.ClaudeRegistrationEndedNotCurrent
 			}
