@@ -21,7 +21,7 @@ func reusedFixture(t *testing.T) (*Store, []byte) {
 	store := NewStore(filepath.Join(t.TempDir(), "registry.json"))
 	root := t.TempDir()
 	if _, err := store.Update(func(reg *coremetadata.Registry) error {
-		_, err := DefaultMutator().CreateProject(reg, coremetadata.CreateProjectInput{Name: "alpha", Root: root})
+		_, err := DefaultMutator().RegisterProject(reg, coremetadata.RegisterProjectOptions{Name: "alpha", Root: root, OperationID: "op-seed"})
 		return err
 	}); err != nil {
 		t.Fatal(err)
