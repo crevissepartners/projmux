@@ -113,9 +113,6 @@ func AnswerExactProcessQuestion(ctx context.Context, agentUID, questionID string
 	return err
 }
 func (d Dispatcher) ReadExactProcessQuestions(ctx context.Context, uid string) ([]ExactQuestion, error) {
-	if d.RegistryPath == "" {
-		return ReadExactProcessQuestions(ctx, uid)
-	}
 	result, err := d.call(ctx, uid, "", nil)
 	return result.Questions, err
 }

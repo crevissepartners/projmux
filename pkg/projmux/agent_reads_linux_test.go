@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,6 +72,32 @@ func TestAgentReadsOpenRegistryOnce(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("limit %d: shared reads differ from single reads", limit)
 		}
+	}
+
+	// First reads that start together wait for one read of the file.
+	load := loadAgentReadsRegistry
+	t.Cleanup(func() { loadAgentReadsRegistry = load })
+	var loads atomic.Int32
+	loadAgentReadsRegistry = func(paths config.Paths) (m.Registry, bool, error) {
+		loads.Add(1)
+		// Long enough for every other reader to arrive during this read.
+		time.Sleep(50 * time.Millisecond)
+		return load(paths)
+	}
+	r := f.c.NewAgentReads()
+	start := make(chan struct{})
+	var readers sync.WaitGroup
+	for range 8 {
+		readers.Go(func() {
+			<-start
+			if _, err := r.ReadRegistrySnapshot(context.Background()); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	opens := countRegistryOpens(t, f.path, func() { close(start); readers.Wait() })
+	if opens != 1 || loads.Load() != 1 {
+		t.Errorf("first reads together: %d opens, %d loads, want 1 and 1", opens, loads.Load())
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
@@ -24,9 +25,27 @@ import (
 
 // A Dispatcher given a Registry read uses it before and after the host answers
 // a question list, and refuses the list when the second read shows another
-// conversation. An answer reads the file itself.
+// conversation. An answer reads the file itself. An empty path, which resolves
+// the production one, keeps the given read.
 func TestDispatcherLoadRegistryReadsBothSidesOfTheHostCall(t *testing.T) {
-	path := intmetadata.PathFor(t.TempDir())
+	t.Run("explicit path", func(t *testing.T) {
+		path := intmetadata.PathFor(t.TempDir())
+		loadRegistryReadsBothSides(t, path, path)
+	})
+	t.Run("empty path", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		paths, err := config.DefaultPathsFromEnv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		loadRegistryReadsBothSides(t, "", intmetadata.PathFor(paths.StateDir))
+	})
+}
+
+// loadRegistryReadsBothSides runs the reads of a Dispatcher holding
+// registryPath against the Registry written at path.
+func loadRegistryReadsBothSides(t *testing.T, registryPath, path string) {
+	t.Helper()
 	host, _, err := localipc.Process(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +86,7 @@ func TestDispatcherLoadRegistryReadsBothSidesOfTheHostCall(t *testing.T) {
 	}
 
 	loads, replaced := 0, false
-	d := Dispatcher{RegistryPath: path, LoadRegistry: func() (coremetadata.Registry, error) {
+	d := Dispatcher{RegistryPath: registryPath, LoadRegistry: func() (coremetadata.Registry, error) {
 		loads++
 		reg := read()
 		if replaced && loads == 2 {
