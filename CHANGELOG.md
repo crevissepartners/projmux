@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.19.1](https://github.com/crevissepartners/projmux/compare/v0.19.0...v0.19.1) (2026-12-23)
+
+
+### Features
+
+* **sdk:** read process hosts through the shared registry reader ([#1850](https://github.com/crevissepartners/projmux/issues/1850)) ([b9b3e9b](https://github.com/crevissepartners/projmux/commit/b9b3e9b524b79b3e50c37db4b58c72c972bdf285))
+* **sdk:** share one registry read across agent question and approval reads ([#1848](https://github.com/crevissepartners/projmux/issues/1848)) ([eb782c1](https://github.com/crevissepartners/projmux/commit/eb782c10f44ad80d1f2bce5b2b709ecf158324f7))
+
+
+### Bug Fixes
+
+* **doctor:** stop reporting restorable Agent-only Windows as skipped ([#1841](https://github.com/crevissepartners/projmux/issues/1841)) ([6f683f5](https://github.com/crevissepartners/projmux/commit/6f683f51416a0759f47504a8c78e57a14f61475c))
+* **npm:** preserve Claude registration hook parent ([#1837](https://github.com/crevissepartners/projmux/issues/1837)) ([cb60049](https://github.com/crevissepartners/projmux/commit/cb600495e62febef4d0beebcbce39fadca17669b))
+* **questions:** keep secret answers out of the saved question list ([#1842](https://github.com/crevissepartners/projmux/issues/1842)) ([6fa22ef](https://github.com/crevissepartners/projmux/commit/6fa22efc3d613e155abf6b7d1819bfec8883f334))
+* **runtime:** refuse process stop when the binding belongs to another agent ([#1840](https://github.com/crevissepartners/projmux/issues/1840)) ([713fa84](https://github.com/crevissepartners/projmux/commit/713fa843653162e8c982f87e7776bbcc471fcb82))
+* **supervise:** do not journal a clean Pane exit as an error ([#1839](https://github.com/crevissepartners/projmux/issues/1839)) ([e61d045](https://github.com/crevissepartners/projmux/commit/e61d045b3b58b6701fc0d270b43132904fe863e9))
+
 ## [0.19.0](https://github.com/crevissepartners/projmux/compare/v0.18.0...v0.19.0) (2026-12-12)
 
 
