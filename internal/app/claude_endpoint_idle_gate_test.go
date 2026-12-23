@@ -475,3 +475,33 @@ func TestClaudeEndpointHelperIdleFloorReusesUnchangedRegistry(t *testing.T) {
 		t.Fatalf("5 idle floors decoded an unchanged Registry %d times", got)
 	}
 }
+
+// Equal bytes skip the Registry part only while what it reads outside the
+// Registry file still holds.
+func TestClaudeEndpointIdleRegistryGateEvaluatesWhenOutsideStateChanged(t *testing.T) {
+	t.Parallel()
+	var (
+		clock time.Time
+		holds = true
+		loads int
+	)
+	gate := claudeEndpointIdleRegistryGate{
+		stat: func() (intmetadata.RegistryFileIdentity, error) {
+			return intmetadata.RegistryFileIdentity{Inode: 1}, nil
+		},
+		now:       func() time.Time { return clock },
+		floor:     claudeEndpointIdleRegistryFloor,
+		digest:    func() ([sha256.Size]byte, error) { return [sha256.Size]byte{1}, nil },
+		unchanged: func() bool { return holds },
+	}
+	for step, want := range []int{1, 1, 2} {
+		holds = step < 2
+		if !gate.current(func() bool { return true }, func() bool { loads++; return true }) {
+			t.Fatalf("step %d refused a current endpoint", step)
+		}
+		if loads != want {
+			t.Fatalf("step %d: Registry part ran %d times, want %d", step, loads, want)
+		}
+		clock = clock.Add(claudeEndpointIdleRegistryFloor)
+	}
+}

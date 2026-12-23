@@ -350,7 +350,7 @@ func (c *createCommand) processCreateTransactions(path string) processhost.Trans
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		reg, err := store.LoadReadOnly()
+		reg, err := store.LoadReadOnlyReused()
 		if err != nil {
 			return err
 		}

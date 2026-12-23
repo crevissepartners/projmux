@@ -658,7 +658,10 @@ type claudeEndpointIdleRegistryGate struct {
 	// digest, when set, hashes the Registry file bytes. When the floor elapses
 	// with an unchanged stat identity, equal bytes skip the Registry part, so a
 	// stat identity collision still reloads changed bytes within the floor.
-	digest    func() ([sha256.Size]byte, error)
+	digest func() ([sha256.Size]byte, error)
+	// unchanged, when set, proves at the floor what the Registry part reads
+	// outside the Registry file. Equal bytes skip that part only while it holds.
+	unchanged func() bool
 	evaluated bool
 	identity  intmetadata.RegistryFileIdentity
 	at        time.Time
@@ -682,7 +685,7 @@ func (g *claudeEndpointIdleRegistryGate) current(identity, registry func() bool)
 			return true
 		}
 		if g.summed {
-			if sum, sumErr := g.digest(); sumErr == nil && sum == g.sum {
+			if sum, sumErr := g.digest(); sumErr == nil && sum == g.sum && (g.unchanged == nil || g.unchanged()) {
 				g.at = now
 				return true
 			}
@@ -698,28 +701,6 @@ func (g *claudeEndpointIdleRegistryGate) current(identity, registry func() bool)
 	ok := registry()
 	g.evaluated, g.identity, g.at, g.sum, g.summed = err == nil && ok, observed, now, sum, summed
 	return ok
-}
-
-// registryFileDigest hashes the Registry file bytes without decoding them.
-// The file is opened inside its own directory, so the read cannot leave it.
-func registryFileDigest(path string) ([sha256.Size]byte, error) {
-	var sum [sha256.Size]byte
-	root, err := os.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return sum, err
-	}
-	defer root.Close()
-	file, err := root.Open(filepath.Base(path))
-	if err != nil {
-		return sum, err
-	}
-	defer file.Close()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return sum, err
-	}
-	hash.Sum(sum[:0])
-	return sum, nil
 }
 
 func claudeRegistrationRoute(bootstrap claudeEndpointBootstrap) (func(coremetadata.Registry, string) (coremetadata.AgentRouteRef, string), diagnostics.ClaudeRegistrationReason) {
@@ -873,7 +854,16 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 		return identityCurrent() && registryCurrent()
 	}
 	idleRegistry := claudeEndpointIdleRegistryGate{stat: func() (intmetadata.RegistryFileIdentity, error) { return idle.stat(store) },
-		now: idle.now, floor: idle.floor}
+		now: idle.now, floor: idle.floor,
+		digest: func() ([sha256.Size]byte, error) { return intmetadata.FileDigest(bootstrap.RegistryPath) }}
+	if proof := bootstrap.ProcessProof; proof != nil {
+		// A process registration lives in the owner's memory: another helper
+		// can replace it without any Registry write.
+		idleRegistry.unchanged = func() bool {
+			registration, err := lookupClaudeProcessRegistration(*proof)
+			return err == nil && registration.Authority == bootstrap.Registration.Authority
+		}
+	}
 	dialogueBroker, err := newLiveClaudeDialogueBroker(bootstrap.RegistryPath)
 	if err != nil {
 		return diagnostics.ClaudeRegistrationDialogueBroker
