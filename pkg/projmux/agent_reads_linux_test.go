@@ -40,12 +40,10 @@ func (f *agentReadsFixture) readEveryAgent(t *testing.T, reads agentReadSet, lim
 	var running sync.WaitGroup
 	for i, ref := range f.refs {
 		slots <- struct{}{}
-		running.Add(1)
-		go func() {
-			defer running.Done()
+		running.Go(func() {
 			defer func() { <-slots }()
 			out[i] = f.readAgent(t, reads, ref)
-		}()
+		})
 	}
 	running.Wait()
 	snapshot, err := reads.snapshot(context.Background())

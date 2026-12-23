@@ -221,9 +221,7 @@ func serveAgentReadsHost(t *testing.T, registryPath, provider, pane, generation 
 		t.Fatal(err)
 	}
 	var served sync.WaitGroup
-	served.Add(1)
-	go func() {
-		defer served.Done()
+	served.Go(func() {
 		for {
 			conn, err := listener.AcceptUnix()
 			if err != nil {
@@ -236,7 +234,7 @@ func serveAgentReadsHost(t *testing.T, registryPath, provider, pane, generation 
 			}
 			_ = conn.Close()
 		}
-	}()
+	})
 	t.Cleanup(func() {
 		_ = listener.Close()
 		served.Wait()

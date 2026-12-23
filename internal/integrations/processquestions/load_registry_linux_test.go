@@ -157,9 +157,7 @@ func serveQuestionHost(t *testing.T, socket string) {
 		t.Fatal(err)
 	}
 	var served sync.WaitGroup
-	served.Add(1)
-	go func() {
-		defer served.Done()
+	served.Go(func() {
 		for {
 			conn, err := listener.AcceptUnix()
 			if err != nil {
@@ -171,7 +169,7 @@ func serveQuestionHost(t *testing.T, socket string) {
 			}
 			_ = conn.Close()
 		}
-	}()
+	})
 	t.Cleanup(func() {
 		_ = listener.Close()
 		served.Wait()
