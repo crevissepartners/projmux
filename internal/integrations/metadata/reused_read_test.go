@@ -192,9 +192,7 @@ func TestReusedReadCopiesAreIndependentUnderConcurrency(t *testing.T) {
 	store, _ := reusedFixture(t)
 	var wait sync.WaitGroup
 	for range 8 {
-		wait.Add(1)
-		go func() {
-			defer wait.Done()
+		wait.Go(func() {
 			for range 20 {
 				reg, err := store.LoadReadOnlyReused()
 				if err != nil || len(reg.Projects) != 1 || reg.Projects[0].Metadata.Name != "alpha" {
@@ -204,7 +202,7 @@ func TestReusedReadCopiesAreIndependentUnderConcurrency(t *testing.T) {
 				reg.Projects[0].Metadata.Name = "changed"
 				reg.Projects = append(reg.Projects, reg.Projects[0])
 			}
-		}()
+		})
 	}
 	wait.Wait()
 }
