@@ -670,7 +670,7 @@ func writeDoctorCodexBrokerText(buf *bytes.Buffer, broker *codexBrokerDiagnostic
 		buf.WriteString("  Parallel runtimes: one per endpoint and executable image; a runtime whose image an install\n" +
 			"  superseded keeps only the Agents already bound to it and exits after the last one ends, while new\n" +
 			"  Agents attach to the installed image's runtime. Each binary path runs its own runtime (for\n" +
-			"  example ~/go/bin/projmux and a web-dev build), so every rebuild adds one (about 27 MB) while\n" +
+			"  example ~/go/bin/projmux and a development build), so every rebuild adds one (about 27 MB) while\n" +
 			"  older bindings remain\n")
 	}
 	if broker.State != codexBrokerStateRunning {

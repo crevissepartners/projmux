@@ -37,7 +37,6 @@ var consumerNameAllowances = []consumerNameAllowance{
 	{path: "internal/core/agentguidance/migration.go", line: regexp.MustCompile(`projmux-web:artifacts`), reason: "compatibility marker already written to disk"},
 	{path: "internal/core/agentguidance/migration_test.go", line: regexp.MustCompile(`projmux-web:artifacts`), reason: "compatibility marker already written to disk"},
 	{path: "docs/configuration.md", line: regexp.MustCompile(`projmux-web:artifacts`), reason: "compatibility marker already written to disk"},
-	{path: "internal/app/doctor.go", line: regexp.MustCompile(`a web-dev build`), reason: "doctor output text kept byte for byte; tracked as a follow-up"},
 	{path: "internal/core/agentmessage/origin_test.go", line: regexp.MustCompile(`\{"web", true\}`), reason: "client name earlier builds recorded; their records stay operator input"},
 	{path: "internal/integrations/agents/agentapproval/store_test.go", line: regexp.MustCompile(`\{"web", true\}`), reason: "client name earlier builds recorded; their records stay operator input"},
 	{path: "internal/app/agent_turn_claude_test.go", line: regexp.MustCompile(`\{"web", true\}`), reason: "client name earlier builds recorded; their records stay operator input"},
