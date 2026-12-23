@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/services/resources"
+	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
 func sharedAgentReads(r *AgentReads) agentReadSet {
@@ -324,5 +326,66 @@ func TestAgentReadsReadAgainAfterAFailureOrAnUnstableStat(t *testing.T) {
 	})
 	if opens != 2 || r.held {
 		t.Fatalf("unstable stat: %d opens, held=%t", opens, r.held)
+	}
+}
+
+// Some files do not decide the read alone: an empty one is judged by the
+// initialized marker, and a schema version 1 one by the directories it names.
+// The second read of one shared reader still is the Client's.
+func TestAgentReadsJudgeAgainWhatTheFileDoesNotDecide(t *testing.T) {
+	type world struct {
+		content func(root, cwd string) string
+		change  func(t *testing.T, path, cwd string)
+	}
+	marker := func(t *testing.T, path, _ string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(filepath.Dir(path), "registry.initialized"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	version1 := func(root, cwd string) string {
+		return `{"apiVersion":"projmux.io/v1alpha1","schemaVersion":1,"updatedAt":"2026-05-10T00:00:00Z",` +
+			`"projects":[{"apiVersion":"projmux.io/v1alpha1","kind":"Project","metadata":{"uid":"proj","name":"old","createdAt":"2026-05-10T00:00:00Z"},"spec":{"root":"` + root + `","primaryWindowRef":"win"}}],` +
+			`"windows":[{"apiVersion":"projmux.io/v1alpha1","kind":"Window","metadata":{"uid":"win","name":"shell","ownerRef":{"kind":"Project","uid":"proj"},"createdAt":"2026-05-10T00:00:00Z"},"spec":{"primaryPaneRef":"pane"}}],` +
+			`"panes":[{"apiVersion":"projmux.io/v1alpha1","kind":"Pane","metadata":{"uid":"pane","name":"shell","ownerRef":{"kind":"Window","uid":"win"},"createdAt":"2026-05-10T00:00:00Z"},"spec":{"role":"shell","cwd":"` + cwd + `"}}],` +
+			`"nameReservations":[{"kind":"Project","name":"old","uid":"proj"},{"scope":"proj","kind":"Window","name":"shell","uid":"win"},{"scope":"win","kind":"Pane","name":"shell","uid":"pane"}]}`
+	}
+	worlds := map[string]world{
+		"empty file, then the marker": {func(string, string) string { return "" }, marker},
+		"blank file, then the marker": {func(string, string) string { return " \n" }, marker},
+		"version 1, then the Pane directory is gone": {version1, func(t *testing.T, _, cwd string) {
+			t.Helper()
+			if err := os.Remove(cwd); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for name, w := range worlds {
+		t.Run(name, func(t *testing.T) {
+			state, root, cwd := t.TempDir(), t.TempDir(), t.TempDir()
+			c, err := NewClient(Options{ConfigDir: filepath.Join(state, "config"), StateDir: state, HomeDir: state})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := &agentReadsFixture{c: c, path: store.PathFor(state)}
+			f.writeBytes(t, []byte(w.content(root, cwd)))
+			r, ctx := c.NewAgentReads(), context.Background()
+			read := func(snapshot func(context.Context) (core.RegistrySnapshot, error)) string {
+				value, err := snapshot(ctx)
+				return agentReadOutcome(t, value, err)
+			}
+			first := read(c.ReadRegistrySnapshot)
+			if got := read(r.ReadRegistrySnapshot); got != first || strings.Contains(first, string(CodeRegistryUnavailable)) {
+				t.Fatalf("first read:\n shared %s\n single %s", got, first)
+			}
+			w.change(t, f.path, cwd)
+			want := read(c.ReadRegistrySnapshot)
+			if want == first {
+				t.Fatalf("the change did not alter the single read: %s", want)
+			}
+			if got := read(r.ReadRegistrySnapshot); got != want {
+				t.Fatalf("second read:\n shared %s\n single %s", got, want)
+			}
+		})
 	}
 }
