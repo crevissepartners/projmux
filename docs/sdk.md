@@ -1466,6 +1466,41 @@ The stored view's `Delivery` tells what `AnswerQuestion` does without a process
 host: an `async-message` question can be answered, while an `async` one needs
 its current host and is refused as before without it.
 
+### Reading many Agents with one Registry read
+
+Each call above reads the Registry itself, so a consumer that asks every Agent
+reads the same file once or more per Agent. `Client.NewAgentReads()` returns a
+reader that shares that read. It opens no file until it is used and is safe for
+concurrent calls, so make one per request and keep the request's own limits,
+timeouts and per-Agent error handling.
+
+```go
+reads := client.NewAgentReads()
+questions, err := reads.ListQuestionsWithSource(ctx, "uid:agent-…")
+approvals, err := reads.ListApprovalsFileOnly(ctx, "uid:agent-…")
+stored, err := reads.ReadStoredQuestions(ctx, "uid:agent-…")
+one, err := reads.ReadStoredQuestion(ctx, "uid:agent-…", questionID)
+snapshot, err := reads.ReadRegistrySnapshot(ctx)
+```
+
+| `AgentReads` method | Same value and refusals as |
+| --- | --- |
+| `ListQuestionsWithSource` | `ListQuestionsWithOptions` with `IncludeSource` |
+| `ListApprovalsFileOnly` | `ListApprovalsWithOptions` with `FileOnly` |
+| `ReadStoredQuestions` | `Client.ReadStoredQuestions` |
+| `ReadStoredQuestion` | `Client.ReadStoredQuestion` |
+| `ReadRegistrySnapshot` | `Client.ReadRegistrySnapshot` |
+
+Wherever the Client method reads the Registry, including before and after asking
+a running Agent's process host, the reader stats the file. It uses the held
+Registry while the file is the same one and reads it again there otherwise, so a
+change made during a read is judged the same way (`question-stale`). The file is
+therefore opened once, plus once per change seen, however many Agents are read.
+A failed read, or one during which the file changed, is not reused. An empty file
+or an older schema, which the file alone does not decide, is read again every
+time. Question and approval stores are read as before, and nothing is written.
+There is no answer, decline or review method: use the Client.
+
 ## Stop a Project including headless Agents
 
 `Client.StopProject(ctx, core.StopProjectRequest{Ref: "uid:..."})` stops the

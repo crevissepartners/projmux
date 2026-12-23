@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/config"
+	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/persona"
 	"github.com/crevissepartners/projmux/internal/core/profile"
 	"github.com/crevissepartners/projmux/internal/core/resourcegraph"
@@ -87,14 +88,16 @@ type Client struct {
 	projectSessionName func(string) string
 	approvalControl    ApprovalControl
 	questionDispatcher questions.Dispatcher
-	usageDir           string
-	usageJournal       func() *diagnostics.UsageRecorder
-	instructions       instructions.Service
-	paths              config.Paths
-	pathsErr           error
-	transport          resourcegraph.Transport
-	runtimeSocketPath  string
-	codexModelLister   func(context.Context) ([]string, error)
+	// loadRegistry is the Registry read of an AgentReads; nil reads the file.
+	loadRegistry      func() (metadata.Registry, error)
+	usageDir          string
+	usageJournal      func() *diagnostics.UsageRecorder
+	instructions      instructions.Service
+	paths             config.Paths
+	pathsErr          error
+	transport         resourcegraph.Transport
+	runtimeSocketPath string
+	codexModelLister  func(context.Context) ([]string, error)
 	// activationAwait replaces the provider-hook wait of a tmux create; tests only.
 	activationAwait func(context.Context, mutationruntime.TmuxCommandRunner, string, time.Duration, time.Duration) (bool, string, error)
 	// resumeSources replaces the provider reads of a resume discovery; tests only.

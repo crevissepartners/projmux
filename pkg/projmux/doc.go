@@ -194,6 +194,12 @@
 // public-type transport override for isolated fixtures and must be safe for
 // concurrent calls. An accepted process answer is never automatically retried.
 //
+// NewAgentReads returns an AgentReads for a consumer that reads the saved
+// questions and approvals of many Agents in one request. Its methods return
+// what the Client methods they name return and write nothing. The Registry is
+// read once while its file is unchanged, and again where a change is seen.
+// An empty file or an older schema is read again every time.
+//
 // ListApprovals returns agent approval list -o json's exact display projection;
 // encode with a plain JSON Encoder and SetEscapeHTML(false). AnswerApproval
 // shares allow/deny mapping, answering policy, channel validation (default cli),

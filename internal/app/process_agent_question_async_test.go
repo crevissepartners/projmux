@@ -74,6 +74,14 @@ func TestCodexAsyncQuestionCLIAndSDKNativeSourceReadOnly(t *testing.T) {
 		if err != nil || questionJSON(t, listed) != questionJSON(t, sdk) {
 			t.Fatal("SDK parity", err)
 		}
+		source, err := client.ListQuestionsWithOptions(context.Background(), "uid:"+b.Agent, core.QuestionListOptions{IncludeSource: true})
+		if err != nil || len(source.ExactQuestions) != 1 {
+			t.Fatal("SDK source read", source, err)
+		}
+		shared, err := client.NewAgentReads().ListQuestionsWithSource(context.Background(), "uid:"+b.Agent)
+		if err != nil || questionJSON(t, source) != questionJSON(t, shared) {
+			t.Fatal("shared reader parity", err)
+		}
 		beforeWire, _ := os.ReadFile(filepath.Join(f.root, "wire.jsonl"))
 		beforeStore, _ := os.ReadFile(f.control.questions.AsyncStore().Path())
 		err = command.answerQuestion(agentQuestionRequest{spelling: "agent question answer", questionID: q.ID, texts: []string{"1=explicit answer"}}, *agent, nil, &out)

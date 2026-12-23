@@ -29,7 +29,7 @@ func (c *Client) ReadRegistrySnapshot(ctx context.Context) (core.RegistrySnapsho
 	if c.pathsErr != nil {
 		return core.RegistrySnapshot{}, resourceRefusal(c.pathsErr)
 	}
-	registry, err := resources.Load(c.paths)
+	registry, err := c.readRegistry()
 	if err != nil {
 		return core.RegistrySnapshot{}, resourceRefusal(err)
 	}

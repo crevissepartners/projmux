@@ -161,6 +161,11 @@ func TestExternalQuestionSourceConsumer(t *testing.T) {
 	if list.Questions[0].State != core.QuestionWaiting || list.Questions[0].Disposition != "" {
 		t.Fatal("opt-in closed an unanswered saved history", list)
 	}
+	shared, e := c.NewAgentReads().ListQuestionsWithSource(ctx, "uid:agent")
+	if e != nil {
+		t.Fatal(e)
+	}
+	assertSameJSON(t, list, shared)
 	old, e := c.ListQuestions(ctx, "uid:agent")
 	if e != nil {
 		t.Fatal(e)
@@ -273,6 +278,11 @@ func TestExternalFileOnlyApprovalConsumer(t *testing.T) {
 				} else if len(list.Requests) != 0 {
 					t.Fatal("single read masqueraded as saved Claude", list)
 				}
+				shared, e := c.NewAgentReads().ListApprovalsFileOnly(context.Background(), "uid:agent")
+				if e != nil {
+					t.Fatal(e)
+				}
+				assertSameJSON(t, list, shared)
 				if f.control.calls != 0 || f.questions.calls != 0 || !reflect.DeepEqual(before, readTree(t, f.root)) {
 					t.Fatal("file-only caused RPC, lock or file effect")
 				}
