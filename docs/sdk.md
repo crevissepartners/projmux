@@ -1473,9 +1473,9 @@ reads the same file once or more per Agent. `Client.NewAgentReads()` returns a
 reader that shares that read. It opens no file until it is used and is safe for
 concurrent calls, so make one per request and keep the request's own limits,
 timeouts and per-Agent error handling. For a read that repeats, such as checking
-whether process hosts are alive, one reader may be held for as long as the
-process runs: every call asks the host again, and the Registry is read again
-where its file changed.
+whether process hosts are alive, you may keep one reader for as long as your
+process runs. It reuses the Registry, never an earlier answer about a host: each
+call looks at the host's current state.
 
 ```go
 reads := client.NewAgentReads()
@@ -1496,11 +1496,14 @@ process, err := reads.ReadAgentProcess(ctx, core.AgentProcessRequest{Agent: "uid
 | `ReadRegistrySnapshot` | `Client.ReadRegistrySnapshot` |
 | `ReadAgentProcess` | `Client.ReadAgentProcess` |
 
-Wherever the Client method reads the Registry, including before and after asking
-a running Agent's process host, the reader stats the file. It uses the held
-Registry while the file is the same one and reads it again there otherwise, so a
-change made during a read is judged the same way (`question-stale`). The file is
-therefore opened once, plus once per change seen, however many Agents are read.
+Wherever the Client method reads the Registry, including before and after a
+question list asks a running Agent's process host, the reader stats the file. It
+uses the held Registry while the file is the same one and reads it again there
+otherwise, so a change made during a read is judged the same way
+(`question-stale`). `ReadAgentProcess` reads it once before it looks at the
+host, and checks it again only when the host is gone or does not answer. The
+file is therefore opened once, plus once per change seen, however many Agents are
+read.
 A failed read, or one during which the file changed, is not reused. An empty file
 or an older schema, which the file alone does not decide, is read again every
 time. Question and approval stores are read as before, and nothing is written.

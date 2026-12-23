@@ -69,7 +69,7 @@ func (r *AgentReads) ReadRegistrySnapshot(ctx context.Context) (core.RegistrySna
 }
 
 // ReadAgentProcess is Client.ReadAgentProcess. Only the Registry read is shared:
-// every call looks at the host again.
+// no call reuses an earlier answer about the host.
 func (r *AgentReads) ReadAgentProcess(ctx context.Context, req core.AgentProcessRequest) (core.AgentProcessSnapshot, error) {
 	return r.client.ReadAgentProcess(ctx, req)
 }
