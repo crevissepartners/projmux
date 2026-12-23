@@ -78,10 +78,12 @@ func TestAgentReadsOpenRegistryOnce(t *testing.T) {
 	load := loadAgentReadsRegistry
 	t.Cleanup(func() { loadAgentReadsRegistry = load })
 	var loads atomic.Int32
+	var arrived sync.WaitGroup
+	arrived.Add(8)
 	loadAgentReadsRegistry = func(paths config.Paths) (m.Registry, bool, error) {
 		loads.Add(1)
-		// Long enough for every other reader to arrive during this read.
-		time.Sleep(50 * time.Millisecond)
+		// The read is made once every reader is about to read.
+		arrived.Wait()
 		return load(paths)
 	}
 	r := f.c.NewAgentReads()
@@ -90,6 +92,7 @@ func TestAgentReadsOpenRegistryOnce(t *testing.T) {
 	for range 8 {
 		readers.Go(func() {
 			<-start
+			arrived.Done()
 			if _, err := r.ReadRegistrySnapshot(context.Background()); err != nil {
 				t.Error(err)
 			}
