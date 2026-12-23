@@ -13,7 +13,6 @@ import (
 	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processquestions"
 	"github.com/crevissepartners/projmux/internal/services/questions"
-	"github.com/crevissepartners/projmux/internal/services/resources"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
@@ -67,11 +66,11 @@ type AnswerQuestionRequest struct {
 func (c *Client) questionService() questions.Service {
 	dispatcher := c.questionDispatcher
 	if dispatcher == nil {
-		dispatcher = processquestions.Dispatcher{RegistryPath: store.PathFor(c.paths.StateDir)}
+		dispatcher = processquestions.Dispatcher{RegistryPath: store.PathFor(c.paths.StateDir), LoadRegistry: c.loadRegistry}
 	}
 	return questions.Service{
 		OpenStore:    func() (*agentquestion.Store, error) { return agentquestion.NewStore(c.paths.StateDir), nil },
-		LoadRegistry: func() (metadata.Registry, error) { return resources.Load(c.paths) },
+		LoadRegistry: c.readRegistry,
 		Answering: func() config.AgentQuestionAnswering {
 			v, _ := config.LoadAgentQuestionAnsweringFile(c.paths.AgentQuestionAnsweringFile())
 			return v
@@ -86,7 +85,7 @@ func (c *Client) questionAgent(ctx context.Context, ref, spelling, field string)
 	if c.pathsErr != nil {
 		return metadata.Agent{}, resourceRefusal(c.pathsErr)
 	}
-	reg, err := resources.Load(c.paths)
+	reg, err := c.readRegistry()
 	if err != nil {
 		return metadata.Agent{}, resourceRefusal(err)
 	}

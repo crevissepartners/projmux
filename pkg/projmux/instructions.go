@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/config"
+	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/persona"
 	"github.com/crevissepartners/projmux/internal/core/profile"
 	"github.com/crevissepartners/projmux/internal/core/resourcegraph"
@@ -87,6 +88,8 @@ type Client struct {
 	projectSessionName func(string) string
 	approvalControl    ApprovalControl
 	questionDispatcher questions.Dispatcher
+	// loadRegistry is the Registry read of an AgentReads; nil reads the file.
+	loadRegistry       func() (metadata.Registry, error)
 	usageDir           string
 	usageJournal       func() *diagnostics.UsageRecorder
 	instructions       instructions.Service

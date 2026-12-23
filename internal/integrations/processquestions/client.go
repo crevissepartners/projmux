@@ -94,7 +94,12 @@ type ExactQuestion struct {
 
 // Dispatcher uses the same Registry and host sockets as commands.
 // An empty path resolves production paths; fixtures supply their isolated path.
-type Dispatcher struct{ RegistryPath string }
+type Dispatcher struct {
+	RegistryPath string
+	// LoadRegistry, when set, is the Registry read of a question list, before
+	// and after the host call. Answer and decline always read the file.
+	LoadRegistry func() (coremetadata.Registry, error)
+}
 
 func ReadExactProcessQuestions(ctx context.Context, agentUID string) ([]ExactQuestion, error) {
 	result, err := (Dispatcher{}).call(ctx, agentUID, "", nil)
@@ -165,7 +170,11 @@ func (d Dispatcher) callAction(ctx context.Context, uid, id string, selections m
 		}
 		path = intmetadata.PathFor(paths.StateDir)
 	}
-	reg, err := intmetadata.NewStore(path).LoadDegradedReadOnly()
+	load := func() (coremetadata.Registry, error) { return intmetadata.NewStore(path).LoadDegradedReadOnly() }
+	if d.LoadRegistry != nil && id == "" && action == "" {
+		load = d.LoadRegistry
+	}
+	reg, err := load()
 	if err != nil {
 		return Result{}, err
 	}
@@ -212,7 +221,7 @@ func (d Dispatcher) callAction(ctx context.Context, uid, id string, selections m
 	if err != nil {
 		return result, err
 	} // uncertain writes are never retried
-	current, err := intmetadata.NewStore(path).LoadDegradedReadOnly()
+	current, err := load()
 	next, exists := current.Pane(binding.Pane)
 	afterInode, inodeErr := localipc.InspectOwnedSocket(socket)
 	if err != nil || !exists || next.Status.Activation.Process == nil || *next.Status.Activation.Process != activation || !observationMatches(current, binding, view) || !SessionMatches(current, binding, agent.Spec.Provider, session, connection) || inodeErr != nil || afterInode != inode {

@@ -135,7 +135,7 @@ func (c *Client) ListApprovalsWithOptions(ctx context.Context, agentRef string, 
 	if c.pathsErr != nil {
 		return core.ApprovalList{}, resourceRefusal(c.pathsErr)
 	}
-	reg, err := resources.Load(c.paths)
+	reg, err := c.readRegistry()
 	if err != nil {
 		return core.ApprovalList{}, resourceRefusal(err)
 	}
