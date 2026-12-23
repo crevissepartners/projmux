@@ -29,9 +29,9 @@ import (
 type processReadsHost struct {
 	requests atomic.Int64
 	// pending is the Pending count of the next answers.
-	pending  atomic.Int64
+	pending atomic.Int64
 	// refuse, when set, runs on each request, which then gets no answer.
-	refuse   atomic.Pointer[func()]
+	refuse atomic.Pointer[func()]
 }
 
 // serveProcessReadsHosts replaces the fixture socket of every running Agent
