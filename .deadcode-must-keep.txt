@@ -734,6 +734,7 @@ StopProject	Public v0 Project stop implementation reached through the external S
 Store.Delete	Project link rule API of internal/core/projectlinks, retained for an external consumer that edits and resolves per-Project label links; no in-tree caller.
 Store.Dir	Project link rule API of internal/core/projectlinks, retained for an external consumer that edits and resolves per-Project label links; no in-tree caller.
 Store.Inspect	Legacy guidance Background wrapper retained for existing internal consumers; SDK callers use InspectContext for admission cancellation.
+Store.LoadDegradedReadOnlyDecided	Registry read of the public v0 shared Agent question and approval reader (Backlog 928); the binary does not import pkg/projmux, covered by TestAgentReadsJudgeAgainWhatTheFileDoesNotDecide.
 Store.Migrate	Registry schema migration must remain available for persisted pre-current Registry files.
 Store.Path	The Registry path accessor is retained for migration and storage-boundary tests.
 Store.Recreate	Public SDK bounded profile replacement store authority; covered by original bytes/mode restoration and scope-change tests.

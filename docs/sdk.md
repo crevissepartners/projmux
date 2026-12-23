@@ -1496,9 +1496,10 @@ a running Agent's process host, the reader stats the file. It uses the held
 Registry while the file is the same one and reads it again there otherwise, so a
 change made during a read is judged the same way (`question-stale`). The file is
 therefore opened once, plus once per change seen, however many Agents are read.
-A failed read, or one during which the file changed, is not reused. Question and
-approval stores are read as before, and nothing is written. There is no answer,
-decline or review method: use the Client.
+A failed read, or one during which the file changed, is not reused. An empty file
+or an older schema, which the file alone does not decide, is read again every
+time. Question and approval stores are read as before, and nothing is written.
+There is no answer, decline or review method: use the Client.
 
 ## Stop a Project including headless Agents
 

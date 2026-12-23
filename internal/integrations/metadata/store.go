@@ -413,6 +413,19 @@ func (s *Store) LoadDegradedReadOnly() (coremetadata.Registry, error) {
 	return registry, err
 }
 
+// LoadDegradedReadOnlyDecided reads as LoadDegradedReadOnly does and also
+// reports whether the file's content alone decided the result: it has content,
+// at the current schema. An absent or empty file is judged by the initialized
+// marker, and a migration may look at the filesystem or mint UIDs.
+func (s *Store) LoadDegradedReadOnlyDecided() (coremetadata.Registry, bool, error) {
+	if _, err := os.Stat(s.path); err != nil {
+		registry, err := s.LoadDegradedReadOnly()
+		return registry, false, err
+	}
+	registry, version, existed, err := s.readWithoutRepair()
+	return registry, err == nil && existed && version == coremetadata.SchemaVersion, err
+}
+
 // LoadSnapshot reads an atomic Registry snapshot without taking the lock or
 // repairing permissions. Writers use atomic replace, so the result is either
 // the complete prior or next envelope and the read performs zero writes.

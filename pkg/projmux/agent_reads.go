@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/crevissepartners/projmux/internal/config"
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/services/resources"
@@ -19,7 +20,8 @@ import (
 // file changed. So a change made during a read is judged as the Client method
 // judges it, and the file is opened once plus once per change seen, whatever
 // the number of Agents. A read whose stats before and after differ, or that
-// fails, is not reused.
+// fails, is not reused. Nor is one the file alone did not decide, an empty file
+// or an older schema: that is read again at every place.
 type AgentReads struct {
 	// client is the Client whose Registry reads go through load.
 	client Client
@@ -65,6 +67,16 @@ func (r *AgentReads) ReadRegistrySnapshot(ctx context.Context) (core.RegistrySna
 	return r.client.ReadRegistrySnapshot(ctx)
 }
 
+// loadAgentReadsRegistry is resources.Load that also reports whether the file's
+// content alone decided the result. Replaced only by package tests.
+var loadAgentReadsRegistry = func(paths config.Paths) (metadata.Registry, bool, error) {
+	registry, decided, err := store.NewDefaultStore(paths).LoadDegradedReadOnlyDecided()
+	if err != nil {
+		return registry, false, &resources.Failure{Code: "registry-unavailable", Cause: err}
+	}
+	return registry, decided, nil
+}
+
 // load is the Registry read of the shared reader. The lock makes concurrent
 // first reads one read.
 func (r *AgentReads) load() (metadata.Registry, error) {
@@ -75,11 +87,11 @@ func (r *AgentReads) load() (metadata.Registry, error) {
 		return r.registry, nil
 	}
 	r.held = false
-	registry, err := loadSnapshotRegistry(r.client.paths)
+	registry, decided, err := loadAgentReadsRegistry(r.client.paths)
 	if err != nil {
 		return registry, err
 	}
-	if beforeErr == nil {
+	if decided && beforeErr == nil {
 		if after, afterErr := statSnapshotRegistry(r.client.paths); afterErr == nil && after == before {
 			r.held, r.identity, r.registry = true, after, registry
 		}
