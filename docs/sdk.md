@@ -1472,7 +1472,10 @@ Each call above reads the Registry itself, so a consumer that asks every Agent
 reads the same file once or more per Agent. `Client.NewAgentReads()` returns a
 reader that shares that read. It opens no file until it is used and is safe for
 concurrent calls, so make one per request and keep the request's own limits,
-timeouts and per-Agent error handling.
+timeouts and per-Agent error handling. For a read that repeats, such as checking
+whether process hosts are alive, one reader may be held for as long as the
+process runs: every call asks the host again, and the Registry is read again
+where its file changed.
 
 ```go
 reads := client.NewAgentReads()
@@ -1481,6 +1484,7 @@ approvals, err := reads.ListApprovalsFileOnly(ctx, "uid:agent-…")
 stored, err := reads.ReadStoredQuestions(ctx, "uid:agent-…")
 one, err := reads.ReadStoredQuestion(ctx, "uid:agent-…", questionID)
 snapshot, err := reads.ReadRegistrySnapshot(ctx)
+process, err := reads.ReadAgentProcess(ctx, core.AgentProcessRequest{Agent: "uid:agent-…"})
 ```
 
 | `AgentReads` method | Same value and refusals as |
@@ -1490,6 +1494,7 @@ snapshot, err := reads.ReadRegistrySnapshot(ctx)
 | `ReadStoredQuestions` | `Client.ReadStoredQuestions` |
 | `ReadStoredQuestion` | `Client.ReadStoredQuestion` |
 | `ReadRegistrySnapshot` | `Client.ReadRegistrySnapshot` |
+| `ReadAgentProcess` | `Client.ReadAgentProcess` |
 
 Wherever the Client method reads the Registry, including before and after asking
 a running Agent's process host, the reader stats the file. It uses the held

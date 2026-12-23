@@ -11,9 +11,10 @@ import (
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
-// AgentReads reads the questions and approvals of many Agents with one
-// Registry read. Each method returns what the Client method it names returns,
-// with the same refusals. It writes nothing and is safe for concurrent use.
+// AgentReads reads the questions, approvals and process hosts of many Agents
+// with one Registry read. Each method returns what the Client method it names
+// returns, with the same refusals. It writes nothing and is safe for concurrent
+// use.
 //
 // Every place that method reads the Registry stats the file: the held Registry
 // is used while the file is the same one, and it is read again there when the
@@ -67,6 +68,12 @@ func (r *AgentReads) ReadRegistrySnapshot(ctx context.Context) (core.RegistrySna
 	return r.client.ReadRegistrySnapshot(ctx)
 }
 
+// ReadAgentProcess is Client.ReadAgentProcess. Only the Registry read is shared:
+// every call looks at the host again.
+func (r *AgentReads) ReadAgentProcess(ctx context.Context, req core.AgentProcessRequest) (core.AgentProcessSnapshot, error) {
+	return r.client.ReadAgentProcess(ctx, req)
+}
+
 // loadAgentReadsRegistry is resources.Load that also reports whether the file's
 // content alone decided the result. Replaced only by package tests.
 var loadAgentReadsRegistry = func(paths config.Paths) (metadata.Registry, bool, error) {
@@ -99,8 +106,8 @@ func (r *AgentReads) load() (metadata.Registry, error) {
 	return registry, nil
 }
 
-// readRegistry is the Registry read of the question, approval and snapshot
-// reads: a shared reader's when this Client serves one, else the file.
+// readRegistry is the Registry read of the question, approval, snapshot and
+// process reads: a shared reader's when this Client serves one, else the file.
 func (c *Client) readRegistry() (metadata.Registry, error) {
 	if c.loadRegistry != nil {
 		return c.loadRegistry()

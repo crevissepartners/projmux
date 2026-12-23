@@ -13,7 +13,6 @@ import (
 	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
-	"github.com/crevissepartners/projmux/internal/services/resources"
 	runtimeservice "github.com/crevissepartners/projmux/internal/services/runtime"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
@@ -259,7 +258,7 @@ func (c *Client) resolveAgentProcess(ctx context.Context, ref string, want core.
 	if c.pathsErr != nil {
 		return read, resourceRefusal(c.pathsErr)
 	}
-	reg, err := resources.Load(c.paths)
+	reg, err := c.readRegistry()
 	if err != nil {
 		return read, resourceRefusal(err)
 	}
