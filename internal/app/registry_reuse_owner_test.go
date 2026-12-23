@@ -129,11 +129,19 @@ func TestCodexProcessOwnerRouteReusesUnchangedRegistry(t *testing.T) {
 		}
 	}
 	route()
+	// Each route also validates the handle's authority, where this fixture's own
+	// Transactions read the Registry without reuse; only what a route adds counts.
 	decodes := countRegistryDecodes(t, f.path)
+	for range 10 {
+		if err := f.endpoint.handle.ValidateAuthority(context.Background(), f.endpoint.authority()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	authority := decodes.Load()
 	for range 10 {
 		route()
 	}
-	if got := decodes.Load(); got != 0 {
-		t.Fatalf("10 route checks decoded an unchanged Registry %d times", got)
+	if got := decodes.Load() - authority; got != authority {
+		t.Fatalf("10 routes decoded an unchanged Registry %d times beside their %d authority checks", got-authority, authority)
 	}
 }

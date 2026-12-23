@@ -94,42 +94,47 @@ func TestReusedReadJudgesEveryStateAsThePlainRead(t *testing.T) {
 		{"validated", (*Store).LoadReadOnly, (*Store).LoadReadOnlyReused},
 		{"degraded", (*Store).LoadDegradedReadOnly, (*Store).LoadDegradedReadOnlyReused},
 	}
-	states := map[string]func(t *testing.T, store *Store, good []byte){
-		"missing after initialization": func(t *testing.T, store *Store, _ []byte) {
+	// refused and degradedRefused say what the two plain reads must answer,
+	// so a state that breaks nothing cannot pass by both reads agreeing.
+	states := map[string]struct {
+		breakRegistry            func(t *testing.T, store *Store, good []byte)
+		refused, degradedRefused bool
+	}{
+		"missing after initialization": {refused: true, degradedRefused: true, breakRegistry: func(t *testing.T, store *Store, _ []byte) {
 			if err := os.Remove(store.Path()); err != nil {
 				t.Fatal(err)
 			}
-		},
-		"missing before initialization": func(t *testing.T, store *Store, _ []byte) {
+		}},
+		"missing before initialization": {refused: false, degradedRefused: false, breakRegistry: func(t *testing.T, store *Store, _ []byte) {
 			for _, path := range []string{store.Path(), store.markerPath} {
 				if err := os.Remove(path); err != nil {
 					t.Fatal(err)
 				}
 			}
-		},
-		"empty": func(t *testing.T, store *Store, _ []byte) { writeReusedState(t, store, []byte(" \n")) },
-		"malformed": func(t *testing.T, store *Store, good []byte) {
+		}},
+		"empty": {refused: true, degradedRefused: true, breakRegistry: func(t *testing.T, store *Store, _ []byte) { writeReusedState(t, store, []byte(" \n")) }},
+		"malformed": {refused: true, degradedRefused: true, breakRegistry: func(t *testing.T, store *Store, good []byte) {
 			writeReusedState(t, store, good[:len(good)/2])
-		},
-		"newer schema": func(t *testing.T, store *Store, good []byte) {
+		}},
+		"newer schema": {refused: true, degradedRefused: true, breakRegistry: func(t *testing.T, store *Store, good []byte) {
 			writeReusedState(t, store, withSchemaVersion(t, good, coremetadata.SchemaVersion+1))
-		},
-		"older schema": func(t *testing.T, store *Store, good []byte) {
+		}},
+		"older schema": {refused: false, degradedRefused: false, breakRegistry: func(t *testing.T, store *Store, good []byte) {
 			writeReusedState(t, store, withSchemaVersion(t, good, coremetadata.SchemaVersion-1))
-		},
-		"invalid graph": func(t *testing.T, store *Store, good []byte) {
+		}},
+		"invalid graph": {refused: true, degradedRefused: false, breakRegistry: func(t *testing.T, store *Store, good []byte) {
 			writeInvalidGraph(t, store, good)
-		},
-		"unreadable": func(t *testing.T, store *Store, _ []byte) {
+		}},
+		"unreadable": {refused: true, degradedRefused: true, breakRegistry: func(t *testing.T, store *Store, _ []byte) {
 			if os.Getuid() == 0 {
 				t.Skip("root reads a mode 0 file")
 			}
 			if err := os.Chmod(store.Path(), 0); err != nil {
 				t.Fatal(err)
 			}
-		},
+		}},
 	}
-	for name, breakRegistry := range states {
+	for name, state := range states {
 		for _, pair := range pairs {
 			t.Run(name+"/"+pair.name, func(t *testing.T) {
 				t.Parallel()
@@ -137,8 +142,15 @@ func TestReusedReadJudgesEveryStateAsThePlainRead(t *testing.T) {
 				if _, err := pair.reused(store); err != nil {
 					t.Fatal(err)
 				}
-				breakRegistry(t, store, good)
+				state.breakRegistry(t, store, good)
 				want, wantErr := pair.plain(store)
+				refused := state.refused
+				if pair.name == "degraded" {
+					refused = state.degradedRefused
+				}
+				if (wantErr != nil) != refused {
+					t.Fatalf("plain read refused = %v, want %v: %v", wantErr != nil, refused, wantErr)
+				}
 				for attempt := range 2 {
 					got, gotErr := pair.reused(store)
 					if fmt.Sprint(gotErr) != fmt.Sprint(wantErr) || !reflect.DeepEqual(got.Projects, want.Projects) || got.SchemaVersion != want.SchemaVersion {
