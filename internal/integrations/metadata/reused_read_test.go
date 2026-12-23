@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -117,7 +118,7 @@ func TestReusedReadJudgesEveryStateAsThePlainRead(t *testing.T) {
 			writeReusedState(t, store, withSchemaVersion(t, good, coremetadata.SchemaVersion-1))
 		},
 		"invalid graph": func(t *testing.T, store *Store, good []byte) {
-			writeReusedState(t, store, bytes.Replace(good, []byte(`"kind": "Project"`), []byte(`"kind": "Window"`), 1))
+			writeInvalidGraph(t, store, good)
 		},
 		"unreadable": func(t *testing.T, store *Store, _ []byte) {
 			if os.Getuid() == 0 {
@@ -159,7 +160,7 @@ func TestReusedReadJudgesEveryStateAsThePlainRead(t *testing.T) {
 func TestReusedReadDegradedResultDoesNotPassValidation(t *testing.T) {
 	t.Parallel()
 	store, good := reusedFixture(t)
-	writeReusedState(t, store, bytes.Replace(good, []byte(`"kind": "Project"`), []byte(`"kind": "Window"`), 1))
+	writeInvalidGraph(t, store, good)
 	if _, err := store.LoadDegradedReadOnlyReused(); err != nil {
 		t.Fatalf("degraded read: %v", err)
 	}
@@ -167,6 +168,28 @@ func TestReusedReadDegradedResultDoesNotPassValidation(t *testing.T) {
 		if _, err := store.LoadReadOnlyReused(); err == nil {
 			t.Fatal("validated read accepted an invalid Registry")
 		}
+	}
+}
+
+// writeInvalidGraph leaves a Window owned by a Project that does not exist: a
+// content that decodes and that validation refuses.
+func writeInvalidGraph(t *testing.T, store *Store, good []byte) {
+	t.Helper()
+	var reg coremetadata.Registry
+	if err := json.Unmarshal(good, &reg); err != nil {
+		t.Fatal(err)
+	}
+	if len(reg.Windows) == 0 || reg.Windows[0].Metadata.OwnerRef == nil {
+		t.Fatalf("fixture has no owned Window: %+v", reg.Windows)
+	}
+	reg.Windows[0].Metadata.OwnerRef.UID = "proj-absent"
+	data, err := json.MarshalIndent(reg, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeReusedState(t, store, data)
+	if _, err := store.LoadReadOnly(); err == nil {
+		t.Fatal("fixture is valid: the plain validated read accepted it")
 	}
 }
 
