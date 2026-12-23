@@ -139,13 +139,14 @@ def metadata(tool: str, generated: list[dict[str, Any]]) -> dict[str, Any]:
                 "rule": "ST1005",
                 "scope": "internal/app materialize.go, rename.go and settings_keybindings.go: error strings opening with Pane, Window or Settings",
                 "reason": (
-                    "Reviewed 2026-09-22 when the web layer left the repository. The strings are byte-identical "
+                    "Reviewed 2026-09-22 when methods named Pane, Window and Settings left internal/app. "
+                    "The strings are byte-identical "
                     "to the ones that passed on main; only their reporting changed. ST1005 exempts a capitalized "
                     "first word when that word names a type or function of the same package "
                     "(honnef.co/go/tools stylecheck/st1005: objNames is built from the package's IR type members "
                     "and SrcFuncs, and SrcFuncs carries a method under its bare name). internal/app used to "
-                    "declare the methods webBackend.Pane, webBackend.Window and webBackend.Settings, which "
-                    "silently exempted these nine unrelated strings; deleting the web files removed the "
+                    "declare methods named Pane, Window and Settings, which "
+                    "silently exempted these nine unrelated strings; removing those methods removed the "
                     "exemption. Measured: adding stub methods of those three names to the package takes "
                     "internal/app from 12 ST1005 findings back to 3. Pane, Window and Settings are Projmux "
                     "resource kinds and are capitalized on purpose, as the reviewed ai_integrate.go 'Claude ...' "

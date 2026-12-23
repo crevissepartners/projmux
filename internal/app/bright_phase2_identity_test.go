@@ -112,8 +112,8 @@ var brightPhase2ConfigGoldens = map[string]map[string]string{
 // itself is unchanged, which is what this test still pins. Every digest was
 // rebaselined once more for the xterm*:hyperlinks terminal-features line that
 // both configs add directly after the RGB line (that line, twice in the app
-// config because it embeds the standalone one, and the embedded and trailing
-// config digests are the only changed lines).
+// config because it embeds the standalone one, and the app config's trailing
+// digest line are the only changed lines).
 func TestBrightPhase2GeneratedConfigByteIdentity(t *testing.T) {
 	t.Parallel()
 

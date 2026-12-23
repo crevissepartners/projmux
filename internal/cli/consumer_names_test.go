@@ -31,8 +31,6 @@ type consumerNameAllowance struct {
 
 var consumerNameAllowances = []consumerNameAllowance{
 	{path: "CHANGELOG.md", reason: "release history written by release-please"},
-	{path: ".security/", reason: "reviewed security baseline history"},
-	{path: "scripts/security-baseline.py", reason: "reviewed security baseline history"},
 	{path: "docs/assets/", reason: "binary documentation assets"},
 	{path: "internal/cli/web_absence_test.go", reason: "the test that keeps a web surface out of this repository"},
 	{path: "internal/cli/consumer_names_test.go", reason: "this test names the patterns it rejects"},

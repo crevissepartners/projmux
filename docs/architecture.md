@@ -22,13 +22,13 @@ imports in non-test code (`go list -f '{{.Imports}}' ./...`), not a wish list.
 | --- | --- | --- | --- |
 | Entry | `cmd/projmux` | Binary entrypoint. Records the run in the diagnostics journal and hands the arguments to `internal/app`. | app, cli, diagnostics, version |
 | Application | `internal/app` | Command implementations: parses each route, reads config and state, calls core rules and integration adapters, and renders through `internal/cli` and `internal/ui`. | every directory except testutil and tools |
-| SDK | `pkg/projmux` | Experimental v0 public Go API for instructions, resources, runtime observations, models, profiles, central settings, saved usage and notifications; immutable paths, independent public types and typed refusals. | config, core, services, diagnostics (usage collection outcomes only), integrations (`agents/localipc`, `metadata`, `tmux`), cli/usageblock (the leaf block writer only; the parent `internal/cli` and cobra are not allowed) |
-| Services | `internal/services` | Transport-independent execution and saved-state reading for the public SDK operations, shared by CLI and SDK. | aiprovider, config, core, diagnostics, i18n, integrations |
+| SDK | `pkg/projmux` | Experimental v0 public Go API for instructions, resources, runtime observations, models, profiles, central settings, saved usage and notifications; immutable paths, independent public types and typed refusals. | aiprovider, config, core, services, systemstatus, version, diagnostics (usage collection outcomes only), integrations, cli/usageblock (the leaf block writer only; the parent `internal/cli` and cobra are not allowed) |
+| Services | `internal/services` | Transport-independent execution and saved-state reading for the public SDK operations, shared by CLI and SDK. | aiprovider, config, core, diagnostics, i18n, integrations, platformkeys, state, systemstatus, theme, version |
 | UI | `internal/ui` | Native picker model, input handling, and row and preview rendering for popups and the sidebar. | core, i18n, theme |
-| Integrations | `internal/integrations` | Adapters to the outside world: tmux, the Registry file and its tmux mirror, AI agent providers and their local transports, lifecycle hooks, and procfs resource collection. | config, core, diagnostics, state, theme, version |
+| Integrations | `internal/integrations` | Adapters to the outside world: tmux, the Registry file and its tmux mirror, AI agent providers and their local transports, lifecycle hooks, and procfs resource collection. | aiprovider, config, core, state, theme, version |
 | Core | `internal/core` | Product rules and state transitions that are testable without tmux: the resource model, naming, the resolved resource graph, the controller plan, candidates, pins, sessions, messages, and usage. Core does not shell out. | aiprovider, config, integrations (one known exception, below), state, version |
 | Support | `internal/diagnostics` | Bounded operational event journal that `projmux diagnostics` reads. | config, core, state |
-| Support | `internal/cli` | Canonical command catalog, help, output formats, and receipts. | aiprovider |
+| Support | `internal/cli` | Canonical command catalog, help, output formats, and receipts. | aiprovider, core, i18n |
 | Support | `internal/config` | Config files, layering, and saved settings. | aiprovider, state |
 | Leaf | `internal/state` | Simple file-backed state helpers. | — |
 | Leaf | `internal/aiprovider` | AI provider registry: IDs, names, binaries, and capability flags. | — |
@@ -47,7 +47,7 @@ counts the optional `docs/repo-layout.local.md` table.
 
 ### Dependency direction
 
-- Imports point down the table, apart from the one exception below. Nothing
+- Imports point down the table, apart from the exceptions below. Nothing
   imports `internal/app` except `cmd/projmux`.
 - `internal/testutil` and `internal/tools` sit beside the stack. Only tests
   import `internal/testutil`, and nothing imports `internal/tools`.
@@ -58,6 +58,8 @@ counts the optional `docs/repo-layout.local.md` table.
 - Known exception: `internal/core/usage/adapters/codex` imports
   `internal/integrations/agents/codexappserver`. It is the only core package
   that imports an integration. The direction is not enforced by a test.
+- Known exception: `internal/cli` and `internal/diagnostics` sit below Core in
+  the table and import `internal/core`.
 - The repository's Go test suites under `test/` import core and integrations
   directly.
 
