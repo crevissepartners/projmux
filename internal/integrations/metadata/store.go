@@ -55,6 +55,13 @@ const (
 	// belongs to an open file description, so a lock file that can be removed
 	// and recreated between two waiters is a lock two writers can hold at once.
 	flockFileSuffix = ".flock"
+	// lockStageSuffix names the one file a lock marker is written to before it is
+	// published. The name is fixed because only the kernel lock holder stages, so
+	// a killed writer leaves at most one behind and the next one replaces it.
+	lockStageSuffix = ".new"
+	// emptyLockMarkerGrace is how long one marker must stay empty, under the
+	// kernel lock, before it is reclaimed; see tryBreakEmptyLock.
+	emptyLockMarkerGrace = time.Second
 	// markerFileName records that at least one registry write has completed.
 	// It is the boundary between "this operator has never registered a
 	// resource" and "the registry that existed is gone".
@@ -128,6 +135,9 @@ type storeHooks struct {
 	beforeRename         func() error
 	syncFile             func(*os.File) error
 	syncDir              func(string) error
+	// beforeMarkerLink fires once the staged lock marker is complete and closed,
+	// before it is published under the marker name.
+	beforeMarkerLink func() error
 	// These nil-only production seams let tests observe both sides of the
 	// lock-free suspicion/locked confirmation boundary without a wall clock.
 	// They never replace lock, deadline, or transaction behavior.
@@ -1496,9 +1506,10 @@ func (s *Store) acquireLock(ctx context.Context) (*registryLease, error) {
 // Mutual exclusion between current installs is the kernel's LOCK_EX wait queue,
 // so a waiter cannot be starved by contention and the success of a mutation no
 // longer depends on how many times it managed to poll before a budget ran out.
-// The legacy O_EXCL marker is still written, and still waited for, because an
+// The legacy marker is still published, and still waited for, because an
 // install from before this change observes nothing else; that wait shares the
-// same deadline and reclaims a marker whose recorded owner is gone.
+// same deadline and reclaims a marker whose owner is gone, whether it names a
+// process that no longer runs or was left empty.
 //
 // Ordering is flock first and marker second in every current install, so the
 // two lock layers cannot be taken in opposite orders. An older install takes
@@ -1582,7 +1593,7 @@ func (s *Store) acquireRegistryFlock(ctx context.Context, deadline time.Time, ti
 	}
 }
 
-// acquireLegacyMarker takes the O_EXCL marker file the pre-flock installs use.
+// acquireLegacyMarker takes the exclusive marker file the pre-flock installs use.
 // Holding the kernel lock already excludes every current writer, so the only
 // contention left here is an older install, and the only reason the marker is
 // still written is that such an install has no other way to see us.
@@ -1591,13 +1602,14 @@ func (s *Store) acquireLegacyMarker(ctx context.Context, deadline time.Time, tim
 		sleep = time.Sleep
 	}
 	delay := defaultLockBaseDelay
+	var empty emptyMarkerWatch
 	for {
 		acquired, err := s.tryCreateLegacyMarker()
 		if err != nil {
 			return err
 		}
-		if !acquired && s.tryBreakStaleLock() {
-			// The recorded owner is gone, so try again inside this iteration
+		if !acquired && (s.tryBreakStaleLock() || s.tryBreakEmptyLock(&empty, deadline)) {
+			// The owner is gone, so try again inside this iteration
 			// rather than paying backoff for a holder that no longer exists.
 			if acquired, err = s.tryCreateLegacyMarker(); err != nil {
 				return err
@@ -1621,12 +1633,37 @@ func (s *Store) acquireLegacyMarker(ctx context.Context, deadline time.Time, tim
 
 // tryCreateLegacyMarker reports whether this call is the one that created the
 // marker. A marker that already exists is contention, not an error.
+//
+// The pid is written to a staged file first and the marker name is linked to it,
+// so the marker is never visible without its owner, and a pid that could not be
+// written publishes nothing.
 func (s *Store) tryCreateLegacyMarker() (bool, error) {
-	marker, err := os.OpenFile(s.lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, localstate.PrivateFileMode)
-	switch {
+	// Every poll of a held marker ends here, before anything is staged.
+	if _, err := os.Lstat(s.lockPath); err == nil {
+		return false, nil
+	}
+	staged := s.lockPath + lockStageSuffix
+	// A writer killed between the link and the removal below leaves staged as a
+	// second name of the marker itself, so it is unlinked, never truncated.
+	if err := os.Remove(staged); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("metadata: acquire lock: %w", err)
+	}
+	marker, err := os.OpenFile(staged, os.O_CREATE|os.O_EXCL|os.O_WRONLY, localstate.PrivateFileMode) // #nosec G304 -- path is the Store's own private registry lock sibling
+	if err != nil {
+		return false, fmt.Errorf("metadata: acquire lock: %w", err)
+	}
+	defer func() { _ = os.Remove(staged) }()
+	_, writeErr := fmt.Fprintf(marker, "pid=%d\n", os.Getpid())
+	if err := errors.Join(writeErr, marker.Close()); err != nil {
+		return false, fmt.Errorf("metadata: acquire lock: write marker: %w", err)
+	}
+	if s.hooks.beforeMarkerLink != nil {
+		if err := s.hooks.beforeMarkerLink(); err != nil {
+			return false, fmt.Errorf("metadata: acquire lock: %w", err)
+		}
+	}
+	switch err := os.Link(staged, s.lockPath); {
 	case err == nil:
-		_, _ = fmt.Fprintf(marker, "pid=%d\n", os.Getpid())
-		_ = marker.Close()
 		return true, nil
 	case errors.Is(err, os.ErrExist):
 		return false, nil
@@ -1820,16 +1857,74 @@ func (s *Store) lockJitter() time.Duration {
 // this behavior depend on the machine's load.
 //
 // An unreadable or malformed marker proves nothing about its owner and is never
-// reclaimed; the deadline ends that wait instead of a guess. The liveness read
-// and the removal are not atomic, so a marker created between them can be
-// removed -- the same narrow window the mtime predicate had, now measured
-// against a fact about the owner rather than against elapsed time.
+// reclaimed; the deadline ends that wait instead of a guess. An empty one has
+// its own rule in tryBreakEmptyLock. The liveness read and the removal are not
+// atomic, so a marker created between them can be removed -- the same narrow
+// window the mtime predicate had, now measured against a fact about the owner
+// rather than against elapsed time.
 func (s *Store) tryBreakStaleLock() bool {
 	pid, ok := observedLockOwnerPID(s.lockPath)
 	if !ok || processAlive(pid) {
 		return false
 	}
 	return os.Remove(s.lockPath) == nil
+}
+
+// emptyMarkerWatch is the empty marker one acquisition is watching, and since
+// when.
+type emptyMarkerWatch struct {
+	info  fs.FileInfo
+	since time.Time
+}
+
+// tryBreakEmptyLock reclaims a marker that has stayed the same empty file for
+// emptyLockMarkerGrace. The caller must hold the kernel lock.
+//
+// What makes an empty marker's owner gone is that lock, not the elapsed time. A
+// current install creates and removes its marker only while holding it, so an
+// empty marker seen by the holder cannot belong to a running one. An install
+// without the kernel lock (v0.13.1 and older) refuses to write a registry of a
+// newer schema than 2, so it can only matter on a missing or older registry, and
+// only while it sits between creating the marker and writing its pid. The grace
+// covers that gap.
+func (s *Store) tryBreakEmptyLock(watch *emptyMarkerWatch, deadline time.Time) bool {
+	info, ok := emptyLockMarker(s.lockPath)
+	if !ok {
+		*watch = emptyMarkerWatch{}
+		return false
+	}
+	now := s.clock()
+	if watch.info == nil || !sameEmptyMarker(watch.info, info) {
+		*watch = emptyMarkerWatch{info: info, since: now}
+		return false
+	}
+	if now.Sub(watch.since) < emptyLockMarkerGrace || !now.Before(deadline) {
+		return false
+	}
+	again, ok := emptyLockMarker(s.lockPath)
+	if !ok || !sameEmptyMarker(watch.info, again) {
+		return false
+	}
+	return os.Remove(s.lockPath) == nil
+}
+
+// emptyLockMarker describes the marker when it is a readable, regular, zero-byte
+// file. A marker that cannot be opened is not known to be empty.
+func emptyLockMarker(path string) (fs.FileInfo, bool) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != 0 {
+		return nil, false
+	}
+	if _, marker := readLockMarker(path); marker != lockMarkerNoPID {
+		return nil, false
+	}
+	return info, true
+}
+
+// sameEmptyMarker also compares the modification time, because a filesystem may
+// give a new file the inode of the one just removed.
+func sameEmptyMarker(a, b fs.FileInfo) bool {
+	return os.SameFile(a, b) && a.ModTime().Equal(b.ModTime())
 }
 
 // processAlive reports whether pid still names a live process. EPERM means the

@@ -954,10 +954,16 @@ Agent resume:
 Registry file and schema:
 
 - The registry lives at `<state>/projmux/metadata/registry.json` (0600 below a
-  0700 directory). Ordinary mutations use an `O_CREATE|O_EXCL` lock file with
-  bounded retry and stale-lock breaking, matching the notify queue and
-  recent-windows stores. Explicit Registry repair uses its own recovery lock;
-  see the recovery boundary below.
+  0700 directory). Ordinary mutations take a kernel `flock` on
+  `registry.json.flock` and then the `registry.json.lock` marker, which holds
+  `pid=<n>` and is what installs without the `flock` wait on. One 30-second
+  deadline covers both waits. The marker is written to `registry.json.lock.new`
+  and linked into place, so it is never published without its pid. The `flock`
+  holder reclaims a marker whose recorded process no longer runs, and one that
+  stays the same empty file for one second. A live pid, a marker that cannot be
+  opened, and one with other content that is not `pid=<n>` are never reclaimed.
+  Explicit Registry repair uses its own recovery lock; see the recovery boundary
+  below.
 - The envelope carries `schemaVersion: 4`. Version 1 is the first Registry
   envelope projmux wrote; this build migrates v1 through v2 and v3 before the
   v3 → v4 root-scoped naming and presentation-field cutover.
