@@ -669,6 +669,7 @@ func (s *Store) readWithoutRepairWithReport() (coremetadata.Registry, int, bool,
 		return registry, version, existed, coremetadata.MigrationReport{}, absentErr
 	}
 
+	observeDecode(s.path)
 	// decodeRegistryDocument classifies the envelope before it decodes the
 	// body, so an unknown envelope is refused here without any body field
 	// being reinterpreted.
