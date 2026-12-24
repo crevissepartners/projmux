@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.19.2](https://github.com/crevissepartners/projmux/compare/v0.19.1...v0.19.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **agent:** let a process Claude answer a message its previous helper received ([#1855](https://github.com/crevissepartners/projmux/issues/1855)) ([cc242fc](https://github.com/crevissepartners/projmux/commit/cc242fc4808686eda915f0a36cad8ea04aae6cac))
+* **metadata:** reclaim an empty registry lock marker left by a killed writer ([#1852](https://github.com/crevissepartners/projmux/issues/1852)) ([e61889a](https://github.com/crevissepartners/projmux/commit/e61889aa086b92a75a96a777fb493ddea3f0e4d3))
+
+
+### Performance Improvements
+
+* **attention:** write the process attention store only when it changes ([#1854](https://github.com/crevissepartners/projmux/issues/1854)) ([507e137](https://github.com/crevissepartners/projmux/commit/507e1373f51b8e9877b18244897c81afea2f0739))
+* **registry:** reuse the decoded registry while its bytes are unchanged ([#1851](https://github.com/crevissepartners/projmux/issues/1851)) ([a31925a](https://github.com/crevissepartners/projmux/commit/a31925a088b0a52f8a0643d797cc649a2d7e5363))
+
 ## [0.19.1](https://github.com/crevissepartners/projmux/compare/v0.19.0...v0.19.1) (2026-12-23)
 
 
