@@ -31,6 +31,8 @@ import (
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"github.com/crevissepartners/projmux/internal/testutil/liveguard"
+	"github.com/crevissepartners/projmux/pkg/projmux"
+	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
 func deferredRelaunchFixture(t *testing.T) processCreateCLI {
@@ -1719,4 +1721,308 @@ func logClaudeFailureRegistration(t *testing.T, path string, before os.FileInfo,
 		}
 		t.Logf("claude registration evidence at=%s source=%s code=%s result=%s run-sha256=%s phase=%s", event.at.UTC().Format(time.RFC3339Nano), event.source, event.code, event.result, event.run, phase)
 	}
+}
+
+// SDK StartTurn hand-over against real claimants. The SDK shares the command's
+// record, guard and order, so these cases use the same fixture.
+
+func deferredSDK(t *testing.T, f processCreateCLI) *projmux.Client {
+	t.Helper()
+	paths, err := config.DefaultPathsFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: paths.ConfigDir, StateDir: paths.StateDir, ProjmuxExecutable: f.binary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+// retiredDeferredAgent is one finished conversation ready for a waiting claim.
+func retiredDeferredAgent(t *testing.T, ctx context.Context, f processCreateCLI) string {
+	t.Helper()
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--profile", "none", "--", "initial"))
+	deferredReady(t, ctx, f, first.ref)
+	first.shutdown(t)
+	return first.ref
+}
+
+func deferredSession(t *testing.T, f processCreateCLI, ref string) coremetadata.ProcessSessionRecord {
+	t.Helper()
+	pane, _ := processResumePane(mustRegistry(t, f), strings.TrimPrefix(ref, "uid:"))
+	if pane == nil || pane.Status.ProcessSession == nil {
+		t.Fatal("no process session")
+	}
+	return *pane.Status.ProcessSession.Clone()
+}
+
+func deferredAwaitPendingInput(t *testing.T, ctx context.Context, f processCreateCLI, ref string) {
+	t.Helper()
+	processCLIUntil(t, ctx, func() bool {
+		input, err := deferredFixtureCommand(f).readDeferredInput(strings.TrimPrefix(ref, "uid:"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return input != nil && input.Phase == "pending"
+	})
+}
+
+type deferredHandOver struct {
+	result core.TurnResult
+	err    error
+}
+
+func deferredStartTurn(ctx context.Context, client *projmux.Client, ref, text string, binding coremetadata.ProcessBinding) chan deferredHandOver {
+	done := make(chan deferredHandOver, 1)
+	go func() {
+		result, err := client.StartTurn(ctx, core.TurnRequest{Ref: ref, Text: text, Binding: core.ProcessBinding(binding), AllowDeferredFirstInput: true})
+		done <- deferredHandOver{result, err}
+	}()
+	return done
+}
+
+func TestSDKStartTurnDeferredHandsOverActualCLI(t *testing.T) {
+	for _, kind := range []string{"relaunch-detached", "relaunch-foreground", "wait-detached", "wait-foreground"} {
+		t.Run(kind, func(t *testing.T) {
+			f := deferredRelaunchFixture(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+			defer cancel()
+			ref := retiredDeferredAgent(t, ctx, f)
+			var foreground *deferredCLIClaim
+			switch kind {
+			case "relaunch-detached":
+				cleanupDetachedResume(t, f, ref)
+				detachedResumeCLI(t, ctx, f, "agent", "relaunch", ref, "--detach", "--model", "new-model", "--yes")
+			case "relaunch-foreground":
+				foreground = deferredRelaunchCLI(t, ctx, f, ref, "--model", "new-model")
+			case "wait-detached":
+				cleanupDetachedResume(t, f, ref)
+				detachedResumeCLI(t, ctx, f, "agent", "resume", ref, "--wait-for-peer", "--detach")
+			case "wait-foreground":
+				foreground = startDeferredCLIClaim(t, ctx, f, ref)
+			}
+			old := deferredSession(t, f, ref)
+			children := len(deferredArgv(t, f))
+			handed := <-deferredStartTurn(ctx, deferredSDK(t, f), ref, "sdk first input", old.Binding)
+			if handed.err != nil || !handed.result.Accepted || handed.result.OutcomeUnknown || !handed.result.Process || handed.result.Mode != "start" || handed.result.Operation == "" {
+				t.Fatalf("hand over %+v %v", handed.result, handed.err)
+			}
+			// Read at once: success already implies the reserved generation.
+			next := deferredSession(t, f, ref)
+			if handed.result.Generation == "" || next.Binding.Generation != handed.result.Generation || next.Binding.Generation == old.Binding.Generation || next.SessionID != old.SessionID {
+				t.Fatalf("generation %q session %+v", handed.result.Generation, next)
+			}
+			processCLIUntil(t, ctx, func() bool {
+				texts := deferredWireTexts(t, f)
+				return len(texts) > 0 && texts[len(texts)-1] == "sdk first input"
+			})
+			if len(deferredArgv(t, f)) != children+1 {
+				t.Fatal("hand over did not start exactly one child")
+			}
+			if foreground != nil {
+				foreground.finish(t)
+			} else {
+				detachedResumeCLI(t, ctx, f, "agent", "stop", ref)
+			}
+		})
+	}
+}
+
+// deferredPauseDetachedClaimant stops the detached claimant outside the claim
+// guard's critical section. The returned call continues it; cleanup does too.
+func deferredPauseDetachedClaimant(t *testing.T, ctx context.Context, f processCreateCLI, ref string) func() {
+	t.Helper()
+	uid := strings.TrimPrefix(ref, "uid:")
+	path := deferredFixtureCommand(f).deferredClaimPath(uid)
+	unlock, err := lockDeferredClaim(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	record, err := readDeferredClaim(path)
+	if err != nil || !record.Detached || !deferredClaimLive(record) || !deferredClaimMatches(record, mustRegistry(t, f), uid) {
+		t.Fatal("claimant pause authority", record, err)
+	}
+	pid := record.Process.PID
+	if err = syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	paused := true
+	resume := func() {
+		if paused {
+			paused = false
+			if err := syscall.Kill(pid, syscall.SIGCONT); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	t.Cleanup(resume)
+	processCLIUntil(t, ctx, func() bool {
+		out, err := exec.CommandContext(ctx, "/bin/ps", "-o", "state=", "-p", fmt.Sprint(pid)).CombinedOutput()
+		if err != nil {
+			t.Fatal("owned claimant stopped proof", err, string(out))
+		}
+		return strings.HasPrefix(strings.TrimSpace(string(out)), "T")
+	})
+	return resume
+}
+
+func TestSDKStartTurnDeferredStopBeforeTakeWinsActualCLI(t *testing.T) {
+	f := deferredRelaunchFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	ref := retiredDeferredAgent(t, ctx, f)
+	cleanupDetachedResume(t, f, ref)
+	detachedResumeCLI(t, ctx, f, "agent", "relaunch", ref, "--detach", "--model", "new-model", "--yes")
+	old := deferredSession(t, f, ref)
+	children := len(deferredArgv(t, f))
+	resume := deferredPauseDetachedClaimant(t, ctx, f, ref)
+	client := deferredSDK(t, f)
+	handed := deferredStartTurn(ctx, client, ref, "beaten by stop", old.Binding)
+	deferredAwaitPendingInput(t, ctx, f, ref)
+	stop := exec.CommandContext(ctx, f.binary, "agent", "stop", ref)
+	var stopOutput bytes.Buffer
+	stop.Stdout, stop.Stderr = &stopOutput, &stopOutput
+	if err := stop.Start(); err != nil {
+		t.Fatal(err)
+	}
+	path := deferredFixtureCommand(f).deferredClaimPath(strings.TrimPrefix(ref, "uid:"))
+	processCLIUntil(t, ctx, func() bool {
+		claim, err := readDeferredClaim(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return claim.StopRequested
+	})
+	resume()
+	if err := stop.Wait(); err != nil {
+		t.Fatal(err, stopOutput.String())
+	}
+	got := <-handed
+	var refusal *projmux.Refusal
+	if !errors.As(got.err, &refusal) || refusal.Code != projmux.CodeTurnDeferredNotDelivered || got.result.Accepted || got.result.OutcomeUnknown {
+		t.Fatalf("stopped input %+v %v", got.result, got.err)
+	}
+	// A finished stop refuses the next hand-over before any record.
+	again := <-deferredStartTurn(ctx, client, ref, "after stop", old.Binding)
+	if !errors.As(again.err, &refusal) || refusal.Code != projmux.CodeTurnDeferredNotWaiting {
+		t.Fatalf("after stop %+v %v", again.result, again.err)
+	}
+	reg := mustRegistry(t, f)
+	agent, _ := reg.Agent(strings.TrimPrefix(ref, "uid:"))
+	if len(deferredArgv(t, f)) != children || agent.Status.Phase != coremetadata.PhaseOffline || deferredSession(t, f, ref).Binding != old.Binding {
+		t.Fatal("stopped Agent was started again")
+	}
+}
+
+// A foreground claim is not released by agent stop, so a later first input
+// still starts the Agent. The stop preflight refuses such a claim, which lets a
+// caller leave AllowDeferredFirstInput off for it.
+func TestSDKStartTurnDeferredForegroundClaimOutlivesStopActualCLI(t *testing.T) {
+	f := deferredRelaunchFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	ref := retiredDeferredAgent(t, ctx, f)
+	run := deferredRelaunchCLI(t, ctx, f, ref, "--model", "new-model")
+	old := deferredSession(t, f, ref)
+	children := len(deferredArgv(t, f))
+	path := deferredFixtureCommand(f).deferredClaimPath(strings.TrimPrefix(ref, "uid:"))
+	before, err := readDeferredClaim(path)
+	if err != nil || before.Nonce == "" || before.Detached {
+		t.Fatalf("foreground claim %+v %v", before, err)
+	}
+	client := deferredSDK(t, f)
+	prepared, _, err := client.PrepareRegistrySnapshot(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refusal *projmux.Refusal
+	if _, err = client.PreflightStopAgentFromPrepared(ctx, prepared, ref); !errors.As(err, &refusal) || refusal.Code != "process-delete-refused" {
+		t.Fatalf("preflight %v", err)
+	}
+	stop := exec.CommandContext(ctx, f.binary, "agent", "stop", ref)
+	output, stopErr := stop.CombinedOutput()
+	t.Logf("foreground claim: agent stop rc=%d output=%q", stop.ProcessState.ExitCode(), output)
+	if stopErr != nil {
+		t.Fatal(stopErr)
+	}
+	after, err := readDeferredClaim(path)
+	if err != nil || !reflect.DeepEqual(after, before) {
+		t.Fatalf("claim changed by stop: %+v -> %+v %v", before, after, err)
+	}
+	handed := <-deferredStartTurn(ctx, client, ref, "input after stop", old.Binding)
+	if handed.err != nil || !handed.result.Accepted || handed.result.Generation == old.Binding.Generation {
+		t.Fatalf("hand over %+v %v", handed.result, handed.err)
+	}
+	processCLIUntil(t, ctx, func() bool {
+		texts := deferredWireTexts(t, f)
+		return len(texts) > 0 && texts[len(texts)-1] == "input after stop"
+	})
+	if len(deferredArgv(t, f)) != children+1 {
+		t.Fatal("hand over did not start exactly one child")
+	}
+	run.finish(t)
+}
+
+func TestSDKStartTurnDeferredTerminalInputFirstActualCLI(t *testing.T) {
+	f := deferredRelaunchFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	ref := retiredDeferredAgent(t, ctx, f)
+	run := deferredRelaunchCLI(t, ctx, f, ref, "--model", "new-model")
+	old := deferredSession(t, f, ref)
+	children := len(deferredArgv(t, f))
+	deferredPauseClaimant(t, ctx, f, ref, run)
+	terminal := exec.CommandContext(ctx, f.binary, "agent", "turn", "start", ref, "--", "terminal first input")
+	var output bytes.Buffer
+	terminal.Stdout, terminal.Stderr = &output, &output
+	if err := terminal.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deferredAwaitPendingInput(t, ctx, f, ref)
+	got := <-deferredStartTurn(ctx, deferredSDK(t, f), ref, "sdk loser", old.Binding)
+	var refusal *projmux.Refusal
+	if !errors.As(got.err, &refusal) || refusal.Code != projmux.CodeTurnBusy || got.result.Accepted || got.result.OutcomeUnknown {
+		t.Fatalf("losing input %+v %v", got.result, got.err)
+	}
+	if err := run.cmd.Process.Signal(syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	if err := terminal.Wait(); err != nil {
+		t.Fatal(err, output.String())
+	}
+	processCLIUntil(t, ctx, func() bool {
+		texts := deferredWireTexts(t, f)
+		return len(texts) > 0 && texts[len(texts)-1] == "terminal first input"
+	})
+	if slices.Contains(deferredWireTexts(t, f), "sdk loser") || len(deferredArgv(t, f)) != children+1 {
+		t.Fatal("provider saw more than the terminal input")
+	}
+	run.finish(t)
+}
+
+// Why the SDK hands the input over instead of releasing the claim: a stop that
+// follows a release succeeds, and the resume still starts the Agent. If Stop or
+// Resume comes to refuse this order, this case records that change.
+func TestSDKStartTurnDeferredReleaseThenResumeRevivesActualCLI(t *testing.T) {
+	f := deferredRelaunchFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	ref := retiredDeferredAgent(t, ctx, f)
+	cleanupDetachedResume(t, f, ref)
+	detachedResumeCLI(t, ctx, f, "agent", "relaunch", ref, "--detach", "--model", "new-model", "--yes")
+	old := deferredSession(t, f, ref)
+	client := deferredSDK(t, f)
+	released, err := client.StopAgent(ctx, core.StopAgentRequest{Ref: ref, Binding: core.ProcessBinding(old.Binding)})
+	if err != nil || !released.ClaimReleased {
+		t.Fatalf("release %+v %v", released, err)
+	}
+	stopped := detachedResumeCLI(t, ctx, f, "agent", "stop", ref)
+	resumed, err := client.ResumeAgent(ctx, core.ResumeAgentRequest{Ref: ref, Detach: true, Prompt: "web message", Binding: core.ProcessBinding(old.Binding)})
+	if err != nil || resumed.Binding.Generation == old.Binding.Generation {
+		t.Fatalf("resume after stop %+v %v", resumed.Binding, err)
+	}
+	t.Logf("release claimReleased=%t; later agent stop succeeded: %q; resume still started generation %s after %s", released.ClaimReleased, stopped, resumed.Binding.Generation, old.Binding.Generation)
+	detachedResumeCLI(t, ctx, f, "agent", "stop", ref)
 }

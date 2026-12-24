@@ -8,7 +8,12 @@ import (
 	"testing"
 
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
+
+func readDeferredState(path string, value any) (bool, error) {
+	return mutationruntime.ReadDeferredState(path, value)
+}
 
 func TestDeferredLaunchSnapshotProofDetectsChanges(t *testing.T) {
 	root := t.TempDir()

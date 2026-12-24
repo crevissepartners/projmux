@@ -23,9 +23,16 @@ const (
 	CodeTurnProviderUnsupported Code = "turn-provider-unsupported"
 	CodeTurnControlUnavailable  Code = "turn-control-unavailable"
 	CodeTurnDeferredUnsupported Code = "turn-deferred-unsupported"
-	CodeTurnBusy                Code = "turn-in-progress"
-	CodeTurnStale               Code = "stale-binding"
-	CodeTurnTransportUncertain  Code = "turn-transport-uncertain"
+	// CodeTurnDeferredNotWaiting means no claimant waits for a first input:
+	// the Agent already stopped, a stop was requested, or the claimant is
+	// gone. Nothing was recorded.
+	CodeTurnDeferredNotWaiting Code = "turn-deferred-not-waiting"
+	// CodeTurnDeferredNotDelivered means the first input was recorded and
+	// ended before any provider write.
+	CodeTurnDeferredNotDelivered Code = "turn-deferred-not-delivered"
+	CodeTurnBusy                 Code = "turn-in-progress"
+	CodeTurnStale                Code = "stale-binding"
+	CodeTurnTransportUncertain   Code = "turn-transport-uncertain"
 )
 
 // StartTurn submits one explicit input, refusing a busy native Codex turn.
@@ -81,20 +88,45 @@ func (c *Client) turn(ctx context.Context, req core.TurnRequest, action string) 
 	storage := store.NewStore(store.PathFor(c.paths.StateDir))
 	// A Claude start for a resumable Agent with a live claim is the command's
 	// deferred first-input lane, which starts a provider lifetime. SDK input
-	// never enters it. Every other call ignores the claim, as the command does.
+	// enters it only on request, and then decides under the claim guard. Every
+	// other call ignores the claim, as the command does.
+	handOver := req.AllowDeferredFirstInput
+	var unlock func()
+	release := func() {
+		if unlock != nil {
+			unlock()
+			unlock = nil
+		}
+	}
+	defer release()
+	claimRead := false
 	verdict, err := runtime.JudgeDeferredFirstInput(runtime.DeferredFirstInputJudgment{
 		Action:   action,
 		Registry: reg,
 		Agent:    *a,
 		ReadClaim: func() (runtime.DeferredClaimRecord, error) {
-			return runtime.ReadDeferredClaim(runtime.DeferredClaimPath(store.PathFor(c.paths.StateDir), a.Metadata.UID))
+			path := runtime.DeferredClaimPath(store.PathFor(c.paths.StateDir), a.Metadata.UID)
+			if handOver {
+				guard, err := runtime.LockDeferredClaimContext(ctx, path)
+				if err != nil {
+					return runtime.DeferredClaimRecord{}, err
+				}
+				unlock, claimRead = guard, true
+			}
+			return runtime.ReadDeferredClaim(path)
 		},
 	})
 	if err != nil {
 		return out, turnRefusal(err, out)
 	}
 	if verdict.Lane == runtime.DeferredFirstInputDeferred {
-		return out, &Refusal{Code: CodeTurnDeferredUnsupported, AgentUID: a.Metadata.UID, message: "SDK turn control does not start a child-free deferred claim"}
+		if !handOver {
+			return out, &Refusal{Code: CodeTurnDeferredUnsupported, AgentUID: a.Metadata.UID, message: "SDK turn control does not start a child-free deferred claim"}
+		}
+		return c.startDeferredTurn(ctx, req, *a, verdict.Claim, release)
+	}
+	if claimRead {
+		return out, &Refusal{Code: CodeTurnDeferredNotWaiting, AgentUID: a.Metadata.UID, message: "no claimant waits for a first input"}
 	}
 	if pane, ok := reg.Pane(a.Status.PaneRef); ok {
 		out.Generation = pane.Status.Activation.Generation

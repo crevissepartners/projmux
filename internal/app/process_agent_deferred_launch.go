@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"maps"
@@ -13,7 +12,6 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/profile"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
-	localstate "github.com/crevissepartners/projmux/internal/state"
 )
 
 type deferredLaunchRecord = mutationruntime.DeferredLaunchRecord
@@ -23,10 +21,6 @@ func deferredRefused(detail string) error { return mutationruntime.DeferredRefus
 
 func (c *agentCommand) deferredStatePath(kind, uid string) string {
 	return mutationruntime.DeferredStatePath(c.messagePaths.registryPath, kind, uid)
-}
-
-func readDeferredState(path string, value any) (bool, error) {
-	return mutationruntime.ReadDeferredState(path, value)
 }
 
 func (c *agentCommand) readDeferredLaunch(uid string) (*deferredLaunchRecord, error) {
@@ -46,40 +40,7 @@ func validateDeferredClaudePermissionMode(args []string) error {
 }
 
 func writeDeferredState(path string, value any) error {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	if len(data) > 65536 || path == "" {
-		return deferredRefused("deferred state exceeds its bound or has no store")
-	}
-	if err = localstate.EnsurePrivateDir(filepath.Dir(path)); err != nil {
-		return err
-	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".deferred-*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(file.Name()) }()
-	if _, err = file.Write(data); err == nil {
-		err = file.Sync()
-	}
-	err = errors.Join(err, file.Close())
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(file.Name(), path); err != nil {
-		return err
-	}
-	return syncDeferredDirectory(path)
-}
-
-func syncDeferredDirectory(path string) error {
-	dir, err := os.Open(filepath.Dir(path)) // #nosec G304 -- private state parent.
-	if err != nil {
-		return err
-	}
-	return errors.Join(dir.Sync(), dir.Close())
+	return mutationruntime.WriteDeferredState(path, value)
 }
 
 func removeDeferredState(path string) error {
@@ -89,7 +50,7 @@ func removeDeferredState(path string) error {
 		}
 		return err
 	}
-	return syncDeferredDirectory(path)
+	return mutationruntime.SyncDeferredDirectory(path)
 }
 
 // Called under the existing claim guard. Replay can finish only the exact
