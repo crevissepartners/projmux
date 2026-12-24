@@ -23,10 +23,6 @@ func (c *agentCommand) deferredStatePath(kind, uid string) string {
 	return mutationruntime.DeferredStatePath(c.messagePaths.registryPath, kind, uid)
 }
 
-func readDeferredState(path string, value any) (bool, error) {
-	return mutationruntime.ReadDeferredState(path, value)
-}
-
 func (c *agentCommand) readDeferredLaunch(uid string) (*deferredLaunchRecord, error) {
 	return mutationruntime.ReadDeferredLaunch(c.messagePaths.registryPath, uid)
 }
