@@ -112,9 +112,11 @@ type claudeProcessService struct {
 
 // claudeProcessOwnerDeferBound is how long the owner may answer the helper's
 // plain check and lookup without judging the whole Registry after a change that
-// left its own four records alone. With the helper's 100ms tick on both sides,
+// left its own four records alone: no check or lookup that arrives later is
+// answered from the earlier judgment. With the helper asking every 100ms tick,
 // a change seen up to one tick late and the check that finds the bound reached
-// coming up to one tick later, such a change is judged within 10s.
+// coming up to one tick later, such a change is judged within 10s. A helper or
+// owner held up longer judges it at its first check after that.
 const claudeProcessOwnerDeferBound = 9800 * time.Millisecond
 
 type claudeProcessOwnerClockKey struct{}
@@ -365,6 +367,7 @@ func (s *claudeProcessService) check(ctx context.Context, request claudeProcessC
 	}
 	if operation == "register" {
 		if parent != process.PID || s.handle.BindClaudeHook(ctx, binding, process.PID, request.Session) != nil || s.recordActivation(process, request.Session) != nil {
+			s.forgetHookJudgment()
 			return refused
 		}
 	} else if s.checkHook(ctx, operation, binding, process.PID, request.Session) != nil {
@@ -400,16 +403,16 @@ func (s *claudeProcessService) check(ctx context.Context, request claudeProcessC
 // identity changed, the last reload refused, or the idle floor elapsed, and a
 // reload that finds this Agent's own records as last accepted is put off, never
 // past claudeProcessOwnerDeferBound. Input and registration (helper) mutate
-// state and run the full Registry transaction.
-func (s *claudeProcessService) checkHook(ctx context.Context, operation string, binding processhost.Binding, pid int, session string) error {
-	if operation != "check" && operation != "lookup" {
-		err := s.handle.CheckClaudeHook(ctx, binding, pid, session)
-		if err != nil && s.hookRegistry != nil {
-			// The next check or lookup judges the whole Registry again.
-			s.hookRecords.Forget()
-			s.hookRegistry.evaluated = false
+// state and run the full Registry transaction. After any refusal the next
+// check or lookup judges the whole Registry.
+func (s *claudeProcessService) checkHook(ctx context.Context, operation string, binding processhost.Binding, pid int, session string) (err error) {
+	defer func() {
+		if err != nil {
+			s.forgetHookJudgment()
 		}
-		return err
+	}()
+	if operation != "check" && operation != "lookup" {
+		return s.handle.CheckClaudeHook(ctx, binding, pid, session)
 	}
 	if s.hookRegistry == nil {
 		store := intmetadata.NewStore(s.registryPath)
@@ -428,7 +431,7 @@ func (s *claudeProcessService) checkHook(ctx context.Context, operation string, 
 	if !s.hookDeferred.IsZero() && gate.now().Sub(s.hookDeferred) >= claudeProcessOwnerDeferBound {
 		gate.evaluated = false
 	}
-	err := processhost.ErrStale
+	err = processhost.ErrStale
 	gate.current(func() bool {
 		err = s.handle.CheckClaudeHookObserved(ctx, binding, pid, session)
 		return err == nil
@@ -443,6 +446,16 @@ func (s *claudeProcessService) checkHook(ctx context.Context, operation string, 
 		})
 	})
 	return err
+}
+
+// forgetHookJudgment drops the accepted records and any change put off.
+func (s *claudeProcessService) forgetHookJudgment() {
+	if s.hookRegistry == nil {
+		return
+	}
+	s.hookRecords.Forget()
+	s.hookRegistry.evaluated = false
+	s.hookDeferred = time.Time{}
 }
 
 // deferHookCheck reports whether this reload may be put off. The bound runs from

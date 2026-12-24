@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
 // claudeOwnerTestClock is a process owner's clock that moves only when a test
@@ -36,12 +38,13 @@ func (c *claudeOwnerTestClock) context() context.Context {
 	return context.WithValue(context.Background(), claudeProcessOwnerClockKey{}, c.now)
 }
 
-// requireClaudeOwnerAnswer asks the live owner once. A failed exchange is
-// neither answer, so it never passes for a refusal.
+// requireClaudeOwnerAnswer asks the live owner once. A refusal is the answer
+// the owner sent; a failed exchange is neither answer.
 func requireClaudeOwnerAnswer(t *testing.T, proof claudeProcessProof, want claudeProcessHostCheckOutcome, about string) {
 	t.Helper()
-	if got := observeClaudeProcessHost(proof, false); got != want {
-		t.Fatalf("owner answer about %s = %v, want %v", about, got, want)
+	_, err := exchangeClaudeProcessHost(proof, claudeProcessCheck{Binding: proof.Binding, Session: proof.Session})
+	if want == claudeProcessHostCurrent && err != nil || want == claudeProcessHostRejected && !errors.Is(err, processhost.ErrStale) {
+		t.Fatalf("owner answer about %s: %v", about, err)
 	}
 }
 
@@ -191,16 +194,7 @@ func TestClaudeProcessInputRefusesWhileTheOwnerDefers(t *testing.T) {
 	request := claudeCoordinationRequest{Version: claudeCoordinationVersion, Operation: "submit", Target: coordTarget, Envelope: &envelope}
 	requireClaudeOwnerAnswer(t, targetProof, claudeProcessHostCurrent, "the current Registry")
 
-	// Another Project takes the name of this one: it decodes and fails validation.
-	rewriteClaudeDeliveryRegistry(t, source.path, func(reg *coremetadata.Registry) {
-		own, _ := reg.Project(target.binding.Project)
-		twin := *own
-		twin.Metadata.UID, twin.Spec.Root = "proj-twin", own.Spec.Root+"-twin"
-		reg.Projects = append(reg.Projects, twin)
-	})
-	if _, err := intmetadata.NewStore(source.path).LoadReadOnly(); err == nil {
-		t.Fatal("the damaged Registry passes validation")
-	}
+	takeOwnProjectName(t, target)
 	requireClaudeOwnerAnswer(t, targetProof, claudeProcessHostCurrent, "the change just made")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -219,5 +213,124 @@ func TestClaudeProcessInputRefusesWhileTheOwnerDefers(t *testing.T) {
 		if event.Kind == "message-reserved" || bytes.Contains(event.Raw, []byte("message-process-deferred")) {
 			t.Fatal("the refused input wrote", event)
 		}
+	}
+}
+
+// takeOwnProjectName adds another Project with this Agent's Project name, which
+// decodes, fails validation, and leaves the own records alone.
+func takeOwnProjectName(t *testing.T, f *processClaudeFixture) {
+	t.Helper()
+	rewriteClaudeDeliveryRegistry(t, f.path, func(reg *coremetadata.Registry) {
+		own, _ := reg.Project(f.binding.Project)
+		twin := *own
+		twin.Metadata.UID, twin.Spec.Root = "proj-twin", own.Spec.Root+"-twin"
+		reg.Projects = append(reg.Projects, twin)
+	})
+	if _, err := intmetadata.NewStore(f.path).LoadReadOnly(); err == nil {
+		t.Fatal("the damaged Registry passes validation")
+	}
+}
+
+// A refused check or registration ends the putting off: the next check judges
+// the whole Registry.
+func TestClaudeProcessOwnerJudgesWholeAfterARefusal(t *testing.T) {
+	f := newProcessClaudeFixtureWithOwnerContext(t, nil, "", shortTempDomain(t), productProcessOwnerCheck, newClaudeOwnerTestClock().context())
+	proof := f.proof(t)
+	original, err := os.ReadFile(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Restored before the fixture stops its provider.
+	t.Cleanup(func() { _ = os.WriteFile(f.path, original, 0o600) })
+	for name, refuse := range map[string]func(*testing.T, *claudeProcessService){
+		"a cancelled check": func(t *testing.T, owner *claudeProcessService) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			if owner.checkHook(ctx, "check", f.binding, proof.Process.PID, proof.Session) == nil {
+				t.Fatal("the cancelled check was admitted")
+			}
+		},
+		"a refused registration": func(t *testing.T, owner *claudeProcessService) {
+			request := claudeProcessCheck{Register: true, Binding: f.binding, Session: proof.Session}
+			if owner.check(context.Background(), request, coremetadata.ProcessIdentity{}, proof.Process.PID).Valid {
+				t.Fatal("the registration was admitted on a damaged Registry")
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			replaceClaudeIdleOwnRegistry(t, f.path, original, time.Time{})
+			clock := newClaudeOwnerTestClock()
+			owner := &claudeProcessService{handle: f.handle, binding: f.binding, ownedProcess: proof.Process, registryPath: f.path, now: clock.now}
+			check := func() error {
+				return owner.checkHook(context.Background(), "check", f.binding, proof.Process.PID, proof.Session)
+			}
+			if err := check(); err != nil {
+				t.Fatalf("the current Registry refused: %v", err)
+			}
+			takeOwnProjectName(t, f)
+			if err := check(); err != nil || owner.hookDeferred.IsZero() {
+				t.Fatalf("a change elsewhere was not put off: %v", err)
+			}
+			refuse(t, owner)
+			if check() == nil {
+				t.Fatal("the check after a refusal answered from the earlier judgment")
+			}
+		})
+	}
+}
+
+// The owner keeps only what its own check judged. Another caller's read of the
+// bytes it read first does not stand for that judgment.
+func TestClaudeProcessOwnerKeepsOnlyWhatItJudged(t *testing.T) {
+	type interleave struct{}
+	var accepted, offline []byte
+	var binding processhost.Binding
+	ownerCheck := func(path string) func(context.Context, processhost.Binding) error {
+		current := productProcessOwnerCheck(path)
+		return func(ctx context.Context, b processhost.Binding) error {
+			if ctx.Value(interleave{}) == nil {
+				return current(ctx, b)
+			}
+			// Judge the accepted bytes, then let another caller refuse the
+			// ones the guard read first.
+			replaceClaudeIdleOwnRegistry(t, path, accepted, time.Time{})
+			judged := current(ctx, b)
+			replaceClaudeIdleOwnRegistry(t, path, offline, time.Time{})
+			if err := productProcessOwnerCheck(path)(context.Background(), binding); !errors.Is(err, processhost.ErrStale) {
+				t.Errorf("the other caller answered %v", err)
+			}
+			return judged
+		}
+	}
+	f := newProcessClaudeFixtureWithOwnerContext(t, nil, "", shortTempDomain(t), ownerCheck, newClaudeOwnerTestClock().context())
+	proof := f.proof(t)
+	binding = f.binding
+	var err error
+	if accepted, err = os.ReadFile(f.path); err != nil {
+		t.Fatal(err)
+	}
+	// Restored before the fixture stops its provider.
+	t.Cleanup(func() { _ = os.WriteFile(f.path, accepted, 0o600) })
+	rewriteClaudeDeliveryRegistry(t, f.path, func(reg *coremetadata.Registry) {
+		agent, _ := reg.Agent(binding.Agent)
+		agent.Status.Phase = coremetadata.PhaseOffline
+	})
+	if offline, err = os.ReadFile(f.path); err != nil {
+		t.Fatal(err)
+	}
+	clock := newClaudeOwnerTestClock()
+	owner := &claudeProcessService{handle: f.handle, binding: binding, registryPath: f.path, now: clock.now}
+	check := func(ctx context.Context) error {
+		return owner.checkHook(ctx, "check", binding, proof.Process.PID, proof.Session)
+	}
+	if err := check(context.WithValue(context.Background(), interleave{}, true)); err != nil {
+		t.Fatal(err)
+	}
+	if owner.hookRecords.Unchanged() {
+		t.Fatal("kept bytes the owner never judged")
+	}
+	clock.set(claudeEndpointPollInterval)
+	if check(context.Background()) == nil {
+		t.Fatal("the offline Agent was admitted")
 	}
 }

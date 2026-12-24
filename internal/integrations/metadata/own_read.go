@@ -123,48 +123,76 @@ func (g *OwnRecordsGuard) Forget() {
 }
 
 // CheckWhole runs check, the caller's judgment of the whole Registry, and
-// reports its answer. check must read through LoadReadOnlyReused. The own
-// records are kept only when check passed and this process's validated reuse
-// decode is of the very bytes read before check ran: those bytes passed
-// Validate, and a write that check read instead leaves another decode there.
-// A refusal keeps nothing.
+// reports its answer. check must read through LoadReadOnlyReused. The bytes
+// read before check are decoded and validated first, and the own records of
+// them are kept only when check passed and no reuse read in this process, its
+// own or another caller's, met other bytes meanwhile: check then judged those
+// very bytes. A refusal keeps nothing.
 func (g *OwnRecordsGuard) CheckWhole(check func() bool) bool {
 	g.Forget()
 	data, err := os.ReadFile(g.store.path)
+	if err != nil {
+		return check()
+	}
+	// check finds this decode, so priming it costs no second one. A failure
+	// leaves nothing to keep.
+	_, _ = g.store.LoadReadOnlyReused()
+	before, primed := g.decoded(data)
 	if !check() {
 		return false
 	}
-	if err == nil {
+	if after, still := g.decoded(data); primed && still && before == after {
 		g.keep(data)
 	}
 	return true
 }
 
+// decoded reports whether the reuse decode is of data and passed Validate, and
+// the count of changes it has seen.
+func (g *OwnRecordsGuard) decoded(data []byte) (uint64, bool) {
+	entry, unlock, ok := g.validated(data)
+	if !ok {
+		return 0, false
+	}
+	defer unlock()
+	return entry.changes, true
+}
+
+// validated returns the locked reuse entry when its decode is of data and
+// passed Validate.
+func (g *OwnRecordsGuard) validated(data []byte) (*reusedRead, func(), bool) {
+	loaded, found := reusedReads.Load(g.store.path)
+	if !found {
+		return nil, nil, false
+	}
+	entry := loaded.(*reusedRead)
+	entry.mu.Lock()
+	if !entry.kept || !entry.validated || entry.sum != sha256.Sum256(data) {
+		entry.mu.Unlock()
+		return nil, nil, false
+	}
+	return entry, entry.mu.Unlock, true
+}
+
+// keep records the digest of data's own records when the decode of data holds
+// all four among the hashed elements.
 func (g *OwnRecordsGuard) keep(data []byte) {
 	sum, hashed, ok := digestOwnRecords(data, g.own)
-	if !ok || !g.validated(data, hashed) {
+	if !ok {
+		return
+	}
+	entry, unlock, found := g.validated(data)
+	if !found {
+		return
+	}
+	_, ok = ownRecordsOnly(entry.registry, g.own, hashed)
+	unlock()
+	if !ok {
 		return
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.kept, g.sum = true, sum
-}
-
-// validated reports whether the reuse decode is of data, passed Validate, and
-// holds the four own records among the hashed elements.
-func (g *OwnRecordsGuard) validated(data []byte, hashed ownHashed) bool {
-	loaded, found := reusedReads.Load(g.store.path)
-	if !found {
-		return false
-	}
-	entry := loaded.(*reusedRead)
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
-	if !entry.kept || !entry.validated || entry.sum != sha256.Sum256(data) {
-		return false
-	}
-	_, ok := ownRecordsOnly(entry.registry, g.own, hashed)
-	return ok
 }
 
 // The record lists an own digest covers, in the order of ownRecordLists.

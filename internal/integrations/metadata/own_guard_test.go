@@ -129,9 +129,14 @@ func TestOwnRecordsGuardKeepsNothingItCannotVouchFor(t *testing.T) {
 			writeOwnFixture(t, f.store.Path(), f.data)
 			return passed
 		}},
-		"the check did not read through the reuse read": {passed: true,
-			before: func(t *testing.T, f ownGuardFixture) []byte { return f.elsewhere(t) },
-			check:  func(*testing.T, ownGuardFixture) bool { return true }},
+		// The check judged other bytes, and another caller then read the first
+		// ones again, so the reuse decode is of them once more.
+		"another caller read the bytes again": {passed: true, check: func(t *testing.T, f ownGuardFixture) bool {
+			writeOwnFixture(t, f.store.Path(), f.ownChange(t))
+			passed := f.whole()
+			writeOwnFixture(t, f.store.Path(), f.data)
+			return passed && f.whole()
+		}},
 		"the decode did not pass validation": {passed: true,
 			before: func(t *testing.T, f ownGuardFixture) []byte { return f.replaced(t, `"/src/other"`, `"relative"`) },
 			check: func(_ *testing.T, f ownGuardFixture) bool {
