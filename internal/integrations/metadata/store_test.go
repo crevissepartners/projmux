@@ -1424,9 +1424,10 @@ func TestRegistryLockTimeoutLeavesTheRegistryBytesUntouched(t *testing.T) {
 
 // TestRegistryLockReclaimsAMarkerOnlyWhenItsOwnerIsGone covers the stale
 // predicate from both sides. A dead owner is reclaimed immediately instead of
-// after a fixed wall-clock window, and everything that does not prove the owner
-// is gone -- a live pid, an empty file, a malformed line, an unreadable path --
-// keeps the marker, because reclaiming on a guess hands two writers the lock.
+// after a fixed wall-clock window, an empty marker seen under the kernel lock is
+// reclaimed after its grace, and everything that does not prove the owner is gone
+// -- a live pid, a malformed line, an unreadable path -- keeps the marker,
+// because reclaiming on a guess hands two writers the lock.
 func TestRegistryLockReclaimsAMarkerOnlyWhenItsOwnerIsGone(t *testing.T) {
 	t.Parallel()
 
@@ -1456,6 +1457,32 @@ func TestRegistryLockReclaimsAMarkerOnlyWhenItsOwnerIsGone(t *testing.T) {
 		assertNoStagedGarbage(t, store)
 	})
 
+	t.Run("an empty marker is reclaimed after the grace", func(t *testing.T) {
+		t.Parallel()
+
+		store := NewStore(PathFor(t.TempDir()))
+		writeLegacyMarker(t, store, "")
+		clock := &markerClock{now: fixedNow}
+		store.SetClock(clock.read)
+
+		lease, err := store.acquireLockWithDeadline(t.Context(), 30*time.Second, func(time.Duration) {
+			clock.advance(250 * time.Millisecond)
+		})
+		if err != nil {
+			t.Fatalf("acquire over an empty marker: %v", err)
+		}
+		if waited := clock.now.Sub(fixedNow); waited != time.Second {
+			t.Fatalf("reclaimed after %s, want exactly the 1s grace", waited)
+		}
+		owner, ok := observedLockOwnerPID(store.lockPath)
+		if !ok || owner != os.Getpid() {
+			t.Fatalf("marker owner = %d (parsed=%t), want this process %d", owner, ok, os.Getpid())
+		}
+		lease.release()
+		assertNoMarkerStage(t, store)
+		assertNoStagedGarbage(t, store)
+	})
+
 	for _, test := range []struct {
 		name  string
 		write func(*testing.T, *Store)
@@ -1463,10 +1490,6 @@ func TestRegistryLockReclaimsAMarkerOnlyWhenItsOwnerIsGone(t *testing.T) {
 		{name: "a live owner", write: func(t *testing.T, store *Store) {
 			t.Helper()
 			writeLegacyMarker(t, store, fmt.Sprintf("pid=%d\n", os.Getpid()))
-		}},
-		{name: "an empty marker", write: func(t *testing.T, store *Store) {
-			t.Helper()
-			writeLegacyMarker(t, store, "")
 		}},
 		{name: "a malformed marker", write: func(t *testing.T, store *Store) {
 			t.Helper()
