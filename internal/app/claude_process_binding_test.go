@@ -229,7 +229,9 @@ func newProcessClaudeFixtureInDomain(t *testing.T, command func(string, string) 
 			return err
 		}
 		registryChecks.Add(1)
-		reg, err := store.LoadDegradedReadOnly()
+		// Reuse the decode as the product's Current does: the helper checks on its
+		// own schedule, and tests count the decodes of an unchanged Registry.
+		reg, err := store.LoadDegradedReadOnlyReused()
 		if err != nil {
 			return err
 		}

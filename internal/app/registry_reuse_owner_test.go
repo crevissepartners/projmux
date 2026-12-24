@@ -109,6 +109,8 @@ func testProcessOwnerStateRequestsReuseUnchangedRegistry(t *testing.T, provider 
 // synchronization, including the 100ms recheck of a pending control.
 func TestProcessOwnerCurrentCheckReusesUnchangedRegistry(t *testing.T) {
 	f := newProcessClaudeFixture(t, nil)
+	// SessionStart registration writes the Registry; count only after it.
+	f.proof(t)
 	current := (&createCommand{}).processCreateTransactions(f.path).Current
 	check := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
