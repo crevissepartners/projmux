@@ -237,6 +237,7 @@ func TestCodexGoalRegistrationIgnoresOtherInput(t *testing.T) {
 	if _, err := c.OperatorDeliver(context.Background(), a, "at-limit", "/goal "+strings.Repeat("가", goalObjectiveLimit)); err != nil {
 		t.Fatal(err)
 	}
+	observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn == "goal-turn" })
 	wantRegistered(t, log, strings.Repeat("가", goalObjectiveLimit))
 }
 
