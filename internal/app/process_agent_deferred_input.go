@@ -5,54 +5,25 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
-	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
-const deferredUserDeadline = 30 * time.Second
+type deferredUserInput = mutationruntime.DeferredUserInput
 
-// A user input is not a coordination envelope. This single private slot is
-// fenced by operation, retired conversation, claimant birth and recipe digest.
-// Terminal records retain only content-free evidence for the submitting CLI.
-type deferredUserInput struct {
-	Version                                                      int
-	Operation, Nonce, Session, Recipe, Phase, Text, Turn, Reason string
-	Binding                                                      coremetadata.ProcessBinding
-	Process                                                      coremetadata.ProcessIdentity
-	Deadline                                                     time.Time
-	Success, Unknown                                             bool
-}
+const deferredUserDeadline = mutationruntime.DeferredUserDeadline
 
 func (c *agentCommand) readDeferredInput(uid string) (*deferredUserInput, error) {
-	var input deferredUserInput
-	found, err := readDeferredState(c.deferredStatePath("deferred-inputs", uid), &input)
-	if err != nil || !found {
-		return nil, err
-	}
-	if input.Version != 1 || input.Operation == "" || input.Nonce == "" || input.Binding.AgentUID != uid || input.Session == "" || !input.Process.Valid() || input.Deadline.IsZero() || (input.Phase != "pending" && input.Phase != "inflight" && input.Phase != "settled") {
-		return nil, deferredRefused("damaged deferred user input")
-	}
-	return &input, nil
+	return mutationruntime.ReadDeferredInput(c.messagePaths.registryPath, uid)
 }
 
 func (c *agentCommand) writeDeferredInput(input *deferredUserInput) error {
-	return writeDeferredState(c.deferredStatePath("deferred-inputs", input.Binding.AgentUID), input)
-}
-
-func (input *deferredUserInput) settle(success, unknown bool, turn, reason string) {
-	input.Phase, input.Text, input.Success, input.Unknown, input.Turn, input.Reason = "settled", "", success, unknown, turn, reason
-}
-
-func (input *deferredUserInput) matches(claim deferredClaimRecord, recipe string) bool {
-	return input.Nonce == claim.Nonce && input.Process == claim.Process && input.Binding == claim.Binding && input.Session == claim.Session && input.Recipe == recipe
+	return mutationruntime.WriteDeferredInput(c.messagePaths.registryPath, input)
 }
 
 // Guard is held by acquire/Close. A dead claimant's unsubmitted slot can move
@@ -67,11 +38,11 @@ func (c *agentCommand) reclaimDeferredInput(claim deferredClaimRecord) error {
 		return err
 	}
 	if input.Phase == "inflight" {
-		input.settle(false, true, "", "provider-handoff-outcome-unknown")
+		input.Settle(false, true, "", "provider-handoff-outcome-unknown")
 	} else if !input.Deadline.After(c.messageClock()) {
-		input.settle(false, false, "", "deadline-expired")
+		input.Settle(false, false, "", "deadline-expired")
 	} else if input.Binding != claim.Binding || input.Session != claim.Session || input.Recipe != deferredLaunchDigest(launch) {
-		input.settle(false, false, "", "stale-binding")
+		input.Settle(false, false, "", "stale-binding")
 	} else {
 		input.Nonce, input.Process = claim.Nonce, claim.Process
 	}
@@ -83,7 +54,7 @@ func (c *agentCommand) closeDeferredInput(claim deferredClaimRecord) error {
 	if err != nil || input == nil || input.Phase != "pending" || input.Nonce != claim.Nonce {
 		return err
 	}
-	input.settle(false, false, "", "owner-ended")
+	input.Settle(false, false, "", "owner-ended")
 	return c.writeDeferredInput(input)
 }
 
@@ -107,7 +78,7 @@ func (c *agentCommand) admitDeferredInput(claim *deferredProcessClaim) error {
 	if input.Phase == "inflight" {
 		return processhost.ErrBusy
 	}
-	input.settle(false, false, "", "busy")
+	input.Settle(false, false, "", "busy")
 	return c.writeDeferredInput(input)
 }
 
@@ -130,7 +101,7 @@ func (c *agentCommand) settleDeferredInput(claim *deferredProcessClaim, success,
 	if input.Phase == "settled" {
 		return nil
 	}
-	input.settle(success, unknown, turn, reason)
+	input.Settle(success, unknown, turn, reason)
 	return c.writeDeferredInput(input)
 }
 
@@ -180,11 +151,11 @@ func (claim *deferredProcessClaim) takeDeferredInput(ctx context.Context) (*defe
 	if err != nil {
 		return nil, err
 	}
-	if input.Phase != "pending" || !input.matches(claim.record, deferredLaunchDigest(launch)) {
+	if input.Phase != "pending" || !input.Matches(claim.record, deferredLaunchDigest(launch)) {
 		return nil, deferredRefused("deferred input proof changed")
 	}
 	if !input.Deadline.After(c.messageClock()) {
-		input.settle(false, false, "", "deadline-expired")
+		input.Settle(false, false, "", "deadline-expired")
 		return nil, c.writeDeferredInput(input)
 	}
 	input.Phase = "inflight"
@@ -231,32 +202,21 @@ func (c *agentCommand) startDeferredUserTurn(action string, reg coremetadata.Reg
 	defer stop()
 	ctx, cancel := context.WithDeadline(signals, input.Deadline)
 	defer cancel()
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		current, err := c.readDeferredInput(agent.Metadata.UID)
-		if err != nil {
-			return true, err
-		}
-		if current == nil || current.Operation != input.Operation {
-			return true, deferredRefused("deferred input acknowledgement changed; inspect Agent before retrying")
-		}
-		if current.Phase == "settled" {
-			if !current.Success {
-				return true, deferredRefused(fmt.Sprintf("first user input %s (outcomeUnknown=%t); inspect Agent before retrying", current.Reason, current.Unknown))
-			}
-			return true, c.writeProcessTurn(stdout, agentActionSendTurn, agent, current.Turn)
-		}
-		select {
-		case <-ctx.Done():
-			reason := "deadline-expired"
-			if signals.Err() != nil {
-				reason = "caller-cancelled"
-			}
-			return true, errors.Join(deferredRefused("first user input ended; inspect Agent before retrying"), c.cancelDeferredInput(input, reason))
-		case <-ticker.C:
-		}
+	current, ended, err := mutationruntime.AwaitDeferredInput(ctx, c.messagePaths.registryPath, input)
+	if err != nil {
+		return true, err
 	}
+	if ended {
+		reason := "deadline-expired"
+		if signals.Err() != nil {
+			reason = "caller-cancelled"
+		}
+		return true, errors.Join(deferredRefused("first user input ended; inspect Agent before retrying"), c.cancelDeferredInput(input, reason))
+	}
+	if !current.Success {
+		return true, deferredRefused(fmt.Sprintf("first user input %s (outcomeUnknown=%t); inspect Agent before retrying", current.Reason, current.Unknown))
+	}
+	return true, c.writeProcessTurn(stdout, agentActionSendTurn, agent, current.Turn)
 }
 
 // Caller holds the claim guard; the OS uid is the existing local host-turn
@@ -275,73 +235,35 @@ func (c *agentCommand) acceptDeferredUserTurn(uid, text string) (*deferredUserIn
 // acceptDeferredUserClaim carries the deferred lane once the judgment chose it
 // for the claim read under the claim guard.
 func (c *agentCommand) acceptDeferredUserClaim(uid, text string, claim deferredClaimRecord) (*deferredUserInput, bool, error) {
-	registry, err := c.loadRegistry()
-	if err != nil {
-		return nil, true, err
-	}
-	if processResumeCandidateToken(registry, uid) != "" || claim.Provider != aiModeClaude || !deferredClaimMatches(claim, registry, uid) {
-		return nil, true, deferredRefused("user input target changed")
-	}
-	caller, _, err := localipc.Process(os.Getpid())
-	if err != nil {
-		return nil, true, err
-	}
-	if caller.OwnerUID != claim.Process.OwnerUID {
-		return nil, true, deferredRefused("user input OS owner differs")
-	}
-	if len(text) > 32768 {
-		return nil, true, deferredRefused("first user input exceeds its bound")
-	}
-	previous, err := c.readDeferredInput(uid)
-	if err != nil {
-		return nil, true, err
-	}
-	if previous != nil && previous.Phase != "settled" {
-		if previous.Deadline.After(c.messageClock()) {
-			return nil, true, processhost.ErrBusy
-		}
-		previous.settle(false, previous.Phase == "inflight", "", "deadline-expired")
-		if err = c.writeDeferredInput(previous); err != nil {
-			return nil, true, err
-		}
-	}
+	input, err := mutationruntime.DeferredUserAdmission{
+		RegistryPath: c.messagePaths.registryPath,
+		Load:         c.loadRegistry,
+		Now:          c.messageClock,
+		NewOperation: newCreateOperationID,
+		HeldPeer:     c.refuseHeldDeferredPeer,
+	}.Accept(uid, text, claim)
+	return input, true, err
+}
+
+func (c *agentCommand) refuseHeldDeferredPeer(claim deferredClaimRecord) error {
 	store, ok := c.messageStore.(interface {
 		DeferredFor(string, string) ([]messagestore.Record, error)
 	})
 	if !ok {
-		return nil, true, deferredRefused("deferred message store unavailable")
+		return deferredRefused("deferred message store unavailable")
 	}
-	held, err := store.DeferredFor(uid, deferredHoldReason)
+	held, err := store.DeferredFor(claim.Agent, deferredHoldReason)
 	if err != nil {
-		return nil, true, err
+		return err
 	}
 	for _, record := range held {
 		if record.Envelope.Deadline.After(c.messageClock()) && record.Envelope.Target == deferredMessageRoute(claim) {
-			return nil, true, processhost.ErrBusy
+			return processhost.ErrBusy
 		}
 	}
-	launch, err := c.readDeferredLaunch(uid)
-	if err != nil {
-		return nil, true, err
-	}
-	operation, err := newCreateOperationID()
-	if err != nil {
-		return nil, true, err
-	}
-	input := &deferredUserInput{Version: 1, Operation: operation, Nonce: claim.Nonce, Binding: claim.Binding, Session: claim.Session, Recipe: deferredLaunchDigest(launch), Process: claim.Process, Phase: "pending", Text: text, Deadline: c.messageClock().Add(deferredUserDeadline)}
-	return input, true, c.writeDeferredInput(input)
+	return nil
 }
 
 func (c *agentCommand) cancelDeferredInput(want *deferredUserInput, reason string) error {
-	unlock, err := lockDeferredClaim(c.deferredClaimPath(want.Binding.AgentUID))
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	input, err := c.readDeferredInput(want.Binding.AgentUID)
-	if err != nil || input == nil || input.Operation != want.Operation || input.Phase == "settled" {
-		return err
-	}
-	input.settle(false, input.Phase == "inflight", "", reason)
-	return c.writeDeferredInput(input)
+	return mutationruntime.CancelDeferredInput(c.messagePaths.registryPath, want, reason)
 }
