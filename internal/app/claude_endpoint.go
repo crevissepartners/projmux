@@ -840,17 +840,29 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 	identityCurrent := func() bool { return identityState() == claudeProcessHostCurrent }
 	// Delivery and idle checks judge what they have just read, and decode it
 	// only when those bytes changed.
-	registryCurrent := func() bool {
-		reg, err := store.LoadDegradedReadOnlyReused()
-		if err != nil {
-			return false
+	registryJudged := func(read func() (coremetadata.Registry, error)) func() bool {
+		return func() bool {
+			reg, err := read()
+			if err != nil {
+				return false
+			}
+			route, reason := resolveRoute(reg, bootstrap.AgentUID)
+			authority, ok := route.Authority().(coremetadata.ClaudeAuthorityRef)
+			return reason == "" && ok && route.Same(expectedRoute) && route.PaneUID == bootstrap.PaneUID && route.Generation == bootstrap.Generation && authority == bootstrap.Registration.Authority
 		}
-		route, reason := resolveRoute(reg, bootstrap.AgentUID)
-		authority, ok := route.Authority().(coremetadata.ClaudeAuthorityRef)
-		return reason == "" && ok && route.Same(expectedRoute) && route.PaneUID == bootstrap.PaneUID && route.Generation == bootstrap.Generation && authority == bootstrap.Registration.Authority
 	}
+	registryCurrent := registryJudged(store.LoadDegradedReadOnlyReused)
 	current := func() bool {
 		return identityCurrent() && registryCurrent()
+	}
+	// A process host helper's idle check judges only its own four records, and
+	// its identity part has already asked the owner, which reads the whole
+	// Registry. So it decodes only when those records change. A tmux route is
+	// judged from other records too.
+	idleRegistryCurrent := registryCurrent
+	if proof := bootstrap.ProcessProof; proof != nil {
+		idleRegistryCurrent = registryJudged(store.OwnRecords(intmetadata.OwnRecordUIDs{Project: proof.Binding.Project,
+			Window: proof.Binding.Window, Pane: proof.Binding.Pane, Agent: proof.Binding.Agent}).Load)
 	}
 	idleRegistry := claudeEndpointIdleRegistryGate{stat: func() (intmetadata.RegistryFileIdentity, error) { return idle.stat(store) },
 		now: idle.now, floor: idle.floor}
@@ -901,7 +913,7 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 		if !idleRegistry.current(func() bool {
 			state = identityState()
 			return state == claudeProcessHostCurrent
-		}, registryCurrent) {
+		}, idleRegistryCurrent) {
 			if state != claudeProcessHostReadDeadlineUnknown {
 				return diagnostics.ClaudeRegistrationEndedNotCurrent
 			}
