@@ -838,8 +838,10 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 		return claudeProcessHostCurrent
 	}
 	identityCurrent := func() bool { return identityState() == claudeProcessHostCurrent }
-	registryCurrentFrom := func(load func() (coremetadata.Registry, error)) bool {
-		reg, err := load()
+	// Delivery and idle checks judge what they have just read, and decode it
+	// only when those bytes changed.
+	registryCurrent := func() bool {
+		reg, err := store.LoadDegradedReadOnlyReused()
 		if err != nil {
 			return false
 		}
@@ -847,13 +849,9 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 		authority, ok := route.Authority().(coremetadata.ClaudeAuthorityRef)
 		return reason == "" && ok && route.Same(expectedRoute) && route.PaneUID == bootstrap.PaneUID && route.Generation == bootstrap.Generation && authority == bootstrap.Registration.Authority
 	}
-	registryCurrent := func() bool { return registryCurrentFrom(store.LoadDegradedReadOnly) }
 	current := func() bool {
 		return identityCurrent() && registryCurrent()
 	}
-	// The idle check judges at every floor what it has just read, and decodes
-	// it only when those bytes changed.
-	idleRegistryCurrent := func() bool { return registryCurrentFrom(store.LoadDegradedReadOnlyReused) }
 	idleRegistry := claudeEndpointIdleRegistryGate{stat: func() (intmetadata.RegistryFileIdentity, error) { return idle.stat(store) },
 		now: idle.now, floor: idle.floor}
 	dialogueBroker, err := newLiveClaudeDialogueBroker(bootstrap.RegistryPath)
@@ -903,7 +901,7 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 		if !idleRegistry.current(func() bool {
 			state = identityState()
 			return state == claudeProcessHostCurrent
-		}, idleRegistryCurrent) {
+		}, registryCurrent) {
 			if state != claudeProcessHostReadDeadlineUnknown {
 				return diagnostics.ClaudeRegistrationEndedNotCurrent
 			}

@@ -250,7 +250,7 @@ func (b *liveClaudeDialogueBroker) current(envelope coremessage.Envelope) (corem
 	if b == nil || envelope.Validate() != nil {
 		return coremetadata.Registry{}, nil, false
 	}
-	registry, err := intmetadata.NewStore(b.registryPath).LoadDegradedReadOnly()
+	registry, err := intmetadata.NewStore(b.registryPath).LoadDegradedReadOnlyReused()
 	if err != nil {
 		return coremetadata.Registry{}, nil, false
 	}

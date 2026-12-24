@@ -119,6 +119,14 @@ func serveClaudeEndpointWithIdleGate(ctx context.Context, bootstrap claudeEndpoi
 
 func newClaudeEndpointTestFixture(t testing.TB) *claudeEndpointTestFixture {
 	t.Helper()
+	return newClaudeEndpointTestFixtureFor(t, 0)
+}
+
+// newClaudeEndpointTestFixtureFor registers providerPID as the provider, so a
+// test that owns the provider socket itself can receive a push. Zero keeps the
+// fixture's own child.
+func newClaudeEndpointTestFixtureFor(t testing.TB, providerPID int) *claudeEndpointTestFixture {
+	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "pce-test-")
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +139,10 @@ func newClaudeEndpointTestFixture(t testing.TB) *claudeEndpointTestFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = provider.Process.Kill(); _ = provider.Wait() })
-	process, _, err := claudeadapter.Process(provider.Process.Pid)
+	if providerPID == 0 {
+		providerPID = provider.Process.Pid
+	}
+	process, _, err := claudeadapter.Process(providerPID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +176,7 @@ func newClaudeEndpointTestFixture(t testing.TB) *claudeEndpointTestFixture {
 			return "synthetic-private-credential-for-residue-scan"
 		}
 		return ""
-	}, provider.Process.Pid, nil)
+	}, providerPID, nil)
 	if reason != claudeRegistrationProceed {
 		t.Fatalf("valid SessionStart refused: %s", reason)
 	}

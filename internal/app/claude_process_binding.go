@@ -528,7 +528,7 @@ func (s *claudeProcessService) recordActivation(process coremetadata.ProcessIden
 // Input is a mutation, unlike a binding check. Only the currently registered
 // helper's kernel birth identity may enter it. A payload cannot claim that role.
 func (s *claudeProcessService) inputCurrent(request claudeProcessCheck, peer coremetadata.ProcessIdentity) bool {
-	reg, err := intmetadata.NewStore(s.registryPath).LoadDegradedReadOnly()
+	reg, err := intmetadata.NewStore(s.registryPath).LoadDegradedReadOnlyReused()
 	if err != nil {
 		return false
 	}
