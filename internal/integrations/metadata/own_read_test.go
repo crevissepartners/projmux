@@ -26,9 +26,9 @@ func ownFixtureRegistry() coremetadata.Registry {
 		reg.Projects = append(reg.Projects, coremetadata.Project{Metadata: coremetadata.ObjectMeta{UID: "proj-" + who, Name: "project-" + who}})
 		reg.Windows = append(reg.Windows, coremetadata.Window{Metadata: coremetadata.ObjectMeta{UID: "win-" + who, Name: "window-" + who, OwnerRef: owner(coremetadata.KindProject, "proj")},
 			Spec: coremetadata.WindowSpec{AnchorPaneRef: "pane-" + who}})
-		reg.Panes = append(reg.Panes, coremetadata.Pane{Metadata: coremetadata.ObjectMeta{UID: "pane-" + who, Name: "pane-" + who, OwnerRef: owner(coremetadata.KindAgent, "agent")},
+		reg.Panes = append(reg.Panes, coremetadata.Pane{Metadata: coremetadata.ObjectMeta{UID: "pane-" + who, Name: "shell-" + who, OwnerRef: owner(coremetadata.KindAgent, "agent")},
 			Status: coremetadata.PaneStatus{Activation: coremetadata.PaneActivation{Generation: "generation-" + who}}})
-		reg.Agents = append(reg.Agents, coremetadata.Agent{Metadata: coremetadata.ObjectMeta{UID: "agent-" + who, Name: "agent-" + who, OwnerRef: owner(coremetadata.KindWindow, "win")},
+		reg.Agents = append(reg.Agents, coremetadata.Agent{Metadata: coremetadata.ObjectMeta{UID: "agent-" + who, Name: "worker-" + who, OwnerRef: owner(coremetadata.KindWindow, "win")},
 			Status: coremetadata.AgentStatus{Phase: coremetadata.PhaseRunning, PaneRef: "pane-" + who}})
 	}
 	return reg
@@ -152,7 +152,7 @@ func TestOwnRecordsReadAnswersTheNextReadAfterAnOwnChange(t *testing.T) {
 			reg.Panes[0].Status.Activation.Generation = "generation-next"
 		},
 		"registration replaced": func(reg *coremetadata.Registry) {
-			reg.Panes[0].Status.Activation.Claude = &coremetadata.ClaudeActivation{RegistrationGeneration: "next"}
+			reg.Panes[0].Status.Activation.Claude = &coremetadata.ClaudeActivationBinding{RegistrationGeneration: "next"}
 		},
 		"project changed": func(reg *coremetadata.Registry) { reg.Projects[0].Metadata.Name = "renamed" },
 		"window changed":  func(reg *coremetadata.Registry) { reg.Windows[0].Metadata.OwnerRef.UID = "proj-other" },
