@@ -49,7 +49,7 @@ func (b *durableReplyTestBroker) ReplyStatus(ref string) (messagestore.Record, b
 // StoredOriginal runs the live broker's Registry fence; without a
 // registryPath it has no proof and refuses every stored original.
 func (b *durableReplyTestBroker) StoredOriginal(ref string, helper coremetadata.AgentRouteRef) (messagestore.Record, bool, error) {
-	return readRegistryCurrentOriginal(b.registryPath, b.store, ref, helper)
+	return readRegistryCurrentOriginal(b.registryPath, b.store, ref, helper, nil)
 }
 
 type replyFrameWriter struct {
