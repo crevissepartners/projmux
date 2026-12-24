@@ -99,8 +99,9 @@ func (b *liveClaudeDialogueBroker) CommitReply(original, reply coremessage.Envel
 	return created, err
 }
 
-// errClaudeHelperNotCurrent refuses a durable original to a helper the
-// Registry does not name as the Agent's current authority.
+// errClaudeHelperNotCurrent refuses a durable original to a helper that is not
+// proved to be the Agent's current authority. A process Agent's authority is
+// the owning host's live registration, not a Registry member.
 var errClaudeHelperNotCurrent = errors.New("claude helper is not the Registry's current authority")
 
 // Refusals CommitReply makes before any store call. They leave no durable
@@ -120,12 +121,15 @@ type claudeStoredOriginalReader interface {
 
 // readRegistryCurrentOriginal is the one fence in front of the durable store
 // for an original the helper did not push. The store is read only when the
-// helper's own route is the Registry's current authority for its Agent: a
+// helper's own route is its Agent's current authority, as resolve reads it: a
 // replaced helper, lease process, registration, or provider process is refused
-// before any read. The record is returned whatever its delivery state; the hub
+// before any read. A nil resolve reads the Registry's authority; a process
+// helper passes the resolver that asks its owning host for the live
+// registration. The record is returned whatever its delivery state; the hub
 // judges it exactly as it judges a message it pushed.
 func readRegistryCurrentOriginal(registryPath string, store *messagestore.Store, ref string,
 	helper coremetadata.AgentRouteRef,
+	resolve func(coremetadata.Registry, string) (coremetadata.AgentRouteRef, string),
 ) (messagestore.Record, bool, error) {
 	if _, ok := helper.Authority().(coremetadata.ClaudeAuthorityRef); !ok || registryPath == "" || store == nil {
 		return messagestore.Record{}, false, errClaudeHelperNotCurrent
@@ -134,7 +138,10 @@ func readRegistryCurrentOriginal(registryPath string, store *messagestore.Store,
 	if err != nil {
 		return messagestore.Record{}, false, errClaudeHelperNotCurrent
 	}
-	current, reason := coremetadata.ResolveAgentRoute(registry, helper.AgentUID)
+	if resolve == nil {
+		resolve = coremetadata.ResolveAgentRoute
+	}
+	current, reason := resolve(registry, helper.AgentUID)
 	if reason != "" || !current.Same(helper) {
 		return messagestore.Record{}, false, errClaudeHelperNotCurrent
 	}
@@ -147,7 +154,7 @@ func (b *liveClaudeDialogueBroker) StoredOriginal(ref string, helper coremetadat
 	if b == nil {
 		return messagestore.Record{}, false, errClaudeHelperNotCurrent
 	}
-	return readRegistryCurrentOriginal(b.registryPath, b.store, ref, helper)
+	return readRegistryCurrentOriginal(b.registryPath, b.store, ref, helper, b.resolveRoute)
 }
 
 // explicitReplyOriginal is the original an explicit reply answers, from

@@ -37,6 +37,8 @@ func exitIfClaudeProcessFixtureChild() {
 	}
 	var err error
 	switch os.Args[2] {
+	case "test-explicit-reply":
+		err = runClaudeProcessExplicitReplyChild(os.Args[3:])
 	case "process-host-owner-fixture":
 		err = runProcessSupervisorOwnerFixture()
 	case "processhost-test-supervisor":

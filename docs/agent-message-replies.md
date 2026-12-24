@@ -90,9 +90,11 @@ to it is refused with `explicit-reply-operator-origin` and stores nothing.
 Within the same provider session, a reply also commits after the Claude lease
 helper was replaced, for example by compact. The new helper did not push the
 original, so it reads the original from the durable store and judges it by the
-same checks. It reads the store only while its own route is the Registry's
-current authority for the Agent; a replaced or unregistered helper reads and
-writes nothing, and is refused with `broker-reply-helper-not-current`.
+same checks. It reads the store only while its own route is the Agent's current
+authority: for a tmux Agent the one the Registry records, for a process Agent
+the owning host's live registration matched against the Registry. A replaced or
+unregistered helper, or a process helper whose host does not answer, reads and
+writes nothing and is refused with `broker-reply-helper-not-current`.
 `broker-reply-original-not-found` means the original is in neither the helper
 nor the store.
 
