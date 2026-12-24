@@ -280,7 +280,7 @@ func TestCLIAsyncQuestionActualCLIIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider = bytes.Replace(provider, []byte("emit({'type':'assistant','session_id':'process-session','message_echo':m});c.close()"), []byte("emit({'type':'assistant','session_id':'process-session','message_echo':m});c.close();emit({'type':'result','subtype':'success','session_id':'process-session'});continue"), 1)
+	provider = []byte(patchFixture(t, string(provider), "emit({'type':'assistant','session_id':'process-session','message_echo':m});c.close()", "emit({'type':'assistant','session_id':'process-session','message_echo':m});c.close();emit({'type':'result','subtype':'success','session_id':'process-session'});continue"))
 	if err = os.WriteFile(providerPath, provider, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -1137,7 +1137,7 @@ func TestCLIAsyncQuestionOwnerUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider = bytes.Replace(provider, []byte("emit({'type':'assistant','session_id':'process-session','message_echo':m});c.close()"), []byte("emit({'type':'assistant','session_id':'process-session','message_echo':m});c.close();emit({'type':'result','subtype':'success','session_id':'process-session'});continue"), 1)
+	provider = []byte(patchFixture(t, string(provider), "emit({'type':'assistant','session_id':'process-session','message_echo':m});c.close()", "emit({'type':'assistant','session_id':'process-session','message_echo':m});c.close();emit({'type':'result','subtype':'success','session_id':'process-session'});continue"))
 	if err = os.WriteFile(providerPath, provider, 0600); err != nil {
 		t.Fatal(err)
 	}

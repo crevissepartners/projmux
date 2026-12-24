@@ -255,7 +255,7 @@ func testProcessChildSurvivesParentProviderScenarioCLI(t *testing.T, inferred bo
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Replace(string(raw), "'provider.sock'", "'provider-'+json.loads(os.environ['PMX_INTERNAL_CLAUDE_PROCESS_BINDING'])['Agent'][-8:]+'.sock'", 1)
+	text := patchFixture(t, string(raw), "'provider.sock'", "'provider-'+json.loads(os.environ['PMX_INTERNAL_CLAUDE_PROCESS_BINDING'])['Agent'][-8:]+'.sock'")
 	branch := "elif prompt=='nested-detached':\n   result=subprocess.run([os.environ['PMX_TEST_PROCESS_BINARY'],'create','agent','--host','process','--detach','--project','uid:" + f.project + "','--window','uid:" + f.window + "','--provider','" + provider + "','--profile','none','--name','detached-child','--model','stub-model','--effort','low','--','child initial task'],input='',text=True,capture_output=True)\n   result_path=os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'detached-result')\n   with open(result_path+'.tmp','w') as result_file:result_file.write(str(result.returncode)+'\\n'+result.stdout+result.stderr)\n   os.replace(result_path+'.tmp',result_path)\n  elif prompt=='register-again':"
 	if inferred {
 		path := filepath.Join(f.root, "config", "projmux", "agent-default-host")
@@ -265,9 +265,9 @@ func testProcessChildSurvivesParentProviderScenarioCLI(t *testing.T, inferred bo
 		if err := os.WriteFile(path, []byte("process"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		branch = strings.Replace(branch, "'--host','process','--detach',", "", 1)
+		branch = patchFixture(t, branch, "'--host','process','--detach',", "")
 	}
-	if err = os.WriteFile(script, []byte(strings.Replace(text, "elif prompt=='register-again':", branch, 1)), 0600); err != nil {
+	if err = os.WriteFile(script, []byte(patchFixture(t, text, "elif prompt=='register-again':", branch)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -498,7 +498,7 @@ func TestDetachedProcessHookFailureRollsBackOnlyNewAgentCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Replace(string(raw), "'provider.sock'", "'provider-'+json.loads(os.environ['PMX_INTERNAL_CLAUDE_PROCESS_BINDING'])['Agent'][-8:]+'.sock'", 1)
+	text := patchFixture(t, string(raw), "'provider.sock'", "'provider-'+json.loads(os.environ['PMX_INTERNAL_CLAUDE_PROCESS_BINDING'])['Agent'][-8:]+'.sock'")
 	if err = os.WriteFile(script, []byte(text), 0600); err != nil {
 		t.Fatal(err)
 	}

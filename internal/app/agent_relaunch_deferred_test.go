@@ -612,7 +612,7 @@ func TestDeferredClaudeRelaunchFailedInitRetainsRecipeActualCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	broken := bytes.ReplaceAll(original, []byte("emit({'type':'system','subtype':'init','session_id':'process-session'})"), []byte("emit({'type':'system','subtype':'init','session_id':'wrong-session'})"))
+	broken := []byte(patchFixtureAll(t, string(original), "emit({'type':'system','subtype':'init','session_id':'process-session'})", "emit({'type':'system','subtype':'init','session_id':'wrong-session'})"))
 	if err = os.WriteFile(script, broken, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -1139,7 +1139,7 @@ func TestDeferredClaudePromptRelaunchTransitionActualCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 			if failed {
-				broken := bytes.ReplaceAll(original, []byte("emit({'type':'system','subtype':'init','session_id':'process-session'})"), []byte("emit({'type':'system','subtype':'init','session_id':'wrong-session'})"))
+				broken := []byte(patchFixtureAll(t, string(original), "emit({'type':'system','subtype':'init','session_id':'process-session'})", "emit({'type':'system','subtype':'init','session_id':'wrong-session'})"))
 				if err = os.WriteFile(script, broken, 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -1186,7 +1186,7 @@ func TestDeferredClaudePromptRelaunchTransitionActualCLI(t *testing.T) {
 					if err = os.WriteFile(barrier, nil, 0600); err != nil {
 						t.Fatal(err)
 					}
-					delayed := bytes.ReplaceAll(original, []byte("  emit({'type':'system','subtype':'init','session_id':'process-session'})"), []byte("  while os.path.exists(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'hold-init')): __import__('time').sleep(.01)\n  emit({'type':'system','subtype':'init','session_id':'process-session'})"))
+					delayed := []byte(patchFixtureAll(t, string(original), "  emit({'type':'system','subtype':'init','session_id':'process-session'})", "  while os.path.exists(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'hold-init')): __import__('time').sleep(.01)\n  emit({'type':'system','subtype':'init','session_id':'process-session'})"))
 					if err = os.WriteFile(script, delayed, 0600); err != nil {
 						t.Fatal(err)
 					}

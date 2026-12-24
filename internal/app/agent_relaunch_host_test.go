@@ -351,7 +351,7 @@ func TestClaudeHostTransferFailedInitRestoresRecipeActualCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script = bytes.ReplaceAll(script, []byte("process-session"), []byte("wrong-session"))
+	script = []byte(patchFixtureAll(t, string(script), "process-session", "wrong-session"))
 	if err = os.WriteFile(scriptPath, script, 0600); err != nil {
 		t.Fatal(err)
 	}
