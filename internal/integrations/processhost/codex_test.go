@@ -112,6 +112,13 @@ func codexFixture(mode string) {
 				emit("turn/started", map[string]any{"threadId": id, "turn": map[string]string{"id": current}})
 			}
 			reply(map[string]any{"thread": map[string]string{"id": id}, "model": "fixture-model", "reasoningEffort": "high", "sandbox": map[string]string{"type": "readOnly"}, "approvalPolicy": "on-request"})
+			// As Codex does: the thread's goal, then a turn it runs for that goal.
+			if status, ok := strings.CutPrefix(mode, "codex-resumed-goal-"); ok {
+				current = "goal-resumed"
+				emit("thread/goal/updated", map[string]any{"threadId": id, "turnId": nil, "goal": map[string]string{"objective": "seeded", "status": status}})
+				emit("turn/started", map[string]any{"threadId": id, "turn": map[string]string{"id": current}})
+				complete()
+			}
 		case "thread/start":
 			var p struct {
 				Model    string            `json:"model"`

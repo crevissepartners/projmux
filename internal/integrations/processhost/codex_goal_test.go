@@ -46,7 +46,7 @@ func (g *codexFixtureGoal) answer(mode, method string, id, raw json.RawMessage, 
 	if strings.Contains(mode, "goals-reply-lost") {
 		return ""
 	}
-	emit("thread/goal/updated", map[string]any{"threadId": "thread", "turnId": nil})
+	emit("thread/goal/updated", map[string]any{"threadId": "thread", "turnId": nil, "goal": map[string]string{"objective": g.objective, "status": g.status}})
 	opened := ""
 	// Codex opens a turn itself for an active goal on an idle thread, and its
 	// start can be on the wire before the reply.
@@ -269,6 +269,52 @@ func TestCodexGoalRegistrationFailureKeepsInput(t *testing.T) {
 			}
 			if err := c.Interrupt(context.Background(), a, "turn-1"); err != nil {
 				t.Fatalf("owner after failed registration: %v", err)
+			}
+		})
+	}
+}
+
+// A resumed thread with a goal reports it before its first turn, so that turn is
+// already marked as continued.
+func TestCodexResumedGoalMarksFirstTurnResult(t *testing.T) {
+	for _, tc := range []struct {
+		status    string
+		continues bool
+	}{
+		{"active", true},
+		{"paused", false},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			old, launch, _ := codexStart(t, testHost(t, nil), "codex-resumed-goal-"+tc.status)
+			prior, err := old.Observe(launch.Binding)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := savedRecord(t, "codex", prior)
+			stopResume(t, old.handle)
+			h := testHost(t, nil)
+			launch.Binding = resumedBinding()
+			launch.Binding.Host = h.instance
+			c, err := h.ResumeCodex(context.Background(), launch, codexSettings(), record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { stopResume(t, c.handle) })
+			var result *Event
+			waitResume(t, c.handle, func(Snapshot) bool {
+				events, _, err := c.Events(launch.Binding, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, event := range events {
+					if event.Kind == "turn-result" {
+						result = &event
+					}
+				}
+				return result != nil
+			})
+			if result.GoalContinues != tc.continues {
+				t.Fatalf("goal %s: continues %t", tc.status, result.GoalContinues)
 			}
 		})
 	}

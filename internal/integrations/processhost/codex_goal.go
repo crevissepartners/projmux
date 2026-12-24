@@ -2,6 +2,7 @@ package processhost
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -146,6 +147,35 @@ func (c *codexAdapter) registerGoalLocked(ctx context.Context, thread, prompt st
 			c.goalNotice(GoalRegister, GoalNoReply)
 		}
 	}
+}
+
+// observeGoalLocked keeps whether the thread's goal is active, from Codex's own
+// notifications. A resumed thread with a goal reports it before its first turn,
+// so nothing is persisted. An unreadable status counts as not active.
+func (c *codexAdapter) observeGoalLocked(n codexappserver.Notification) {
+	switch n.Method {
+	case "thread/goal/cleared":
+		c.goalActive = false
+	case "thread/goal/updated":
+		var params struct {
+			Goal codexappserver.ThreadGoal `json:"goal"`
+		}
+		c.goalActive = json.Unmarshal(n.Params, &params) == nil && params.Goal.Status == codexappserver.GoalStatusActive
+	}
+}
+
+// goalContinuesLocked reports whether the turn ended by params is followed by
+// one the goal opens. Codex reports a goal that stops before the end of the turn
+// that stopped it. An interrupted or failed turn can end while the goal still
+// reads active, so only a completed one counts.
+func (c *codexAdapter) goalContinuesLocked(params []byte) bool {
+	if !c.goalActive {
+		return false
+	}
+	var done struct {
+		Turn codexResultTurn `json:"turn"`
+	}
+	return json.Unmarshal(params, &done) == nil && done.Turn.Status == "completed"
 }
 
 // pauseGoalLocked pauses the thread's goal only while it is active.

@@ -256,6 +256,11 @@ goal stays paused: resuming the Agent asks the model nothing, and sending
 `/goal <objective>` again turns it on. While a goal is running, a turn is almost
 always in progress, so use `agent turn deliver` or `steer` rather than `start`.
 
+While a goal is active, a turn that completes sends no completion notice and the
+Agent stays in progress; the turn in which the goal completes, blocks, runs out,
+is paused or is cleared sends it. An interrupted or failed turn, an approval, a
+question and an error notify as they do without a goal.
+
 Registration and pausing never fail the input, interrupt or stop that caused
 them, and the input is never sent twice. If Codex refuses the request (the goals
 feature is off, or the version has no goals) or does not answer within a few
