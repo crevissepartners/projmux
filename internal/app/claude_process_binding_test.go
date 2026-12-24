@@ -335,6 +335,7 @@ func (f *processClaudeFixture) turn(t *testing.T, id, prompt string) {
 		t.Fatal(err)
 	}
 }
+
 // proof waits until the registration is discoverable and, for a provider that
 // marks it, until SessionStart's hook has been waited for: the helper changes
 // parents when the hook exits, and its process identity read before then is
