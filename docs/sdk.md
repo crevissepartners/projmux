@@ -1225,10 +1225,16 @@ change their result.
 
 With `AllowDeferredFirstInput`, `StartTurn` records the input under the claim
 guard as `agent turn start` does, and the claimant starts the provider with it.
-The claim is not released first, so a stop that finished or was requested before
-the claimant takes the input wins, and an earlier first input wins. The field
-also applies to a foreground claim: the terminal that holds it receives the
-input. A caller that should not do that must not set the field for such a claim.
+The claim is not released first, and an earlier first input wins. For a detached
+claim, an `agent stop` that finished or was requested before the claimant takes
+the input also wins.
+
+The field also applies to a foreground claim: the terminal that holds it
+receives the input. `agent stop` does not release a foreground claim, so an
+input handed over after such a stop still starts the Agent. A caller that must
+not do that leaves the field off for a claim that
+`PreflightStopAgentFromPrepared` refuses with `process-delete-refused`; it
+refuses every foreground claim.
 
 | Outcome | `TurnResult` and `Refusal.Code` |
 | --- | --- |

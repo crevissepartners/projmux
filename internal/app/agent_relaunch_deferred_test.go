@@ -1829,15 +1829,55 @@ func TestSDKStartTurnDeferredHandsOverActualCLI(t *testing.T) {
 	}
 }
 
+// deferredPauseDetachedClaimant stops the detached claimant outside the claim
+// guard's critical section. The returned call continues it; cleanup does too.
+func deferredPauseDetachedClaimant(t *testing.T, ctx context.Context, f processCreateCLI, ref string) func() {
+	t.Helper()
+	uid := strings.TrimPrefix(ref, "uid:")
+	path := deferredFixtureCommand(f).deferredClaimPath(uid)
+	unlock, err := lockDeferredClaim(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	record, err := readDeferredClaim(path)
+	if err != nil || !record.Detached || !deferredClaimLive(record) || !deferredClaimMatches(record, mustRegistry(t, f), uid) {
+		t.Fatal("claimant pause authority", record, err)
+	}
+	pid := record.Process.PID
+	if err = syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	paused := true
+	resume := func() {
+		if paused {
+			paused = false
+			if err := syscall.Kill(pid, syscall.SIGCONT); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	t.Cleanup(resume)
+	processCLIUntil(t, ctx, func() bool {
+		out, err := exec.CommandContext(ctx, "/bin/ps", "-o", "state=", "-p", fmt.Sprint(pid)).CombinedOutput()
+		if err != nil {
+			t.Fatal("owned claimant stopped proof", err, string(out))
+		}
+		return strings.HasPrefix(strings.TrimSpace(string(out)), "T")
+	})
+	return resume
+}
+
 func TestSDKStartTurnDeferredStopBeforeTakeWinsActualCLI(t *testing.T) {
 	f := deferredRelaunchFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	ref := retiredDeferredAgent(t, ctx, f)
-	run := deferredRelaunchCLI(t, ctx, f, ref, "--model", "new-model")
+	cleanupDetachedResume(t, f, ref)
+	detachedResumeCLI(t, ctx, f, "agent", "relaunch", ref, "--detach", "--model", "new-model", "--yes")
 	old := deferredSession(t, f, ref)
 	children := len(deferredArgv(t, f))
-	deferredPauseClaimant(t, ctx, f, ref, run)
+	resume := deferredPauseDetachedClaimant(t, ctx, f, ref)
 	client := deferredSDK(t, f)
 	handed := deferredStartTurn(ctx, client, ref, "beaten by stop", old.Binding)
 	deferredAwaitPendingInput(t, ctx, f, ref)
@@ -1855,9 +1895,7 @@ func TestSDKStartTurnDeferredStopBeforeTakeWinsActualCLI(t *testing.T) {
 		}
 		return claim.StopRequested
 	})
-	if err := run.cmd.Process.Signal(syscall.SIGCONT); err != nil {
-		t.Fatal(err)
-	}
+	resume()
 	if err := stop.Wait(); err != nil {
 		t.Fatal(err, stopOutput.String())
 	}
@@ -1876,6 +1914,55 @@ func TestSDKStartTurnDeferredStopBeforeTakeWinsActualCLI(t *testing.T) {
 	if len(deferredArgv(t, f)) != children || agent.Status.Phase != coremetadata.PhaseOffline || deferredSession(t, f, ref).Binding != old.Binding {
 		t.Fatal("stopped Agent was started again")
 	}
+}
+
+// A foreground claim is not released by agent stop, so a later first input
+// still starts the Agent. The stop preflight refuses such a claim, which lets a
+// caller leave AllowDeferredFirstInput off for it.
+func TestSDKStartTurnDeferredForegroundClaimOutlivesStopActualCLI(t *testing.T) {
+	f := deferredRelaunchFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	ref := retiredDeferredAgent(t, ctx, f)
+	run := deferredRelaunchCLI(t, ctx, f, ref, "--model", "new-model")
+	old := deferredSession(t, f, ref)
+	children := len(deferredArgv(t, f))
+	path := deferredFixtureCommand(f).deferredClaimPath(strings.TrimPrefix(ref, "uid:"))
+	before, err := readDeferredClaim(path)
+	if err != nil || before.Nonce == "" || before.Detached {
+		t.Fatalf("foreground claim %+v %v", before, err)
+	}
+	client := deferredSDK(t, f)
+	prepared, _, err := client.PrepareRegistrySnapshot(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refusal *projmux.Refusal
+	if _, err = client.PreflightStopAgentFromPrepared(ctx, prepared, ref); !errors.As(err, &refusal) || refusal.Code != "process-delete-refused" {
+		t.Fatalf("preflight %v", err)
+	}
+	stop := exec.CommandContext(ctx, f.binary, "agent", "stop", ref)
+	output, stopErr := stop.CombinedOutput()
+	t.Logf("foreground claim: agent stop rc=%d output=%q", stop.ProcessState.ExitCode(), output)
+	if stopErr != nil {
+		t.Fatal(stopErr)
+	}
+	after, err := readDeferredClaim(path)
+	if err != nil || !reflect.DeepEqual(after, before) {
+		t.Fatalf("claim changed by stop: %+v -> %+v %v", before, after, err)
+	}
+	handed := <-deferredStartTurn(ctx, client, ref, "input after stop", old.Binding)
+	if handed.err != nil || !handed.result.Accepted || handed.result.Generation == old.Binding.Generation {
+		t.Fatalf("hand over %+v %v", handed.result, handed.err)
+	}
+	processCLIUntil(t, ctx, func() bool {
+		texts := deferredWireTexts(t, f)
+		return len(texts) > 0 && texts[len(texts)-1] == "input after stop"
+	})
+	if len(deferredArgv(t, f)) != children+1 {
+		t.Fatal("hand over did not start exactly one child")
+	}
+	run.finish(t)
 }
 
 func TestSDKStartTurnDeferredTerminalInputFirstActualCLI(t *testing.T) {
