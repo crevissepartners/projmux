@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/crevissepartners/projmux/internal/core/aibadge"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -367,6 +369,74 @@ func TestProcessAttentionNextGenerationReadsItsOwnPosition(t *testing.T) {
 	f.host.ask("request")
 	if !f.sync() || f.record().badge() != aibadge.InputRequired || f.notices("question") != 1 {
 		t.Fatalf("next generation: %+v", f.record())
+	}
+}
+
+// processAttentionGatedHost records where each Events call reads from and
+// holds the first call, and with it the writer lock, until released.
+type processAttentionGatedHost struct {
+	*processAttentionRingHost
+	afters           []uint64
+	entered, release chan struct{}
+}
+
+func (h *processAttentionGatedHost) Events(b processhost.Binding, after uint64) ([]processhost.Event, processhost.Snapshot, error) {
+	h.afters = append(h.afters, after)
+	if len(h.afters) == 1 {
+		close(h.entered)
+		<-h.release
+	}
+	return h.processAttentionRingHost.Events(b, after)
+}
+
+func TestProcessAttentionOverlappingSyncsContinueFromEachOther(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		happens   func(*processAttentionRingHost)
+		questions int
+	}{
+		{name: "written", happens: func(h *processAttentionRingHost) { h.ask("request") }, questions: 1},
+		{name: "skipped", happens: func(h *processAttentionRingHost) { h.output(5) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProcessAttentionWritesFixture(t)
+			f.host.startTurn()
+			f.sync()
+			f.host.output(5)
+			f.sync()
+			read := f.host.snap.Sequence
+			tc.happens(f.host)
+			host := &processAttentionGatedHost{processAttentionRingHost: f.host, entered: make(chan struct{}), release: make(chan struct{})}
+			contended := make(chan struct{}, 1)
+			f.store.afterContendedLock = func() { contended <- struct{}{} }
+			done := make(chan error, 2)
+			wait := func(signal <-chan struct{}, what string) {
+				t.Helper()
+				select {
+				case <-signal:
+				case <-time.After(10 * time.Second):
+					close(host.release)
+					t.Fatal(what)
+				}
+			}
+			go func() { done <- f.projection.sync(host, f.binding) }()
+			wait(host.entered, "first synchronization did not read the host")
+			go func() { done <- f.projection.sync(host, f.binding) }()
+			// The second caller reaches the store lock while the first holds it.
+			wait(contended, "second synchronization did not contend for the store lock")
+			close(host.release)
+			for range 2 {
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if want := []uint64{read, f.host.snap.Sequence}; !slices.Equal(host.afters, want) {
+				t.Fatalf("read positions=%v, want %v", host.afters, want)
+			}
+			if f.notices("question") != tc.questions || f.notices("stop-failure") != 0 {
+				t.Fatalf("notices: questions=%d gap=%d", f.notices("question"), f.notices("stop-failure"))
+			}
+		})
 	}
 }
 
