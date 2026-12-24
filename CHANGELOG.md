@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.19.3](https://github.com/crevissepartners/projmux/compare/v0.19.2...v0.19.3) (2026-12-24)
+
+
+### Features
+
+* **sdk:** let StartTurn hand a first input to a waiting Claude claim ([#1860](https://github.com/crevissepartners/projmux/issues/1860)) ([0beccf3](https://github.com/crevissepartners/projmux/commit/0beccf3eb5165816d1e05a0df005730cb620171e))
+
+
+### Performance Improvements
+
+* **agent:** decode the registry in an idle helper only when its own records change ([#1859](https://github.com/crevissepartners/projmux/issues/1859)) ([8f61be5](https://github.com/crevissepartners/projmux/commit/8f61be5710ef318c5e3ad461e0db580ca5aed198))
+* **agent:** reuse the decoded registry while a message is delivered ([#1856](https://github.com/crevissepartners/projmux/issues/1856)) ([ee36571](https://github.com/crevissepartners/projmux/commit/ee365716c5702ccb7a85b101e7960ccbd9e02554))
+
 ## [0.19.2](https://github.com/crevissepartners/projmux/compare/v0.19.1...v0.19.2) (2026-12-24)
 
 
