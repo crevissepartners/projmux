@@ -2,8 +2,10 @@ package app
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/crevissepartners/projmux/internal/config"
+	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 )
 
 // resolveNewAgentHost is called only by public CLI new-Agent adapters. Internal
@@ -48,5 +50,9 @@ func (c *createCommand) calledByProcessAgent() bool {
 		return false
 	}
 	registry, err := c.store.load()
-	return err == nil && c.observeProcessCreator(&registry).recorded()
+	// With no live process activation no caller can be a process Agent, and the
+	// process ancestry is not read: a pane-chain create stays as it was.
+	return err == nil && slices.ContainsFunc(registry.Panes, func(pane coremetadata.Pane) bool {
+		return pane.Status.Activation.Process != nil
+	}) && c.observeProcessCreator(&registry).recorded()
 }
