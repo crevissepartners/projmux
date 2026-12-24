@@ -322,79 +322,103 @@ func TestClaudeProcessHelperIdleCheckEndsOnTheNextChange(t *testing.T) {
 
 // Another record damaged in a way that leaves the helper's own records alone is
 // still refused by the owner the helper asks first, so the helper ends as it did
-// when it decoded the whole Registry itself. The owner check is the product's,
-// and the helper is the product's in its own process.
+// when it decoded the whole Registry itself. The owner puts that judgment off
+// for at most claudeProcessOwnerDeferBound, whether the file is quiet after the
+// damage or keeps changing. The owner check is the product's, the owner's clock
+// is the test's, and the helper is the product's in its own process.
 func TestClaudeProcessHelperEndsWhenTheOwnerRefusesAnotherDamagedRecord(t *testing.T) {
-	// Each element is another record that carries none of the helper's UIDs.
+	// Each element is another record that carries none of the helper's UIDs. The
+	// first verb is a mark the continuing changes rewrite.
 	for name, damage := range map[string]struct {
 		list, element string
 		decodes       bool
 	}{
-		"type error":    {list: "projects", element: `{"metadata":{"uid":7}}`},
-		"duplicate uid": {list: "projects", element: `{"metadata":{"uid":"proj-twice","name":"twice-a"}},{"metadata":{"uid":"proj-twice","name":"twice-b"}}`, decodes: true},
-		// %q is the name the helper's own Project already has.
-		"duplicate name": {list: "projects", element: `{"metadata":{"uid":"proj-same-name","name":%q}}`, decodes: true},
-		"broken reference": {list: "agents", element: `{"metadata":{"uid":"agent-orphan","name":"orphan","ownerRef":{"kind":"Window","uid":"win-nowhere"}}}`,
-			decodes: true},
+		"type error": {list: "projects", element: `{"metadata":{"uid":7,"annotations":{"mark":"%s"}}}`},
+		"duplicate uid": {list: "projects", decodes: true,
+			element: `{"metadata":{"uid":"proj-twice","name":"twice-a","annotations":{"mark":"%s"}}},{"metadata":{"uid":"proj-twice","name":"twice-b"}}`},
+		// OWN-NAME is the name the helper's own Project already has.
+		"duplicate name": {list: "projects", decodes: true,
+			element: `{"metadata":{"uid":"proj-same-name","name":"OWN-NAME","annotations":{"mark":"%s"}}}`},
+		"broken reference": {list: "agents", decodes: true,
+			element: `{"metadata":{"uid":"agent-orphan","name":"orphan","annotations":{"mark":"%s"},"ownerRef":{"kind":"Window","uid":"win-nowhere"}}}`},
 	} {
-		t.Run(name, func(t *testing.T) {
-			journalPath := filepath.Join(t.TempDir(), "log", "helper.jsonl")
-			t.Setenv("PMX_TEST_HELPER_JOURNAL", journalPath)
-			f := newProcessClaudeFixtureWithOwnerCheck(t, nil, "", shortTempDomain(t), func(path string) func(context.Context, processhost.Binding) error {
-				return (&createCommand{}).processCreateTransactions(path).Current
-			})
-			proof := f.proof(t)
-			original, err := os.ReadFile(f.path)
-			if err != nil {
-				t.Fatal(err)
+		for _, continuing := range []bool{false, true} {
+			mode := "quiet"
+			if continuing {
+				mode = "continuing"
 			}
-			// Restored before the fixture stops its provider.
-			t.Cleanup(func() { _ = os.WriteFile(f.path, original, 0o600) })
-			reg, err := f.store.LoadDegradedReadOnly()
-			if err != nil {
-				t.Fatal(err)
-			}
-			route, reason := processClaudeRouteResolver(f.path, proof)(reg, f.binding.Agent)
-			if reason != "" || !probeClaudeRegistrationLease(f.path, route) {
-				t.Fatalf("helper is not serving: %s", reason)
-			}
-			own := f.store.OwnRecords(intmetadata.OwnRecordUIDs{Project: f.binding.Project, Window: f.binding.Window, Pane: f.binding.Pane, Agent: f.binding.Agent})
-			if _, err := own.Load(); err != nil {
-				t.Fatal(err)
-			}
-			if !checkClaudeProcessHost(proof, false) {
-				t.Fatal("the owner refused the undamaged Registry")
-			}
-
-			element := damage.element
-			if strings.Contains(element, "%q") {
-				project, ok := reg.Project(f.binding.Project)
-				if !ok {
-					t.Fatal("own Project absent")
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				journalPath := filepath.Join(t.TempDir(), "log", "helper.jsonl")
+				t.Setenv("PMX_TEST_HELPER_JOURNAL", journalPath)
+				clock := newClaudeOwnerTestClock()
+				f := newProcessClaudeFixtureWithOwnerContext(t, nil, "", shortTempDomain(t), productProcessOwnerCheck, clock.context())
+				proof := f.proof(t)
+				original, err := os.ReadFile(f.path)
+				if err != nil {
+					t.Fatal(err)
 				}
-				element = fmt.Sprintf(element, project.Metadata.Name)
-			}
-			marker := []byte(`"` + damage.list + `": [`)
-			changed := bytes.Replace(original, marker, append(bytes.Clone(marker), []byte(element+",")...), 1)
-			if bytes.Equal(changed, original) || !json.Valid(changed) {
-				t.Fatalf("could not add the damaged record to %s", damage.list)
-			}
-			replaceClaudeIdleOwnRegistry(t, f.path, changed, time.Time{})
-			// The helper's own read is unmoved: it is the owner that refuses.
-			if answer, err := own.Load(); err != nil || len(answer.Projects) != 1 || len(answer.Agents) != 1 {
-				t.Fatalf("own read after the damage = %d projects, %d agents, %v", len(answer.Projects), len(answer.Agents), err)
-			}
-			if _, err := intmetadata.NewStore(f.path).LoadDegradedReadOnly(); (err == nil) != damage.decodes {
-				t.Fatalf("damaged Registry decode = %v", err)
-			}
-			if _, err := intmetadata.NewStore(f.path).LoadReadOnly(); err == nil {
-				t.Fatal("the damaged Registry passes validation")
-			}
-			if checkClaudeProcessHost(proof, false) {
-				t.Fatal("the owner admitted the damaged Registry")
-			}
-			awaitClaudeHelperRecord(t, journalPath, diagnostics.ClaudeRegistrationEndedNotCurrent)
-		})
+				// Restored before the fixture stops its provider.
+				t.Cleanup(func() { _ = os.WriteFile(f.path, original, 0o600) })
+				reg, err := f.store.LoadDegradedReadOnly()
+				if err != nil {
+					t.Fatal(err)
+				}
+				route, reason := processClaudeRouteResolver(f.path, proof)(reg, f.binding.Agent)
+				if reason != "" || !probeClaudeRegistrationLease(f.path, route) {
+					t.Fatalf("helper is not serving: %s", reason)
+				}
+				own := f.store.OwnRecords(intmetadata.OwnRecordUIDs{Project: f.binding.Project, Window: f.binding.Window, Pane: f.binding.Pane, Agent: f.binding.Agent})
+				if _, err := own.Load(); err != nil {
+					t.Fatal(err)
+				}
+				requireClaudeOwnerAnswer(t, proof, claudeProcessHostCurrent, "the undamaged Registry")
+
+				element := damage.element
+				if strings.Contains(element, "OWN-NAME") {
+					project, ok := reg.Project(f.binding.Project)
+					if !ok {
+						t.Fatal("own Project absent")
+					}
+					element = strings.ReplaceAll(element, "OWN-NAME", project.Metadata.Name)
+				}
+				damaged := func(mark string) []byte {
+					t.Helper()
+					marker := []byte(`"` + damage.list + `": [`)
+					changed := bytes.Replace(original, marker, append(bytes.Clone(marker), []byte(fmt.Sprintf(element, mark)+",")...), 1)
+					if bytes.Equal(changed, original) || !json.Valid(changed) {
+						t.Fatalf("could not add the damaged record to %s", damage.list)
+					}
+					return changed
+				}
+				replaceClaudeIdleOwnRegistry(t, f.path, damaged("first"), time.Time{})
+				// The helper's own read is unmoved: it is the owner that refuses.
+				if answer, err := own.Load(); err != nil || len(answer.Projects) != 1 || len(answer.Agents) != 1 {
+					t.Fatalf("own read after the damage = %d projects, %d agents, %v", len(answer.Projects), len(answer.Agents), err)
+				}
+				if _, err := intmetadata.NewStore(f.path).LoadDegradedReadOnly(); (err == nil) != damage.decodes {
+					t.Fatalf("damaged Registry decode = %v", err)
+				}
+				if _, err := intmetadata.NewStore(f.path).LoadReadOnly(); err == nil {
+					t.Fatal("the damaged Registry passes validation")
+				}
+				requireClaudeOwnerAnswer(t, proof, claudeProcessHostCurrent, "the change just made")
+				if continuing {
+					// The bound runs from the first change put off, not the last.
+					for step := range 9 {
+						clock.set(time.Duration(step+1) * time.Second)
+						replaceClaudeIdleOwnRegistry(t, f.path, damaged(fmt.Sprintf("step-%d", step)), time.Time{})
+						requireClaudeOwnerAnswer(t, proof, claudeProcessHostCurrent, "a change before the bound")
+					}
+					replaceClaudeIdleOwnRegistry(t, f.path, damaged("last"), time.Time{})
+				}
+				clock.set(claudeProcessOwnerDeferBound - time.Nanosecond)
+				requireClaudeOwnerAnswer(t, proof, claudeProcessHostCurrent, "the last moment before the bound")
+				clock.set(claudeProcessOwnerDeferBound)
+				requireClaudeOwnerAnswer(t, proof, claudeProcessHostRejected, "the bound")
+				requireClaudeOwnerAnswer(t, proof, claudeProcessHostRejected, "the check after a refusal")
+				awaitClaudeHelperRecord(t, journalPath, diagnostics.ClaudeRegistrationEndedNotCurrent)
+			})
+		}
 	}
 }
 
