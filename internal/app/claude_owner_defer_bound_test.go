@@ -330,7 +330,7 @@ func TestClaudeProcessOwnerJudgesWholeAfterARefusedSecondRead(t *testing.T) {
 	}{
 		"helper": {request: claudeProcessCheck{Helper: &claudeProcessRegistration{}}},
 		// Input answers a lost ownership as not admitted rather than refused.
-		"input":  {request: claudeProcessCheck{Input: &claudeProcessInput{Connection: snap.Connection}}, answered: true},
+		"input": {request: claudeProcessCheck{Input: &claudeProcessInput{Connection: snap.Connection}}, answered: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			replaceClaudeIdleOwnRegistry(t, f.path, original, time.Time{})
