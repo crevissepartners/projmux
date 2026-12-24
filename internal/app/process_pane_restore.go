@@ -10,22 +10,25 @@ import (
 )
 
 // deletedProcessPane answers what a direct `agent resume` or `agent relaunch`
-// finds for an Agent whose headless Pane row was deleted. With commit it puts a
-// restorable row back and returns the reloaded registry; without it, as on a
-// dry run, the registry returned carries the row in memory only.
-func (c *agentCommand) deletedProcessPane(registry coremetadata.Registry, agentUID string, commit bool) (coremetadata.Registry, mutationruntime.DeletedProcessPane, error) {
-	projected, state := mutationruntime.ProjectDeletedProcessPane(registry, c.messagePaths.registryPath, agentUID)
-	if state != mutationruntime.DeletedProcessPaneRestorable || !commit {
-		return projected, state, nil
-	}
+// finds for an Agent whose headless Pane row was deleted. It writes nothing: a
+// restorable row is carried by the returned registry in memory only.
+func (c *agentCommand) deletedProcessPane(registry coremetadata.Registry, agentUID string) (coremetadata.Registry, mutationruntime.DeletedProcessPane) {
+	return mutationruntime.ProjectDeletedProcessPane(registry, c.messagePaths.registryPath, agentUID)
+}
+
+// commitDeletedProcessPane writes back the row of an Agent deletedProcessPane
+// found restorable and returns the reloaded registry. Only the transaction
+// judges the evidence: what was read earlier does not decide here, so evidence
+// gone since then refuses instead of leaving the Agent to the tmux path.
+func (c *agentCommand) commitDeletedProcessPane(agentUID string) (coremetadata.Registry, error) {
 	if err := mutationruntime.RestoreDeletedProcessPane(context.Background(), c.messagePaths.registryPath, agentUID); err != nil {
-		return registry, state, MapMetadataError(err)
+		return coremetadata.Registry{}, MapMetadataError(err)
 	}
-	reloaded, err := c.loadRegistry()
+	registry, err := c.loadRegistry()
 	if err != nil {
-		return registry, state, MapMetadataError(err)
+		return coremetadata.Registry{}, MapMetadataError(err)
 	}
-	return reloaded, state, nil
+	return registry, nil
 }
 
 // refuseResumeBeforeRestore refuses, with the wording of the resume itself, a

@@ -177,10 +177,7 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) erro
 		return fmt.Errorf("%s: resolved uid %q is no longer in the registry", spelling, resolution.Matches[0].UID)
 	}
 	// An explicit --host wins over the deletion record of a headless Pane.
-	projected, state, err := c.deletedProcessPane(registry, agent.Metadata.UID, false)
-	if err != nil {
-		return err
-	}
+	projected, state := c.deletedProcessPane(registry, agent.Metadata.UID)
 	if state == mutationruntime.DeletedProcessPaneUnproven && request.host == "" {
 		return MapMetadataError(mutationruntime.DeletedProcessPaneRefusal(registry, agent.Metadata.UID))
 	}
@@ -193,7 +190,7 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) erro
 			if _, err := c.previewingDeletedProcessPane(agent.Metadata.UID).previewRelaunch(projected, agent.Clone(), request); err != nil {
 				return err
 			}
-			if registry, _, err = c.deletedProcessPane(registry, agent.Metadata.UID, true); err != nil {
+			if registry, err = c.commitDeletedProcessPane(agent.Metadata.UID); err != nil {
 				return err
 			}
 		}

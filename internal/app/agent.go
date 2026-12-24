@@ -397,16 +397,10 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error 
 		if *model != "" || *effort != "" || *dialogueReplyOnly || *waitForPeer || len(prompt) > 0 {
 			return usageError("agent resume: --dry-run takes no --model, --effort, --dialogue-reply-only, --wait-for-peer or prompt")
 		}
-		projected, state, err := c.deletedProcessPane(registry, agent.Metadata.UID, false)
-		if err != nil {
-			return err
-		}
+		projected, state := c.deletedProcessPane(registry, agent.Metadata.UID)
 		return c.runResumeDryRun(flags, projected, *agent, stdout, state == mutationruntime.DeletedProcessPaneUnproven)
 	}
-	projected, state, err := c.deletedProcessPane(registry, agent.Metadata.UID, false)
-	if err != nil {
-		return err
-	}
+	projected, state := c.deletedProcessPane(registry, agent.Metadata.UID)
 	if state == mutationruntime.DeletedProcessPaneUnproven {
 		return MapMetadataError(mutationruntime.DeletedProcessPaneRefusal(registry, agent.Metadata.UID))
 	}
@@ -415,7 +409,7 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error 
 		if err := refuseResumeBeforeRestore(flags, projected, agent.Metadata.UID, *model, *effort, *dialogueReplyOnly, *waitForPeer, prompt); err != nil {
 			return err
 		}
-		if registry, _, err = c.deletedProcessPane(registry, agent.Metadata.UID, true); err != nil {
+		if registry, err = c.commitDeletedProcessPane(agent.Metadata.UID); err != nil {
 			return err
 		}
 	}
