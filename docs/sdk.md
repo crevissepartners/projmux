@@ -2156,6 +2156,12 @@ record; a child-free claim does not prove provider birth or a response.
 
 ### Resume preview
 
+`ResumeAgent`, `RelaunchAgent` and both previews treat an Agent whose process
+Pane row was removed by `delete pane` as a process Agent; see [Resuming after the
+Pane was deleted](process-host-operations.md#resuming-after-the-pane-was-deleted).
+`ResumeCandidateCode` reads records only and does not restore that row, so it
+reports such an Agent as not resumable.
+
 `ResumeAgentRequest{Ref: "uid:agent-…", DryRun: true}` asks whether a process
 Agent can resume now, with the judgement `agent resume --dry-run` uses, and
 changes nothing: no Registry or claim write, no provider process and no tmux

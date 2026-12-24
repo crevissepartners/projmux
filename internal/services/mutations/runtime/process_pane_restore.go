@@ -1,0 +1,78 @@
+package runtime
+
+import (
+	"fmt"
+
+	m "github.com/crevissepartners/projmux/internal/core/metadata"
+	metadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+)
+
+// DeletedProcessPane is what remains of the headless host of an Agent that
+// holds no Pane row. An Agent with any Pane row has none: the Pane decides.
+type DeletedProcessPane int
+
+const (
+	// DeletedProcessPaneNone is no evidence of a headless host.
+	DeletedProcessPaneNone DeletedProcessPane = iota
+	// DeletedProcessPaneRestorable is the retirement evidence of the Agent's
+	// last termination: the process Pane row can be put back.
+	DeletedProcessPaneRestorable
+	// DeletedProcessPaneUnproven is only the deletion record. The Agent was
+	// headless, so it is not started in tmux, and nothing proves enough to
+	// restore it.
+	DeletedProcessPaneUnproven
+)
+
+// ProjectDeletedProcessPane reads the evidence for agentUID and, when its Pane
+// can be restored, returns reg with the row back. It writes nothing; reg is not
+// changed. Any evidence that is missing, unreadable or does not pair with the
+// Agent restores nothing.
+func ProjectDeletedProcessPane(reg m.Registry, registryPath, agentUID string) (m.Registry, DeletedProcessPane) {
+	agent, ok := reg.Agent(agentUID)
+	if !ok || (agent.Spec.Provider != processProviderClaude && agent.Spec.Provider != processProviderCodex) || len(reg.PanesOf(agentUID)) != 0 {
+		return reg, DeletedProcessPaneNone
+	}
+	receipt := agent.Status.LastTermination
+	if registryPath != "" && receipt != nil && receipt.AgentUID == agentUID && receipt.Source == m.TerminationSourceSupervisor {
+		named := m.ProcessBinding{AgentUID: agentUID, Generation: receipt.Generation}
+		if witness, err := readRetirementWitness(registryPath, named); err == nil && validRetirement(witness) && m.SameProcessWait(witness.Wait, receipt) {
+			projected := reg.Clone()
+			binding := witness.Activation.Binding
+			if binding.AgentUID == agentUID && binding.Generation == receipt.Generation &&
+				metadata.DefaultMutator().RestoreProcessPane(&projected, binding, DerivedAgentPaneName(agent.Metadata.Name)) == nil {
+				return projected, DeletedProcessPaneRestorable
+			}
+		}
+	}
+	deleted := agent.Metadata.Annotations[m.AnnotationAgentProcessPane]
+	if deleted != "" && (receipt == nil || receipt.PaneUID == deleted) {
+		return reg, DeletedProcessPaneUnproven
+	}
+	return reg, DeletedProcessPaneNone
+}
+
+// RestoreDeletedProcessPane commits the projection of ProjectDeletedProcessPane
+// in one Registry transaction. Only a direct resume or relaunch calls it.
+// Concurrent callers leave one row: the second finds it and changes nothing.
+func RestoreDeletedProcessPane(registryPath, agentUID string) error {
+	_, _, err := metadata.NewStore(registryPath).UpdateConvergent(func(working *m.Registry) error {
+		if projected, state := ProjectDeletedProcessPane(*working, registryPath, agentUID); state == DeletedProcessPaneRestorable {
+			*working = projected
+		}
+		return nil
+	})
+	return err
+}
+
+// DeletedProcessPaneRefusal is the resume refusal of an Agent whose headless
+// Pane was deleted and cannot be restored.
+func DeletedProcessPaneRefusal(reg m.Registry, agentUID string) error {
+	hint := ""
+	if agent, ok := reg.Agent(agentUID); ok && agent.Status.SessionRef.ConversationID() != "" &&
+		(agent.Status.Phase == m.PhaseOffline || agent.Status.Phase == m.PhaseFailed) {
+		hint = fmt.Sprintf("; to start it in tmux instead: projmux agent relaunch uid:%s --host tmux", agentUID)
+	}
+	return fmt.Errorf("%s: %w: agent uid:%s lost its headless Pane and no retirement evidence pairs with its last termination%s",
+		ProcessResumeNotResumable, processhost.ErrResumeRefused, agentUID, hint)
+}

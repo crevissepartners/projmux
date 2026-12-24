@@ -395,7 +395,21 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error 
 		if *model != "" || *effort != "" || *dialogueReplyOnly || *waitForPeer || len(prompt) > 0 {
 			return usageError("agent resume: --dry-run takes no --model, --effort, --dialogue-reply-only, --wait-for-peer or prompt")
 		}
-		return c.runResumeDryRun(flags, registry, *agent, stdout)
+		projected, state, err := c.deletedProcessPane(registry, agent.Metadata.UID, false)
+		if err != nil {
+			return err
+		}
+		return c.runResumeDryRun(flags, projected, *agent, stdout, state == mutationruntime.DeletedProcessPaneUnproven)
+	}
+	registry, state, err := c.deletedProcessPane(registry, agent.Metadata.UID, true)
+	if err != nil {
+		return err
+	}
+	if state == mutationruntime.DeletedProcessPaneUnproven {
+		return MapMetadataError(mutationruntime.DeletedProcessPaneRefusal(registry, agent.Metadata.UID))
+	}
+	if agent, ok = registry.Agent(match.UID); !ok {
+		return fmt.Errorf("%s: resolved uid %q is no longer in the registry", spelling, match.UID)
 	}
 	notices := c.lifecycleNotices(fs, prompt)
 	if *detach {

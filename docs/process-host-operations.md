@@ -89,6 +89,8 @@ These rules are public CLI contract for process-hosted Agents.
 - Unsupported tmux destinations, self-target, busy refusals, and dry-run occur before Stop.
 - For public CLI new Agents (`create agent`, provider shortcuts, and `create window --provider <Agent provider>`), omitted `--host` follows central `config agent-host` (unset: tmux; process: detached startup).
 - Explicit host overrides that setting; explicit process retains foreground ownership.
+- A create run by a process-hosted Agent without `--host` is process-hosted with detached startup, whatever the saved default is. Only the observed process chain counts, never `--creator`.
+- `delete pane` on a process Pane does not make its Agent a tmux Agent. See [Resuming after the Pane was deleted](#resuming-after-the-pane-was-deleted).
 - Agent routes and shortcuts accept explicit `--detach=true|false` to override process lifetime.
 - Shell-only Windows/Panes, internal TUI topology, SDK creation, and existing Agent resume/relaunch retain their contracts.
 - Unsupported process combinations fail before effects with no tmux fallback.
@@ -490,6 +492,26 @@ route after the source's existing reply checks. Claude helpers run the binary
 image used at SessionStart: helpers started before this feature was installed
 retain the previous refusal until their Agent is relaunched. Installing the
 binary does not replace those running helpers.
+
+## Resuming after the Pane was deleted
+
+`delete pane` on a process Agent removes the Pane row. The Agent keeps a record
+of which process Pane was removed. A direct `agent resume` or `agent relaunch`
+(CLI or SDK) restores the row under the same Pane UID when the retirement
+evidence of the last generation pairs with the Agent's last termination, and
+then runs on the process host as usual. `--dry-run`, `describe`, `get`, `list`
+and SDK previews never write the row back.
+
+When the deletion is recorded but no evidence pairs with it, resume and
+relaunch refuse with `process-resume-not-resumable` rather than start the Agent
+in tmux. When the Agent has a recorded conversation and is Offline or Failed,
+the refusal names `projmux agent relaunch uid:<agent> --host tmux`, which moves
+it to tmux on request. An Agent with neither a record nor evidence is treated
+as a tmux Agent, as before. Opening the Agent in a tmux Pane clears the record.
+
+A Pane deleted by an older projmux build leaves no record; the Agent is restored
+only when the retirement evidence pairs. An older build keeps the record on the
+Agent but ignores it.
 
 ## Moving an Agent between hosts
 

@@ -153,6 +153,10 @@ func runProcessDetachedRelaunchOwner(conn net.Conn, encoder *json.Encoder, decod
 	}
 	request.allowHostLost = wire.AllowHostLost
 	request.prepare = wire.Prepare
+	if request.dryRun {
+		// The SDK previews a deleted headless Pane without writing it back.
+		command = command.previewingDeletedProcessPane(wire.Source.Metadata.UID)
+	}
 	reg, err := command.loadRegistry()
 	if err != nil {
 		return err

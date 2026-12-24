@@ -66,6 +66,24 @@ func (c *Client) resumeAgent(ctx context.Context, req core.ResumeAgentRequest, r
 	if err != nil {
 		return result, err
 	}
+	if !process {
+		projected, state, err := c.deletedProcessPane(ctx, reg, agent.Metadata.UID, !req.DryRun)
+		if err != nil {
+			return result, err
+		}
+		if state == mutationruntime.DeletedProcessPaneUnproven {
+			if req.DryRun {
+				return c.previewProcessResume(ctx, req, agent.Metadata.UID, reg)
+			}
+			return result, deletedProcessPaneRefusal(reg, agent.Metadata.UID)
+		}
+		if state == mutationruntime.DeletedProcessPaneRestorable {
+			reg = projected
+			if agent, process, err = resumeTarget(reg, query); err != nil {
+				return result, err
+			}
+		}
+	}
 	if process {
 		if req.DryRun {
 			return c.previewProcessResume(ctx, req, agent.Metadata.UID, reg)

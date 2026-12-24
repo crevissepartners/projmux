@@ -159,4 +159,9 @@ func TestDeletedProcessPaneWithoutWitnessRefusesActualCLI(t *testing.T) {
 	if !bytes.Equal(before, registryBytes(t, f)) {
 		t.Fatal("a refusal wrote the Registry for", old.Binding.PaneUID)
 	}
+	// The command the refusal names is one that plans.
+	out, err := exec.CommandContext(ctx, f.binary, "agent", "relaunch", ref, "--host", "tmux", "--dry-run").CombinedOutput()
+	if err != nil || !bytes.Equal(before, registryBytes(t, f)) {
+		t.Fatalf("the named tmux move does not plan: %v %s", err, out)
+	}
 }

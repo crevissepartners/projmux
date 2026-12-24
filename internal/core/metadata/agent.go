@@ -180,6 +180,7 @@ func (m Mutator) AttachAgentPane(reg *Registry, agentUID string, declared Bootst
 	txn.Commit()
 
 	agent = mustAgent(reg, agentUID)
+	clearDeletedProcessPane(agent)
 	agent.Status.Phase = PhaseRunning
 	agent.Status.PaneRef = pane.Metadata.UID
 	agent.Status.Progress = AgentProgress{}
@@ -222,6 +223,7 @@ func (m Mutator) RebindAgentPane(reg *Registry, agentUID, paneUID string) (Pane,
 		return Pane{}, stateErr(op, ErrInvalidRegistry, "pane %q is not an Agent-owned managed Pane of agent %s", paneUID, agent.Metadata.Name)
 	}
 	now := m.clock()().UTC()
+	clearDeletedProcessPane(agent)
 	agent.Status.Phase = PhaseRunning
 	agent.Status.PaneRef = pane.Metadata.UID
 	agent.Status.Progress = AgentProgress{}
@@ -362,6 +364,7 @@ func (r *Registry) deletePane(uid string) bool {
 		if r.Panes[i].Metadata.UID != uid {
 			continue
 		}
+		pane := r.Panes[i]
 		r.Panes = slices.Delete(r.Panes, i, i+1)
 		r.releaseNames(uid)
 		for j := range r.Windows {
@@ -378,6 +381,7 @@ func (r *Registry) deletePane(uid string) bool {
 				r.Agents[j].Status.Progress = AgentProgress{}
 			}
 		}
+		r.recordDeletedProcessPane(pane)
 		return true
 	}
 	return false
