@@ -350,7 +350,14 @@ func claudeProcessOperation(r claudeProcessCheck) (string, bool) {
 	return operation, true
 }
 
-func (s *claudeProcessService) check(ctx context.Context, request claudeProcessCheck, peer coremetadata.ProcessIdentity, parent int) claudeProcessCheckResult {
+func (s *claudeProcessService) check(ctx context.Context, request claudeProcessCheck, peer coremetadata.ProcessIdentity, parent int) (answer claudeProcessCheckResult) {
+	// helper reads the Registry again after checkHook accepted it: any refusal
+	// answered here drops what was kept.
+	defer func() {
+		if !answer.Valid {
+			s.forgetHookJudgment()
+		}
+	}()
 	refused := claudeProcessCheckResult{}
 	operation, valid := claudeProcessOperation(request)
 	if !valid {
@@ -367,7 +374,6 @@ func (s *claudeProcessService) check(ctx context.Context, request claudeProcessC
 	}
 	if operation == "register" {
 		if parent != process.PID || s.handle.BindClaudeHook(ctx, binding, process.PID, request.Session) != nil || s.recordActivation(process, request.Session) != nil {
-			s.forgetHookJudgment()
 			return refused
 		}
 	} else if s.checkHook(ctx, operation, binding, process.PID, request.Session) != nil {
@@ -403,8 +409,9 @@ func (s *claudeProcessService) check(ctx context.Context, request claudeProcessC
 // identity changed, the last reload refused, or the idle floor elapsed, and a
 // reload that finds this Agent's own records as last accepted is put off, never
 // past claudeProcessOwnerDeferBound. Input and registration (helper) mutate
-// state and run the full Registry transaction. After any refusal the next
-// check or lookup judges the whole Registry.
+// state and run the full Registry transaction. After a request is refused, or
+// input finds the Registry no longer owning this Agent, the next check or lookup
+// judges the whole Registry.
 func (s *claudeProcessService) checkHook(ctx context.Context, operation string, binding processhost.Binding, pid int, session string) (err error) {
 	defer func() {
 		if err != nil {
@@ -604,10 +611,9 @@ func (s *claudeProcessService) recordActivation(process coremetadata.ProcessIden
 // helper's kernel birth identity may enter it. A payload cannot claim that role.
 func (s *claudeProcessService) inputCurrent(request claudeProcessCheck, peer coremetadata.ProcessIdentity) bool {
 	reg, err := intmetadata.NewStore(s.registryPath).LoadDegradedReadOnlyReused()
-	if err != nil {
-		return false
-	}
-	if !s.ownershipCurrent(reg, s.ownedProcess) {
+	if err != nil || !s.ownershipCurrent(reg, s.ownedProcess) {
+		// Input answers this as not admitted rather than refused.
+		s.forgetHookJudgment()
 		return false
 	}
 	registration := s.registration

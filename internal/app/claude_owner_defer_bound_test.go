@@ -38,13 +38,23 @@ func (c *claudeOwnerTestClock) context() context.Context {
 	return context.WithValue(context.Background(), claudeProcessOwnerClockKey{}, c.now)
 }
 
-// requireClaudeOwnerAnswer asks the live owner once. A refusal is the answer
-// the owner sent; a failed exchange is neither answer.
+// requireClaudeOwnerAnswer asks the live owner once and reads the answer it
+// sent. A failed exchange is neither answer.
 func requireClaudeOwnerAnswer(t *testing.T, proof claudeProcessProof, want claudeProcessHostCheckOutcome, about string) {
 	t.Helper()
-	_, err := exchangeClaudeProcessHost(proof, claudeProcessCheck{Binding: proof.Binding, Session: proof.Session})
-	if want == claudeProcessHostCurrent && err != nil || want == claudeProcessHostRejected && !errors.Is(err, processhost.ErrStale) {
-		t.Fatalf("owner answer about %s: %v", about, err)
+	conn, err := dialProcessClaudeHost(proof)
+	if err != nil {
+		t.Fatalf("reach the owner about %s: %v", about, err)
+	}
+	defer conn.Close()
+	var result claudeProcessCheckResult
+	if err := errors.Join(localipc.WriteJSON(conn, claudeProcessCheck{Binding: proof.Binding, Session: proof.Session}),
+		conn.CloseWrite(), localipc.ReadJSON(conn, &result)); err != nil {
+		t.Fatalf("exchange with the owner about %s: %v", about, err)
+	}
+	current := result.Valid && result.Process == proof.Process && result.Binding == proof.Binding
+	if want == claudeProcessHostCurrent && !current || want == claudeProcessHostRejected && result.Valid {
+		t.Fatalf("owner answer about %s: %+v", about, result)
 	}
 }
 
@@ -274,6 +284,72 @@ func TestClaudeProcessOwnerJudgesWholeAfterARefusal(t *testing.T) {
 			refuse(t, owner)
 			if check() == nil {
 				t.Fatal("the check after a refusal answered from the earlier judgment")
+			}
+		})
+	}
+}
+
+// helper and input read the Registry again after their hook check accepted it.
+// A refusal by that second read ends the earlier judgment too.
+func TestClaudeProcessOwnerJudgesWholeAfterARefusedSecondRead(t *testing.T) {
+	type damageAfter struct{}
+	ownerCheck := func(path string) func(context.Context, processhost.Binding) error {
+		current := productProcessOwnerCheck(path)
+		return func(ctx context.Context, b processhost.Binding) error {
+			if err := current(ctx, b); err != nil || ctx.Value(damageAfter{}) == nil {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			marker := []byte(`"projects": [`)
+			damaged := bytes.Replace(data, marker, []byte(`"projects": [{"metadata":{"uid":7}},`), 1)
+			if bytes.Equal(damaged, data) {
+				t.Error("the damage moved nothing")
+			}
+			replaceClaudeIdleOwnRegistry(t, path, damaged, time.Time{})
+			return nil
+		}
+	}
+	f := newProcessClaudeFixtureWithOwnerContext(t, nil, "", shortTempDomain(t), ownerCheck, newClaudeOwnerTestClock().context())
+	proof := f.proof(t)
+	original, err := os.ReadFile(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Restored before the fixture stops its provider.
+	t.Cleanup(func() { _ = os.WriteFile(f.path, original, 0o600) })
+	snap, err := f.handle.Observe(f.binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, test := range map[string]struct {
+		request  claudeProcessCheck
+		answered bool
+	}{
+		"helper": {request: claudeProcessCheck{Helper: &claudeProcessRegistration{}}},
+		// Input answers a lost ownership as not admitted rather than refused.
+		"input":  {request: claudeProcessCheck{Input: &claudeProcessInput{Connection: snap.Connection}}, answered: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			replaceClaudeIdleOwnRegistry(t, f.path, original, time.Time{})
+			clock := newClaudeOwnerTestClock()
+			owner := &claudeProcessService{handle: f.handle, binding: f.binding, ownedProcess: proof.Process, registryPath: f.path, now: clock.now}
+			check := func() error {
+				return owner.checkHook(context.Background(), "check", f.binding, proof.Process.PID, proof.Session)
+			}
+			if err := check(); err != nil {
+				t.Fatalf("the current Registry refused: %v", err)
+			}
+			request := test.request
+			request.Binding, request.Session = f.binding, proof.Session
+			answer := owner.check(context.WithValue(context.Background(), damageAfter{}, true), request, coremetadata.ProcessIdentity{}, proof.Process.PID)
+			if answer.Valid != test.answered || answer.Admitted {
+				t.Fatalf("answer on the damaged second read: %+v", answer)
+			}
+			if check() == nil {
+				t.Fatal("the check after a refused second read answered from the earlier judgment")
 			}
 		})
 	}
