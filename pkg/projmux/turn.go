@@ -30,9 +30,9 @@ const (
 	// CodeTurnDeferredNotDelivered means the first input was recorded and
 	// ended before any provider write.
 	CodeTurnDeferredNotDelivered Code = "turn-deferred-not-delivered"
-	CodeTurnBusy                Code = "turn-in-progress"
-	CodeTurnStale               Code = "stale-binding"
-	CodeTurnTransportUncertain  Code = "turn-transport-uncertain"
+	CodeTurnBusy                 Code = "turn-in-progress"
+	CodeTurnStale                Code = "stale-binding"
+	CodeTurnTransportUncertain   Code = "turn-transport-uncertain"
 )
 
 // StartTurn submits one explicit input, refusing a busy native Codex turn.
