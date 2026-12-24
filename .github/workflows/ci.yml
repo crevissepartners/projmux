@@ -559,7 +559,9 @@ jobs:
           tmux -V
 
       - name: Exercise process Claude binding and endpoint receipts
-        run: go test -race -v -count=1 -timeout=120s -run "^TestClaudeProcess|^TestProcessClaudeRoute" ./internal/app ./internal/core/metadata
+        # These fixtures start real hosts and helpers and pass 120s on Darwin.
+        # Keep every selected test while retaining a finite bound.
+        run: go test -race -v -count=1 -timeout=300s -run "^TestClaudeProcess|^TestProcessClaudeRoute" ./internal/app ./internal/core/metadata
 
       - name: Verify process Codex binding and receipt fixtures
         run: go test -race -v -count=1 -timeout=120s -run "^TestCodexProcess|^TestProcessCodexRoute" ./internal/app ./internal/core/metadata

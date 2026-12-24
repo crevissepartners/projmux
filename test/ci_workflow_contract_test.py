@@ -316,7 +316,7 @@ DARWIN_COMMANDS = {
     },
     "darwin-process": {
         "Exercise process Claude binding and endpoint receipts": (
-            'go test -race -v -count=1 -timeout=120s -run '
+            'go test -race -v -count=1 -timeout=300s -run '
             '"^TestClaudeProcess|^TestProcessClaudeRoute" ./internal/app '
             './internal/core/metadata'
         ),
