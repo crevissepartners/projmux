@@ -30,7 +30,9 @@ func newOwnGuardFixture(t *testing.T) ownGuardFixture {
 			if err != nil {
 				return err
 			}
-			agent, err := mutator.CreateAgent(reg, project.Windows[0].Metadata.UID, coremetadata.CreateAgentOptions{Provider: "claude", OperationID: root})
+			agent, err := mutator.CreateAgent(reg, project.Windows[0].Metadata.UID, coremetadata.CreateAgentOptions{Provider: "claude",
+				// An automatic name is the uid, which would write it a second time.
+				Name: "worker", OperationID: root})
 			if err != nil {
 				return err
 			}
