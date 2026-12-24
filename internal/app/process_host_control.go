@@ -30,6 +30,10 @@ type processForegroundRequest struct {
 	Response                        processhost.Response
 	Decision                        codexappserver.ApprovalDecision
 	Selections                      map[int]agentquestion.Selection
+	// PauseGoal marks a stop as a person's explicit one. A relaunch, a host
+	// move, and a delete stop the provider without it and keep its goal. An
+	// owner built before the field ignores it.
+	PauseGoal bool `json:",omitempty"`
 }
 
 // processQuestionRequest is a question-only private operation. The opaque ID
@@ -207,7 +211,7 @@ func applyClaudeForeground(ctx context.Context, handle *processhost.Handle, r pr
 func applyCodexForeground(ctx context.Context, handle *processhost.CodexHandle, r processForegroundRequest) error {
 	switch r.Action {
 	case "turn":
-		return handle.Turn(ctx, r.Authority, r.Operation, r.Prompt)
+		return handle.OperatorTurn(ctx, r.Authority, r.Operation, r.Prompt)
 	case "interrupt":
 		return handle.Interrupt(ctx, r.Authority, r.Turn)
 	case "question":
@@ -215,6 +219,9 @@ func applyCodexForeground(ctx context.Context, handle *processhost.CodexHandle, 
 	case "approval":
 		return handle.RespondApproval(ctx, r.Authority, r.Token.request(), r.Decision)
 	case "stop", "delete-stop":
+		if r.PauseGoal && r.Action == "stop" {
+			handle.PauseGoal(ctx, r.Authority)
+		}
 		return handle.Stop(r.Authority.Binding)
 	default:
 		return processhost.ErrStale

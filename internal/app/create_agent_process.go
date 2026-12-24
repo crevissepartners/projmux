@@ -952,7 +952,11 @@ func submitProcessInitialPrompt(ctx context.Context, result processAgentCreateRe
 	if err != nil {
 		return err
 	}
-	return result.Handle.Turn(ctx, processhost.Authority{Binding: result.Binding, Connection: snapshot.Connection, Session: snapshot.Session}, result.Binding.Operation+"-initial", strings.Join(payload, " "))
+	send := result.Handle.Turn
+	if codex, ok := result.Handle.(*processhost.CodexHandle); ok {
+		send = codex.OperatorTurn
+	}
+	return send(ctx, processhost.Authority{Binding: result.Binding, Connection: snapshot.Connection, Session: snapshot.Session}, result.Binding.Operation+"-initial", strings.Join(payload, " "))
 }
 
 func (c *createCommand) writeProcessCreateResult(stdout, stderr io.Writer, mode cli.OutputMode, result processAgentCreateResult, detached ...bool) error {

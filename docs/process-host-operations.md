@@ -227,6 +227,41 @@ would exceed its 2048-byte budget; read the complete answers from that list.
 Questions and options are never repeated in new result messages. See the
 [question result format and legacy outbox compatibility](hooks.md#nonblocking-cli-questions).
 
+## Codex goals
+
+A Codex goal makes a thread keep working by itself: when a turn ends, Codex
+opens the next one until the goal is complete, blocked, out of budget or usage,
+or paused. For a process Codex Agent, your own input of the form
+`/goal <objective>` registers one. It works as the first prompt of
+`create agent`, as the prompt of `agent resume` or `agent relaunch`, and through
+`agent turn start`, `steer` and `deliver`. The input is sent to the model
+unchanged, and projmux then sets the objective (the text after `/goal`) as an
+active goal without a token budget. It spends model usage until the goal stops.
+
+Nothing is registered for another Agent's message, an answer to a question,
+`/goal` alone, `/goal clear`, `pause`, `resume` or `edit`, or an objective over
+4000 characters. A tmux Codex Agent is not covered.
+
+| Action | The goal afterwards |
+| --- | --- |
+| `agent turn interrupt` | paused |
+| `agent stop`, `stop project`, the Go SDK stop calls | paused |
+| `agent relaunch`, a move between hosts, `delete` | unchanged |
+| Owner ended by stdin EOF or a signal, a lost owner, a reboot | unchanged |
+
+An unchanged active goal continues as soon as the thread is resumed. A paused
+goal stays paused: resuming the Agent asks the model nothing, and sending
+`/goal <objective>` again turns it on. While a goal is running, a turn is almost
+always in progress, so use `agent turn deliver` or `steer` rather than `start`.
+
+Registration and pausing never fail the input, interrupt or stop that caused
+them, and the input is never sent twice. If Codex refuses the request (the goals
+feature is off, or the version has no goals) or does not answer within a few
+seconds, projmux records an `agent.goal`
+[diagnostic](operational-diagnostics.md#headless-codex-goals) without the
+objective. An owner started by an older projmux neither registers nor pauses
+goals until the Agent is relaunched.
+
 ## Reading its state
 
 `projmux describe agent <agent-ref>` and `projmux describe pane` add these rows

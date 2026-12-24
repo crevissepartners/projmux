@@ -130,6 +130,7 @@ func startProcessCodexConversation(ctx context.Context, host *processhost.Host, 
 		return nil, errors.Join(err, closeLease(cleanup))
 	}
 	launch.Command.Env = processCodexLaunchEnv(launch, socket)
+	config.GoalNotice = processCodexGoalNotice(registryPath, launch.Binding)
 	launch.Completion = &processhost.Completion{Cleanup: endpoint.close}
 	if transfer != nil {
 		endpoint.handle, err = host.TransferCodex(ctx, launch, config, *transfer)
@@ -361,9 +362,9 @@ func (e *codexProcessEndpoint) exchangeForeground(ctx context.Context, conn *net
 		}
 		switch r.Action {
 		case "user-deliver", "user-steer":
-			deliver := e.handle.DeliverUserTurn
+			deliver := e.handle.OperatorDeliver
 			if r.Action == "user-steer" {
-				deliver = e.handle.SteerUserTurn
+				deliver = e.handle.OperatorSteer
 			}
 			value, err := deliver(ctx, r.Authority, r.Operation, r.Prompt)
 			if err == nil {

@@ -296,7 +296,7 @@ func TestCallProcessAgentStopActionRefusesBindingOfAnotherAgent(t *testing.T) {
 		t.Fatal("fixture foreign Binding does not resolve as current")
 	}
 	path := filepath.Join(t.TempDir(), "metadata", "registry.json")
-	if err := callProcessAgentStopAction(context.Background(), path, reg, a, "stop", ""); !errors.Is(err, processhost.ErrStale) {
+	if err := callProcessAgentStopAction(context.Background(), path, reg, a, "stop", "", false); !errors.Is(err, processhost.ErrStale) {
 		t.Fatalf("control = %v", err)
 	}
 }

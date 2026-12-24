@@ -20,6 +20,7 @@ var ErrProcessStopUnsupported = errors.New("process-host-unsupported-action")
 type processStopRequest struct {
 	Authority                       processhost.Authority
 	Action, Operation, Prompt, Turn string
+	PauseGoal                       bool `json:",omitempty"`
 }
 type processStopEnvelope struct{ Foreground *processStopRequest }
 type processStopResponse struct {
@@ -34,10 +35,12 @@ func processBindingOwnedBy(b coremetadata.ProcessBinding, agent coremetadata.Age
 	return b.AgentUID == agent.Metadata.UID && b.PaneUID == pane.Metadata.UID
 }
 
+// CallProcessAgentStop asks the owner for a person's explicit stop, which also
+// pauses the provider's active goal. Internal cleanup must not use it.
 func CallProcessAgentStop(ctx context.Context, registryPath string, reg coremetadata.Registry, agent coremetadata.Agent) error {
-	return callProcessAgentStopAction(ctx, registryPath, reg, agent, "stop", "")
+	return callProcessAgentStopAction(ctx, registryPath, reg, agent, "stop", "", true)
 }
-func callProcessAgentStopAction(ctx context.Context, registryPath string, reg coremetadata.Registry, agent coremetadata.Agent, action, prompt string) error {
+func callProcessAgentStopAction(ctx context.Context, registryPath string, reg coremetadata.Registry, agent coremetadata.Agent, action, prompt string, pauseGoal bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -72,7 +75,7 @@ func callProcessAgentStopAction(ctx context.Context, registryPath string, reg co
 	if provider == "codex" {
 		sessionID = session.ThreadID
 	}
-	request := processStopEnvelope{Foreground: &processStopRequest{Authority: processhost.Authority{Binding: binding, Connection: b.OperationID, Session: sessionID}, Action: action, Prompt: prompt, Operation: "op-" + hex.EncodeToString(nonce[:]), Turn: session.TurnID}}
+	request := processStopEnvelope{Foreground: &processStopRequest{Authority: processhost.Authority{Binding: binding, Connection: b.OperationID, Session: sessionID}, Action: action, Prompt: prompt, Operation: "op-" + hex.EncodeToString(nonce[:]), Turn: session.TurnID, PauseGoal: pauseGoal}}
 	var result processStopResponse
 	err = localipc.ExchangeOwnedJSON(ctx, socket, identity, activation.HostProcess, request, &result)
 	if errors.Is(err, localipc.ErrSocketReplaced) {

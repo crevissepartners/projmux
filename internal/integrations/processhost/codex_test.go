@@ -37,8 +37,15 @@ func codexFixture(mode string) {
 	turn := 0
 	responses := 0
 	current := ""
+	// A mode naming "goals" answers thread/goal/*; a ":status" suffix seeds a
+	// goal. Every other mode refuses them, as a Codex without goals does.
+	goals := &codexFixtureGoal{open: false}
+	if _, status, found := strings.Cut(mode, ":"); found {
+		goals.objective, goals.status = "seeded", status
+	}
 	emit := func(method string, params any) { _ = out.Encode(map[string]any{"method": method, "params": params}) }
 	complete := func() {
+		goals.open = false
 		emit("turn/completed", map[string]any{"threadId": "thread", "turn": map[string]any{"id": current, "status": "completed"}})
 	}
 	lateCommand := func(oldTurn string) {
@@ -69,6 +76,12 @@ func codexFixture(mode string) {
 			panic("bad request")
 		}
 		reply := func(result any) { _ = out.Encode(map[string]any{"id": message.ID, "result": result}) }
+		if strings.Contains(mode, "goals") && strings.HasPrefix(message.Method, "thread/goal/") {
+			if opened := goals.answer(mode, message.Method, message.ID, message.Params, out, emit); opened != "" {
+				current = opened
+			}
+			continue
+		}
 		switch message.Method {
 		case "initialize":
 			if mode == "codex-handshake-stall" {
@@ -144,6 +157,7 @@ func codexFixture(mode string) {
 		case "turn/start":
 			turn++
 			current = fmt.Sprintf("turn-%d", turn)
+			goals.open = true
 			var p struct {
 				Input []struct {
 					Text string `json:"text"`
@@ -201,7 +215,7 @@ func codexFixture(mode string) {
 				_ = out.Encode(map[string]any{"id": 1, "method": "item/commandExecution/requestApproval", "params": params})
 				params = map[string]any{"threadId": "thread", "turnId": current, "itemId": "question", "isBlocking": true, "questions": []any{map[string]any{"id": "q", "question": "Pick", "options": []any{map[string]string{"label": "A"}, map[string]string{"label": "B"}}}}}
 				_ = out.Encode(map[string]any{"id": "1", "method": "item/tool/requestUserInput", "params": params})
-			case "hold", "compact-first", "compact-first-owned":
+			case "hold", "/goal hold", "compact-first", "compact-first-owned":
 			case "compact-hold":
 				emit("item/started", map[string]any{"threadId": "thread", "turnId": current, "item": map[string]string{"id": "compaction", "type": "contextCompaction"}, "startedAtMs": 1})
 			case "compact-idle":
@@ -278,7 +292,7 @@ func codexFixture(mode string) {
 				reply(map[string]any{})
 				continue
 			}
-			if mode == "codex-interrupt-refusal" {
+			if strings.HasPrefix(mode, "codex-interrupt-refusal") {
 				_ = out.Encode(map[string]any{"id": message.ID, "error": map[string]any{"code": -32000, "message": "interrupt refused"}})
 				continue
 			}

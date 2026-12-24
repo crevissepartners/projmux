@@ -1,0 +1,355 @@
+package processhost
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type codexFixtureGoal struct {
+	objective, status string
+	open              bool // a turn is running
+}
+
+// answer serves one goal request and returns the turn it opened, if any.
+func (g *codexFixtureGoal) answer(mode, method string, id, raw json.RawMessage, out *json.Encoder, emit func(string, any)) string {
+	if strings.Contains(mode, "goals-silent") {
+		return ""
+	}
+	if strings.Contains(mode, "goals-disabled") {
+		_ = out.Encode(map[string]any{"id": id, "error": map[string]any{"code": -32600, "message": "goals feature is disabled"}})
+		return ""
+	}
+	reply := func(result any) { _ = out.Encode(map[string]any{"id": id, "result": result}) }
+	if method == "thread/goal/get" {
+		var goal any
+		if g.status != "" {
+			goal = map[string]string{"objective": g.objective, "status": g.status}
+		}
+		reply(map[string]any{"goal": goal})
+		return ""
+	}
+	if strings.Contains(mode, "goals-set-dropped") {
+		return ""
+	}
+	var p struct{ Objective, Status string }
+	_ = json.Unmarshal(raw, &p)
+	if p.Objective != "" {
+		g.objective = p.Objective
+	}
+	g.status = p.Status
+	if strings.Contains(mode, "goals-reply-lost") {
+		return ""
+	}
+	emit("thread/goal/updated", map[string]any{"threadId": "thread", "turnId": nil})
+	opened := ""
+	// Codex opens a turn itself for an active goal on an idle thread, and its
+	// start can be on the wire before the reply.
+	if g.status == "active" && !g.open {
+		g.open, opened = true, "goal-turn"
+		emit("turn/started", map[string]any{"threadId": "thread", "turn": map[string]string{"id": opened}})
+	}
+	reply(map[string]any{"goal": map[string]string{"objective": g.objective, "status": g.status}})
+	return opened
+}
+
+type goalNotices struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (n *goalNotices) add(operation GoalOperation, cause GoalCause) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.seen = append(n.seen, string(operation)+"."+string(cause))
+}
+
+func (n *goalNotices) all() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.seen)
+}
+
+func goalStart(t *testing.T, mode string) (*CodexHandle, string, *goalNotices) {
+	t.Helper()
+	host := testHost(t, func(_ *Transactions, l *Limits) { l.Startup = 10 * time.Second })
+	log := filepath.Join(t.TempDir(), "wire.jsonl")
+	cmd := fixtureCommand(mode)
+	cmd.Env = append(cmd.Env, "PROCESSHOST_CODEX_LOG="+log)
+	cmd.Dir = t.TempDir()
+	notices := &goalNotices{}
+	config := codexSettings()
+	config.GoalNotice = notices.add
+	c, err := host.StartCodex(context.Background(), Launch{Binding: binding(), Command: cmd}, config)
+	if c != nil {
+		t.Cleanup(func() { stopResume(t, c.handle) })
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, log, notices
+}
+
+func goalSets(t *testing.T, log string) []map[string]any {
+	t.Helper()
+	var sets []map[string]any
+	for _, msg := range codexWire(t, log) {
+		if string(msg["method"]) != `"thread/goal/set"` {
+			continue
+		}
+		var params map[string]any
+		if err := json.Unmarshal(msg["params"], &params); err != nil {
+			t.Fatal(err)
+		}
+		sets = append(sets, params)
+	}
+	return sets
+}
+
+func goalRequests(t *testing.T, log string) int {
+	t.Helper()
+	wire := codexWire(t, log)
+	return countMethod(wire, "thread/goal/get") + countMethod(wire, "thread/goal/set")
+}
+
+func wantRegistered(t *testing.T, log, objective string) {
+	t.Helper()
+	sets := goalSets(t, log)
+	want := map[string]any{"threadId": "thread", "objective": objective, "status": "active", "origin": "user"}
+	if len(sets) != 1 || len(sets[0]) != len(want) {
+		t.Fatalf("goal sets: %v", sets)
+	}
+	for key, value := range want {
+		if sets[0][key] != value {
+			t.Fatalf("goal %s: %v", key, sets[0])
+		}
+	}
+}
+
+func wireInputs(t *testing.T, log, method string) []string {
+	t.Helper()
+	var texts []string
+	for _, msg := range codexWire(t, log) {
+		if string(msg["method"]) != `"`+method+`"` {
+			continue
+		}
+		var params struct {
+			Input []struct{ Text string }
+		}
+		if err := json.Unmarshal(msg["params"], &params); err != nil {
+			t.Fatal(err)
+		}
+		texts = append(texts, params.Input[0].Text)
+	}
+	return texts
+}
+
+func TestCodexOperatorInputRegistersGoal(t *testing.T) {
+	const input = "  /goal \n ship the fix \n"
+	for _, tc := range []struct {
+		name, method string
+		running      bool
+		send         func(*CodexHandle, Authority) error
+	}{
+		{"turn", "turn/start", false, func(c *CodexHandle, a Authority) error {
+			return c.OperatorTurn(context.Background(), a, "goal-input", input)
+		}},
+		{"deliver idle", "turn/start", false, func(c *CodexHandle, a Authority) error {
+			_, err := c.OperatorDeliver(context.Background(), a, "goal-input", input)
+			return err
+		}},
+		{"deliver running", "turn/steer", true, func(c *CodexHandle, a Authority) error {
+			_, err := c.OperatorDeliver(context.Background(), a, "goal-input", input)
+			return err
+		}},
+		{"steer", "turn/steer", true, func(c *CodexHandle, a Authority) error {
+			_, err := c.OperatorSteer(context.Background(), a, "goal-input", input)
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, log, notices := goalStart(t, "codex-goals")
+			a := codexAuthority(c)
+			if tc.running {
+				if err := c.Turn(context.Background(), a, "first", "hold"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tc.send(c, a); err != nil {
+				t.Fatal(err)
+			}
+			wantRegistered(t, log, "ship the fix")
+			if got := wireInputs(t, log, tc.method); len(got) != 1 || got[0] != input {
+				t.Fatalf("input bytes: %q", got)
+			}
+			// An ended first turn is followed by the one the goal opens.
+			want := "goal-turn"
+			if tc.running {
+				want = "turn-1"
+			}
+			s := observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn == want })
+			if s.State != "ready" || len(notices.all()) != 0 {
+				t.Fatalf("after registration: %+v %v", s, notices.all())
+			}
+		})
+	}
+}
+
+func TestCodexGoalRegistrationIgnoresOtherInput(t *testing.T) {
+	c, log, notices := goalStart(t, "codex-peer-goals")
+	a := codexAuthority(c)
+	deliver := func(operation, prompt string) {
+		t.Helper()
+		if _, err := c.OperatorDeliver(context.Background(), a, operation, prompt); err != nil {
+			t.Fatal(err)
+		}
+		observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn == "" })
+	}
+	for i, prompt := range []string{"/goal", "/goal   ", "/goal clear", "/goal PAUSE", "/goal resume", "/goal edit", "/goals ship", "/goalship", "say /goal ship", "plain"} {
+		deliver("plain-"+string(rune('a'+i)), prompt)
+	}
+	// Question answers and host moves use the plain methods; a peer has its own.
+	if _, err := c.DeliverUserTurn(context.Background(), a, "answer", "/goal from an answer"); err != nil {
+		t.Fatal(err)
+	}
+	observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn == "" })
+	if err := c.Turn(context.Background(), a, "transfer", "/goal from a plain turn"); err != nil {
+		t.Fatal(err)
+	}
+	observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn == "" })
+	if _, err := c.DeliverPeerContext(context.Background(), a, "peer", "/goal from a peer", func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn == "" })
+	if n := goalRequests(t, log); n != 0 || len(notices.all()) != 0 {
+		t.Fatalf("plain input made %d goal requests, notices %v", n, notices.all())
+	}
+	deliver("too-long", "/goal "+strings.Repeat("가", goalObjectiveLimit+1))
+	if n := goalRequests(t, log); n != 0 || !slices.Equal(notices.all(), []string{"register.too-long"}) {
+		t.Fatalf("over limit: %d requests, notices %v", n, notices.all())
+	}
+	deliver("at-limit", "/goal "+strings.Repeat("가", goalObjectiveLimit))
+	wantRegistered(t, log, strings.Repeat("가", goalObjectiveLimit))
+}
+
+func TestCodexGoalRegistrationFailureKeepsInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		gets       int
+		notices    []string
+	}{
+		{"feature off", "codex-goals-disabled", 0, []string{"register.refused"}},
+		{"method unknown", "codex-normal", 0, []string{"register.refused"}},
+		{"no reply, not applied", "codex-goals-set-dropped", 1, []string{"register.no-reply"}},
+		{"no reply, applied", "codex-goals-reply-lost", 1, nil},
+		{"nothing answers", "codex-goals-silent", 1, []string{"register.no-reply"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, log, notices := goalStart(t, tc.mode)
+			a := codexAuthority(c)
+			d, err := c.OperatorDeliver(context.Background(), a, "goal-input", "/goal hold")
+			if err != nil || d.Mode != UserTurnStart || d.TurnID != "turn-1" {
+				t.Fatalf("delivery: %+v %v", d, err)
+			}
+			wire := codexWire(t, log)
+			if countMethod(wire, "turn/start") != 1 || countMethod(wire, "thread/goal/set") != 1 || countMethod(wire, "thread/goal/get") != tc.gets {
+				t.Fatalf("wire: start %d set %d get %d", countMethod(wire, "turn/start"), countMethod(wire, "thread/goal/set"), countMethod(wire, "thread/goal/get"))
+			}
+			if !slices.Equal(notices.all(), tc.notices) {
+				t.Fatalf("notices: %v", notices.all())
+			}
+			if err := c.Interrupt(context.Background(), a, "turn-1"); err != nil {
+				t.Fatalf("owner after failed registration: %v", err)
+			}
+		})
+	}
+}
+
+func TestCodexPauseGoalOnlyWhileActive(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		sets       int
+		notices    []string
+	}{
+		{"active", "codex-goals:active", 1, nil},
+		{"none", "codex-goals", 0, nil},
+		{"complete", "codex-goals:complete", 0, nil},
+		{"paused", "codex-goals:paused", 0, nil},
+		{"no reply", "codex-goals-silent:active", 0, []string{"pause.no-reply"}},
+		{"refused", "codex-goals-disabled:active", 0, []string{"pause.refused"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, log, notices := goalStart(t, tc.mode)
+			started := time.Now()
+			c.PauseGoal(context.Background(), codexAuthority(c))
+			if elapsed := time.Since(started); elapsed > goalPauseTimeout+2*time.Second {
+				t.Fatalf("pause held the stop for %s", elapsed)
+			}
+			sets := goalSets(t, log)
+			if len(sets) != tc.sets || !slices.Equal(notices.all(), tc.notices) {
+				t.Fatalf("sets %v notices %v", sets, notices.all())
+			}
+			if tc.sets == 1 && (len(sets[0]) != 3 || sets[0]["status"] != "paused" || sets[0]["origin"] != "automatic") {
+				t.Fatalf("pause params: %v", sets[0])
+			}
+		})
+	}
+}
+
+func TestCodexPauseGoalRefusesStaleAuthority(t *testing.T) {
+	c, log, _ := goalStart(t, "codex-goals:active")
+	a := codexAuthority(c)
+	a.Session = "another"
+	c.PauseGoal(context.Background(), a)
+	if n := goalRequests(t, log); n != 0 {
+		t.Fatalf("stale pause made %d requests", n)
+	}
+}
+
+func TestCodexInterruptPausesActiveGoal(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		refused    bool
+		sets       int
+	}{
+		{"accepted", "codex-goals:active", false, 1},
+		{"refused", "codex-interrupt-refusal-goals:active", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, log, _ := goalStart(t, tc.mode)
+			a := codexAuthority(c)
+			if err := c.Turn(context.Background(), a, "first", "hold"); err != nil {
+				t.Fatal(err)
+			}
+			err := c.Interrupt(context.Background(), a, "turn-1")
+			if (err != nil) != tc.refused {
+				t.Fatalf("interrupt: %v", err)
+			}
+			if sets := goalSets(t, log); len(sets) != tc.sets || (tc.sets == 1 && sets[0]["status"] != "paused") {
+				t.Fatalf("sets: %v", sets)
+			}
+			if tc.refused && goalRequests(t, log) != 0 {
+				t.Fatal("refused interrupt read the goal")
+			}
+		})
+	}
+}
+
+func TestCodexGoalRequestsRaceControl(t *testing.T) {
+	c, _, _ := goalStart(t, "codex-goals")
+	a := codexAuthority(c)
+	var wg sync.WaitGroup
+	wg.Go(func() { _, _ = c.OperatorDeliver(context.Background(), a, "goal-input", "/goal hold") })
+	wg.Go(func() { c.PauseGoal(context.Background(), a) })
+	wg.Go(func() { _, _ = c.OperatorDeliver(context.Background(), a, "more", "/goal again") })
+	wg.Go(func() { _, _ = c.Observe(binding()) })
+	wg.Wait()
+	if s, err := c.Observe(binding()); err != nil || s.State != "ready" {
+		t.Fatalf("after concurrent control: %+v %v", s, err)
+	}
+}

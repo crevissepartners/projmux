@@ -124,3 +124,13 @@ func processStartStdinEOF(ctx context.Context, end context.CancelFunc) {
 	}
 	processStdinEOFTrigger(end)
 }
+
+// processCodexGoalNotice journals a Codex goal that was left as it was, under
+// the same journal and binding as the owner's other records.
+func processCodexGoalNotice(registryPath string, binding processhost.Binding) func(processhost.GoalOperation, processhost.GoalCause) {
+	logPath := filepath.Join(filepath.Dir(filepath.Dir(registryPath)), diagnostics.LogDirName, diagnostics.LogFileName)
+	journal := diagnostics.NewLifecycleRecorder(diagnostics.NewStore(logPath), binding.Operation, version.String(), diagnostics.MuxBackend())
+	return func(operation processhost.GoalOperation, cause processhost.GoalCause) {
+		journal.RecordAgentGoal(string(operation), string(cause), binding.Agent, binding.Pane)
+	}
+}

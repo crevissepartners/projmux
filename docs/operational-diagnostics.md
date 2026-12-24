@@ -964,6 +964,17 @@ classification. SIGKILL cannot be recorded
 by the killed owner. Older journal readers skip this new event.
 
 
+## Headless Codex goals
+
+`projmux diagnostics log --component agent` shows an `agent.goal` record when a
+process Codex Agent's [goal](process-host-operations.md#codex-goals) was left as
+it was although projmux meant to register or pause it. `code` is
+`goal.register.<cause>` or `goal.pause.<cause>`: `refused` (Codex rejected the
+request), `no-reply` (no usable answer, so the outcome is unknown), `no-time`
+(the caller's deadline left no room), and for registration `too-long` (over 4000
+characters). The record carries `agent_uid` and `pane_uid` and never the
+objective.
+
 ## Headless attention write recovery
 
 While owning a headless Claude or Codex provider, create, resume, and relaunch
