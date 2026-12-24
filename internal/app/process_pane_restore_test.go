@@ -80,8 +80,9 @@ func TestCommitDeletedProcessPaneRefusesEvidenceGoneSinceItWasRead(t *testing.T)
 	}
 }
 
-// A row deleted again between the transaction and the reload refuses too.
-func TestCommitDeletedProcessPaneRefusesARowDeletedBeforeTheReload(t *testing.T) {
+// The commit answers from its own transaction: a row deleted again right after
+// it is not read back as a pane-less Agent.
+func TestCommitDeletedProcessPaneAnswersFromItsTransaction(t *testing.T) {
 	_, store := retiredPanelessRegistry(t)
 	c := &agentCommand{messagePaths: agentMessagePaths{registryPath: store.Path()}, loadRegistry: func() (coremetadata.Registry, error) {
 		reg, err := store.LoadReadOnly()
@@ -91,7 +92,11 @@ func TestCommitDeletedProcessPaneRefusesARowDeletedBeforeTheReload(t *testing.T)
 		err = metadata.DefaultMutator().DeletePane(&reg, "pane-02")
 		return reg, err
 	}}
-	if _, err := c.commitDeletedProcessPane("agent-01"); err == nil || !strings.Contains(err.Error(), mutationruntime.ProcessResumeNotResumable) {
-		t.Fatalf("commit whose row went before the reload = %v", err)
+	registry, err := c.commitDeletedProcessPane("agent-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pane, ambiguous := processResumePane(registry, "agent-01"); ambiguous || pane == nil || pane.Metadata.UID != "pane-02" {
+		t.Fatalf("committed registry holds no process Pane: %+v", pane)
 	}
 }

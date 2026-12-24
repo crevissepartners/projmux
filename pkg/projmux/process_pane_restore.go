@@ -31,7 +31,7 @@ func (c *Client) commitDeletedProcessPane(ctx context.Context, agentUID string) 
 	if len(reg.PanesOf(agentUID)) != 0 {
 		return nil
 	}
-	err = mutationruntime.RestoreDeletedProcessPane(ctx, store.PathFor(c.paths.StateDir), agentUID)
+	_, err = mutationruntime.RestoreDeletedProcessPane(ctx, store.PathFor(c.paths.StateDir), agentUID)
 	switch {
 	case err == nil:
 		return nil

@@ -69,9 +69,12 @@ func ProjectDeletedProcessPane(reg m.Registry, registryPath, agentUID string) (m
 // call succeeds when it restores the row or the Agent already holds its process
 // Pane, as the second of two concurrent callers does, and otherwise refuses with
 // DeletedProcessPaneRefusal, so the caller never goes on as for a tmux Agent.
+// The returned Registry is the one the transaction holds, with that Pane: a
+// caller decides from it and does not read the file again, where the row may
+// already be gone.
 // ctx bounds the wait for the lock; nothing is written once it has ended.
-func RestoreDeletedProcessPane(ctx context.Context, registryPath, agentUID string) error {
-	_, _, err := metadata.NewStore(registryPath).UpdateConvergentContext(ctx, func(working *m.Registry) error {
+func RestoreDeletedProcessPane(ctx context.Context, registryPath, agentUID string) (m.Registry, error) {
+	committed, _, err := metadata.NewStore(registryPath).UpdateConvergentContext(ctx, func(working *m.Registry) error {
 		if projected, state := ProjectDeletedProcessPane(*working, registryPath, agentUID); state == DeletedProcessPaneRestorable {
 			*working = projected
 			return nil
@@ -81,7 +84,7 @@ func RestoreDeletedProcessPane(ctx context.Context, registryPath, agentUID strin
 		}
 		return DeletedProcessPaneRefusal(*working, agentUID)
 	})
-	return err
+	return committed, err
 }
 
 // DeletedProcessPaneRefusal is the resume refusal of an Agent whose headless

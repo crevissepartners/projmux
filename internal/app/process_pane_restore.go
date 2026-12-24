@@ -17,21 +17,15 @@ func (c *agentCommand) deletedProcessPane(registry coremetadata.Registry, agentU
 }
 
 // commitDeletedProcessPane writes back the row of an Agent deletedProcessPane
-// found restorable and returns the reloaded registry. Only the transaction
+// found restorable and returns the committed registry. Only the transaction
 // judges the evidence: what was read earlier does not decide here, so evidence
-// gone since then refuses instead of leaving the Agent to the tmux path. So does
-// a reload that no longer holds the one process Pane, as when another call
-// deleted the row again after the transaction.
+// gone since then refuses instead of leaving the Agent to the tmux path. The
+// registry is not read again, so a row deleted right after the transaction does
+// not turn the Agent into a tmux one either: the process path refuses it.
 func (c *agentCommand) commitDeletedProcessPane(agentUID string) (coremetadata.Registry, error) {
-	if err := mutationruntime.RestoreDeletedProcessPane(context.Background(), c.messagePaths.registryPath, agentUID); err != nil {
-		return coremetadata.Registry{}, MapMetadataError(err)
-	}
-	registry, err := c.loadRegistry()
+	registry, err := mutationruntime.RestoreDeletedProcessPane(context.Background(), c.messagePaths.registryPath, agentUID)
 	if err != nil {
 		return coremetadata.Registry{}, MapMetadataError(err)
-	}
-	if pane, ambiguous := processResumePane(registry, agentUID); pane == nil || ambiguous {
-		return coremetadata.Registry{}, MapMetadataError(mutationruntime.DeletedProcessPaneRefusal(registry, agentUID))
 	}
 	return registry, nil
 }

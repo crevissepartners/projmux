@@ -149,10 +149,14 @@ func TestRestoreDeletedProcessPaneLeavesOnePane(t *testing.T) {
 	var wait sync.WaitGroup
 	failures := make([]error, 2)
 	for i := range failures {
-		wait.Go(func() { failures[i] = RestoreDeletedProcessPane(context.Background(), path, "agent-01") })
+		wait.Go(func() { _, failures[i] = RestoreDeletedProcessPane(context.Background(), path, "agent-01") })
 	}
 	wait.Wait()
-	for _, err := range append(failures, RestoreDeletedProcessPane(context.Background(), path, "agent-01")) {
+	repeated, repeatErr := RestoreDeletedProcessPane(context.Background(), path, "agent-01")
+	if len(repeated.PanesOf("agent-01")) != 1 {
+		t.Fatalf("committed panes = %+v", repeated.PanesOf("agent-01"))
+	}
+	for _, err := range append(failures, repeatErr) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -185,7 +189,7 @@ func TestPendingCodexTransferLeavesTheDeletedPaneAlone(t *testing.T) {
 	if projected, state := ProjectDeletedProcessPane(reg, path, "agent-01"); state != DeletedProcessPaneNone || len(projected.PanesOf("agent-01")) != 0 {
 		t.Fatalf("state = %v, panes = %+v", state, projected.PanesOf("agent-01"))
 	}
-	if err := RestoreDeletedProcessPane(context.Background(), path, "agent-01"); err == nil {
+	if _, err := RestoreDeletedProcessPane(context.Background(), path, "agent-01"); err == nil {
 		t.Fatal("restored a Pane under a pending transfer")
 	}
 	after, err := os.ReadFile(path)
