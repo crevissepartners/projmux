@@ -110,6 +110,11 @@ var rootKindProjectionSites = []rootKindProjectionSite{
 		Why: "a deletion record's affected set diffs every resource of both root kinds and all descendants before and after the commit",
 	},
 	{
+		File: "internal/integrations/metadata/own_read.go", Func: "ownRecordsOnly",
+		Source: "Registry", Verdict: rootKindProjectOnly,
+		Why: "keeps a process host helper's own four records; a process binding's Window is owned by a Project, so its root is never a ControlSession",
+	},
+	{
 		File: "internal/app/doctor_registry.go", Func: "doctorCommand.evaluateRegistryInvariants",
 		Source: "Registry", Verdict: rootKindProjectOnly,
 		Why: "audits Project session projections and roots; the control-root invariants it needs live in Registry.Validate",
@@ -462,14 +467,14 @@ func TestRootKindProjectionSweepTableIsPrintable(t *testing.T) {
 	for verdict, want := range map[rootKindVerdict]int{
 		rootKindBoth:        21,
 		rootKindPaired:      2,
-		rootKindProjectOnly: 28,
+		rootKindProjectOnly: 29,
 		rootKindGap:         0,
 	} {
 		if counts[verdict] != want {
 			t.Errorf("%s rows = %d, want %d; update the count with the table and say why in the commit", verdict, counts[verdict], want)
 		}
 	}
-	if got, want := len(rootKindProjectionSites), 51; got != want {
+	if got, want := len(rootKindProjectionSites), 52; got != want {
 		t.Errorf("sweep rows = %d, want %d", got, want)
 	}
 	for _, want := range []string{"SITE", "SOURCE", "KIND HANDLING", "NOTE"} {
