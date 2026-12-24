@@ -49,7 +49,11 @@ func exitIfClaudeProcessFixtureChild() {
 			err = fmt.Errorf("registration: %s", reason)
 		}
 	case claudeEndpointHelperRoute:
-		err = runClaudeEndpointHelper(nil, (*diagnostics.ClaudeRegistrationRecorder)(nil))
+		var recorder *diagnostics.ClaudeRegistrationRecorder
+		if journal := os.Getenv("PMX_TEST_HELPER_JOURNAL"); journal != "" {
+			recorder = diagnostics.NewLifecycleRecorder(diagnostics.NewStore(journal), "helper-fixture-run", "1.0.0", "tmux").ClaudeRegistration()
+		}
+		err = runClaudeEndpointHelper(nil, recorder)
 	case claudeQuestionHookRoute:
 		err = runClaudeQuestionHook(nil, os.Stdin, os.Stdout, os.Stderr)
 	case claudePermissionHookRoute:
@@ -154,6 +158,14 @@ func newProcessClaudeFixtureAt(t *testing.T, command func(string, string) proces
 // The caller owns domain, including when it outlives a deliberately killed helper.
 func newProcessClaudeFixtureInDomain(t *testing.T, command func(string, string) processhost.Command, sharedPath, domain string, lifetime ...processOwnerLifetime) *processClaudeFixture {
 	t.Helper()
+	return newProcessClaudeFixtureWithOwnerCheck(t, command, sharedPath, domain, nil, lifetime...)
+}
+
+// ownerCheck, when set, replaces the fixture's own Registry check with one built
+// for the fixture's Registry path.
+func newProcessClaudeFixtureWithOwnerCheck(t *testing.T, command func(string, string) processhost.Command, sharedPath, domain string,
+	ownerCheck func(string) func(context.Context, processhost.Binding) error, lifetime ...processOwnerLifetime) *processClaudeFixture {
+	t.Helper()
 	// Allocate a private short root without changing the test environment.
 	root := codexHostMoveFixtureShortState(t, domain)
 	t.Logf("isolated provider HOME=%s", root)
@@ -240,6 +252,9 @@ func newProcessClaudeFixtureInDomain(t *testing.T, command func(string, string) 
 			return processhost.ErrStale
 		}
 		return nil
+	}
+	if ownerCheck != nil {
+		current = ownerCheck(path)
 	}
 	tx := processhost.Transactions{Reserve: current, Current: current, Commit: func(ctx context.Context, b processhost.Binding, session string) error { return current(ctx, b) }}
 	env := append(os.Environ(), "PMX_TEST_PROCESS_CLAUDE_CHILD=1", "PMX_TEST_PROCESS_BINARY="+binary, "PMX_TEST_PROCESS_ROOT="+root, "HOME="+root)
