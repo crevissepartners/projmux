@@ -13,9 +13,10 @@ import (
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
-// Evidence that goes after the Pane was read as restorable and before the commit
-// refuses: the Agent is never left pane-less for the tmux path to take.
-func TestCommitDeletedProcessPaneRefusesEvidenceGoneSinceItWasRead(t *testing.T) {
+// retiredPanelessRegistry stores a retired codex process Agent whose Pane row
+// was deleted, with the retirement evidence of its last generation.
+func retiredPanelessRegistry(t *testing.T) (string, *metadata.Store) {
+	t.Helper()
 	raw, err := os.ReadFile("../core/metadata/testdata/registry-v5-process.golden.json")
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +49,13 @@ func TestCommitDeletedProcessPaneRefusesEvidenceGoneSinceItWasRead(t *testing.T)
 	if err = mutationruntime.WriteProcessRetirement(store.Path(), activation, wait); err != nil {
 		t.Fatal(err)
 	}
+	return state, store
+}
+
+// Evidence that goes after the Pane was read as restorable and before the commit
+// refuses: the Agent is never left pane-less for the tmux path to take.
+func TestCommitDeletedProcessPaneRefusesEvidenceGoneSinceItWasRead(t *testing.T) {
+	state, store := retiredPanelessRegistry(t)
 	c := &agentCommand{messagePaths: agentMessagePaths{registryPath: store.Path()}, loadRegistry: store.LoadReadOnly}
 	read, err := store.LoadReadOnly()
 	if err != nil {
@@ -69,5 +77,21 @@ func TestCommitDeletedProcessPaneRefusesEvidenceGoneSinceItWasRead(t *testing.T)
 	after, err := os.ReadFile(store.Path())
 	if err != nil || string(after) != string(before) {
 		t.Fatalf("a refusal changed the Registry: %v", err)
+	}
+}
+
+// A row deleted again between the transaction and the reload refuses too.
+func TestCommitDeletedProcessPaneRefusesARowDeletedBeforeTheReload(t *testing.T) {
+	_, store := retiredPanelessRegistry(t)
+	c := &agentCommand{messagePaths: agentMessagePaths{registryPath: store.Path()}, loadRegistry: func() (coremetadata.Registry, error) {
+		reg, err := store.LoadReadOnly()
+		if err != nil {
+			return reg, err
+		}
+		err = metadata.DefaultMutator().DeletePane(&reg, "pane-02")
+		return reg, err
+	}}
+	if _, err := c.commitDeletedProcessPane("agent-01"); err == nil || !strings.Contains(err.Error(), mutationruntime.ProcessResumeNotResumable) {
+		t.Fatalf("commit whose row went before the reload = %v", err)
 	}
 }
