@@ -668,7 +668,12 @@ func (s *Store) readWithoutRepairWithReport() (coremetadata.Registry, int, bool,
 		registry, version, existed, absentErr := s.absentRegistry("empty")
 		return registry, version, existed, coremetadata.MigrationReport{}, absentErr
 	}
+	return s.decodeContent(data)
+}
 
+// decodeContent judges the non-blank bytes of an existing Registry file.
+func (s *Store) decodeContent(data []byte) (coremetadata.Registry, int, bool, coremetadata.MigrationReport, error) {
+	observeDecode(s.path)
 	// decodeRegistryDocument classifies the envelope before it decodes the
 	// body, so an unknown envelope is refused here without any body field
 	// being reinterpreted.

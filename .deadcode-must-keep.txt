@@ -503,6 +503,7 @@ NormalizeKeymapSequence	Internal keymap/catalog compatibility entrypoint retaine
 NormalizeKeymapTypedChord	Internal keymap/catalog compatibility entrypoint retained for migration, authoring and independent binding-schema regression assertions.
 NormalizeProvider	Public pure provider spelling normalization SDK entrypoint; covered by internal parity and GOWORK=off consumer tests.
 Observe	Public v0 resource SDK entrypoint or its JSON/selection adapter; retained for external consumers and checked by SDK parity, field coverage, and boundary tests.
+ObserveDecodes	Test seam that counts Registry content decodes across Stores and processes' owner paths; the only proof that an unchanged Registry is not decoded again, covered by TestProcessOwnerCurrentCheckReusesUnchangedRegistry.
 ObserveFrontReads	Test hook of the settings layer seam; the settings layer guard installs it to count front-layer reads per public route, and production never installs an observer.
 OpenPrivateUnix	Test-only private Unix app-server dial is retained for fixed dual-version installed qualification only.
 OpenProxyWithEnvironment	Captured-environment Codex proxy opener of the public Client.RefreshUsage; the binary does not import pkg/projmux. The refresh tests run it without a live app-server, so a successful open is unproven.

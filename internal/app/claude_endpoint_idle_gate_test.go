@@ -460,3 +460,21 @@ func TestClaudeEndpointDeliveryFenceStaysFreshWhileIdleRegistryGateHolds(t *test
 		awaitClaudeEndpointExit(t, done)
 	})
 }
+
+// An idle helper whose Registry does not change decodes it no more, however
+// many floors elapse.
+func TestClaudeEndpointHelperIdleFloorReusesUnchangedRegistry(t *testing.T) {
+	t.Parallel()
+	f, probe, done, _, _ := startClaudeEndpointWithIdleProbe(t, claudeEndpointHeldIdleStat, claudeEndpointIdleRegistryFloor)
+	// The first floor may still fill the kept decode.
+	probe.clock.Add(int64(claudeEndpointIdleRegistryFloor))
+	probe.awaitTicks(t, done, 2)
+	decodes := countRegistryDecodes(t, f.bootstrap.RegistryPath)
+	for range 5 {
+		probe.clock.Add(int64(claudeEndpointIdleRegistryFloor))
+		probe.awaitTicks(t, done, 2)
+	}
+	if got := decodes.Load(); got != 0 {
+		t.Fatalf("5 idle floors decoded an unchanged Registry %d times", got)
+	}
+}

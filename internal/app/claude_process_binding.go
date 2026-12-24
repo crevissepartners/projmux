@@ -216,7 +216,7 @@ func (s *claudeProcessService) exchange(ctx context.Context, conn *net.UnixConn)
 		read := *request.Events
 		events, snap, readErr := s.handle.Events(read.Binding, read.After)
 		host, _, hostErr := localipc.Process(os.Getpid())
-		reg, regErr := intmetadata.NewStore(s.registryPath).LoadDegradedReadOnly()
+		reg, regErr := intmetadata.NewStore(s.registryPath).LoadDegradedReadOnlyReused()
 		view := newProcessHostObservation(read.Binding, host, s.ownedProcess, snap, claudeForegroundActions)
 		view.OwnerMode = s.ownerMode
 		if readErr == nil && hostErr == nil && regErr == nil && read.Binding == s.binding && snap.PID == s.ownedProcess.PID && processObservationMatches(reg, read.Binding, view) {
@@ -235,7 +235,7 @@ func (s *claudeProcessService) exchange(ctx context.Context, conn *net.UnixConn)
 		binding := *request.Observe
 		snap, readErr := s.handle.Observe(binding)
 		host, _, hostErr := localipc.Process(os.Getpid())
-		reg, regErr := intmetadata.NewStore(s.registryPath).LoadDegradedReadOnly()
+		reg, regErr := intmetadata.NewStore(s.registryPath).LoadDegradedReadOnlyReused()
 		view := newProcessHostObservation(binding, host, s.ownedProcess, snap, claudeForegroundActions)
 		view.OwnerMode = s.ownerMode
 		if readErr == nil && hostErr == nil && regErr == nil && binding == s.binding && snap.PID == s.ownedProcess.PID && processObservationMatches(reg, binding, view) {
@@ -385,7 +385,7 @@ func (s *claudeProcessService) checkHook(ctx context.Context, operation string, 
 	if s.hookRegistry == nil {
 		store := intmetadata.NewStore(s.registryPath)
 		s.hookRegistry = &claudeEndpointIdleRegistryGate{stat: store.RegistryFileIdentity, now: time.Now, floor: claudeEndpointIdleRegistryFloor,
-			digest: func() ([sha256.Size]byte, error) { return registryFileDigest(s.registryPath) }}
+			digest: func() ([sha256.Size]byte, error) { return intmetadata.FileDigest(s.registryPath) }}
 	}
 	err := processhost.ErrStale
 	s.hookRegistry.current(func() bool {

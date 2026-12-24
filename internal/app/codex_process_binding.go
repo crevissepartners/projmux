@@ -80,7 +80,7 @@ func (e *codexProcessEndpoint) current(ctx context.Context, evidence coremetadat
 	return err == nil && host == e.evidence.HostProcess
 }
 func (e *codexProcessEndpoint) route(ctx context.Context) (coremetadata.AgentRouteRef, error) {
-	reg, err := intmetadata.NewStore(e.registryPath).LoadDegradedReadOnly()
+	reg, err := intmetadata.NewStore(e.registryPath).LoadDegradedReadOnlyReused()
 	if err != nil {
 		return coremetadata.AgentRouteRef{}, err
 	}
@@ -315,7 +315,7 @@ func (e *codexProcessEndpoint) exchangeObservation(conn *net.UnixConn, peer core
 	result := processForegroundResult{Stale: true}
 	binding := *request.Observe
 	snap, readErr := e.handle.Observe(binding)
-	reg, regErr := intmetadata.NewStore(e.registryPath).LoadDegradedReadOnly()
+	reg, regErr := intmetadata.NewStore(e.registryPath).LoadDegradedReadOnlyReused()
 	view := newProcessHostObservation(binding, e.evidence.HostProcess, e.evidence.Process, snap, codexForegroundActions)
 	view.OwnerMode = e.ownerMode
 	if readErr == nil && regErr == nil && binding == e.binding && snap.PID == e.evidence.Process.PID && processObservationMatches(reg, binding, view) {
@@ -334,7 +334,7 @@ func (e *codexProcessEndpoint) exchangeEvents(conn *net.UnixConn, peer coremetad
 	result := processForegroundResult{Stale: true}
 	read := *request.Events
 	events, snap, readErr := e.handle.Events(read.Binding, read.After)
-	reg, regErr := intmetadata.NewStore(e.registryPath).LoadDegradedReadOnly()
+	reg, regErr := intmetadata.NewStore(e.registryPath).LoadDegradedReadOnlyReused()
 	view := newProcessHostObservation(read.Binding, e.evidence.HostProcess, e.evidence.Process, snap, codexForegroundActions)
 	view.OwnerMode = e.ownerMode
 	if readErr == nil && regErr == nil && read.Binding == e.binding && snap.PID == e.evidence.Process.PID && processObservationMatches(reg, read.Binding, view) {
