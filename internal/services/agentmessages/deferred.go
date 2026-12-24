@@ -8,6 +8,7 @@ import (
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	runtime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"time"
 )
@@ -170,4 +171,24 @@ func (s Service) acceptedReceipt(envelope coremessage.Envelope, ref, reason stri
 		return messagestore.Record{}, partialUnknown(envelope, reason, err)
 	}
 	return record, nil
+}
+
+// RefuseHeldDeferredPeer returns processhost.ErrBusy when a peer message
+// already waits for this claim, so a first user input cannot overtake it. The
+// message store lock is waited for only up to its bound; a store that stays
+// locked is busy too.
+func RefuseHeldDeferredPeer(stateDir string, claim runtime.DeferredClaimRecord, now time.Time) error {
+	held, err := messagestore.NewBoundedWaitStore(stateDir).DeferredFor(claim.Agent, deferredHoldReason)
+	if errors.Is(err, messagestore.ErrBusy) {
+		return fmt.Errorf("deferred message store stayed locked: %w", processhost.ErrBusy)
+	}
+	if err != nil {
+		return err
+	}
+	for _, record := range held {
+		if record.Envelope.Deadline.After(now) && record.Envelope.Target == deferredMessageRoute(claim) {
+			return processhost.ErrBusy
+		}
+	}
+	return nil
 }
