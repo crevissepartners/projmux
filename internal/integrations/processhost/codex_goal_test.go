@@ -274,6 +274,33 @@ func TestCodexGoalRegistrationFailureKeepsInput(t *testing.T) {
 	}
 }
 
+// A set whose reply is lost is confirmed only by an active goal: the same words
+// on a paused or finished goal do not show that the set landed.
+func TestCodexGoalConfirmationNeedsActiveGoal(t *testing.T) {
+	for _, tc := range []struct {
+		status  string
+		notices []string
+	}{
+		{"active", nil},
+		{"paused", []string{"register.no-reply"}},
+		{"complete", []string{"register.no-reply"}},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			c, log, notices := goalStart(t, "codex-goals-set-dropped:"+tc.status)
+			if _, err := c.OperatorDeliver(context.Background(), codexAuthority(c), "goal-input", "/goal seeded"); err != nil {
+				t.Fatal(err)
+			}
+			wire := codexWire(t, log)
+			if countMethod(wire, "thread/goal/set") != 1 || countMethod(wire, "thread/goal/get") != 1 {
+				t.Fatalf("wire: set %d get %d", countMethod(wire, "thread/goal/set"), countMethod(wire, "thread/goal/get"))
+			}
+			if !slices.Equal(notices.all(), tc.notices) {
+				t.Fatalf("notices: %v", notices.all())
+			}
+		})
+	}
+}
+
 // A resumed thread with a goal reports it before its first turn, so that turn is
 // already marked as continued.
 func TestCodexResumedGoalMarksFirstTurnResult(t *testing.T) {

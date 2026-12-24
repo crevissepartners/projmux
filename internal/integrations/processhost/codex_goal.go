@@ -143,7 +143,9 @@ func (c *codexAdapter) registerGoalLocked(ctx context.Context, thread, prompt st
 		}
 		defer stop()
 		goal, getErr := c.client.ThreadGoal(get, thread)
-		if getErr != nil || goal == nil || goal.Objective != objective {
+		// The same words on a paused or finished goal mean the set did not land,
+		// or that it has already stopped again; neither is a confirmation.
+		if getErr != nil || goal == nil || goal.Objective != objective || goal.Status != codexappserver.GoalStatusActive {
 			c.goalNotice(GoalRegister, GoalNoReply)
 		}
 	}
