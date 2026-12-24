@@ -401,12 +401,21 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error 
 		}
 		return c.runResumeDryRun(flags, projected, *agent, stdout, state == mutationruntime.DeletedProcessPaneUnproven)
 	}
-	registry, state, err := c.deletedProcessPane(registry, agent.Metadata.UID, true)
+	projected, state, err := c.deletedProcessPane(registry, agent.Metadata.UID, false)
 	if err != nil {
 		return err
 	}
 	if state == mutationruntime.DeletedProcessPaneUnproven {
 		return MapMetadataError(mutationruntime.DeletedProcessPaneRefusal(registry, agent.Metadata.UID))
+	}
+	if state == mutationruntime.DeletedProcessPaneRestorable {
+		// Refuse what the arguments alone decide before the row is written back.
+		if err := refuseResumeBeforeRestore(flags, projected, agent.Metadata.UID, *dialogueReplyOnly, *waitForPeer, prompt); err != nil {
+			return err
+		}
+		if registry, _, err = c.deletedProcessPane(registry, agent.Metadata.UID, true); err != nil {
+			return err
+		}
 	}
 	if agent, ok = registry.Agent(match.UID); !ok {
 		return fmt.Errorf("%s: resolved uid %q is no longer in the registry", spelling, match.UID)

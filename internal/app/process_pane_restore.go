@@ -1,6 +1,9 @@
 package app
 
 import (
+	"strings"
+
+	"github.com/crevissepartners/projmux/internal/cli"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
@@ -22,6 +25,31 @@ func (c *agentCommand) deletedProcessPane(registry coremetadata.Registry, agentU
 		return registry, state, MapMetadataError(err)
 	}
 	return reloaded, state, nil
+}
+
+// refuseResumeBeforeRestore refuses, with the wording of the resume itself, a
+// request that cannot run on the restored process Pane whatever the Registry
+// holds. Later refusals, such as a missing provider binary, can still leave the
+// restored Offline row behind.
+func refuseResumeBeforeRestore(flags resourceQueryFlags, projected coremetadata.Registry, agentUID string, dialogueReplyOnly, waitForPeer bool, prompt []string) error {
+	mode, err := resolveLifecycleProjection("agent resume", flags.output)
+	if err != nil {
+		return usageError(err.Error())
+	}
+	if mode == cli.OutputModePaneID {
+		return usageError("agent resume: process agents do not have a pane-id output")
+	}
+	if waitForPeer && (len(prompt) > 0 || dialogueReplyOnly) {
+		return usageError("agent resume: --wait-for-peer cannot be combined with a prompt or --dialogue-reply-only")
+	}
+	if dialogueReplyOnly {
+		return usageError("agent resume: process agents do not support --dialogue-reply-only")
+	}
+	agent, ok := projected.Agent(agentUID)
+	if ok && !waitForPeer && agent.Spec.Provider == aiModeClaude && strings.TrimSpace(strings.Join(prompt, " ")) == "" {
+		return usageError("agent resume: process Claude requires -- <prompt>; stream-json emits init only after the first user frame")
+	}
+	return nil
 }
 
 // previewingDeletedProcessPane returns a per-call copy whose registry reads

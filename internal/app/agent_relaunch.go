@@ -174,15 +174,28 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) erro
 		return fmt.Errorf("%s: resolved uid %q is no longer in the registry", spelling, resolution.Matches[0].UID)
 	}
 	// An explicit --host wins over the deletion record of a headless Pane.
-	registry, state, err := c.deletedProcessPane(registry, agent.Metadata.UID, !request.dryRun)
+	projected, state, err := c.deletedProcessPane(registry, agent.Metadata.UID, false)
 	if err != nil {
 		return err
 	}
 	if state == mutationruntime.DeletedProcessPaneUnproven && request.host == "" {
 		return MapMetadataError(mutationruntime.DeletedProcessPaneRefusal(registry, agent.Metadata.UID))
 	}
-	if state == mutationruntime.DeletedProcessPaneRestorable && request.dryRun {
-		c = c.previewingDeletedProcessPane(agent.Metadata.UID)
+	if state == mutationruntime.DeletedProcessPaneRestorable {
+		if request.dryRun {
+			c, registry = c.previewingDeletedProcessPane(agent.Metadata.UID), projected
+		} else {
+			// Refuse what the arguments alone decide before the row is written back.
+			if err := refuseRelaunchDetach(projected, *agent, request); err != nil {
+				return err
+			}
+			if request.host == "tmux" && len(request.prompt) > 0 {
+				return usageError("agent relaunch: a first prompt applies only to process agents; nothing was changed")
+			}
+			if registry, _, err = c.deletedProcessPane(registry, agent.Metadata.UID, true); err != nil {
+				return err
+			}
+		}
 	}
 	if agent, ok = registry.Agent(resolution.Matches[0].UID); !ok {
 		return fmt.Errorf("%s: resolved uid %q is no longer in the registry", spelling, resolution.Matches[0].UID)

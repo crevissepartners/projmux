@@ -33,6 +33,17 @@ func (c *Client) deletedProcessPane(ctx context.Context, reg metadata.Registry, 
 	return reloaded, state, nil
 }
 
+// commitDeletedProcessPane writes a restorable row back. An Agent that holds a
+// Pane row, or has nothing to restore from, is left as it is.
+func (c *Client) commitDeletedProcessPane(ctx context.Context, agentUID string) error {
+	reg, err := resources.Load(c.paths)
+	if err != nil {
+		return resourceRefusal(err)
+	}
+	_, _, err = c.deletedProcessPane(ctx, reg, agentUID, true)
+	return err
+}
+
 // deletedProcessPaneRefusal is the refusal for an Agent that records a deleted
 // headless Pane which no retirement evidence can restore.
 func deletedProcessPaneRefusal(reg metadata.Registry, agentUID string) error {

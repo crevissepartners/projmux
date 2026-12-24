@@ -82,7 +82,8 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 		return out, resourceRefusal(err)
 	}
 	// An explicit Host wins over the deletion record of a headless Pane.
-	reg, deleted, err := c.deletedProcessPane(ctx, reg, selected.Matches[0].UID, !q.DryRun)
+	// The row is written back by relaunchProcessAgent, right before its effect.
+	reg, deleted, err := c.deletedProcessPane(ctx, reg, selected.Matches[0].UID, false)
 	if err != nil {
 		return out, err
 	}

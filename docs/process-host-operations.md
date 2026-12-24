@@ -502,6 +502,13 @@ evidence of the last generation pairs with the Agent's last termination, and
 then runs on the process host as usual. `--dry-run`, `describe`, `get`, `list`
 and SDK previews never write the row back.
 
+Refusals the arguments alone decide, such as a Claude resume without a prompt,
+come before the row is written back. A later refusal, such as a missing provider
+binary, a profile or workspace problem, or a busy or self-target relaunch, can
+leave the restored Offline process Pane row in place, even where the message says
+nothing was changed. The Agent, its conversation and its Pane UID are as before
+the deletion, and calling again keeps exactly that one row.
+
 When the deletion is recorded but no evidence pairs with it, resume and
 relaunch refuse with `process-resume-not-resumable` rather than start the Agent
 in tmux. When the Agent has a recorded conversation and is Offline or Failed,

@@ -10,7 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	metadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	"github.com/crevissepartners/projmux/pkg/projmux"
+	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
 // retiredHeadlessAgent creates a headless Agent, ends its owner with a
@@ -166,5 +170,103 @@ func TestDeletedProcessPaneWithoutWitnessRefusesActualCLI(t *testing.T) {
 	out, err := exec.CommandContext(ctx, f.binary, "agent", "relaunch", ref, "--host", "tmux", "--dry-run").CombinedOutput()
 	if err != nil || !bytes.Equal(before, registryBytes(t, f)) {
 		t.Fatalf("the named tmux move does not plan: %v %s", err, out)
+	}
+}
+
+// The SDK resumes and relaunches an Agent whose process Pane row was deleted on
+// the process host, under the same Pane uid, as it does with the row present.
+func TestSDKDeletedProcessPaneResumesAndRelaunchesHeadlessActualCLI(t *testing.T) {
+	if os.Getenv("PMX_TEST_CLI") == "" {
+		t.Skip("run through make test-process-host-cli")
+	}
+	for _, provider := range []string{aiModeClaude, aiModeCodex} {
+		for _, form := range []string{"ResumeAgent", "RelaunchAgent"} {
+			t.Run(provider+"/"+form, func(t *testing.T) {
+				f := deferredResumeCLIFixture(t, provider)
+				paths := config.Paths{ConfigDir: filepath.Join(f.root, "sdk", "settings"), StateDir: filepath.Join(f.root, "sdk", "records")}
+				seed, err := f.store.LoadReadOnly()
+				if err != nil {
+					t.Fatal(err)
+				}
+				storage := metadata.NewStore(metadata.PathFor(paths.StateDir))
+				if _, err = storage.Update(func(r *coremetadata.Registry) error { *r = seed.Clone(); return nil }); err != nil {
+					t.Fatal(err)
+				}
+				client, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: paths.ConfigDir, StateDir: paths.StateDir, ProjmuxExecutable: f.binary})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+				defer cancel()
+				created, err := client.CreateAgent(ctx, core.CreateAgentRequest{Project: "uid:" + f.project, Window: "uid:" + f.window, Provider: provider, Profile: "none", Model: "stub-model", Effort: "low", Host: "process", Detach: true, Payload: []string{"first dialogue"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				agentUID, paneUID := created.Agent.Metadata.UID, created.Binding.PaneUID
+				ref := "uid:" + agentUID
+				t.Cleanup(func() {
+					clean, done := context.WithTimeout(context.Background(), 15*time.Second)
+					defer done()
+					if _, err := client.StopAgent(clean, core.StopAgentRequest{Ref: ref}); err != nil {
+						_ = os.WriteFile(filepath.Join(f.root, firstInputCleanupPending), []byte("SDK deleted-Pane cleanup unconfirmed"), 0600)
+						t.Error(err)
+					}
+				})
+				// Stop only a conversation the provider has confirmed.
+				for {
+					reg, err := storage.LoadReadOnly()
+					if err != nil {
+						t.Fatal(err)
+					}
+					agent, _ := reg.Agent(agentUID)
+					pane, _ := reg.Pane(paneUID)
+					if s := pane.Status.ProcessSession; agent.Status.SessionRef != nil && s != nil && s.ConnectionID != "" && s.TurnID == "" {
+						break
+					}
+					select {
+					case <-ctx.Done():
+						t.Fatal("initial conversation was not confirmed")
+					case <-time.After(10 * time.Millisecond):
+					}
+				}
+				if _, err := client.StopAgent(ctx, core.StopAgentRequest{Ref: ref, Binding: created.Binding}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := storage.Update(func(r *coremetadata.Registry) error { return metadata.DefaultMutator().DeletePane(r, paneUID) }); err != nil {
+					t.Fatal(err)
+				}
+				prompt := ""
+				if provider == aiModeClaude {
+					prompt = "continue"
+					// A refusal the arguments decide leaves the Registry untouched.
+					before, err := os.ReadFile(storage.Path())
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, refused := client.ResumeAgent(ctx, core.ResumeAgentRequest{Ref: ref, Detach: true})
+					after, err := os.ReadFile(storage.Path())
+					if refused == nil || err != nil || !bytes.Equal(before, after) {
+						t.Fatalf("promptless resume = %v, %v", refused, err)
+					}
+				}
+				if form == "ResumeAgent" {
+					_, err = client.ResumeAgent(ctx, core.ResumeAgentRequest{Ref: ref, Detach: true, Prompt: prompt})
+				} else {
+					_, err = client.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: ref, Detach: true, Prompt: prompt})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				reg, err := storage.LoadReadOnly()
+				if err != nil {
+					t.Fatal(err)
+				}
+				panes := reg.PanesOf(agentUID)
+				if len(panes) != 1 || panes[0].Metadata.UID != paneUID || panes[0].Spec.Runtime.EffectiveKind() != coremetadata.RuntimeProcess ||
+					panes[0].Status.ProcessSession.Binding.Generation == created.Binding.Generation {
+					t.Fatalf("panes after %s = %+v", form, panes)
+				}
+			})
+		}
 	}
 }

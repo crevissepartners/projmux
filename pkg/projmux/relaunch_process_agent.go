@@ -142,6 +142,11 @@ func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentR
 		}
 		return ctx.Err()
 	}
+	if !q.DryRun {
+		if err := c.commitDeletedProcessPane(ctx, target.Metadata.UID); err != nil {
+			return out, err
+		}
+	}
 	reply, err := runtime.ExecuteDetachedProcessRelaunch(ctx, c.processCreateContext, wire, readPlan, destination == "tmux")
 	if len(reply.Relaunch) != 0 {
 		if e := json.Unmarshal(reply.Relaunch, &out); e != nil {

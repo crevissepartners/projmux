@@ -67,7 +67,8 @@ func (c *Client) resumeAgent(ctx context.Context, req core.ResumeAgentRequest, r
 		return result, err
 	}
 	if !process {
-		projected, state, err := c.deletedProcessPane(ctx, reg, agent.Metadata.UID, !req.DryRun)
+		// The row is written back by resumeProcessAgent, right before its effect.
+		projected, state, err := c.deletedProcessPane(ctx, reg, agent.Metadata.UID, false)
 		if err != nil {
 			return result, err
 		}

@@ -72,6 +72,9 @@ func (c *Client) resumeProcessAgent(ctx context.Context, req core.ResumeAgentReq
 	if req.Prompt != "" {
 		wire.Prompt = mutationruntime.ProcessResumeFirstFrame{Kind: "user", Text: req.Prompt}
 	}
+	if err := c.commitDeletedProcessPane(ctx, agent.Metadata.UID); err != nil {
+		return result, err
+	}
 	reply, err := mutationruntime.ExecuteDetachedProcessResume(ctx, c.processCreateContext, wire)
 	if reply.Binding.Agent != "" {
 		_ = unregisterCopy(m.ProcessBinding{HostInstanceID: reply.Binding.Host, ProjectUID: reply.Binding.Project, WindowUID: reply.Binding.Window, AgentUID: reply.Binding.Agent, PaneUID: reply.Binding.Pane, Generation: reply.Binding.Generation, OperationID: reply.Binding.Operation}, &result.Binding)
