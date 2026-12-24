@@ -233,7 +233,10 @@ func TestCodexGoalRegistrationIgnoresOtherInput(t *testing.T) {
 	if n := goalRequests(t, log); n != 0 || !slices.Equal(notices.all(), []string{"register.too-long"}) {
 		t.Fatalf("over limit: %d requests, notices %v", n, notices.all())
 	}
-	deliver("at-limit", "/goal "+strings.Repeat("가", goalObjectiveLimit))
+	// Registering opens the goal's own turn, which the fixture leaves running.
+	if _, err := c.OperatorDeliver(context.Background(), a, "at-limit", "/goal "+strings.Repeat("가", goalObjectiveLimit)); err != nil {
+		t.Fatal(err)
+	}
 	wantRegistered(t, log, strings.Repeat("가", goalObjectiveLimit))
 }
 
