@@ -166,6 +166,34 @@ func TestRestoreDeletedProcessPaneLeavesOnePane(t *testing.T) {
 	}
 }
 
+// A pending Codex host transfer recovers the Agent itself: the deleted Pane is
+// neither restored nor refused, with evidence or with the deletion record only.
+func TestPendingCodexTransferLeavesTheDeletedPaneAlone(t *testing.T) {
+	t.Parallel()
+	path, reg, _ := deletedPaneFixture(t)
+	journal := CodexHostTransferPath(filepath.Dir(filepath.Dir(path)), "agent-01")
+	if err := os.MkdirAll(filepath.Dir(journal), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(journal, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if projected, state := ProjectDeletedProcessPane(reg, path, "agent-01"); state != DeletedProcessPaneNone || len(projected.PanesOf("agent-01")) != 0 {
+		t.Fatalf("state = %v, panes = %+v", state, projected.PanesOf("agent-01"))
+	}
+	if err := RestoreDeletedProcessPane(context.Background(), path, "agent-01"); err == nil {
+		t.Fatal("restored a Pane under a pending transfer")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("the Registry changed: %v", err)
+	}
+}
+
 func TestDeletedProcessPaneRefusalNamesTheTmuxMove(t *testing.T) {
 	t.Parallel()
 	_, reg, _ := deletedPaneFixture(t)

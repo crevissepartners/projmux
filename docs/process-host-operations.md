@@ -514,6 +514,8 @@ the deletion, and calling again keeps exactly that one row.
 When the deletion is recorded but no evidence pairs with it, resume and
 relaunch refuse with `process-resume-not-resumable` rather than start the Agent
 in tmux, also when the evidence disappears while the call waits for the Registry.
+While a Codex host transfer of the Agent is pending, no row is restored and the
+transfer's own recovery applies.
 The SDK deadline and cancellation cover that wait, and agent settings reads report
 the same host and refusal. When the Agent has a recorded conversation and is Offline or Failed,
 the refusal names `projmux agent relaunch uid:<agent> --host tmux`, which moves

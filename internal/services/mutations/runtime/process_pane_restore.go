@@ -2,7 +2,10 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	m "github.com/crevissepartners/projmux/internal/core/metadata"
 	metadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
@@ -28,11 +31,18 @@ const (
 // ProjectDeletedProcessPane reads the evidence for agentUID and, when its Pane
 // can be restored, returns reg with the row back. It writes nothing; reg is not
 // changed. Any evidence that is missing, unreadable or does not pair with the
-// Agent restores nothing.
+// Agent restores nothing. An Agent with a pending Codex host transfer is none:
+// that journal owns its recovery, so no Pane is restored or refused for it.
 func ProjectDeletedProcessPane(reg m.Registry, registryPath, agentUID string) (m.Registry, DeletedProcessPane) {
 	agent, ok := reg.Agent(agentUID)
 	if !ok || (agent.Spec.Provider != processProviderClaude && agent.Spec.Provider != processProviderCodex) || len(reg.PanesOf(agentUID)) != 0 {
 		return reg, DeletedProcessPaneNone
+	}
+	if agent.Spec.Provider == processProviderCodex && registryPath != "" {
+		journal := CodexHostTransferPath(filepath.Dir(filepath.Dir(registryPath)), agentUID)
+		if _, err := os.Lstat(journal); !errors.Is(err, os.ErrNotExist) {
+			return reg, DeletedProcessPaneNone
+		}
 	}
 	receipt := agent.Status.LastTermination
 	if registryPath != "" && receipt != nil && receipt.AgentUID == agentUID && receipt.Source == m.TerminationSourceSupervisor {
