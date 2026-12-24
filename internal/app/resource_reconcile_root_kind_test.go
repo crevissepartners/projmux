@@ -110,6 +110,11 @@ var rootKindProjectionSites = []rootKindProjectionSite{
 		Why: "a deletion record's affected set diffs every resource of both root kinds and all descendants before and after the commit",
 	},
 	{
+		File: "internal/integrations/metadata/own_read.go", Func: "ownRecordsOnly",
+		Source: "Registry", Verdict: rootKindProjectOnly,
+		Why: "keeps a process host helper's own four records; a process binding's Window is owned by a Project, so its root is never a ControlSession",
+	},
+	{
 		File: "internal/app/doctor_registry.go", Func: "doctorCommand.evaluateRegistryInvariants",
 		Source: "Registry", Verdict: rootKindProjectOnly,
 		Why: "audits Project session projections and roots; the control-root invariants it needs live in Registry.Validate",
