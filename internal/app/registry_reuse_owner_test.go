@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -40,11 +41,23 @@ func testProcessOwnerStateRequestsReuseUnchangedRegistry(t *testing.T, provider 
 	var path string
 	var store *intmetadata.Store
 	var snap processhost.Snapshot
+	recheck := func() {}
 	if provider == aiModeClaude {
 		f := newProcessClaudeFixture(t, nil)
 		f.turn(t, "reuse-pending", "question")
 		snap = f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) > 0 })
 		binding, path, store = f.binding, f.path, f.store
+		// The helper's check reloads the Registry after its stat identity
+		// changes. Changing only the file time puts one such check inside the
+		// counted span every time.
+		recheck = func() {
+			t.Helper()
+			before := f.registryChecks.Load()
+			if err := os.Chtimes(f.path, time.Time{}, time.Now().Add(-time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			f.wait(t, func(processhost.Snapshot) bool { return f.registryChecks.Load() > before })
+		}
 	} else {
 		f := newProcessCodexFixture(t, nil)
 		f.turn(t, "reuse-pending", "controls")
@@ -70,6 +83,7 @@ func testProcessOwnerStateRequestsReuseUnchangedRegistry(t *testing.T, provider 
 	}
 	mustRead()
 	decodes := countRegistryDecodes(t, path)
+	recheck()
 	for range 5 {
 		mustRead()
 	}
