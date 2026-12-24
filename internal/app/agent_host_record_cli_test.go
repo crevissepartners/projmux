@@ -18,6 +18,9 @@ import (
 // tmux Agent.
 func retiredHeadlessAgent(t *testing.T, ctx context.Context, f processCreateCLI, provider string) (string, coremetadata.ProcessSessionRecord) {
 	t.Helper()
+	if os.Getenv("PMX_TEST_CLI") == "" {
+		t.Skip("run through make test-process-host-cli")
+	}
 	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", provider, "--profile", "none", "--model", "stub-model", "--effort", "low", "--", "first dialogue"))
 	awaitDetachedInitialConversation(t, ctx, f, first.ref)
 	first.shutdown(t)
