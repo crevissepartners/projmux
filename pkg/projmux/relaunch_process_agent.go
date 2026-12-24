@@ -143,7 +143,9 @@ func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentR
 		}
 		return ctx.Err()
 	}
-	if !q.DryRun {
+	// A process source that is not on disk is a restorable row. A pending Codex
+	// host transfer also comes here for an Agent with no Pane at all.
+	if !q.DryRun && current == "process" {
 		disk, err := resources.Load(c.paths)
 		if err != nil {
 			return out, resourceRefusal(err)

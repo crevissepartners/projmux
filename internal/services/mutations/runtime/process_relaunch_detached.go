@@ -157,7 +157,20 @@ func LaunchDetachedProcessRelaunch(ctx context.Context, executable string, wire 
 	}
 	var recovered processhost.Binding
 	l.Cleanup = func(owner m.ProcessIdentity, ready ProcessDetachedReply) error {
-		err := AwaitDetachedProcessRelaunchCleanup(load, wire.RegistryPath, *wire.Relaunch, owner)
+		observe := load
+		if slices.Contains(wire.Relaunch.Args, "--dry-run") {
+			// A dry run planned on a deleted headless Pane names a row that is
+			// not on disk; compare with the projection its owner planned on.
+			observe = func() (m.Registry, error) {
+				reg, err := load()
+				if err != nil {
+					return reg, err
+				}
+				projected, _ := ProjectDeletedProcessPane(reg, wire.RegistryPath, wire.Relaunch.Source.Metadata.UID)
+				return projected, nil
+			}
+		}
+		err := AwaitDetachedProcessRelaunchCleanup(observe, wire.RegistryPath, *wire.Relaunch, owner)
 		// SDK partial results can recover a missing reply only through the
 		// exact T5 owner witness, never from the newest generation alone.
 		if wire.RelaunchContext != nil && ready.Binding == (processhost.Binding{}) {

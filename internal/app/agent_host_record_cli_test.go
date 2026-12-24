@@ -302,6 +302,10 @@ func TestSDKDeletedProcessPaneResumesAndRelaunchesHeadlessActualCLI(t *testing.T
 					if refused == nil || err != nil || !bytes.Equal(before, after) {
 						t.Fatalf("refused request wrote the Registry or passed: %v, %v", refused, err)
 					}
+					// A refused preview leaves no owner to wait out.
+					if strings.Contains(refused.Error(), "cleanup-unconfirmed") {
+						t.Fatalf("refusal reports an unconfirmed cleanup: %v", refused)
+					}
 				}
 				if form == "ResumeAgent" {
 					_, err = client.ResumeAgent(ctx, core.ResumeAgentRequest{Ref: ref, Detach: true, Prompt: prompt})
