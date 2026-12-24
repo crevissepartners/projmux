@@ -21,9 +21,15 @@ import (
 // in milliseconds; the bounds only cover a server that does not answer, and
 // keep the whole operation inside the 5s control-socket exchange that carries
 // an operator's input, interrupt, or stop.
+//
+// A caller's 5s also runs while its request waits behind an earlier one, which
+// this owner cannot see. Registration therefore stays well under half of it, so
+// an input queued behind an unanswered one still returns its own result. A
+// request that outlives its bound was still written, so a slow server applies
+// it and only the confirmation is lost.
 const (
-	goalRegisterTimeout = 2 * time.Second
-	goalConfirmTimeout  = time.Second
+	goalRegisterTimeout = time.Second
+	goalConfirmTimeout  = 500 * time.Millisecond
 	goalPauseTimeout    = 2 * time.Second
 	// goalReplyMargin is kept from the caller's deadline to return its result.
 	goalReplyMargin = time.Second
