@@ -1213,11 +1213,43 @@ Claude tmux input and Claude steer/deliver remain unsupported.
 
 A child-free deferred claim changes only one call: `StartTurn` on a resumable
 Claude process Agent whose claim is live and not stopping. The CLI hands that
-first input to the waiting claimant; the SDK never does, and refuses it before
-effects with `CodeTurnDeferredUnsupported`, so use the CLI deferred start
-workflow for it. Every other call ignores the claim and returns what the CLI
-returns for the retired Agent, such as `CodeTurnStale` or
-`CodeTurnProviderUnsupported`, with the same message.
+first input to the waiting claimant. The SDK does so only with
+`TurnRequest.AllowDeferredFirstInput`; without it the call is refused before
+effects with `CodeTurnDeferredUnsupported`. Every other call ignores the claim
+and returns what the CLI returns for the retired Agent, such as `CodeTurnStale`
+or `CodeTurnProviderUnsupported`, with the same message. `SteerTurn`,
+`DeliverTurn` and `InterruptTurn` never read the claim, so the field does not
+change their result.
+
+### Hand a first input to a waiting claim
+
+With `AllowDeferredFirstInput`, `StartTurn` records the input under the claim
+guard as `agent turn start` does, and the claimant starts the provider with it.
+The claim is not released first, so a stop that finished or was requested before
+the claimant takes the input wins, and an earlier first input wins. The field
+also applies to a foreground claim: the terminal that holds it receives the
+input. A caller that should not do that must not set the field for such a claim.
+
+| Outcome | `TurnResult` and `Refusal.Code` |
+| --- | --- |
+| The provider accepted the input | No error; `Accepted`, `Process`, `Mode="start"`, `Operation` is the claimant's turn and `Generation` the new generation |
+| `Binding` or `Generation` names another generation; nothing recorded | `CodeTurnStale` |
+| Already stopped, stop requested, or no claimant; nothing recorded | `CodeTurnDeferredNotWaiting` (`turn-deferred-not-waiting`) |
+| Another first input or a held peer message is first; nothing recorded | `CodeTurnBusy` |
+| Text over 32768 bytes; nothing recorded | `turn-input-too-large` |
+| Recorded, but ended before any provider write (a stop won, or time ran out) | `CodeTurnDeferredNotDelivered` (`turn-deferred-not-delivered`), `OutcomeUnknown=false` |
+| Whether the provider received it is unknown | `CodeTurnTransportUncertain`, `OutcomeUnknown=true`; do not send it again |
+
+When `StartTurn` succeeds, the Registry already shows the generation named in
+`TurnResult.Generation`. `Generation` is empty only when the Registry no longer
+pairs that turn with a generation, for example after another resume.
+
+The wait ends 30 seconds after the input is recorded, or at the caller's earlier
+deadline; taking the claim guard can add up to 2 seconds. When the context ends
+before the claimant takes the input, the input is cancelled, never reaches the
+provider, and the call returns the context's error. When the claimant already
+took it, it cannot be recalled and the call reports an unknown outcome. A result
+recorded at that same moment is returned as it is.
 
 A process Codex steer that finds no turn to join is refused with
 `CodeTurnBusy`. Its message is the CLI's error line, including the next step

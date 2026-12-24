@@ -25,6 +25,15 @@ const DeferredUserInputMaxBytes = 32768
 
 const deferredUserPoll = 20 * time.Millisecond
 
+// Admission refusals a caller can tell apart. Each leaves no first input
+// recorded.
+var (
+	ErrDeferredInputTarget = DeferredRefused("user input target changed")
+	ErrDeferredInputOwner  = DeferredRefused("user input OS owner differs")
+	ErrDeferredInputBound  = DeferredRefused("first user input exceeds its bound")
+	ErrDeferredStateBound  = DeferredRefused("deferred state exceeds its bound or has no store")
+)
+
 // DeferredUserInput is one user's first input. A user input is not a
 // coordination envelope. This single private slot is fenced by operation,
 // retired conversation, claimant birth and recipe digest. Terminal records
@@ -73,7 +82,7 @@ func WriteDeferredState(path string, value any) error {
 		return err
 	}
 	if len(data) > 65536 || path == "" {
-		return DeferredRefused("deferred state exceeds its bound or has no store")
+		return ErrDeferredStateBound
 	}
 	if err = localstate.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return err
@@ -124,17 +133,17 @@ func (a DeferredUserAdmission) Accept(uid, text string, claim DeferredClaimRecor
 		return nil, err
 	}
 	if ProcessResumeCandidateToken(registry, uid) != "" || claim.Provider != processProviderClaude || !DeferredClaimMatches(claim, registry, uid) {
-		return nil, DeferredRefused("user input target changed")
+		return nil, ErrDeferredInputTarget
 	}
 	caller, _, err := localipc.Process(os.Getpid())
 	if err != nil {
 		return nil, err
 	}
 	if caller.OwnerUID != claim.Process.OwnerUID {
-		return nil, DeferredRefused("user input OS owner differs")
+		return nil, ErrDeferredInputOwner
 	}
 	if len(text) > DeferredUserInputMaxBytes {
-		return nil, DeferredRefused("first user input exceeds its bound")
+		return nil, ErrDeferredInputBound
 	}
 	previous, err := ReadDeferredInput(a.RegistryPath, uid)
 	if err != nil {
