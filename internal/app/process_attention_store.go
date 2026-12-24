@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/crevissepartners/projmux/internal/core/aibadge"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"github.com/crevissepartners/projmux/internal/services/processattention"
 	localstate "github.com/crevissepartners/projmux/internal/state"
@@ -39,6 +40,10 @@ func newProcessAttentionStore(stateDir string) *processAttentionStore {
 
 var errProcessAttentionDamaged = processattention.ErrDamaged
 
+// errProcessAttentionUnchanged is a change's answer that the file already says
+// what it would write.
+var errProcessAttentionUnchanged = errors.New("process attention store unchanged")
+
 func (s *processAttentionStore) read() (map[string]processAttentionRecord, error) {
 	stored, err := processattention.ReadFile(s.path)
 	if err != nil {
@@ -53,7 +58,8 @@ func (s *processAttentionStore) read() (map[string]processAttentionRecord, error
 
 // Writers lock a persistent inode; process death releases the kernel lock.
 // Never unlink the lock: another writer may already be waiting on that inode.
-func (s *processAttentionStore) update(change func(map[string]processAttentionRecord) error) error {
+// committed runs under the lock once the file says what change asked for.
+func (s *processAttentionStore) update(change func(map[string]processAttentionRecord) error, committed ...func()) error {
 	if err := localstate.EnsurePrivateDir(filepath.Dir(s.path)); err != nil {
 		return err
 	}
@@ -77,10 +83,19 @@ func (s *processAttentionStore) update(change func(map[string]processAttentionRe
 	if err != nil {
 		return err
 	}
-	if err = change(records); err != nil {
+	switch err = change(records); {
+	case errors.Is(err, errProcessAttentionUnchanged):
+	case err != nil:
 		return err
+	default:
+		if err = s.write(records); err != nil {
+			return err
+		}
 	}
-	return s.write(records)
+	for _, done := range committed {
+		done()
+	}
+	return nil
 }
 
 // Called only while holding the persistent writer lock. Preserve the exact
@@ -156,14 +171,38 @@ func (s *processAttentionStore) activate(binding processhost.Binding, provider, 
 	return s.update(func(records map[string]processAttentionRecord) error {
 		old, exists := records[binding.Pane]
 		if exists && old.Binding == binding {
+			if !s.removeAbsentPanes(records, binding.Pane) {
+				return errProcessAttentionUnchanged
+			}
 			return nil
 		}
 		if (exists && old.Binding.Generation != previous) || (!exists && previous != "") {
 			return processhost.ErrStale
 		}
+		s.removeAbsentPanes(records, binding.Pane)
 		records[binding.Pane] = processAttentionRecord{Binding: binding, Provider: provider, Pending: map[string]processAttentionPending{}}
 		return nil
 	})
+}
+
+// removeAbsentPanes deletes the records of Panes the Registry no longer has,
+// keeping keep, and reports whether any went. The caller holds the writer lock,
+// and a record is written only after its Pane is committed, so the Registry read
+// here has every Pane that owns one. A removal cannot be undone: a Registry that
+// is absent, not at the current schema or invalid removes nothing.
+func (s *processAttentionStore) removeAbsentPanes(records map[string]processAttentionRecord, keep string) bool {
+	registry, decided, err := intmetadata.NewStore(intmetadata.PathFor(filepath.Dir(s.path))).LoadDegradedReadOnlyDecided()
+	if err != nil || !decided || registry.Validate() != nil {
+		return false
+	}
+	removed := false
+	for pane := range records {
+		if _, ok := registry.Pane(pane); !ok && pane != keep {
+			delete(records, pane)
+			removed = true
+		}
+	}
+	return removed
 }
 
 // clear mirrors attention clear: completion decoration is consumed, whereas
@@ -175,11 +214,12 @@ func (s *processAttentionStore) clear(binding processhost.Binding, sequence uint
 		if !ok || r.Binding != binding || r.Sequence != sequence {
 			return processhost.ErrStale
 		}
-		if r.Badge == aibadge.ResponseComplete {
-			r.Badge = ""
-			r.AckSequence = sequence
-			records[binding.Pane] = r
+		if r.Badge != aibadge.ResponseComplete {
+			return errProcessAttentionUnchanged
 		}
+		r.Badge = ""
+		r.AckSequence = sequence
+		records[binding.Pane] = r
 		return nil
 	})
 }

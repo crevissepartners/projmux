@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"reflect"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/crevissepartners/projmux/internal/config"
 	"github.com/crevissepartners/projmux/internal/core/aibadge"
@@ -24,6 +27,32 @@ import (
 type processAttentionProjection struct {
 	store *processAttentionStore
 	queue notifyStore
+	// cursor is read and committed only under the store's writer lock, which
+	// orders synchronizations. mu is never held while waiting for that lock.
+	mu     sync.Mutex
+	cursor processAttentionCursor
+}
+
+// processAttentionCursor is the owner's read position in its host's events. The
+// file is rewritten only when a record's meaning changes, so its Sequence may
+// trail read. stored is the Sequence the file held for binding when read was
+// taken: a different value was written by someone else, and the file then wins.
+type processAttentionCursor struct {
+	binding      processhost.Binding
+	read, stored uint64
+}
+
+// The file trails the host by less than half its event ring, so reading again
+// from the file alone still finds every event and reports no false gap.
+var processAttentionSequenceLag = uint64(processhost.DefaultLimits().Events / 2)
+
+// sameMeaning reports whether two records differ at most in Sequence.
+func (r processAttentionRecord) sameMeaning(other processAttentionRecord) bool {
+	if !maps.Equal(r.Pending, other.Pending) {
+		return false
+	}
+	r.Pending, other.Pending, r.Sequence = nil, nil, other.Sequence
+	return reflect.DeepEqual(r, other)
 }
 
 func processAttentionID(binding processhost.Binding, sequence uint64) string {
@@ -69,8 +98,9 @@ func processAttentionInput(r processAttentionRecord, sequence uint64, kind strin
 }
 
 // sync holds the attention writer lock while obtaining a bounded host view and
-// publishing idempotent queue IDs. The cursor commits only after queue writes:
-// a retry can replace an entry, but can never lose an observed request/result.
+// publishing idempotent queue IDs. The cursor commits only after queue writes
+// and the store update: a retry can replace an entry, but can never lose an
+// observed request/result.
 type processAttentionHost interface {
 	Events(processhost.Binding, uint64) ([]processhost.Event, processhost.Snapshot, error)
 }
@@ -83,6 +113,7 @@ func (p *processAttentionProjection) sync(handle processAttentionHost, binding p
 		return errors.New("incomplete process attention projection")
 	}
 	var projectionErr error
+	var next processAttentionCursor
 	err := p.store.update(func(records map[string]processAttentionRecord) (err error) {
 		defer func() { projectionErr = err }()
 		r, ok := records[binding.Pane]
@@ -95,6 +126,11 @@ func (p *processAttentionProjection) sync(handle processAttentionHost, binding p
 		} else if r.Binding != binding {
 			return processhost.ErrStale
 		}
+		before := r
+		before.Pending = maps.Clone(r.Pending)
+		if cursor := p.readCursor(); ok && cursor.binding == binding && cursor.stored == r.Sequence {
+			r.Sequence = cursor.read
+		}
 		if r.Pending == nil {
 			r.Pending = map[string]processAttentionPending{}
 		}
@@ -105,6 +141,7 @@ func (p *processAttentionProjection) sync(handle processAttentionHost, binding p
 		// Events prepends its ring-gap marker ahead of retained critical events.
 		// Consume by sequence so that marker cannot hide an earlier request.
 		sort.SliceStable(events, func(i, j int) bool { return events[i].Sequence < events[j].Sequence })
+		noticed := false
 		for _, event := range events {
 			if event.Sequence <= r.Sequence {
 				continue
@@ -114,6 +151,7 @@ func (p *processAttentionProjection) sync(handle processAttentionHost, binding p
 				return applyErr
 			}
 			if kind != "" {
+				noticed = true
 				if err = p.push(processAttentionInput(r, event.Sequence, kind)); err != nil {
 					return err
 				}
@@ -126,13 +164,30 @@ func (p *processAttentionProjection) sync(handle processAttentionHost, binding p
 		if err = r.reconcilePending(snap, p.push); err != nil {
 			return err
 		}
+		next = processAttentionCursor{binding: binding, read: r.Sequence, stored: r.Sequence}
+		if ok && !noticed && r.Sequence-before.Sequence < processAttentionSequenceLag && r.sameMeaning(before) {
+			next.stored = before.Sequence
+			return errProcessAttentionUnchanged
+		}
 		records[binding.Pane] = r
 		return nil
-	})
+	}, func() { p.commitCursor(next) })
 	if err != nil && projectionErr == nil {
 		return processAttentionWriteError{err}
 	}
 	return err
+}
+
+func (p *processAttentionProjection) readCursor() processAttentionCursor {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.cursor
+}
+
+func (p *processAttentionProjection) commitCursor(cursor processAttentionCursor) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cursor = cursor
 }
 
 // Only a live owned host can reconstruct its own record after recovery.

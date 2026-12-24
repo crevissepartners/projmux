@@ -420,6 +420,12 @@ A persistent-inode writer lock serializes updates; private temporary files, file
 and directory sync, and rename make publication atomic. Only request identities,
 kinds, sequences and badge metadata are stored, never conversation text.
 
+The file is rewritten when a record's meaning changes. Events that only advance
+the sequence leave it alone until the stored sequence trails the host by half its
+event ring; the owner keeps its own read position meanwhile. Activation also
+removes the records of Panes that the Registry no longer has. It removes nothing
+unless the Registry is present, at the current schema and valid.
+
 A malformed JSON store is reported by read-only consumers without mutation. The
 next writer preserves its exact bytes in a private, uniquely named
 `process-attention.json.damaged-*` sibling before atomically recreating `{}`.
