@@ -24,7 +24,7 @@ func processGoalWire(t *testing.T, path string) []string {
 		t.Fatal(err)
 	}
 	var seen []string
-	for _, line := range bytes.Split(raw, []byte("\n")) {
+	for line := range bytes.SplitSeq(raw, []byte("\n")) {
 		var message struct {
 			Method string
 			Params struct {
