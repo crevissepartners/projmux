@@ -70,7 +70,9 @@ func TestProcessCodexGoalActualCLI(t *testing.T) {
 			return len(got) >= len(want)
 		})
 		awaitProcessResumeRecord(t, ctx, f, ref, func(r *coremetadata.ProcessSessionRecord) bool {
-			return r.TurnID == "" || slices.Contains(args, "hold")
+			// A held turn stays open and an interrupt names it from this record;
+			// every other turn has completed.
+			return (r.TurnID != "") == slices.Contains(args, "hold")
 		})
 		got = processGoalWire(t, f.trace)[seen:]
 		if !slices.Equal(got, want) {
