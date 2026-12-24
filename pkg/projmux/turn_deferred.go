@@ -50,7 +50,13 @@ func (c *Client) startDeferredTurn(ctx context.Context, req core.TurnRequest, a 
 		Now:          time.Now,
 		NewOperation: store.NewOperationID,
 		HeldPeer: func(claim runtime.DeferredClaimRecord) error {
-			return agentmessages.RefuseHeldDeferredPeer(c.paths.StateDir, claim, time.Now())
+			err := agentmessages.RefuseHeldDeferredPeer(c.paths.StateDir, claim, time.Now())
+			// The lookup can outlast the caller. Record nothing for a caller
+			// that already left.
+			if cancel := ctx.Err(); cancel != nil {
+				return cancel
+			}
+			return err
 		},
 	}.Accept(a.Metadata.UID, req.Text, claim)
 	release()
@@ -59,10 +65,11 @@ func (c *Client) startDeferredTurn(ctx context.Context, req core.TurnRequest, a 
 		// what is on disk, as for any other wait that ends.
 		if input != nil {
 			if current, readErr := runtime.ReadDeferredInput(registryPath, a.Metadata.UID); readErr != nil || (current != nil && current.Operation == input.Operation) {
-				ended, cancel := context.WithCancel(ctx)
-				cancel()
-				return c.awaitDeferredTurn(ended, out, input)
+				return c.recoverDeferredWrite(ctx, out, input, err)
 			}
+		}
+		if cancel := ctx.Err(); cancel != nil && errors.Is(err, cancel) {
+			return out, cancel
 		}
 		code := ""
 		switch {
@@ -117,6 +124,20 @@ func (c *Client) awaitDeferredTurn(ctx context.Context, out core.TurnResult, inp
 		return out, ctx.Err()
 	}
 	return out, &Refusal{Code: CodeTurnDeferredNotDelivered, AgentUID: out.AgentUID, message: fmt.Sprintf("first user input %s (outcomeUnknown=false); inspect Agent before retrying", current.Reason)}
+}
+
+// recoverDeferredWrite ends an input whose record was published by a write
+// that then failed. An accepted or unknown outcome stands; an input proven not
+// delivered is reported with the write failure as its cause, never as the
+// caller's cancellation.
+func (c *Client) recoverDeferredWrite(ctx context.Context, out core.TurnResult, input *runtime.DeferredUserInput, failure error) (core.TurnResult, error) {
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	result, err := c.awaitDeferredTurn(ended, out, input)
+	if err == nil || result.OutcomeUnknown || ctx.Err() != nil {
+		return result, err
+	}
+	return result, &Refusal{Code: CodeTurnDeferredNotDelivered, AgentUID: result.AgentUID, message: fmt.Sprintf("first user input record failed: %v (outcomeUnknown=false); inspect Agent before retrying", failure), cause: failure}
 }
 
 // deferredGeneration returns the generation the claimant reserved for the

@@ -1234,14 +1234,15 @@ receives the input. `agent stop` does not release a foreground claim, so an
 input handed over after such a stop still starts the Agent. A caller that must
 not do that leaves the field off for a claim that
 `PreflightStopAgentFromPrepared` refuses with `process-delete-refused`; it
-refuses every foreground claim.
+refuses every foreground claim. That preflight is an observation: a foreground
+claim that replaces the observed claim before the hand-over is not excluded.
 
 | Outcome | `TurnResult` and `Refusal.Code` |
 | --- | --- |
 | The provider accepted the input | No error; `Accepted`, `Process`, `Mode="start"`, `Operation` is the claimant's turn and `Generation` the new generation |
 | `Binding` or `Generation` names another generation; nothing recorded | `CodeTurnStale` |
 | Already stopped, stop requested, or no claimant; nothing recorded | `CodeTurnDeferredNotWaiting` (`turn-deferred-not-waiting`) |
-| Another first input or a held peer message is first; nothing recorded | `CodeTurnBusy` |
+| Another first input or a held peer message is first, or the message store stayed locked; nothing recorded | `CodeTurnBusy` |
 | Text over 32768 bytes; nothing recorded | `turn-input-too-large` |
 | Recorded, but ended before any provider write (a stop won, or time ran out) | `CodeTurnDeferredNotDelivered` (`turn-deferred-not-delivered`), `OutcomeUnknown=false` |
 | Whether the provider received it is unknown | `CodeTurnTransportUncertain`, `OutcomeUnknown=true`; do not send it again |
@@ -1251,11 +1252,16 @@ When `StartTurn` succeeds, the Registry already shows the generation named in
 pairs that turn with a generation, for example after another resume.
 
 The wait ends 30 seconds after the input is recorded, or at the caller's earlier
-deadline; taking the claim guard can add up to 2 seconds. When the context ends
-before the claimant takes the input, the input is cancelled, never reaches the
-provider, and the call returns the context's error. When the claimant already
-took it, it cannot be recalled and the call reports an unknown outcome. A result
-recorded at that same moment is returned as it is.
+deadline. Taking the claim guard can add up to 2 seconds, looking for a held
+peer message up to 2 more, and recording a cancellation up to 2 more. A caller
+that leaves during the lookup records nothing.
+
+When the context ends, the input is not delivered only if the SDK records the
+cancellation under the claim guard before the claimant takes the input; the
+call then returns the context's error. When the claimant already took it, or
+the cancellation could not be recorded, the call reports an unknown outcome. An
+unrecorded input can still be taken within 30 seconds of being recorded, so do
+not send it again. A result recorded at that same moment is returned as it is.
 
 A process Codex steer that finds no turn to join is refused with
 `CodeTurnBusy`. Its message is the CLI's error line, including the next step

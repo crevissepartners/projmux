@@ -3,8 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -215,5 +218,102 @@ func TestSDKStartTurnDeferredCallerDeadline(t *testing.T) {
 	input, err := f.cmd.readDeferredInput(f.uid)
 	if err != nil || input == nil || input.Phase != "settled" || input.Reason != "deadline-expired" || input.Unknown {
 		t.Fatalf("record %+v %v", input, err)
+	}
+}
+
+// The held peer lookup waits for the message store only up to its bound, and
+// nothing is recorded for a caller that left while it waited.
+func TestSDKStartTurnDeferredLockedMessageStore(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		leaves bool
+	}{{name: "caller leaves during the lookup", leaves: true}, {name: "store stays locked"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTurnClaimFixture(t, "claude", false)
+			f.waitingClaim(t, "live")
+			path := messagestore.NewStore(f.paths.StateDir).Path() + ".flock"
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Close()
+			if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+				t.Fatal(err)
+			}
+			limit := 10 * time.Second
+			if tc.leaves {
+				limit = 200 * time.Millisecond
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), limit)
+			defer cancel()
+			released := make(chan error, 1)
+			if tc.leaves {
+				go func() {
+					<-ctx.Done()
+					released <- syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+				}()
+			}
+			result, err := f.handOver(ctx, nil)
+			if tc.leaves {
+				if unlockErr := <-released; unlockErr != nil {
+					t.Fatal(unlockErr)
+				}
+				if !errors.Is(err, context.DeadlineExceeded) || result.Accepted || result.OutcomeUnknown {
+					t.Fatalf("left %+v %v", result, err)
+				}
+			} else {
+				requireTurnCode(t, result, err, projmux.CodeTurnBusy, false)
+			}
+			if input, err := f.cmd.readDeferredInput(f.uid); err != nil || input != nil {
+				t.Fatalf("record %+v %v", input, err)
+			}
+		})
+	}
+}
+
+// A cancel that cannot take the claim guard records nothing: the call reports
+// an unknown outcome and the claimant can still take the input afterwards.
+func TestSDKStartTurnDeferredCancelUnrecordedStaysTakeable(t *testing.T) {
+	f := newTurnClaimFixture(t, "claude", false)
+	f.waitingClaim(t, "live")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan deferredHandOver, 1)
+	go func() {
+		result, err := f.handOver(ctx, nil)
+		done <- deferredHandOver{result, err}
+	}()
+	bounded, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	processCLIUntil(t, bounded, func() bool {
+		input, err := f.cmd.readDeferredInput(f.uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return input != nil && input.Phase == "pending"
+	})
+	path := f.cmd.deferredClaimPath(f.uid)
+	unlock, err := lockDeferredClaim(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	got := <-done
+	left, readErr := f.cmd.readDeferredInput(f.uid)
+	unlock()
+	requireTurnCode(t, got.result, got.err, projmux.CodeTurnTransportUncertain, true)
+	if readErr != nil || left == nil || left.Phase != "pending" {
+		t.Fatalf("record %+v %v", left, readErr)
+	}
+	record, err := readDeferredClaim(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := &deferredProcessClaim{command: f.cmd, record: record, path: path}
+	if taken, err := claim.takeDeferredInput(context.Background()); err != nil || taken == nil {
+		t.Fatalf("take %+v %v", taken, err)
 	}
 }
