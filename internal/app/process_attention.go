@@ -27,7 +27,8 @@ import (
 type processAttentionProjection struct {
 	store *processAttentionStore
 	queue notifyStore
-	// mu serializes synchronizations and guards cursor.
+	// cursor is read and committed only under the store's writer lock, which
+	// orders synchronizations. mu is never held while waiting for that lock.
 	mu     sync.Mutex
 	cursor processAttentionCursor
 }
@@ -111,8 +112,6 @@ func (p *processAttentionProjection) sync(handle processAttentionHost, binding p
 	if p.store == nil || p.queue == nil || handle == nil {
 		return errors.New("incomplete process attention projection")
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	var projectionErr error
 	var next processAttentionCursor
 	err := p.store.update(func(records map[string]processAttentionRecord) (err error) {
@@ -129,8 +128,8 @@ func (p *processAttentionProjection) sync(handle processAttentionHost, binding p
 		}
 		before := r
 		before.Pending = maps.Clone(r.Pending)
-		if ok && p.cursor.binding == binding && p.cursor.stored == r.Sequence {
-			r.Sequence = p.cursor.read
+		if cursor := p.readCursor(); ok && cursor.binding == binding && cursor.stored == r.Sequence {
+			r.Sequence = cursor.read
 		}
 		if r.Pending == nil {
 			r.Pending = map[string]processAttentionPending{}
@@ -172,15 +171,23 @@ func (p *processAttentionProjection) sync(handle processAttentionHost, binding p
 		}
 		records[binding.Pane] = r
 		return nil
-	})
-	if err == nil {
-		p.cursor = next
-		return nil
-	}
-	if projectionErr == nil {
+	}, func() { p.commitCursor(next) })
+	if err != nil && projectionErr == nil {
 		return processAttentionWriteError{err}
 	}
 	return err
+}
+
+func (p *processAttentionProjection) readCursor() processAttentionCursor {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.cursor
+}
+
+func (p *processAttentionProjection) commitCursor(cursor processAttentionCursor) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cursor = cursor
 }
 
 // Only a live owned host can reconstruct its own record after recovery.

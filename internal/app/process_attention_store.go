@@ -58,7 +58,8 @@ func (s *processAttentionStore) read() (map[string]processAttentionRecord, error
 
 // Writers lock a persistent inode; process death releases the kernel lock.
 // Never unlink the lock: another writer may already be waiting on that inode.
-func (s *processAttentionStore) update(change func(map[string]processAttentionRecord) error) error {
+// committed runs under the lock once the file says what change asked for.
+func (s *processAttentionStore) update(change func(map[string]processAttentionRecord) error, committed ...func()) error {
 	if err := localstate.EnsurePrivateDir(filepath.Dir(s.path)); err != nil {
 		return err
 	}
@@ -82,12 +83,19 @@ func (s *processAttentionStore) update(change func(map[string]processAttentionRe
 	if err != nil {
 		return err
 	}
-	if err = change(records); errors.Is(err, errProcessAttentionUnchanged) {
-		return nil
-	} else if err != nil {
+	switch err = change(records); {
+	case errors.Is(err, errProcessAttentionUnchanged):
+	case err != nil:
 		return err
+	default:
+		if err = s.write(records); err != nil {
+			return err
+		}
 	}
-	return s.write(records)
+	for _, done := range committed {
+		done()
+	}
+	return nil
 }
 
 // Called only while holding the persistent writer lock. Preserve the exact
