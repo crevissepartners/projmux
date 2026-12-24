@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -148,10 +149,10 @@ func TestRestoreDeletedProcessPaneLeavesOnePane(t *testing.T) {
 	var wait sync.WaitGroup
 	failures := make([]error, 2)
 	for i := range failures {
-		wait.Go(func() { failures[i] = RestoreDeletedProcessPane(path, "agent-01") })
+		wait.Go(func() { failures[i] = RestoreDeletedProcessPane(context.Background(), path, "agent-01") })
 	}
 	wait.Wait()
-	for _, err := range append(failures, RestoreDeletedProcessPane(path, "agent-01")) {
+	for _, err := range append(failures, RestoreDeletedProcessPane(context.Background(), path, "agent-01")) {
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -190,7 +190,7 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) erro
 		} else {
 			// Plan the whole relaunch on the projection first, so that a refusal
 			// of the plan is made before the row is written back.
-			if err := c.previewingDeletedProcessPane(agent.Metadata.UID).previewRelaunch(projected, agent.Clone(), request); err != nil {
+			if _, err := c.previewingDeletedProcessPane(agent.Metadata.UID).previewRelaunch(projected, agent.Clone(), request); err != nil {
 				return err
 			}
 			if registry, _, err = c.deletedProcessPane(registry, agent.Metadata.UID, true); err != nil {
