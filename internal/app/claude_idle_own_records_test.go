@@ -330,8 +330,8 @@ func TestClaudeProcessHelperEndsWhenTheOwnerRefusesAnotherDamagedRecord(t *testi
 		list, element string
 		decodes       bool
 	}{
-		"type error":     {list: "projects", element: `{"metadata":{"uid":7}}`},
-		"duplicate uid":  {list: "projects", element: `{"metadata":{"uid":"proj-twice","name":"twice-a"}},{"metadata":{"uid":"proj-twice","name":"twice-b"}}`, decodes: true},
+		"type error":    {list: "projects", element: `{"metadata":{"uid":7}}`},
+		"duplicate uid": {list: "projects", element: `{"metadata":{"uid":"proj-twice","name":"twice-a"}},{"metadata":{"uid":"proj-twice","name":"twice-b"}}`, decodes: true},
 		// %q is the name the helper's own Project already has.
 		"duplicate name": {list: "projects", element: `{"metadata":{"uid":"proj-same-name","name":%q}}`, decodes: true},
 		"broken reference": {list: "agents", element: `{"metadata":{"uid":"agent-orphan","name":"orphan","ownerRef":{"kind":"Window","uid":"win-nowhere"}}}`,

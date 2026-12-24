@@ -50,7 +50,7 @@ func (r *OwnRecordsRead) Load() (coremetadata.Registry, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	data, err := os.ReadFile(r.store.path)
-	if err != nil || len(strings.TrimSpace(string(data))) == 0 {
+	if err != nil {
 		return r.undecided()
 	}
 	sum, hashed, ok := digestOwnRecords(data, r.own)

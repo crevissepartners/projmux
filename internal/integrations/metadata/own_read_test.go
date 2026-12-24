@@ -223,7 +223,7 @@ func TestOwnRecordsReadFallsBackToTheWholeRead(t *testing.T) {
 		"truncated":        func(_ *testing.T, data []byte) []byte { return data[:len(data)/2] },
 		"trailing bytes":   func(_ *testing.T, data []byte) []byte { return append(bytes.Clone(data), "{}"...) },
 		"syntax elsewhere": replace(`"project-other"`, `project-other`),
-		"old schema": replace(fmt.Sprintf(`"schemaVersion": %d`, coremetadata.SchemaVersion), fmt.Sprintf(`"schemaVersion": %d`, coremetadata.SchemaVersion-1)),
+		"old schema":       replace(fmt.Sprintf(`"schemaVersion": %d`, coremetadata.SchemaVersion), fmt.Sprintf(`"schemaVersion": %d`, coremetadata.SchemaVersion-1)),
 		"no own project":   without(func(reg *coremetadata.Registry) { reg.Projects = reg.Projects[1:] }),
 		"no own window":    without(func(reg *coremetadata.Registry) { reg.Windows = reg.Windows[1:] }),
 		"no own pane":      without(func(reg *coremetadata.Registry) { reg.Panes = reg.Panes[1:] }),
