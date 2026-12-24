@@ -10,6 +10,7 @@ import (
 	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	localstate "github.com/crevissepartners/projmux/internal/state"
 )
 
 // markerClock is a clock that moves only when the test moves it, so the grace an
@@ -315,4 +316,43 @@ func TestAWriterKilledBetweenLinkAndRemovalLeavesNoTrap(t *testing.T) {
 			t.Fatalf("marker = %q, want %q", got, record)
 		}
 	})
+}
+
+// TestPublishingALockMarkerNeverReplacesOneAlreadyThere lets another writer take
+// the marker name after the staged file is complete and before it is published.
+func TestPublishingALockMarkerNeverReplacesOneAlreadyThere(t *testing.T) {
+	t.Parallel()
+
+	store := NewStore(PathFor(t.TempDir()))
+	if err := localstate.EnsurePrivateDir(filepath.Dir(store.lockPath)); err != nil {
+		t.Fatalf("create lock dir: %v", err)
+	}
+	clock := &markerClock{now: fixedNow}
+	store.SetClock(clock.read)
+	// A live pid that is not the one this process would stage.
+	other := fmt.Sprintf("pid=%d\n", os.Getppid())
+	fired := 0
+	store.hooks.beforeMarkerLink = func() error {
+		fired++
+		writeLegacyMarker(t, store, other)
+		return nil
+	}
+
+	lease, err := store.acquireLockWithDeadline(t.Context(), time.Second, func(time.Duration) {
+		clock.advance(250 * time.Millisecond)
+	})
+	if lease != nil {
+		lease.release()
+		t.Fatal("a lease was granted over another writer's marker")
+	}
+	if !errors.Is(err, ErrLockTimeout) {
+		t.Fatalf("error = %v, want %v", err, ErrLockTimeout)
+	}
+	if fired != 1 {
+		t.Fatalf("publication hook fired %d times, want 1", fired)
+	}
+	if got := readFile(t, store.lockPath); got != other {
+		t.Fatalf("marker = %q, want %q", got, other)
+	}
+	assertNoMarkerStage(t, store)
 }

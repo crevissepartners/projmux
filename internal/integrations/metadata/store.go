@@ -1882,11 +1882,16 @@ type emptyMarkerWatch struct {
 //
 // What makes an empty marker's owner gone is that lock, not the elapsed time. A
 // current install creates and removes its marker only while holding it, so an
-// empty marker seen by the holder cannot belong to a running one. An install
-// without the kernel lock (v0.13.1 and older) refuses to write a registry of a
-// newer schema than 2, so it can only matter on a missing or older registry, and
-// only while it sits between creating the marker and writing its pid. The grace
-// covers that gap.
+// empty marker seen by the holder cannot belong to a running one.
+//
+// An install without the kernel lock (v0.13.1 and older) can leave one while it
+// runs: between creating the marker and writing its pid, and, because it ignores
+// an error from that write, for its whole mutation. It refuses a registry of a
+// newer schema than 2, so this matters only on a missing or older registry. The
+// grace covers the gap between the two calls, not a failed pid write: there the
+// reclaim can overlap that install's write. The risk is accepted because an
+// empty file cannot tell the two apart, and never reclaiming on such a registry
+// would leave a marker from before the first write in place for good.
 func (s *Store) tryBreakEmptyLock(watch *emptyMarkerWatch, deadline time.Time) bool {
 	info, ok := emptyLockMarker(s.lockPath)
 	if !ok {
