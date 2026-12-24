@@ -48,7 +48,13 @@ func (c *Client) startDeferredTurn(ctx context.Context, req core.TurnRequest, a 
 		RegistryPath: registryPath,
 		Load:         load,
 		Now:          time.Now,
-		NewOperation: store.NewOperationID,
+		// The last step before the record: a caller that left by now leaves none.
+		NewOperation: func() (string, error) {
+			if cancel := ctx.Err(); cancel != nil {
+				return "", cancel
+			}
+			return store.NewOperationID()
+		},
 		HeldPeer: func(claim runtime.DeferredClaimRecord) error {
 			err := agentmessages.RefuseHeldDeferredPeer(c.paths.StateDir, claim, time.Now())
 			// The lookup can outlast the caller. Record nothing for a caller

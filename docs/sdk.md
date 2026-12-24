@@ -1260,8 +1260,8 @@ When the context ends, the input is not delivered only if the SDK records the
 cancellation under the claim guard before the claimant takes the input; the
 call then returns the context's error. When the claimant already took it, or
 the cancellation could not be recorded, the call reports an unknown outcome. An
-unrecorded input can still be taken within 30 seconds of being recorded, so do
-not send it again. A result recorded at that same moment is returned as it is.
+input whose cancellation was not recorded can still be taken within 30 seconds
+of being recorded, so do not send it again. A result recorded at that same moment is returned as it is.
 
 A process Codex steer that finds no turn to join is refused with
 `CodeTurnBusy`. Its message is the CLI's error line, including the next step
