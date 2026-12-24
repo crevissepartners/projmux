@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -23,12 +24,13 @@ import (
 // claudeDeliveryReuseHelper is one in-process endpoint helper whose provider
 // socket this test reads, so a submit runs the whole delivery path.
 type claudeDeliveryReuseHelper struct {
-	f      *claudeEndpointTestFixture
-	route  coremetadata.AgentRouteRef
-	target claudeCoordinationTarget
-	store  *messagestore.Store
-	mu     sync.Mutex
-	frames [][]byte
+	f       *claudeEndpointTestFixture
+	route   coremetadata.AgentRouteRef
+	target  claudeCoordinationTarget
+	store   *messagestore.Store
+	mu      sync.Mutex
+	frames  [][]byte
+	drained chan struct{}
 }
 
 func newClaudeDeliveryReuseHelper(t *testing.T) *claudeDeliveryReuseHelper {
@@ -47,7 +49,9 @@ func newClaudeDeliveryReuseHelper(t *testing.T) *claudeDeliveryReuseHelper {
 	}
 	h.route, h.target = route, target
 	h.store = messagestore.NewStore(filepath.Dir(filepath.Dir(h.f.bootstrap.RegistryPath)))
-	var readers sync.WaitGroup
+	// Connections are read one at a time in the order they were accepted, so
+	// reaching the drain mark means every earlier one has been read.
+	h.drained = make(chan struct{}, 1)
 	accepted := make(chan struct{})
 	go func() {
 		defer close(accepted)
@@ -56,23 +60,26 @@ func newClaudeDeliveryReuseHelper(t *testing.T) *claudeDeliveryReuseHelper {
 			if err != nil {
 				return
 			}
-			readers.Go(func() {
-				defer conn.Close()
-				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-				frame, _ := io.ReadAll(conn)
-				h.mu.Lock()
-				defer h.mu.Unlock()
-				h.frames = append(h.frames, frame)
-			})
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			frame, _ := io.ReadAll(conn)
+			_ = conn.Close()
+			if string(frame) == claudeDeliveryDrainMark {
+				h.drained <- struct{}{}
+				continue
+			}
+			h.mu.Lock()
+			h.frames = append(h.frames, frame)
+			h.mu.Unlock()
 		}
 	}()
 	t.Cleanup(func() {
 		_ = h.f.inbox.Close()
 		<-accepted
-		readers.Wait()
 	})
 	return h
 }
+
+const claudeDeliveryDrainMark = "drain"
 
 // request stores one accepted message and returns the submit that delivers it.
 func (h *claudeDeliveryReuseHelper) request(t *testing.T, ref string) claudeCoordinationRequest {
@@ -95,29 +102,38 @@ func (h *claudeDeliveryReuseHelper) submit(request claudeCoordinationRequest) er
 	return nil
 }
 
-// writes waits for want provider frames and reports how many carry each ref.
+// writes reads every provider connection made so far, checks that there were
+// want of them and reports how many carry each ref. Call it after the submits
+// have returned.
 func (h *claudeDeliveryReuseHelper) writes(t *testing.T, want int, refs ...string) map[string]int {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		h.mu.Lock()
-		frames := append([][]byte(nil), h.frames...)
-		h.mu.Unlock()
-		if len(frames) < want && time.Now().Before(deadline) {
-			continue
-		}
-		if len(frames) != want {
-			t.Fatalf("provider connections = %d, want %d", len(frames), want)
-		}
-		counts := map[string]int{}
-		for _, ref := range refs {
-			for _, frame := range frames {
-				if bytes.Contains(frame, []byte(ref)) {
-					counts[ref]++
-				}
+	mark, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: h.f.inbox.Addr().String(), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = mark.Write([]byte(claudeDeliveryDrainMark))
+	if closeErr := mark.Close(); err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
+	}
+	select {
+	case <-h.drained:
+	case <-time.After(10 * time.Second):
+		t.Fatal("provider connections were not drained")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.frames) != want {
+		t.Fatalf("provider connections = %d, want %d", len(h.frames), want)
+	}
+	counts := map[string]int{}
+	for _, ref := range refs {
+		for _, frame := range h.frames {
+			if bytes.Contains(frame, []byte(ref)) {
+				counts[ref]++
 			}
 		}
-		return counts
 	}
+	return counts
 }
 
 // One delivery checks the target several times. An unchanged Registry is
@@ -201,8 +217,13 @@ func claudeHelperDeliveryCheck(t *testing.T) claudeDeliveryCheck {
 	t.Cleanup(func() { _ = os.WriteFile(f.bootstrap.RegistryPath, original, 0o600) })
 	return claudeDeliveryCheck{path: f.bootstrap.RegistryPath, agentUID: f.bootstrap.AgentUID, paneUID: f.bootstrap.PaneUID,
 		generation: f.bootstrap.Generation, current: func() bool {
+			// Only the helper's own stale answer is a refusal; a call that got
+			// no answer proves nothing about its check.
 			response, err := callClaudeEndpointCoordinationProbe(t, f, route)
-			return err == nil && response.Kind == "ready"
+			if err != nil || (response.Kind != "ready" && response.Kind != "stale") {
+				t.Fatalf("coordination probe = %q, %v", response.Kind, err)
+			}
+			return response.Kind == "ready"
 		}}
 }
 
@@ -303,7 +324,7 @@ func rewriteClaudeDeliveryRegistry(t *testing.T, path string, mutate func(*corem
 func TestClaudeDeliveryChecksRefuseTheNextCheckAfterAChange(t *testing.T) {
 	t.Parallel()
 	changes := map[string]func(*testing.T, claudeDeliveryCheck){
-		"registration changed": func(t *testing.T, check claudeDeliveryCheck) {
+		"registration changed, owner agent offline": func(t *testing.T, check claudeDeliveryCheck) {
 			rewriteClaudeDeliveryRegistry(t, check.path, func(reg *coremetadata.Registry) {
 				// A tmux target records its registration in the Pane; the
 				// process owner's check holds its own and judges the Agent.
