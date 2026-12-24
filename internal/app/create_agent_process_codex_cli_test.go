@@ -135,6 +135,32 @@ func (f processCodexCreateCLI) waitTurnCompleted(t *testing.T, ctx context.Conte
 	}
 }
 
+// readCodexOwnership reads the foreground owner's ownership line and returns
+// its Agent and Pane refs. On a bad line it ends the owner first, because
+// stderr is copied until Wait returns.
+func readCodexOwnership(t *testing.T, cmd *exec.Cmd, input io.Closer, output io.Reader, stderr *bytes.Buffer) (string, string) {
+	t.Helper()
+	fail := func(what, line string, err error) {
+		t.Helper()
+		_ = input.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("%s: %q %v %s", what, line, err, stderr.String())
+	}
+	line, err := bufio.NewReader(output).ReadString('\n')
+	if err != nil {
+		fail("ownership", line, err)
+	}
+	fields := strings.Fields(line)
+	if len(fields) != 6 || fields[0] != "agent" || fields[2] != "pane" || fields[4] != "runtime=process" || fields[5] != "foreground=owned" {
+		fail("ownership bytes", line, nil)
+	}
+	if line != fmt.Sprintf("agent %s pane %s runtime=process foreground=owned\n", fields[1], fields[3]) {
+		fail("default ownership bytes", line, nil)
+	}
+	return fields[1], fields[3]
+}
+
 // The fake provider writes `completed` before it sends turn/completed. While
 // the notification is held the file is already there, so a wait on the file
 // would return; the wait on the owner's turn-result does not.
@@ -168,17 +194,13 @@ func TestProcessCodexCreateTurnWaitHoldsUntilCompletionProcessedActualCLI(t *tes
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	ref, _ := readCodexOwnership(t, cmd, input, output, &stderr)
 	defer func() {
 		_ = input.Close()
 		if err := cmd.Wait(); err != nil {
 			t.Errorf("owned exit: %v %s", err, stderr.String())
 		}
 	}()
-	line, err := bufio.NewReader(output).ReadString('\n')
-	if err != nil {
-		t.Fatalf("ownership: %v %s", err, stderr.String())
-	}
-	ref := strings.Fields(line)[1]
 	uid := strings.TrimPrefix(ref, "uid:")
 	if out, err := exec.CommandContext(ctx, f.binary, "agent", "turn", "start", ref, "--", "plain remote").CombinedOutput(); err != nil {
 		t.Fatalf("turn start: %v %s", err, out)
@@ -222,6 +244,7 @@ func TestProcessCodexCreateTurnsAndBlockingControlsActualCLI(t *testing.T) {
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
+			ref, paneRef := readCodexOwnership(t, cmd, input, output, &stderr)
 			waited := false
 			defer func() {
 				_ = input.Close()
@@ -230,18 +253,6 @@ func TestProcessCodexCreateTurnsAndBlockingControlsActualCLI(t *testing.T) {
 					_ = cmd.Wait()
 				}
 			}()
-			line, err := bufio.NewReader(output).ReadString('\n')
-			if err != nil {
-				t.Fatalf("ownership: %v %s", err, stderr.String())
-			}
-			fields := strings.Fields(line)
-			if len(fields) != 6 || fields[0] != "agent" || fields[2] != "pane" || fields[4] != "runtime=process" || fields[5] != "foreground=owned" {
-				t.Fatalf("ownership bytes: %q", line)
-			}
-			if line != fmt.Sprintf("agent %s pane %s runtime=process foreground=owned\n", fields[1], fields[3]) {
-				t.Fatalf("default ownership bytes: %q", line)
-			}
-			ref := fields[1]
 			uid := strings.TrimPrefix(ref, "uid:")
 			cli := func(args ...string) []byte {
 				t.Helper()
@@ -275,7 +286,7 @@ func TestProcessCodexCreateTurnsAndBlockingControlsActualCLI(t *testing.T) {
 			if out := cli("agent", "approval", "list", ref, "-o", "json"); !bytes.Contains(out, []byte(approvals[0].ID)) {
 				t.Fatalf("approval list: %s", out)
 			}
-			if out := cli("attention", "list", "--json"); !bytes.Contains(out, []byte(strings.TrimPrefix(fields[3], "uid:"))) {
+			if out := cli("attention", "list", "--json"); !bytes.Contains(out, []byte(strings.TrimPrefix(paneRef, "uid:"))) {
 				t.Fatalf("attention: %s", out)
 			}
 			if out := cli("get", "notifications", "--live", "--json"); !bytes.Contains(out, []byte("Input required")) || !bytes.Contains(out, []byte("Approval required")) {
@@ -285,7 +296,7 @@ func TestProcessCodexCreateTurnsAndBlockingControlsActualCLI(t *testing.T) {
 			cli("agent", "approval", "answer", ref, approvals[0].ID, "--deny", "--via", "cli")
 			waitCodexCreate(t, ctx, func() bool { raw, _ := os.ReadFile(f.trace); return bytes.Count(raw, []byte(`"result"`)) == 2 })
 			_ = input.Close()
-			err = cmd.Wait()
+			err := cmd.Wait()
 			waited = true
 			if err != nil {
 				t.Fatalf("normal owned exit: %v %s", err, stderr.String())
