@@ -351,8 +351,9 @@ func TestClaudeProcessHelperEndsWhenTheOwnerRefusesAnotherDamagedRecord(t *testi
 				journalPath := filepath.Join(t.TempDir(), "log", "helper.jsonl")
 				t.Setenv("PMX_TEST_HELPER_JOURNAL", journalPath)
 				clock := newClaudeOwnerTestClock()
-				f := newProcessClaudeFixtureWithOwnerContext(t, nil, "", shortTempDomain(t), productProcessOwnerCheck, clock.context())
-				proof := f.proof(t)
+				f := newProcessClaudeFixtureWithOwnerContext(t, processClaudeLeaseReadyProvider, "", shortTempDomain(t), productProcessOwnerCheck, clock.context())
+				// The helper is asked only once SessionStart has let it go.
+				proof := f.proof(t, func() bool { return processClaudeLeaseHookWaitComplete(f.root) })
 				original, err := os.ReadFile(f.path)
 				if err != nil {
 					t.Fatal(err)

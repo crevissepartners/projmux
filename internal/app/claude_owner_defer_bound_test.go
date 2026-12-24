@@ -157,11 +157,12 @@ func TestClaudeProcessOwnerRefusesItsOwnChangeAtOnce(t *testing.T) {
 // nothing is reserved on the provider's stream, and the refusal ends the putting
 // off. The helper is the product's and the owner check is the product's.
 func TestClaudeProcessInputRefusesWhileTheOwnerDefers(t *testing.T) {
-	source := newProcessClaudeFixture(t, nil)
-	sourceProof := source.proof(t)
+	// Both helpers are used only once SessionStart has let them go.
+	source := newProcessClaudeFixture(t, processClaudeLeaseReadyProvider)
+	sourceProof := source.proof(t, func() bool { return processClaudeLeaseHookWaitComplete(source.root) })
 	clock := newClaudeOwnerTestClock()
-	target := newProcessClaudeFixtureWithOwnerContext(t, nil, source.path, shortTempDomain(t), productProcessOwnerCheck, clock.context())
-	targetProof := target.proof(t)
+	target := newProcessClaudeFixtureWithOwnerContext(t, processClaudeLeaseReadyProvider, source.path, shortTempDomain(t), productProcessOwnerCheck, clock.context())
+	targetProof := target.proof(t, func() bool { return processClaudeLeaseHookWaitComplete(target.root) })
 	original, err := os.ReadFile(source.path)
 	if err != nil {
 		t.Fatal(err)
