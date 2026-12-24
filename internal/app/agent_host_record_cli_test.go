@@ -173,6 +173,35 @@ func TestDeletedProcessPaneWithoutWitnessRefusesActualCLI(t *testing.T) {
 	}
 }
 
+// What a resume or relaunch refuses from its arguments and plan is refused
+// before the deleted Pane row is written back.
+func TestDeletedProcessPaneArgumentRefusalsWriteNothingActualCLI(t *testing.T) {
+	for _, provider := range []string{aiModeClaude, aiModeCodex} {
+		t.Run(provider, func(t *testing.T) {
+			f := deferredResumeCLIFixture(t, provider)
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			ref, _ := retiredHeadlessAgent(t, ctx, f, provider)
+			before := registryBytes(t, f)
+			for _, args := range [][]string{
+				{"agent", "resume", ref, "--detach", "--effort", "bogus", "--", "continue"},
+				{"agent", "resume", ref, "--detach", "--model", " ", "--", "continue"},
+				{"agent", "relaunch", ref, "--detach", "--effort", "bogus"},
+				{"agent", "relaunch", ref, "--detach", "--model", " "},
+				{"agent", "relaunch", ref, "--detach", "--socket", "projmux"},
+				{"agent", "relaunch", ref, "--detach", "--profile", "no-such-profile"},
+			} {
+				if out, err := exec.CommandContext(ctx, f.binary, args...).CombinedOutput(); err == nil {
+					t.Fatalf("%v was accepted: %s", args, out)
+				}
+				if !bytes.Equal(before, registryBytes(t, f)) {
+					t.Fatalf("%v wrote the Registry before refusing", args)
+				}
+			}
+		})
+	}
+}
+
 // The SDK resumes and relaunches an Agent whose process Pane row was deleted on
 // the process host, under the same Pane uid, as it does with the row present.
 func TestSDKDeletedProcessPaneResumesAndRelaunchesHeadlessActualCLI(t *testing.T) {
@@ -247,6 +276,31 @@ func TestSDKDeletedProcessPaneResumesAndRelaunchesHeadlessActualCLI(t *testing.T
 					after, err := os.ReadFile(storage.Path())
 					if refused == nil || err != nil || !bytes.Equal(before, after) {
 						t.Fatalf("promptless resume = %v, %v", refused, err)
+					}
+				}
+				before, err := os.ReadFile(storage.Path())
+				if err != nil {
+					t.Fatal(err)
+				}
+				missing := "no-such-profile"
+				for _, refuse := range []func() error{
+					func() error {
+						_, err := client.ResumeAgent(ctx, core.ResumeAgentRequest{Ref: ref, Detach: true, Prompt: prompt, Effort: "bogus"})
+						return err
+					},
+					func() error {
+						_, err := client.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: ref, Detach: true, Prompt: prompt, Effort: "bogus"})
+						return err
+					},
+					func() error {
+						_, err := client.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: ref, Detach: true, Prompt: prompt, Profile: &missing})
+						return err
+					},
+				} {
+					refused := refuse()
+					after, err := os.ReadFile(storage.Path())
+					if refused == nil || err != nil || !bytes.Equal(before, after) {
+						t.Fatalf("refused request wrote the Registry or passed: %v, %v", refused, err)
 					}
 				}
 				if form == "ResumeAgent" {

@@ -2,8 +2,10 @@ package projmux
 
 import (
 	"context"
+	"errors"
 
 	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"github.com/crevissepartners/projmux/internal/services/resources"
 
@@ -11,37 +13,34 @@ import (
 )
 
 // deletedProcessPane answers what a direct resume or relaunch finds for an
-// Agent whose headless Pane row was deleted. With commit it puts a restorable
-// row back and returns the reloaded registry; without it, as on a DryRun, the
-// registry returned carries the row in memory only.
-func (c *Client) deletedProcessPane(ctx context.Context, reg metadata.Registry, agentUID string, commit bool) (metadata.Registry, mutationruntime.DeletedProcessPane, error) {
-	path := store.PathFor(c.paths.StateDir)
-	projected, state := mutationruntime.ProjectDeletedProcessPane(reg, path, agentUID)
-	if state != mutationruntime.DeletedProcessPaneRestorable || !commit {
-		return projected, state, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return reg, state, err
-	}
-	if err := mutationruntime.RestoreDeletedProcessPane(path, agentUID); err != nil {
-		return reg, state, resumeRefusal(err)
-	}
-	reloaded, err := resources.Load(c.paths)
-	if err != nil {
-		return reg, state, resourceRefusal(err)
-	}
-	return reloaded, state, nil
+// Agent whose headless Pane row was deleted. It writes nothing: a restorable row
+// is carried by the returned registry in memory only.
+func (c *Client) deletedProcessPane(reg metadata.Registry, agentUID string) (metadata.Registry, mutationruntime.DeletedProcessPane) {
+	return mutationruntime.ProjectDeletedProcessPane(reg, store.PathFor(c.paths.StateDir), agentUID)
 }
 
-// commitDeletedProcessPane writes a restorable row back. An Agent that holds a
-// Pane row, or has nothing to restore from, is left as it is.
+// commitDeletedProcessPane writes a restorable row back, right before the first
+// effect of a resume or relaunch that found it. An Agent that holds a Pane row is
+// left as it is. Evidence that no longer restores the row refuses, and ctx bounds
+// the wait for the Registry lock.
 func (c *Client) commitDeletedProcessPane(ctx context.Context, agentUID string) error {
 	reg, err := resources.Load(c.paths)
 	if err != nil {
 		return resourceRefusal(err)
 	}
-	_, _, err = c.deletedProcessPane(ctx, reg, agentUID, true)
-	return err
+	if len(reg.PanesOf(agentUID)) != 0 {
+		return nil
+	}
+	err = mutationruntime.RestoreDeletedProcessPane(ctx, store.PathFor(c.paths.StateDir), agentUID)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, processhost.ErrResumeRefused):
+		return &Refusal{Code: Code(mutationruntime.ProcessResumeNotResumable), AgentUID: agentUID, message: err.Error(), cause: err}
+	case ctx.Err() != nil && errors.Is(err, ctx.Err()):
+		return err
+	}
+	return resumeRefusal(err)
 }
 
 // deletedProcessPaneRefusal is the refusal for an Agent that records a deleted

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"strings"
 
 	"github.com/crevissepartners/projmux/internal/cli"
@@ -17,7 +18,7 @@ func (c *agentCommand) deletedProcessPane(registry coremetadata.Registry, agentU
 	if state != mutationruntime.DeletedProcessPaneRestorable || !commit {
 		return projected, state, nil
 	}
-	if err := mutationruntime.RestoreDeletedProcessPane(c.messagePaths.registryPath, agentUID); err != nil {
+	if err := mutationruntime.RestoreDeletedProcessPane(context.Background(), c.messagePaths.registryPath, agentUID); err != nil {
 		return registry, state, MapMetadataError(err)
 	}
 	reloaded, err := c.loadRegistry()
@@ -31,7 +32,7 @@ func (c *agentCommand) deletedProcessPane(registry coremetadata.Registry, agentU
 // request that cannot run on the restored process Pane whatever the Registry
 // holds. Later refusals, such as a missing provider binary, can still leave the
 // restored Offline row behind.
-func refuseResumeBeforeRestore(flags resourceQueryFlags, projected coremetadata.Registry, agentUID string, dialogueReplyOnly, waitForPeer bool, prompt []string) error {
+func refuseResumeBeforeRestore(flags resourceQueryFlags, projected coremetadata.Registry, agentUID, model, effort string, dialogueReplyOnly, waitForPeer bool, prompt []string) error {
 	mode, err := resolveLifecycleProjection("agent resume", flags.output)
 	if err != nil {
 		return usageError(err.Error())
@@ -46,10 +47,13 @@ func refuseResumeBeforeRestore(flags resourceQueryFlags, projected coremetadata.
 		return usageError("agent resume: process agents do not support --dialogue-reply-only")
 	}
 	agent, ok := projected.Agent(agentUID)
-	if ok && !waitForPeer && agent.Spec.Provider == aiModeClaude && strings.TrimSpace(strings.Join(prompt, " ")) == "" {
+	if !ok {
+		return nil
+	}
+	if !waitForPeer && agent.Spec.Provider == aiModeClaude && strings.TrimSpace(strings.Join(prompt, " ")) == "" {
 		return usageError("agent resume: process Claude requires -- <prompt>; stream-json emits init only after the first user frame")
 	}
-	return nil
+	return requireLaunchOptions("agent resume", agent.Spec.Provider, model, effort, false, "nothing was changed")
 }
 
 // previewingDeletedProcessPane returns a per-call copy whose registry reads

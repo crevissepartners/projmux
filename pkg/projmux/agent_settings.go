@@ -9,6 +9,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/config"
 	"github.com/crevissepartners/projmux/internal/core/agentsettings"
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	runtime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"github.com/crevissepartners/projmux/internal/services/resources"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
@@ -70,7 +71,7 @@ func (c *Client) ReadAgentSettings(ctx context.Context, q core.ReadAgentSettings
 	slices.Sort(uids)
 	uids = slices.Compact(uids)
 	paths := c.paths
-	reader := agentSettingsReader{registry: reg, paths: func() (config.Paths, error) { return paths, nil }, planner: newMemoPromptPlanner(newAgentSettingsPlanner(paths))}
+	reader := agentSettingsReader{registry: reg, registryPath: store.PathFor(paths.StateDir), paths: func() (config.Paths, error) { return paths, nil }, planner: newMemoPromptPlanner(newAgentSettingsPlanner(paths))}
 	out := core.ReadAgentSettingsResult{Agents: make([]core.AgentSettingsResolution, 0, len(uids))}
 	for _, uid := range uids {
 		if err := ctx.Err(); err != nil {
@@ -83,8 +84,11 @@ func (c *Client) ReadAgentSettings(ctx context.Context, q core.ReadAgentSettings
 
 type agentSettingsReader struct {
 	registry metadata.Registry
-	paths    func() (config.Paths, error)
-	planner  runtime.RelaunchPromptPlanner
+	// registryPath locates the retirement evidence of an Agent whose headless
+	// Pane row was deleted.
+	registryPath string
+	paths        func() (config.Paths, error)
+	planner      runtime.RelaunchPromptPlanner
 }
 
 // resolve is one Agent's plain relaunch settings. The refusal tokens are the
@@ -94,13 +98,19 @@ func (r agentSettingsReader) resolve(uid string) core.AgentSettingsResolution {
 	if !ok {
 		return core.AgentSettingsResolution{AgentUID: uid, Unavailable: string(CodeResourceNotFound)}
 	}
-	out := core.AgentSettingsResolution{AgentUID: uid, Provider: runtime.RelaunchAgentProvider(*agent), Host: runtime.RelaunchCurrentHost(r.registry, uid)}
+	// The host is the one a relaunch finds, with a restorable Pane row counted
+	// in memory.
+	registry, deleted := runtime.ProjectDeletedProcessPane(r.registry, r.registryPath, uid)
+	out := core.AgentSettingsResolution{AgentUID: uid, Provider: runtime.RelaunchAgentProvider(*agent), Host: runtime.RelaunchCurrentHost(registry, uid)}
 	if out.Provider != "claude" && out.Provider != "codex" {
 		return out
 	}
 	unavailable := func(reason string) core.AgentSettingsResolution {
 		out.Unavailable = reason
 		return out
+	}
+	if deleted == runtime.DeletedProcessPaneUnproven {
+		return unavailable(runtime.ProcessResumeNotResumable)
 	}
 	window, ok := r.registry.Window(agent.Metadata.OwnerUID())
 	if !ok {

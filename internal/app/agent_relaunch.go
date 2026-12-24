@@ -143,7 +143,10 @@ var relaunchTokens = agentRestartTokens{
 // Nothing is written before the stop. The settings are recorded by the rebind
 // transaction, the way `agent resume --model/--effort` records them, so a
 // launch that fails records none of them. Every refusal happens before any
-// change and leaves no trace.
+// change and leaves no trace. The one exception is an Agent whose headless Pane
+// row was deleted: the relaunch is planned on the restorable row in memory, and
+// the row is written back once that plan succeeds, so a later refusal or a failed
+// launch can leave that Offline row.
 //
 // A stop that reports an error is not taken at its word, because `delete
 // pane` can fail after the Pane is already gone: the Registry and the exact
@@ -185,12 +188,10 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) erro
 		if request.dryRun {
 			c, registry = c.previewingDeletedProcessPane(agent.Metadata.UID), projected
 		} else {
-			// Refuse what the arguments alone decide before the row is written back.
-			if err := refuseRelaunchDetach(projected, *agent, request); err != nil {
+			// Plan the whole relaunch on the projection first, so that a refusal
+			// of the plan is made before the row is written back.
+			if err := c.previewingDeletedProcessPane(agent.Metadata.UID).previewRelaunch(projected, agent.Clone(), request); err != nil {
 				return err
-			}
-			if request.host == "tmux" && len(request.prompt) > 0 {
-				return usageError("agent relaunch: a first prompt applies only to process agents; nothing was changed")
 			}
 			if registry, _, err = c.deletedProcessPane(registry, agent.Metadata.UID, true); err != nil {
 				return err

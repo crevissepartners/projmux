@@ -349,7 +349,9 @@ func splitResumePrompt(fs *flag.FlagSet, args []string) (head, prompt []string) 
 //
 // Every refusal below happens against a read-only registry snapshot, so a failed
 // resume opens no transaction, creates no tmux object, and starts no
-// conversation of any kind.
+// conversation of any kind. The one exception is an Agent whose headless Pane row
+// was deleted: the row is written back before the process resume runs, so a
+// refusal made after the arguments are judged can leave that Offline row.
 func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error {
 	const spelling = "agent resume"
 
@@ -410,7 +412,7 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error 
 	}
 	if state == mutationruntime.DeletedProcessPaneRestorable {
 		// Refuse what the arguments alone decide before the row is written back.
-		if err := refuseResumeBeforeRestore(flags, projected, agent.Metadata.UID, *dialogueReplyOnly, *waitForPeer, prompt); err != nil {
+		if err := refuseResumeBeforeRestore(flags, projected, agent.Metadata.UID, *model, *effort, *dialogueReplyOnly, *waitForPeer, prompt); err != nil {
 			return err
 		}
 		if registry, _, err = c.deletedProcessPane(registry, agent.Metadata.UID, true); err != nil {

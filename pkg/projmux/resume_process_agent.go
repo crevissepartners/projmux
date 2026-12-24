@@ -11,6 +11,7 @@ import (
 	m "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
+	"github.com/crevissepartners/projmux/internal/services/resources"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
@@ -71,6 +72,19 @@ func (c *Client) resumeProcessAgent(ctx context.Context, req core.ResumeAgentReq
 	wire.HostLostPolicy = string(req.HostLost)
 	if req.Prompt != "" {
 		wire.Prompt = mutationruntime.ProcessResumeFirstFrame{Kind: "user", Text: req.Prompt}
+	}
+	if req.Model != "" || req.Effort != "" {
+		// The owner refuses these only once it reads the Pane row, so refuse them
+		// here, with its code and wording, before a deleted row is written back.
+		disk, err := resources.Load(c.paths)
+		if err != nil {
+			return result, resourceRefusal(err)
+		}
+		if len(disk.PanesOf(agent.Metadata.UID)) == 0 {
+			if err := (mutationruntime.AgentInputFields{}).RequireLaunchOptions("agent resume", agent.Spec.Provider, req.Model, req.Effort, false, "nothing was changed"); err != nil {
+				return result, &Refusal{Code: CodeResumeRequestInvalid, AgentUID: agent.Metadata.UID, message: err.Error(), cause: err}
+			}
+		}
 	}
 	if err := c.commitDeletedProcessPane(ctx, agent.Metadata.UID); err != nil {
 		return result, err

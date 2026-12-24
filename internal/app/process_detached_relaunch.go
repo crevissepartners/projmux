@@ -40,9 +40,9 @@ func detachedRelaunchSession(ctx context.Context) *processDetachedRelaunchSessio
 	return session
 }
 
-func (c *agentCommand) runDetachedProcessRelaunch(reg coremetadata.Registry, target coremetadata.Agent, request agentRelaunchRequest, stdout, stderr io.Writer) error {
-	// The public planner rejects unsupported destinations and validates the source
-	// before a launcher exists. The owner repeats admission with the original caller.
+// previewRelaunch runs request as a dry run and returns what it would refuse.
+// It writes nothing.
+func (c *agentCommand) previewRelaunch(reg coremetadata.Registry, target coremetadata.Agent, request agentRelaunchRequest) error {
 	preview := request
 	preview.dryRun = true
 	var planned agentHostTransferResult
@@ -56,6 +56,15 @@ func (c *agentCommand) runDetachedProcessRelaunch(reg coremetadata.Registry, tar
 	}
 	if planned.Result.ConfirmationRequired && !request.yes {
 		return usageError(fmt.Sprintf("agent relaunch: agent/%s is %s with interaction %s; restarting would cut that turn; re-run with --yes (%s); nothing was changed", target.Metadata.Name, target.Status.Phase, planned.Result.Interaction, relaunchReasonAgentBusy))
+	}
+	return nil
+}
+
+func (c *agentCommand) runDetachedProcessRelaunch(reg coremetadata.Registry, target coremetadata.Agent, request agentRelaunchRequest, stdout, stderr io.Writer) error {
+	// The public planner rejects unsupported destinations and validates the source
+	// before a launcher exists. The owner repeats admission with the original caller.
+	if err := c.previewRelaunch(reg, target, request); err != nil {
+		return err
 	}
 	if c.rebind == nil || c.rebind.create == nil {
 		return errors.New("agent relaunch: process launcher unavailable")

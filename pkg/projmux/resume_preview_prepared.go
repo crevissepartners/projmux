@@ -82,10 +82,7 @@ func (c *Client) previewPreparedResume(ctx context.Context, prepared *PreparedRe
 	}
 	reg := prepared.registry
 	if !process {
-		projected, state, err := c.deletedProcessPane(ctx, reg, agent.Metadata.UID, false)
-		if err != nil {
-			return core.AgentResumePreview{}, err
-		}
+		projected, state := c.deletedProcessPane(reg, agent.Metadata.UID)
 		if state == mutationruntime.DeletedProcessPaneNone {
 			return core.AgentResumePreview{}, resumeDryRunNeedsProcess(agent.Metadata.UID)
 		}

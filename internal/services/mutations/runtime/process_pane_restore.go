@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 
 	m "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -53,14 +54,22 @@ func ProjectDeletedProcessPane(reg m.Registry, registryPath, agentUID string) (m
 }
 
 // RestoreDeletedProcessPane commits the projection of ProjectDeletedProcessPane
-// in one Registry transaction. Only a direct resume or relaunch calls it.
-// Concurrent callers leave one row: the second finds it and changes nothing.
-func RestoreDeletedProcessPane(registryPath, agentUID string) error {
-	_, _, err := metadata.NewStore(registryPath).UpdateConvergent(func(working *m.Registry) error {
+// in one Registry transaction. Only a direct resume or relaunch calls it, for an
+// Agent it read as restorable. The evidence is judged again under the lock: the
+// call succeeds when it restores the row or the Agent already holds its process
+// Pane, as the second of two concurrent callers does, and otherwise refuses with
+// DeletedProcessPaneRefusal, so the caller never goes on as for a tmux Agent.
+// ctx bounds the wait for the lock; nothing is written once it has ended.
+func RestoreDeletedProcessPane(ctx context.Context, registryPath, agentUID string) error {
+	_, _, err := metadata.NewStore(registryPath).UpdateConvergentContext(ctx, func(working *m.Registry) error {
 		if projected, state := ProjectDeletedProcessPane(*working, registryPath, agentUID); state == DeletedProcessPaneRestorable {
 			*working = projected
+			return nil
 		}
-		return nil
+		if pane, ambiguous := ProcessAgentPane(*working, agentUID); pane != nil && !ambiguous {
+			return nil
+		}
+		return DeletedProcessPaneRefusal(*working, agentUID)
 	})
 	return err
 }

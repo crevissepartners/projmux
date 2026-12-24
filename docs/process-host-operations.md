@@ -502,16 +502,20 @@ evidence of the last generation pairs with the Agent's last termination, and
 then runs on the process host as usual. `--dry-run`, `describe`, `get`, `list`
 and SDK previews never write the row back.
 
-Refusals the arguments alone decide, such as a Claude resume without a prompt,
-come before the row is written back. A later refusal, such as a missing provider
-binary, a profile or workspace problem, or a busy or self-target relaunch, can
-leave the restored Offline process Pane row in place, even where the message says
-nothing was changed. The Agent, its conversation and its Pane UID are as before
+Refusals the arguments alone decide, such as a Claude resume without a prompt, an
+invalid `--model` or `--effort`, or a tmux socket on a process relaunch, come
+before the row is written back. A relaunch is first planned as `--dry-run` plans
+it, so what the preview refuses leaves the Registry unchanged too. A later
+refusal, such as a missing provider binary or a failed launch, or a resume's
+profile or workspace problem, can leave the restored Offline process Pane row in
+place, even where the message says nothing was changed. The Agent, its conversation and its Pane UID are as before
 the deletion, and calling again keeps exactly that one row.
 
 When the deletion is recorded but no evidence pairs with it, resume and
 relaunch refuse with `process-resume-not-resumable` rather than start the Agent
-in tmux. When the Agent has a recorded conversation and is Offline or Failed,
+in tmux, also when the evidence disappears while the call waits for the Registry.
+The SDK deadline and cancellation cover that wait, and agent settings reads report
+the same host and refusal. When the Agent has a recorded conversation and is Offline or Failed,
 the refusal names `projmux agent relaunch uid:<agent> --host tmux`, which moves
 it to tmux on request. An Agent with neither a record nor evidence is treated
 as a tmux Agent, as before. Opening the Agent in a tmux Pane clears the record.
