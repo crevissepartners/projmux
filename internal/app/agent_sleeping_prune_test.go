@@ -186,10 +186,97 @@ func TestPruneProjectRereadsTheClaimBeforeDeleting(t *testing.T) {
 			f.writeClaim(t, nil)
 		}
 	}, "--yes")
-	if passes != 2 || err == nil || !strings.Contains(err.Error(), "nothing was deleted") {
+	if passes != 2 || err == nil || !strings.Contains(err.Error(), "(agent=sleeping); nothing was deleted") {
 		t.Fatalf("passes=%d err=%v:\n%s", passes, err, out)
 	}
 	if !f.agentExists(t) {
 		t.Fatal("an Agent claimed after the listing was deleted")
+	}
+}
+
+// change writes one Registry edit under the fixture's state root.
+func (f sleepingAgentFixture) change(t *testing.T, edit func(*coremetadata.Agent, *coremetadata.Pane)) {
+	t.Helper()
+	if _, err := store.NewStore(f.path).Update(func(reg *coremetadata.Registry) error {
+		agent, _ := reg.Agent(f.agent)
+		pane, _ := reg.Pane(f.claim.Binding.PaneUID)
+		edit(agent, pane)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A process Agent that is waking or working keeps its Project by phase alone,
+// and the listing says so: a record left Running by a lost host is then deleted
+// by name. A tmux Agent is judged as before.
+func TestPruneProjectKeepsProjectsOfActiveProcessAgents(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name    string
+		phase   coremetadata.AgentPhase
+		claim   func(*deferredClaimRecord)
+		noClaim bool
+		damaged bool
+		tmux    bool
+		line    string
+	}{
+		// The resume reservation: Pending, a new binding, the input still held.
+		{name: "reserved", phase: coremetadata.PhasePending, claim: func(r *deferredClaimRecord) {
+			r.Inflight, r.Binding.Generation = "message-selected", "reserved-before"
+		}, line: "agent=pending"},
+		{name: "delivered", phase: coremetadata.PhaseRunning, line: "agent=running"},
+		{name: "no claim", phase: coremetadata.PhaseRunning, noClaim: true, line: "agent=running"},
+		{name: "damaged claim", phase: coremetadata.PhaseRunning, damaged: true, line: "agent=running"},
+		{name: "tmux", phase: coremetadata.PhaseRunning, noClaim: true, tmux: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			f := newSleepingAgentFixture(t)
+			switch {
+			case test.damaged:
+				f.damageClaim(t)
+			case !test.noClaim:
+				f.writeClaim(t, test.claim)
+			}
+			f.change(t, func(agent *coremetadata.Agent, pane *coremetadata.Pane) {
+				agent.Status.Phase = test.phase
+				if test.tmux {
+					pane.Spec.Runtime.Kind, pane.Status.ProcessSession = coremetadata.RuntimeTmux, nil
+				}
+			})
+			for _, args := range [][]string{nil, {"--yes"}} {
+				out, err := f.pruneProjects(nil, args...)
+				if err != nil {
+					t.Fatalf("%v: %v", args, err)
+				}
+				listed := strings.Contains(out, "delete 1 project") || strings.Contains(out, "deleted 1 project")
+				kept := strings.Contains(out, "  kept project/") && strings.Contains(out, "uid="+f.project+" "+test.line+"\n")
+				if listed != test.tmux || (!test.tmux && !kept) {
+					t.Fatalf("%v:\n%s", args, out)
+				}
+			}
+			if f.agentExists(t) == test.tmux {
+				t.Fatalf("Agent exists=%t after --yes", !test.tmux)
+			}
+		})
+	}
+}
+
+// An Agent woken after the listing refuses the whole run and names why.
+func TestPruneProjectRereadsThePhaseBeforeDeleting(t *testing.T) {
+	t.Parallel()
+	f := newSleepingAgentFixture(t)
+	passes := 0
+	out, err := f.pruneProjects(func() {
+		if passes++; passes == 1 {
+			f.change(t, func(agent *coremetadata.Agent, _ *coremetadata.Pane) { agent.Status.Phase = coremetadata.PhaseRunning })
+		}
+	}, "--yes")
+	if passes != 2 || err == nil || !strings.Contains(err.Error(), "(agent=running); nothing was deleted") {
+		t.Fatalf("passes=%d err=%v:\n%s", passes, err, out)
+	}
+	if !f.agentExists(t) {
+		t.Fatal("an Agent woken after the listing was deleted")
 	}
 }
