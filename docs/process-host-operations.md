@@ -519,6 +519,13 @@ peers' messages. This needs the same live claim, matching the Registry and not
 being stopped. The waiting Agent still cannot send to any other Agent, and
 `--reply-to` on its own message stays refused.
 
+When a held message cannot wake the Agent, because the resume fails or the
+message deadline passes during it, its receipt ends as `failed` or `expired`
+and a `Process attention error` notification is queued for a person. The notice
+carries no message text. It lists as inactive, since no live generation backs
+it, and `projmux notification ack <id>` removes it. A resume a person stopped
+queues no notice.
+
 A second claimant or ordinary resume is refused with `process-resume-owned`.
 Without a live claim, sending to an Offline Agent keeps its existing refusal.
 Claims use the exact OS process identity and a private state file; a restarted

@@ -218,6 +218,7 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 			if applyErr == nil {
 				err = errors.Join(err, claim.markInflight(""))
 			}
+			claim.pushWakeFailureNotice()
 		}
 		return result, err
 	}
