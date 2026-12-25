@@ -116,7 +116,24 @@ func (h *Host) ResumeClaude(ctx context.Context, launch Launch, record SessionRe
 	return p, nil
 }
 
-func (p *Handle) initializeResume(ctx context.Context) error {
+// ErrResumeInputUnknown marks a failed resume whose provider may already hold
+// the new input, so sending it again could deliver it twice.
+var ErrResumeInputUnknown = errors.New("resume input outcome is unknown")
+
+// unknownResumeInput keeps the failure's text and causes.
+type unknownResumeInput struct{ error }
+
+func (e unknownResumeInput) Unwrap() error        { return e.error }
+func (e unknownResumeInput) Is(target error) bool { return target == ErrResumeInputUnknown }
+
+// initializeResume treats every failure from the write on as unknown: a partial
+// or cancelled write cannot be disproved.
+func (p *Handle) initializeResume(ctx context.Context) (err error) {
+	defer func() {
+		if err != nil {
+			err = unknownResumeInput{err}
+		}
+	}()
 	b := p.launch.Binding
 	s, _ := p.Observe(b)
 	a := Authority{Binding: b, Connection: s.Connection, Session: s.Session}

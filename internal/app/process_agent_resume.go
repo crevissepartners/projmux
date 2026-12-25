@@ -52,6 +52,9 @@ type processAgentResumeResult struct {
 	reservedSettings        *agentSettingsLaunch
 	settingsReady           bool
 	deferredSynchronization *processResumeSynchronization
+	// inputHandedOff means the provider may have the first frame, so a failure
+	// after it is not a refusal.
+	inputHandedOff bool
 }
 
 func newProcessAgentResumeRequest(opts processAgentResumeOptions) (processAgentResumeRequest, error) {
@@ -350,6 +353,7 @@ func (r *processAgentResumeResult) startClaudeResume(ctx context.Context, host *
 		r.Handle = handle
 	}
 	r.settingsReady = err == nil
+	r.inputHandedOff = err == nil || errors.Is(err, processhost.ErrResumeInputUnknown)
 	return err
 }
 
@@ -387,7 +391,9 @@ func (r *processAgentResumeResult) startCodexResume(ctx context.Context, host *p
 		// Only the operator's own text may register a goal; a peer's never does.
 		deliver = endpoint.handle.OperatorDeliver
 	}
-	_, err = deliver(ctx, processhost.Authority{Binding: r.Binding, Connection: snapshot.Connection, Session: snapshot.Session}, r.Binding.Operation+"-resume", frame.Text)
+	delivery, err := deliver(ctx, processhost.Authority{Binding: r.Binding, Connection: snapshot.Connection, Session: snapshot.Session}, r.Binding.Operation+"-resume", frame.Text)
+	// Only an explicit server refusal proves that a written frame was not taken.
+	r.inputHandedOff = err == nil || (delivery.WriteAttempted && !codexappserver.IsResponseError(err))
 	return err
 }
 

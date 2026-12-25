@@ -521,7 +521,10 @@ being stopped. The waiting Agent still cannot send to any other Agent, and
 
 When a held message cannot wake the Agent, because the resume fails or the
 message deadline passes during it, its receipt ends as `failed` or `expired`
-and a `Process attention error` notification is queued for a person. The notice
+and a `Process attention error` notification is queued for a person. Once the
+provider may have been given the text, the receipt is `failed` with an unknown
+outcome and nothing sends it again; only an explicit provider refusal stays a
+known failure. The notice
 carries no message text. It lists as inactive, since no live generation backs
 it, and `projmux notification ack <id>` removes it. A resume a person stopped
 queues no notice.

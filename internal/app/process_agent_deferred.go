@@ -195,7 +195,7 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 			first.HandoffObserved = current.HandoffObserved
 			first.Delivery = current.Delivery
 		}
-		undispatched := first == nil || (!first.HandoffObserved && !first.Delivery.OutcomeUnknown && !first.Delivery.State.Terminal())
+		undispatched := first == nil || (!result.inputHandedOff && !first.HandoffObserved && !first.Delivery.OutcomeUnknown && !first.Delivery.State.Terminal())
 		if noChild && cancelled != nil && result.previousRecord == nil && undispatched {
 			if first != nil {
 				if clearErr := claim.markInflight(""); clearErr != nil {
@@ -207,7 +207,7 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 		}
 		if first != nil {
 			kind, reason := coremessage.EventFail, processResumeRefused
-			unknown := first.HandoffObserved || first.Delivery.OutcomeUnknown
+			unknown := result.inputHandedOff || first.HandoffObserved || first.Delivery.OutcomeUnknown
 			if unknown {
 				reason = "provider-handoff-outcome-unknown"
 			} else if resumeCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
