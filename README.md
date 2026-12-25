@@ -101,10 +101,11 @@ Templates and naming conventions are in
 make build
 make fmt
 make fix
-make test
+make test   # full suite; CI runs it on every pull request
 ```
 
-See [Testing](docs/testing.md), [Architecture](docs/architecture.md), and
+Before pushing, run only the [Local checks](AGENTS.md#commands) for what you
+changed. See [Testing](docs/testing.md), [Architecture](docs/architecture.md), and
 [Repo Layout](docs/repo-layout.md).
 
 Pull requests are accepted from maintainers only. Everyone else, please open an issue.

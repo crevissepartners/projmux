@@ -295,6 +295,38 @@ for a shorter critical path; runner time and wall time must be measured separate
   focused fixture, and `make fix` runs the complete deadcode gate after
   `go fix`.
 
+## Static contracts by changed path
+
+The [Local checks](../AGENTS.md#commands) include the static contracts that read
+what you changed. CI runs every contract on every pull request, so this table
+only shortens the feedback loop. A change no row names, such as documentation
+only, needs none of them.
+
+| Changed | Run |
+| --- | --- |
+| `.github/workflows/ci.yml` | `make ci-contract release-contract test-e2e-shards test-e2e-residual-policy` |
+| `.github/workflows/release*.yml` | `make release-contract` (`release.yml`: also `test-e2e-shards`) |
+| `.github/workflows/installed-codex.yml` | `make ci-contract` |
+| `Makefile` | `make ci-contract fmt-contract build-vcs-contract test-e2e-shards` |
+| `release-please-config.json`, `.release-please-manifest.json`, `package.json`, `npm/`, `scripts/package-npm.sh` | `make release-contract` |
+| any `*.sh` under `test/` | `make e2e-pipe-contract` |
+| `test/lib/smoke.sh` | `make smoke-assert-contract e2e-evidence-contract e2e-terminal-line-contract e2e-traceback-guard-contract test-e2e-reliability test-e2e-shards` |
+| `test/lib/table.sh` | `make smoke-assert-contract` |
+| `test/e2e/linux-smoke.sh` | `make test-e2e-reliability test-e2e-shards` |
+| `test/e2e/linux-shards.tsv` | `make test-e2e-shards test-e2e-residual-policy` |
+| `test/e2e/quarantine.tsv`, `test/e2e/residual-observations.tsv` | `make test-e2e-residual-policy` |
+| `scripts/e2e-evidence.py` | `make e2e-evidence-contract test-e2e-reliability test-e2e-shards` |
+| `scripts/e2e-first-failure.py` | `make e2e-evidence-contract test-e2e-reliability` |
+| `scripts/test-e2e-admission.sh` | `make e2e-admission-contract test-e2e-shards` |
+| `scripts/test-docker-run.sh` | `make docker-workspace-contract test-e2e-reliability test-e2e-shards` |
+| `scripts/test-e2e-docker.sh` | `make docker-workspace-contract test-e2e-shards` |
+| `test/docker/Dockerfile`, `go.mod`, `go.sum` | `make docker-workspace-contract` (`go.mod`: also `ci-contract`) |
+| `scripts/build-vcs-flag.sh` | `make build-vcs-contract` |
+| `scripts/unit-shards.py`, `scripts/required-gate.py`, `scripts/test-process-host-cli.py`, `scripts/agent-dialogue*` | `make ci-contract` (`agent-dialogue-version-stress.sh`: also `test-e2e-shards`) |
+| `.security/`, `scripts/security-*-pin.py`, `test/security-contract.sh`, an added or removed Go package, a new 64-hex literal under `test/` or `scripts/` | `make security-pin-contract` |
+| `scripts/deadcode_baseline.py` | `make deadcode-contract` |
+| `pkg/projmux`, `internal/tools/sdkboundary`, `test/sdk` | `make test-sdk-boundary` |
+
 ## Security gates
 
 - `make security` runs three groups in parallel; CI runs each as its own job: `make security-go` (govulncheck, gosec), `make security-static` (staticcheck), `make security-policy` (gitleaks, actionlint, shellcheck).

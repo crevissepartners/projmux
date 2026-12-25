@@ -24,7 +24,7 @@ with `!` or add a `BREAKING CHANGE:` footer. -->
 - Out of scope (and follow-ups):
 
 ## Verification
-- [ ] Local checks: `make fmt` → `make fix` → `make test`
+- [ ] Local checks: `make fmt` → `make fix` → `go test` on changed packages → related static contracts
 - [ ] CI checks on the same head: required `Format`, `Unit Tests`, `NPM Packages`, `Integration Tests`, `E2E Tests`, and aggregate `Test` green
 - [ ] Manual steps (if relevant):
 - Globalization (check exactly one):
