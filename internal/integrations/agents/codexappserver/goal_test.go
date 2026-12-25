@@ -97,14 +97,16 @@ func TestMarkedReplyKeepsItsWirePosition(t *testing.T) {
 		want  []string
 	}{
 		{"marked set", goalReply, func(ctx context.Context, c *Client) error {
-			return c.SetUserThreadGoal(ctx, "thread", "o", 7)
+			_, err := c.SetUserThreadGoal(ctx, "thread", "o", 7)
+			return err
 		}, marked},
 		{"marked get", goalReply, func(ctx context.Context, c *Client) error {
 			_, err := c.ConfirmThreadGoal(ctx, "thread", 7)
 			return err
 		}, marked},
 		{"unmarked set", goalReply, func(ctx context.Context, c *Client) error {
-			return c.SetUserThreadGoal(ctx, "thread", "o", 0)
+			_, err := c.SetUserThreadGoal(ctx, "thread", "o", 0)
+			return err
 		}, unmarked},
 		{"plain get", goalReply, func(ctx context.Context, c *Client) error {
 			_, err := c.ThreadGoal(ctx, "thread")
@@ -114,7 +116,7 @@ func TestMarkedReplyKeepsItsWirePosition(t *testing.T) {
 			return c.PauseThreadGoal(ctx, "thread")
 		}, unmarked},
 		{"refused set", refusal, func(ctx context.Context, c *Client) error {
-			if err := c.SetUserThreadGoal(ctx, "thread", "o", 7); !IsResponseError(err) {
+			if _, err := c.SetUserThreadGoal(ctx, "thread", "o", 7); !IsResponseError(err) {
 				return fmt.Errorf("refused set: %w", err)
 			}
 			return nil
@@ -156,7 +158,10 @@ func TestCancelledMarkedRequestLeavesNoMark(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- client.SetUserThreadGoal(ctx, "thread", "o", 7) }()
+	go func() {
+		_, err := client.SetUserThreadGoal(ctx, "thread", "o", 7)
+		done <- err
+	}()
 	<-read
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
@@ -184,7 +189,7 @@ func TestMarkedReplyTakesNoBacklogSlot(t *testing.T) {
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if err := client.SetUserThreadGoal(ctx, "thread", "o", 7); err != nil {
+			if _, err := client.SetUserThreadGoal(ctx, "thread", "o", 7); err != nil {
 				t.Fatal(err)
 			}
 			// Its reply is behind every frame above: the connection still answers.

@@ -52,6 +52,10 @@ func (g *codexFixtureGoal) answer(mode, method string, id, raw json.RawMessage, 
 	}
 	var p struct{ Objective, Status string }
 	_ = json.Unmarshal(raw, &p)
+	if p.Objective == "refused" {
+		_ = out.Encode(map[string]any{"id": id, "error": map[string]any{"code": -32600, "message": "refused"}})
+		return ""
+	}
 	if p.Objective != "" {
 		g.objective = p.Objective
 	}
@@ -371,6 +375,52 @@ func TestCodexConfirmedGoalMarksTurnResults(t *testing.T) {
 			})
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("continued turns: %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A second registration with no message since the first one's reply leaves the
+// first goal known when it is refused, and continues for itself when it is not.
+func TestCodexSecondGoalKeepsTheFirstReply(t *testing.T) {
+	for _, tc := range []struct {
+		name, second string
+		notices      []string
+	}{
+		{"refused", "refused", []string{"register.refused"}},
+		{"accepted", "other", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, log, notices := goalStart(t, "codex-goals-unannounced")
+			a := codexAuthority(c)
+			if err := c.OperatorTurn(context.Background(), a, "goal-input", "/goal hold"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.OperatorSteer(context.Background(), a, "second-goal", "/goal "+tc.second); err != nil {
+				t.Fatal(err)
+			}
+			if sets := goalSets(t, log); len(sets) != 2 || !slices.Equal(notices.all(), tc.notices) {
+				t.Fatalf("sets %v notices %v", sets, notices.all())
+			}
+			if _, err := c.OperatorSteer(context.Background(), a, "finish", "steps:end start goal=complete end"); err != nil {
+				t.Fatal(err)
+			}
+			var got []bool
+			observeUntil(t, c.handle, func(Snapshot) bool {
+				events, _, err := c.Events(binding(), 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = nil
+				for _, event := range events {
+					if event.Kind == "turn-result" {
+						got = append(got, event.GoalContinues)
+					}
+				}
+				return len(got) == 2
+			})
+			if !slices.Equal(got, []bool{true, false}) {
+				t.Fatalf("continued turns: %v", got)
 			}
 		})
 	}

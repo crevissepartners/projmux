@@ -52,11 +52,18 @@ func (c *Client) ConfirmThreadGoal(ctx context.Context, threadID string, mark ui
 }
 
 // SetUserThreadGoal makes objective the thread's active goal on a user's
-// behalf. Codex then continues the thread on its own until the goal stops. A
-// nonzero mark has the next notification carry the success reply; see
+// behalf. Codex then continues the thread on its own until the goal stops. It
+// returns the goal the reply names, or nil when the reply names none. A nonzero
+// mark has the next notification carry the success reply; see
 // Notification.Reply.
-func (c *Client) SetUserThreadGoal(ctx context.Context, threadID, objective string, mark uint64) error {
-	return c.request(ctx, mark, methodThreadGoalSet, threadGoalSetParams{ThreadID: threadID, Objective: objective, Status: GoalStatusActive, Origin: "user"}, nil)
+func (c *Client) SetUserThreadGoal(ctx context.Context, threadID, objective string, mark uint64) (*ThreadGoal, error) {
+	var result struct {
+		Goal *ThreadGoal `json:"goal"`
+	}
+	if err := c.request(ctx, mark, methodThreadGoalSet, threadGoalSetParams{ThreadID: threadID, Objective: objective, Status: GoalStatusActive, Origin: "user"}, &result); err != nil {
+		return nil, err
+	}
+	return result.Goal, nil
 }
 
 // PauseThreadGoal pauses the current goal. Read the goal first: the server
