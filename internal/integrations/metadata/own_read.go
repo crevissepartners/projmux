@@ -21,13 +21,16 @@ type OwnRecordUIDs struct {
 // OwnRecordsRead reads the Registry for a caller that judges only its own four
 // records, over and over. The file is read on every call. It is decoded again
 // only when the raw bytes of apiVersion, schemaVersion, or an element that
-// carries one of those UIDs differ from the last decode, so a change that only
-// touches other records costs no decode.
+// carries one of those UIDs differ from the last decode. An element carries a
+// UID wherever it names it, so a change to another record that names one of
+// them, such as a record that creator wrote, is decoded again too. Any other
+// change costs no decode.
 //
 // Its answer holds those four records and nothing else: another record reads as
 // absent, so a use it was not made for refuses instead of judging an old copy.
-// Damage confined to another record that leaves the file valid JSON is not seen
-// until the own records change.
+// When the bytes alone cannot settle the answer it holds the whole Registry
+// instead. Damage confined to a record that names none of the four UIDs and
+// leaves the file valid JSON is not seen until the own records change.
 type OwnRecordsRead struct {
 	store *Store
 	own   OwnRecordUIDs
@@ -76,6 +79,120 @@ func (r *OwnRecordsRead) Load() (coremetadata.Registry, error) {
 func (r *OwnRecordsRead) undecided() (coremetadata.Registry, error) {
 	r.kept, r.registry = false, coremetadata.Registry{}
 	return r.store.LoadDegradedReadOnlyReused()
+}
+
+// OwnRecordsGuard tells a caller that judges the whole Registry whether its own
+// four records are still those of bytes it has accepted, so that it may put the
+// next whole judgment off. It never answers with records and never decodes.
+type OwnRecordsGuard struct {
+	store *Store
+	own   OwnRecordUIDs
+
+	mu   sync.Mutex
+	kept bool
+	sum  [sha256.Size]byte
+}
+
+// OwnRecordsGuard returns one such guard, which keeps its own accepted digest.
+func (s *Store) OwnRecordsGuard(own OwnRecordUIDs) *OwnRecordsGuard {
+	return &OwnRecordsGuard{store: s, own: own}
+}
+
+// Unchanged reports whether apiVersion, schemaVersion, and every element that
+// carries an own UID are the bytes last kept. It is false whenever nothing is
+// kept or the bytes alone cannot settle it.
+func (g *OwnRecordsGuard) Unchanged() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.kept {
+		return false
+	}
+	data, err := os.ReadFile(g.store.path)
+	if err != nil {
+		return false
+	}
+	sum, _, ok := digestOwnRecords(data, g.own)
+	return ok && sum == g.sum
+}
+
+// Forget drops what is kept, as a refusal from elsewhere requires.
+func (g *OwnRecordsGuard) Forget() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.kept = false
+}
+
+// CheckWhole runs check, the caller's judgment of the whole Registry, and
+// reports its answer. check must read through LoadReadOnlyReused. The bytes
+// read before check are decoded and validated first, and the own records of
+// them are kept only when check passed and no reuse read in this process, its
+// own or another caller's, met other bytes meanwhile: check then judged those
+// very bytes. A refusal keeps nothing.
+func (g *OwnRecordsGuard) CheckWhole(check func() bool) bool {
+	g.Forget()
+	data, err := os.ReadFile(g.store.path)
+	if err != nil {
+		return check()
+	}
+	// check finds this decode, so priming it costs no second one. A failure
+	// leaves nothing to keep.
+	_, _ = g.store.LoadReadOnlyReused()
+	before, primed := g.decoded(data)
+	if !check() {
+		return false
+	}
+	if after, still := g.decoded(data); primed && still && before == after {
+		g.keep(data)
+	}
+	return true
+}
+
+// decoded reports whether the reuse decode is of data and passed Validate, and
+// the count of changes it has seen.
+func (g *OwnRecordsGuard) decoded(data []byte) (uint64, bool) {
+	entry, unlock, ok := g.validated(data)
+	if !ok {
+		return 0, false
+	}
+	defer unlock()
+	return entry.changes, true
+}
+
+// validated returns the locked reuse entry when its decode is of data and
+// passed Validate.
+func (g *OwnRecordsGuard) validated(data []byte) (*reusedRead, func(), bool) {
+	loaded, found := reusedReads.Load(g.store.path)
+	if !found {
+		return nil, nil, false
+	}
+	entry := loaded.(*reusedRead)
+	entry.mu.Lock()
+	if !entry.kept || !entry.validated || entry.sum != sha256.Sum256(data) {
+		entry.mu.Unlock()
+		return nil, nil, false
+	}
+	return entry, entry.mu.Unlock, true
+}
+
+// keep records the digest of data's own records when the decode of data holds
+// all four among the hashed elements.
+func (g *OwnRecordsGuard) keep(data []byte) {
+	sum, hashed, ok := digestOwnRecords(data, g.own)
+	if !ok {
+		return
+	}
+	entry, unlock, found := g.validated(data)
+	if !found {
+		return
+	}
+	_, ok = ownRecordsOnly(entry.registry, g.own, hashed)
+	unlock()
+	if !ok {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.kept, g.sum = true, sum
 }
 
 // The record lists an own digest covers, in the order of ownRecordLists.
@@ -199,7 +316,9 @@ func topLevelKey(raw []byte) (string, bool) {
 
 // ownRecordsOnly keeps the records carrying the own UIDs. ok is false when one
 // of them was not among the hashed elements: its UID is then written in a way
-// the byte search does not see, so a later change to it could go unnoticed.
+// the byte search does not see, so a later change to it could go unnoticed. It
+// is false too when a list holds no record of its own UID, which another
+// record's mention of the UID would otherwise hide from the byte search.
 func ownRecordsOnly(registry coremetadata.Registry, own OwnRecordUIDs, hashed ownHashed) (coremetadata.Registry, bool) {
 	ok := true
 	out := coremetadata.Registry{APIVersion: registry.APIVersion, SchemaVersion: registry.SchemaVersion, UpdatedAt: registry.UpdatedAt}
@@ -230,5 +349,6 @@ func ownRecordsOnly(registry coremetadata.Registry, own OwnRecordUIDs, hashed ow
 			out.Agents = append(out.Agents, agent)
 		}
 	}
+	ok = ok && len(out.Projects) > 0 && len(out.Windows) > 0 && len(out.Panes) > 0 && len(out.Agents) > 0
 	return out, ok
 }
