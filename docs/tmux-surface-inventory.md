@@ -127,11 +127,10 @@ integration or e2e coverage when live tmux behavior changes.
 Changes to this surface should preserve the repository validation order:
 
 1. focused unit tests for the affected semantic helper or typed client;
-2. `make fmt`;
-3. `make fix`;
-4. `make test`;
-5. `make test-integration`;
-6. `make test-e2e`.
+2. the other [Local checks](../AGENTS.md#commands) for what changed (`make fmt`,
+   `make fix`, changed-package `go test`, related static contracts);
+3. the CI checks on the published head, which run the full unit, integration,
+   and e2e suites.
 
 Live tests must use isolated tmux sockets and must validate returned ids or
 queried server state rather than pane ordering, screen content, or `send-keys`

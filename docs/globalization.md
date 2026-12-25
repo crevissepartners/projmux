@@ -465,6 +465,5 @@ Audit operation:
 
 - Run `GOCACHE=/tmp/projmux-go-cache go test ./internal/i18n` after changing
   i18n helpers, catalog data, migrated UI strings, or locale policy.
-- For broader validation, continue to run the standard repo gates in order:
-  `make fmt`, `make fix`, `make test`, `make test-integration`, and
-  `make test-e2e` where applicable.
+- Before pushing, run the [Local checks](../AGENTS.md#commands). CI runs the
+  full unit, integration, and e2e suites on every pull request.
