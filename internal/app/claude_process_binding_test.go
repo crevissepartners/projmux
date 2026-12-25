@@ -80,7 +80,14 @@ def emit(frame):
 def hook(route,payload,env=None):
  p=subprocess.run([os.environ['PMX_TEST_PROCESS_BINARY'],'internal',route],input=json.dumps(payload).encode(),env=env or os.environ,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
  if p.returncode or p.stdout or p.stderr: raise Exception((route,p.returncode,p.stdout,p.stderr))
+# Written once the first SessionStart hook's Wait has returned; proof waits for
+# it. An earlier run's mark is removed first, before this run can register.
+session_start_waited=os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'session-start-wait-complete')
+try: os.remove(session_start_waited)
+except FileNotFoundError: pass
 hook('claude-endpoint-register',{'hook_event_name':'SessionStart','session_id':'process-session'})
+with open(session_start_waited,'w') as completed:
+ completed.write('complete\n')
 def messages():
  while True:
   c,_=s.accept();f=c.makefile('rb');a=json.loads(f.readline());m=json.loads(f.readline());assert a['token']=='fixture-token';assert f.readline()==b''
@@ -144,6 +151,10 @@ type processClaudeFixture struct {
 	control            *claudeProcessControl
 	// registryChecks counts the host's Registry ownership transactions.
 	registryChecks *atomic.Int64
+
+	// marksSessionStart is set when the provider script writes the mark
+	// processClaudeLeaseHookWaitComplete reads; proof then waits for it.
+	marksSessionStart bool
 }
 
 func newProcessClaudeFixture(t *testing.T, command func(string, string) processhost.Command) *processClaudeFixture {
@@ -299,6 +310,7 @@ func newProcessClaudeFixtureWithOwnerContext(t *testing.T, command func(string, 
 	questions := agentquestion.NewStore(filepath.Join(root, "answers"))
 	approvals := agentapproval.NewStore(filepath.Join(root, "answers"))
 	f := &processClaudeFixture{root: root, binary: binary, path: path, binding: b, handle: handle, host: host, store: store, registryChecks: registryChecks}
+	f.marksSessionStart = strings.Contains(strings.Join(cmd.Args, "\x00"), "session-start-wait-complete")
 	f.control = &claudeProcessControl{handle: handle, binding: b, questions: questions, approvals: approvals, questionWindow: time.Minute, approvalWindow: time.Minute, now: time.Now}
 	return f
 }
@@ -330,6 +342,11 @@ func (f *processClaudeFixture) turn(t *testing.T, id, prompt string) {
 		t.Fatal(err)
 	}
 }
+
+// proof waits until the registration is discoverable and, for a provider that
+// marks it, until SessionStart's hook has been waited for: the helper changes
+// parents when the hook exits, and its process identity read before then is
+// refused.
 func (f *processClaudeFixture) proof(t *testing.T, prepared ...func() bool) claudeProcessProof {
 	t.Helper()
 	s := f.wait(t, func(s processhost.Snapshot) bool {
@@ -342,7 +359,9 @@ func (f *processClaudeFixture) proof(t *testing.T, prepared ...func() bool) clau
 			return false
 		}
 		_, ok := discoverProcessClaudeProof(f.path, reg, f.binding.Agent)
-		return ok
+		// Read the mark after the registration: a registration of this run
+		// means the earlier run's mark is already removed.
+		return ok && (!f.marksSessionStart || processClaudeLeaseHookWaitComplete(f.root))
 	})
 	process, _, err := localipc.Process(s.PID)
 	if err != nil {
@@ -1199,7 +1218,7 @@ func TestClaudeProcessConsumptionRestartsAnEndedHeldRelease(t *testing.T) {
 	// Create the exact process source before configuring its held-message release.
 	// Its private socket root does not depend on the test temporary directory.
 	process := newProcessClaudeFixture(t, func(root, binary string) processhost.Command {
-		script := strings.Replace(processClaudeProviderFixture, "if prompt.startswith('joined'):", "if prompt=='model-boundary':\n   emit({'type':'stream_event','session_id':'process-session','event':{'type':'message_start','message':{'id':'next-model'}}});continue\n  if prompt.startswith('joined'):", 1)
+		script := patchFixture(t, processClaudeProviderFixture, "if prompt.startswith('joined'):", "if prompt=='model-boundary':\n   emit({'type':'stream_event','session_id':'process-session','event':{'type':'message_start','message':{'id':'next-model'}}});continue\n  if prompt.startswith('joined'):")
 		return processhost.Command{Path: "python3", Args: []string{"-u", "-c", script}, Env: os.Environ(), Dir: root}
 	})
 	process.proof(t)
@@ -1309,11 +1328,11 @@ func TestClaudeProcessFirstLargeWriteAllowsActualSessionStart(t *testing.T) {
 					t.Fatal(err)
 				}
 				needle := "hook('claude-endpoint-register',{'hook_event_name':'SessionStart','session_id':'process-session'})"
-				fixture := strings.Replace(processClaudeProviderFixture, needle,
+				fixture := patchFixture(t, processClaudeProviderFixture, needle,
 					"import time\nopen(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'fixture-ready'),'w').write('ready')\n"+
 						"with open("+fmt.Sprintf("%q", path)+",'rb',buffering=0) as gate: gate.read(1)\n"+
 						"hook_started=time.monotonic()\nopen(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'hook-begin'),'w').write(str(hook_started))\n"+
-						needle+"\nopen(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'hook-duration'),'w').write(str(time.monotonic()-hook_started))", 1)
+						needle+"\nopen(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'hook-duration'),'w').write(str(time.monotonic()-hook_started))")
 				// Only this fixture's provider/hook children skip the race
 				// runtime's exit sleep; all detection/exit options remain.
 				env := os.Environ()
