@@ -19,11 +19,11 @@ git merge-base --is-ancestor origin/main HEAD
 make fmt
 make fix     # skip `make fix` and `go test` when no Go file, go.mod or Makefile changed
 # go test for the changed Go packages (runs nothing when there are none)
-{ git diff --no-renames --name-only "$(git merge-base origin/main HEAD)" -- '*.go'
-  git ls-files --others --exclude-standard -- '*.go'; } |
-  grep -v -e '/testdata/' -e '^test/sdk/' |
-  while IFS= read -r f; do d=$(dirname "$f"); [ -n "$(find "$d" -maxdepth 1 -name '*.go' 2>/dev/null)" ] && echo "./$d"; done |
-  sort -u | xargs -r go test
+{ git -c core.quotePath=false diff --no-renames --name-only "$(git merge-base origin/main HEAD)" -- '*.go'
+  git -c core.quotePath=false ls-files --others --exclude-standard -- '*.go'; } |
+  sed -e '/\/testdata\//d' -e '/^test\/sdk\//d' -e 's|[^/]*$||' -e 's|^|./|' | sort -u |
+  xargs -r go list -e -f '{{if or .GoFiles .CgoFiles .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' |
+  xargs -r go test
 # plus the static contracts for what changed: docs/testing.md#static-contracts-by-changed-path
 
 # publish: re-run the base check right before pushing

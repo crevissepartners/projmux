@@ -299,32 +299,16 @@ for a shorter critical path; runner time and wall time must be measured separate
 
 The [Local checks](../AGENTS.md#commands) include the static contracts that read
 what you changed. CI runs every contract on every pull request, so this table
-only shortens the feedback loop. A change no row names, such as documentation
-only, needs none of them.
+only shortens the feedback loop. It lists the areas that are changed often, not
+every input; CI judges whatever it does not list.
 
-| Changed | Run |
+| Changed area | Run |
 | --- | --- |
-| `.github/workflows/ci.yml` | `make ci-contract release-contract test-e2e-shards test-e2e-residual-policy` |
-| `.github/workflows/release*.yml` | `make release-contract` (`release.yml`: also `test-e2e-shards`) |
-| `.github/workflows/installed-codex.yml` | `make ci-contract` |
-| `Makefile` | `make ci-contract fmt-contract build-vcs-contract test-e2e-shards` |
-| `release-please-config.json`, `.release-please-manifest.json`, `package.json`, `npm/`, `scripts/package-npm.sh` | `make release-contract` |
-| any `*.sh` under `test/` | `make e2e-pipe-contract` |
-| `test/lib/smoke.sh` | `make smoke-assert-contract e2e-evidence-contract e2e-terminal-line-contract e2e-traceback-guard-contract test-e2e-reliability test-e2e-shards` |
-| `test/lib/table.sh` | `make smoke-assert-contract` |
-| `test/e2e/linux-smoke.sh` | `make test-e2e-reliability test-e2e-shards` |
-| `test/e2e/linux-shards.tsv` | `make test-e2e-shards test-e2e-residual-policy` |
-| `test/e2e/quarantine.tsv`, `test/e2e/residual-observations.tsv` | `make test-e2e-residual-policy` |
-| `scripts/e2e-evidence.py` | `make e2e-evidence-contract test-e2e-reliability test-e2e-shards` |
-| `scripts/e2e-first-failure.py` | `make e2e-evidence-contract test-e2e-reliability` |
-| `scripts/test-e2e-admission.sh` | `make e2e-admission-contract test-e2e-shards` |
-| `scripts/test-docker-run.sh` | `make docker-workspace-contract test-e2e-reliability test-e2e-shards` |
-| `scripts/test-e2e-docker.sh` | `make docker-workspace-contract test-e2e-shards` |
-| `test/docker/Dockerfile`, `go.mod`, `go.sum` | `make docker-workspace-contract` (`go.mod`: also `ci-contract`) |
-| `scripts/build-vcs-flag.sh` | `make build-vcs-contract` |
-| `scripts/unit-shards.py`, `scripts/required-gate.py`, `scripts/test-process-host-cli.py`, `scripts/agent-dialogue*` | `make ci-contract` (`agent-dialogue-version-stress.sh`: also `test-e2e-shards`) |
-| `.security/`, `scripts/security-*-pin.py`, `test/security-contract.sh`, an added or removed Go package, a new 64-hex literal under `test/` or `scripts/` | `make security-pin-contract` |
-| `scripts/deadcode_baseline.py` | `make deadcode-contract` |
+| `.github/workflows/`, `Makefile`, `go.mod`, `go.sum`, `scripts/build-vcs-flag.sh` | `make ci-contract release-contract fmt-contract build-vcs-contract docker-workspace-contract test-e2e-shards test-e2e-residual-policy` |
+| `test/` shell scripts and fixtures, `scripts/*e2e*`, `scripts/test-docker-run.sh` | `make ci-contract smoke-assert-contract docker-workspace-contract e2e-admission-contract e2e-evidence-contract e2e-pipe-contract e2e-terminal-line-contract e2e-traceback-guard-contract test-e2e-reliability test-e2e-residual-policy test-e2e-shards` |
+| Other CI helpers in `scripts/` and the Python contracts `test/*_test.py` | `make ci-contract release-contract deadcode-contract security-pin-contract test-e2e-shards` |
+| Release and npm: release-please files, `package.json`, `npm/`, `scripts/package-npm.sh` | `make release-contract` |
+| `.security/`, its pin scripts, an added or removed Go package | `make security-pin-contract` |
 | `pkg/projmux`, `internal/tools/sdkboundary`, `test/sdk` | `make test-sdk-boundary` |
 
 ## Security gates
