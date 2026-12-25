@@ -4419,7 +4419,7 @@ Allowed effects:
 projmux prune project --missing --older-than <duration> [--yes]
 ```
 
-A Project holding an Agent asleep on a live agent resume --wait-for-peer claim is not selected, and one holding an unreadable claim is listed as kept.
+A Project holding a Pending or Running process Agent is listed as kept and not selected. One holding an Agent asleep on a live agent resume --wait-for-peer claim is not selected, and one holding an unreadable claim is listed as kept.
 
 ## `projmux quit`
 

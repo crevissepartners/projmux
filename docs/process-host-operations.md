@@ -496,12 +496,18 @@ carry no stop request. `get agents` then prints `sleeping` in the `STATUS`
 column, and `describe agent` prints it in the `Status` row. The stored phase
 stays `Offline`, and structured output is unchanged.
 
-`prune project` does not select a Project that holds such an Agent, including
-while its claimant is delivering the first input, and reads the claim again
-under its lock before deleting. A Project holding a claim file that cannot be
-read is listed as `kept ... claim=unreadable` and not deleted. A dead claimant,
-a stop request, or a claim that no longer matches protects nothing. `delete`
-and `agent stop` on a named Agent act as before.
+`prune project` does not select a Project that holds such an Agent, or one that
+holds a `Pending` or `Running` process Agent, so a waking or working Agent keeps
+its Project even when the root is gone. Phase alone decides for `Pending` and
+`Running`, and the Project is listed as `kept ... agent=pending` or
+`kept ... agent=running`. A lost host leaves its Agent recorded as `Running`;
+`agent mark-offline` retires such a record, and `unregister project` removes a
+Project by name. A Project holding a claim file that cannot be read is listed as
+`kept ... claim=unreadable`. For an `Offline` Agent, a dead claimant, a stop
+request, or a claim that no longer matches protects nothing. The selection is
+judged again under lock before deleting, and a Project that became kept refuses
+the whole run with the reason. `delete` and `agent stop` on a named resource act
+as before.
 
 In foreground mode, keep stdin open: EOF, `SIGINT`, or `SIGTERM`
 before resume releases the claim and exits 0. With `</dev/null` or a cron stdin,

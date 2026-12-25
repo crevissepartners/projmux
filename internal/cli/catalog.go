@@ -2272,7 +2272,7 @@ var routes = []Route{
 				CanonicalSummary: "Prune Projects whose spec.root has been missing for a bounded age",
 				Usage:            []string{"projmux prune project --missing --older-than <duration> [--yes]"},
 				Canonical:        []string{"prune project"},
-				Notes:            []string{"A Project holding an Agent asleep on a live agent resume --wait-for-peer claim is not selected, and one holding an unreadable claim is listed as kept."},
+				Notes:            []string{"A Project holding a Pending or Running process Agent is listed as kept and not selected. One holding an Agent asleep on a live agent resume --wait-for-peer claim is not selected, and one holding an unreadable claim is listed as kept."},
 			},
 		},
 	},

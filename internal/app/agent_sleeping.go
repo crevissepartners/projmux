@@ -44,9 +44,11 @@ func (l agentClaimLookup) judge(registry coremetadata.Registry, agent coremetada
 // claimableProcessAgent keeps claim reads to the Agents a claim can name, so a
 // list costs no file read for any other Agent.
 func claimableProcessAgent(registry coremetadata.Registry, agent coremetadata.Agent) bool {
-	if agent.Status.Phase != coremetadata.PhaseOffline {
-		return false
-	}
+	return agent.Status.Phase == coremetadata.PhaseOffline && holdsProcessPane(registry, agent)
+}
+
+// holdsProcessPane reports an Agent with exactly one process Pane.
+func holdsProcessPane(registry coremetadata.Registry, agent coremetadata.Agent) bool {
 	pane, ambiguous := mutationruntime.ProcessAgentPane(registry, agent.Metadata.UID)
 	return pane != nil && !ambiguous
 }
@@ -82,8 +84,8 @@ func newAgentClaimLookup(stateDir func() (string, error)) agentClaimLookup {
 	}
 }
 
-// lockAgentClaims holds the claim guard of every listed Agent a claim can name,
-// so no claim starts between a locked re-selection and its commit. A claimant
+// lockAgentClaims holds the claim guard of every listed process Agent, whatever
+// its phase, since it may stop and wait before the re-selection. No claim starts between a locked re-selection and its commit. A claimant
 // takes its guard before it reads the Registry, so this is taken before the
 // Registry transaction. Paths are locked in one order.
 func lockAgentClaims(stateDir func() (string, error), registry coremetadata.Registry, uids []string) (func(), error) {
@@ -93,7 +95,7 @@ func lockAgentClaims(stateDir func() (string, error), registry coremetadata.Regi
 	}
 	var claimable []string
 	for _, uid := range uids {
-		if agent, ok := registry.Agent(uid); ok && claimableProcessAgent(registry, *agent) {
+		if agent, ok := registry.Agent(uid); ok && holdsProcessPane(registry, *agent) {
 			claimable = append(claimable, uid)
 		}
 	}
