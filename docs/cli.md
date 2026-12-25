@@ -4398,8 +4398,6 @@ Allowed effects:
 projmux prune agent --older-than <duration> [--no-session-ref] [--no-pane] [--exclude <agent-ref>]... [--yes]
 ```
 
-An Agent asleep on a live agent resume --wait-for-peer claim is never selected, and one whose claim cannot be read is listed as kept.
-
 ### `projmux prune project`
 
 Delete Projects whose spec.root has been missing for a bounded age

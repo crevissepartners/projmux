@@ -496,10 +496,9 @@ carry no stop request. `get agents` then prints `sleeping` in the `STATUS`
 column, and `describe agent` prints it in the `Status` row. The stored phase
 stays `Offline`, and structured output is unchanged.
 
-The bulk cleanups leave such an Agent alone, including while its claimant is
-delivering the first input: `prune agent` does not select it, and `prune
-project` does not select a Project that holds it. Both read the claim again
-under its lock before deleting. An Agent or Project whose claim file cannot be
+`prune project` does not select a Project that holds such an Agent, including
+while its claimant is delivering the first input, and reads the claim again
+under its lock before deleting. A Project holding a claim file that cannot be
 read is listed as `kept ... claim=unreadable` and not deleted. A dead claimant,
 a stop request, or a claim that no longer matches protects nothing. `delete`
 and `agent stop` on a named Agent act as before.

@@ -141,9 +141,6 @@ type pruneAgentPlan struct {
 	// any of them makes `--yes` refuse the whole run.
 	unknown     []pruneAgentCandidate
 	unavailable string
-	// unreadable are Agents that match but whose deferred claim cannot be
-	// read. They are listed as kept and never deleted.
-	unreadable []pruneAgentCandidate
 }
 
 // signature renders the whole plan as a comparable string. The locked pass
@@ -157,11 +154,6 @@ func (p pruneAgentPlan) signature() string {
 	}
 	for _, candidate := range p.unknown {
 		b.WriteString("unknown ")
-		b.WriteString(candidate.render())
-		b.WriteString("\n")
-	}
-	for _, candidate := range p.unreadable {
-		b.WriteString("unreadable ")
 		b.WriteString(candidate.render())
 		b.WriteString("\n")
 	}
@@ -226,8 +218,7 @@ func (c *pruneAgentCommand) Run(args []string, stdout, stderr io.Writer) error {
 
 	// Selection only reads: the Registry value is the loaded copy and the tmux
 	// observation is read-only, so the default listing opens no transaction.
-	claims := newAgentClaimLookup(c.store.stateDir)
-	plan := selectPruneAgents(registry, c.now().UTC(), criteria, claims, c.observe)
+	plan := selectPruneAgents(registry, c.now().UTC(), criteria, c.observe)
 	var protectedUIDs []string
 	for _, entry := range append(append([]pruneAgentCandidate{}, plan.candidates...), plan.unknown...) {
 		protectedUIDs = append(protectedUIDs, entry.UID)
@@ -248,11 +239,6 @@ func (c *pruneAgentCommand) Run(args []string, stdout, stderr io.Writer) error {
 	approved := plan.signature()
 	var actor DeletionActor
 	var affected []DeletionAffected
-	release, err := lockAgentClaims(c.store.stateDir, registry, protectedUIDs)
-	if err != nil {
-		return err
-	}
-	defer release()
 	// No uid precheck is passed to mutate: the locked re-selection below compares
 	// the complete plan, which already refuses a candidate that disappeared, and
 	// it does so with the one refusal this route promises.
@@ -266,7 +252,7 @@ func (c *pruneAgentCommand) Run(args []string, stdout, stderr io.Writer) error {
 			if err := mutations.ValidatePruneTargets(*working, coremetadata.KindAgent, protectedUIDs); err != nil {
 				return err
 			}
-			current := selectPruneAgents(*working, c.now().UTC(), criteria, claims, c.observe)
+			current := selectPruneAgents(*working, c.now().UTC(), criteria, c.observe)
 			if len(current.unknown) > 0 {
 				return current.observationRefusal(spelling)
 			}
@@ -326,7 +312,7 @@ func resolvePruneAgentExcludes(spelling string, registry coremetadata.Registry, 
 // The Registry criteria are judged first and cost nothing. Only an Agent that
 // passes all of them and still records a managed Pane needs the live
 // observation, so a run whose matches hold no Pane never calls tmux at all.
-func selectPruneAgents(registry coremetadata.Registry, now time.Time, criteria pruneAgentCriteria, claims agentClaimLookup, observe pruneAgentObservation) pruneAgentPlan {
+func selectPruneAgents(registry coremetadata.Registry, now time.Time, criteria pruneAgentCriteria, observe pruneAgentObservation) pruneAgentPlan {
 	var plan pruneAgentPlan
 	var liveness *pruneAgentPaneLiveness
 	for _, agent := range registry.Agents {
@@ -335,13 +321,6 @@ func selectPruneAgents(registry coremetadata.Registry, now time.Time, criteria p
 		}
 		panes := registry.PanesOf(agent.Metadata.UID)
 		row := newPruneAgentCandidate(registry, agent, len(panes))
-		switch claims.judge(registry, agent) {
-		case agentClaimSleeping, agentClaimWaking:
-			continue
-		case agentClaimUnreadable:
-			plan.unreadable = append(plan.unreadable, row)
-			continue
-		}
 		if len(panes) == 0 {
 			plan.candidates = append(plan.candidates, row)
 			continue
@@ -503,7 +482,7 @@ func (l pruneAgentPaneLiveness) judge(panes []coremetadata.Pane) pruneAgentPanes
 // same bound `prune project` and the selector ambiguity output use.
 func writePruneAgentPlan(stdout io.Writer, spelling string, criteria pruneAgentCriteria, plan pruneAgentPlan, dryRun bool) error {
 	var b strings.Builder
-	if len(plan.candidates) == 0 && len(plan.unknown) == 0 && len(plan.unreadable) == 0 {
+	if len(plan.candidates) == 0 && len(plan.unknown) == 0 {
 		fmt.Fprintf(&b, "%s: no Agent matches %s\n", spelling, criteria.selector())
 		_, err := io.WriteString(stdout, b.String())
 		return err
@@ -513,15 +492,12 @@ func writePruneAgentPlan(stdout io.Writer, spelling string, criteria pruneAgentC
 		verb = "would delete"
 	}
 	fmt.Fprintf(&b, "%s: %s %d agent%s\n", spelling, verb, len(plan.candidates), plural(len(plan.candidates)))
-	rows := make([]string, 0, len(plan.candidates)+len(plan.unknown)+len(plan.unreadable))
+	rows := make([]string, 0, len(plan.candidates)+len(plan.unknown))
 	for _, candidate := range plan.candidates {
 		rows = append(rows, "  "+candidate.render())
 	}
 	for _, candidate := range plan.unknown {
 		rows = append(rows, "  unknown "+candidate.render()+" live=unknown")
-	}
-	for _, candidate := range plan.unreadable {
-		rows = append(rows, "  kept "+candidate.render()+" claim=unreadable")
 	}
 	omitted := 0
 	if len(rows) > selector.MaxCandidates {

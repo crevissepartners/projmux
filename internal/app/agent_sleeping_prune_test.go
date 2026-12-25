@@ -18,12 +18,11 @@ import (
 
 // sleepingAgentFixture is one Offline process Agent with no recorded session
 // ref, saved under a private state root, plus the claim a live waiter of it
-// would hold.
+// would hold. Its Project root does not exist.
 type sleepingAgentFixture struct {
 	state, path, claimPath string
 	agent, project         string
 	claim                  deferredClaimRecord
-	registry               coremetadata.Registry
 }
 
 func newSleepingAgentFixture(t *testing.T) sleepingAgentFixture {
@@ -39,7 +38,7 @@ func newSleepingAgentFixture(t *testing.T) sleepingAgentFixture {
 	agent.Status.SessionRef = nil
 	agent.Status.LastTransitionAt = resourceFixtureClock.Add(-1000 * time.Hour)
 	state := t.TempDir()
-	f := sleepingAgentFixture{state: state, path: store.PathFor(state), agent: uid, project: reg.Projects[0].Metadata.UID, registry: reg,
+	f := sleepingAgentFixture{state: state, path: store.PathFor(state), agent: uid, project: reg.Projects[0].Metadata.UID,
 		claim: deferredClaimRecord{Version: 1, Agent: uid, Binding: candidate.Record.Binding, Provider: "claude", Session: candidate.Record.SessionID, Thread: candidate.Record.ThreadID, Process: identity, Nonce: "nonce"}}
 	raw, err := json.Marshal(reg)
 	if err != nil {
@@ -69,6 +68,13 @@ func (f sleepingAgentFixture) writeClaim(t *testing.T, change func(*deferredClai
 	}
 }
 
+func (f sleepingAgentFixture) damageClaim(t *testing.T) {
+	t.Helper()
+	if err := os.WriteFile(f.claimPath, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f sleepingAgentFixture) resourceStore() *resourceStore {
 	db := store.NewStore(f.path)
 	return &resourceStore{load: db.LoadReadOnly, update: db.Update, mutator: store.DefaultMutator, stateDir: func() (string, error) { return f.state, nil }}
@@ -84,18 +90,47 @@ func (f sleepingAgentFixture) agentExists(t *testing.T) bool {
 	return ok
 }
 
-func (f sleepingAgentFixture) pruneAgents(t *testing.T, now func() time.Time, args ...string) (string, error) {
-	t.Helper()
-	command := &pruneAgentCommand{store: f.resourceStore(), now: now, actor: newPruneDeletionActor(),
-		observe: func(context.Context) resourcegraph.Inventory { return pruneAgentLiveInventory() }}
+// pruneProjects runs `prune project` with a clock an hour past the MissingRoot
+// observation it makes. onClock runs at each selection pass.
+func (f sleepingAgentFixture) pruneProjects(onClock func(), args ...string) (string, error) {
+	command := &pruneProjectCommand{store: f.resourceStore(), actor: newPruneDeletionActor(), now: func() time.Time {
+		if onClock != nil {
+			onClock()
+		}
+		return time.Now().Add(time.Hour)
+	}}
 	var stdout, stderr bytes.Buffer
-	err := command.Run(append([]string{"--older-than", "1h", "--no-session-ref"}, args...), &stdout, &stderr)
+	err := command.Run(append([]string{"--missing", "--older-than", "1m"}, args...), &stdout, &stderr)
 	return stdout.String(), err
 }
 
 func fixedResourceClock() time.Time { return resourceFixtureClock }
 
-func TestPruneAgentKeepsAgentsAWaitingClaimHolds(t *testing.T) {
+// This passed before sleeping Agents were told apart: `prune agent` counts
+// every process Pane as live, so it never selects an Agent that holds one.
+func TestPruneAgentDoesNotSelectASleepingAgent(t *testing.T) {
+	t.Parallel()
+	f := newSleepingAgentFixture(t)
+	f.writeClaim(t, nil)
+	command := &pruneAgentCommand{store: f.resourceStore(), now: fixedResourceClock, actor: newPruneDeletionActor(),
+		observe: func(context.Context) resourcegraph.Inventory { return pruneAgentLiveInventory() }}
+	var stdout, stderr bytes.Buffer
+	if err := command.Run([]string{"--older-than", "1h", "--no-session-ref", "--yes"}, &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout.String(), "no Agent matches") || !f.agentExists(t) {
+		t.Fatalf("a sleeping Agent was selected:\n%s", stdout.String())
+	}
+	reg, err := store.NewStore(f.path).LoadReadOnly()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agent, _ := reg.Agent(f.agent); agent.Status.Phase != coremetadata.PhaseOffline {
+		t.Fatalf("fixture Agent phase %q", agent.Status.Phase)
+	}
+}
+
+func TestPruneProjectKeepsProjectsOfSleepingAgents(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name    string
@@ -119,18 +154,16 @@ func TestPruneAgentKeepsAgentsAWaitingClaimHolds(t *testing.T) {
 			f := newSleepingAgentFixture(t)
 			switch {
 			case test.damaged:
-				if err := os.WriteFile(f.claimPath, []byte("{"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				f.damageClaim(t)
 			case !test.noClaim:
 				f.writeClaim(t, test.claim)
 			}
 			for _, args := range [][]string{nil, {"--yes"}} {
-				out, err := f.pruneAgents(t, fixedResourceClock, args...)
+				out, err := f.pruneProjects(nil, args...)
 				if err != nil {
 					t.Fatalf("%v: %v", args, err)
 				}
-				listed := strings.Contains(out, "delete 1 agent") || strings.Contains(out, "deleted 1 agent")
+				listed := strings.Contains(out, "delete 1 project") || strings.Contains(out, "deleted 1 project")
 				if listed != test.pruned || !strings.Contains(out, test.line) {
 					t.Fatalf("%v: pruned=%t:\n%s", args, test.pruned, out)
 				}
@@ -144,64 +177,19 @@ func TestPruneAgentKeepsAgentsAWaitingClaimHolds(t *testing.T) {
 
 // A claim taken after the listing refuses the whole run: the re-selection under
 // the lock reads it again.
-func TestPruneAgentRereadsTheClaimBeforeDeleting(t *testing.T) {
+func TestPruneProjectRereadsTheClaimBeforeDeleting(t *testing.T) {
 	t.Parallel()
 	f := newSleepingAgentFixture(t)
 	passes := 0
-	out, err := f.pruneAgents(t, func() time.Time {
+	out, err := f.pruneProjects(func() {
 		if passes++; passes == 2 {
 			f.writeClaim(t, nil)
 		}
-		return resourceFixtureClock
 	}, "--yes")
 	if passes != 2 || err == nil || !strings.Contains(err.Error(), "nothing was deleted") {
 		t.Fatalf("passes=%d err=%v:\n%s", passes, err, out)
 	}
 	if !f.agentExists(t) {
 		t.Fatal("an Agent claimed after the listing was deleted")
-	}
-}
-
-func TestPruneProjectKeepsProjectsOfSleepingAgents(t *testing.T) {
-	t.Parallel()
-	for _, test := range []struct {
-		name    string
-		claim   bool
-		damaged bool
-		pruned  bool
-		line    string
-	}{
-		{name: "no claim", pruned: true},
-		{name: "sleeping", claim: true},
-		{name: "damaged", damaged: true, line: "claim=unreadable"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			f := newSleepingAgentFixture(t)
-			if test.claim {
-				f.writeClaim(t, nil)
-			}
-			if test.damaged {
-				if err := os.WriteFile(f.claimPath, []byte("{"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			command := &pruneProjectCommand{store: f.resourceStore(), actor: newPruneDeletionActor(),
-				now: func() time.Time { return time.Now().Add(time.Hour) }}
-			for _, args := range [][]string{nil, {"--yes"}} {
-				var stdout, stderr bytes.Buffer
-				if err := command.Run(append([]string{"--missing", "--older-than", "1m"}, args...), &stdout, &stderr); err != nil {
-					t.Fatalf("%v: %v", args, err)
-				}
-				out := stdout.String()
-				listed := strings.Contains(out, "delete 1 project") || strings.Contains(out, "deleted 1 project")
-				if listed != test.pruned || !strings.Contains(out, test.line) {
-					t.Fatalf("%v: pruned=%t:\n%s", args, test.pruned, out)
-				}
-			}
-			if f.agentExists(t) == test.pruned {
-				t.Fatalf("Agent exists=%t after --yes, pruned=%t", !test.pruned, test.pruned)
-			}
-		})
 	}
 }

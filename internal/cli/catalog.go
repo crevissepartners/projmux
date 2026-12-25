@@ -2263,7 +2263,6 @@ var routes = []Route{
 				CanonicalSummary: "Prune stale Offline and Failed Agents by age and session-ref or Pane evidence",
 				Usage:            []string{"projmux prune agent --older-than <duration> [--no-session-ref] [--no-pane] [--exclude <agent-ref>]... [--yes]"},
 				Canonical:        []string{"prune agent"},
-				Notes:            []string{"An Agent asleep on a live agent resume --wait-for-peer claim is never selected, and one whose claim cannot be read is listed as kept."},
 			},
 			{
 				Effects:          pruneProjectEffects(),
