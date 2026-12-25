@@ -229,6 +229,7 @@ type codexAdapter struct {
 	deliveryOrder  []string        // guarded by p.mu
 	providerTurns  []string        // bounded provider turn ID fence, guarded by p.mu
 	goalActive     bool            // the last goal status read is active; guarded by p.mu
+	goalReports    uint64          // goal notifications applied; guarded by p.mu
 }
 
 func (cfg CodexConfig) clone() adapterConfig { cfg.Roots = slices.Clone(cfg.Roots); return cfg }

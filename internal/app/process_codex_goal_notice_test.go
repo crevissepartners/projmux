@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"reflect"
 	"slices"
 	"strings"
@@ -11,23 +12,51 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
-// processCodexGoalNoticeProvider plays a "goal:" prompt as a script of the
-// frames Codex sends around a goal. set and clear change the goal, end completes
-// the open turn with that status, start is a turn Codex opens itself, and ask
-// raises an approval and a question.
-const processCodexGoalNoticeProvider = `  if prompt.startswith('goal:'):
-   for step in prompt[5:].split():
-    k,_,v=step.partition('=')
-    if k=='set':notify('thread/goal/updated',{'threadId':'process-thread','turnId':None,'goal':{'objective':'o','status':v}})
-    elif k=='clear':notify('thread/goal/cleared',{'threadId':'process-thread'})
-    elif k=='end':notify('turn/completed',{'threadId':'process-thread','turn':{'id':current,'status':v}})
-    elif k=='start':
-     turn+=1;current='turn-'+str(turn)
-     notify('turn/started',{'threadId':'process-thread','turn':{'id':current}})
-    elif k=='ask':
-     emit({'id':900,'method':'item/commandExecution/requestApproval','params':{'threadId':'process-thread','turnId':current,'itemId':'command','startedAtMs':1,'command':'echo fixture','cwd':'/fixture','availableDecisions':['accept','decline','cancel']}})
-     emit({'id':'900','method':'item/tool/requestUserInput','params':{'threadId':'process-thread','turnId':current,'itemId':'question','isBlocking':True,'questions':[{'id':'q','question':'Color?','options':[{'label':'blue'},{'label':'red'}]}]}})
-  elif prompt=='controls' or prompt.startswith('{'):`
+// processCodexGoalPlay plays a script of the frames Codex sends around a goal.
+// set and clear change the goal, end completes the open turn with that status,
+// start is a turn Codex opens itself, and ask raises an approval and a question.
+const processCodexGoalPlay = `def play(steps):
+ global turn,current
+ for step in steps.split():
+  k,_,v=step.partition('=')
+  if k=='set':notify('thread/goal/updated',{'threadId':'process-thread','turnId':None,'goal':{'objective':'o','status':v}})
+  elif k=='clear':notify('thread/goal/cleared',{'threadId':'process-thread'})
+  elif k=='end':notify('turn/completed',{'threadId':'process-thread','turn':{'id':current,'status':v}})
+  elif k=='start':
+   turn+=1;current='turn-'+str(turn)
+   notify('turn/started',{'threadId':'process-thread','turn':{'id':current}})
+  elif k=='ask':
+   emit({'id':900,'method':'item/commandExecution/requestApproval','params':{'threadId':'process-thread','turnId':current,'itemId':'command','startedAtMs':1,'command':'echo fixture','cwd':'/fixture','availableDecisions':['accept','decline','cancel']}})
+   emit({'id':'900','method':'item/tool/requestUserInput','params':{'threadId':'process-thread','turnId':current,'itemId':'question','isBlocking':True,'questions':[{'id':'q','question':'Color?','options':[{'label':'blue'},{'label':'red'}]}]}})
+def complete():`
+
+// processCodexGoalReplies answers goal requests as the objective says, without
+// ever reporting the goal active: "lost" applies the set and does not reply to
+// it, and "+before=" or "+after=" reports a stop around the read-back, which
+// still reads the goal as it was.
+const processCodexGoalReplies = `  mode,_,when=(goal['objective'] if goal else '').partition('+')
+  def report(status):
+   if status=='cleared':notify('thread/goal/cleared',{'threadId':'process-thread'})
+   else:notify('thread/goal/updated',{'threadId':'process-thread','turnId':None,'goal':{'objective':goal['objective'],'status':status}})
+  if method=='thread/goal/set' and mode=='lost':pass
+  else:
+   if method=='thread/goal/get' and when.startswith('before='):report(when[7:])
+   reply({'goal':goal})
+   if method=='thread/goal/get' and when.startswith('after='):report(when[6:])
+`
+
+// processCodexGoalNoticeProvider is the fixture that plays a "goal:" input,
+// whether it starts a turn or steers one, and leaves a "/goal " turn open.
+func processCodexGoalNoticeProvider(t *testing.T) string {
+	t.Helper()
+	script := patchFixture(t, processCodexProviderFixture, "def complete():", processCodexGoalPlay)
+	script = patchFixture(t, script, "  if prompt=='controls' or prompt.startswith('{'):",
+		"  if prompt.startswith('goal:'):play(prompt[5:])\n  elif prompt=='controls' or prompt.startswith('{'):")
+	script = patchFixture(t, script, "  elif prompt!='hold':complete()", "  elif prompt!='hold' and not prompt.startswith('/goal '):complete()")
+	script = patchFixture(t, script, " elif method=='turn/interrupt':",
+		" elif method=='turn/steer':\n  reply({'turnId':current});play(n['params']['input'][0]['text'][5:])\n elif method=='turn/interrupt':")
+	return patchFixture(t, script, "  reply({'goal':goal})\n", processCodexGoalReplies)
+}
 
 // processNoticeLog records each notice the first time it is pushed, so a replayed
 // event that only replaces its own entry is not counted again.
@@ -55,7 +84,7 @@ type processCodexGoalAttention struct {
 
 func newProcessCodexGoalAttention(t *testing.T) *processCodexGoalAttention {
 	t.Helper()
-	script := patchFixture(t, processCodexProviderFixture, "  if prompt=='controls' or prompt.startswith('{'):", processCodexGoalNoticeProvider)
+	script := processCodexGoalNoticeProvider(t)
 	f := newProcessCodexFixture(t, func(root, _ string, env []string) processhost.Command {
 		return processhost.Command{Path: "python3", Args: []string{"-u", "-c", script}, Env: env, Dir: root}
 	})
@@ -97,6 +126,22 @@ func (g *processCodexGoalAttention) run(t *testing.T, script string) []string {
 	})
 	g.sync(t)
 	return slices.Clone(g.log.events[before:])
+}
+
+// steer registers objective as a goal from an operator's input, then plays
+// script into the turn that input left open and returns the notices added.
+func (g *processCodexGoalAttention) steer(t *testing.T, objective, script string) []string {
+	t.Helper()
+	handle, authority := g.f.endpoint.handle, g.f.endpoint.authority()
+	if err := handle.OperatorTurn(context.Background(), authority, "register", "/goal "+objective); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handle.OperatorSteer(context.Background(), authority, "play", "goal:"+script); err != nil {
+		t.Fatal(err)
+	}
+	g.f.wait(t, func(processhost.Snapshot) bool { return g.count(t, "turn-result") == strings.Count(script, "end=") })
+	g.sync(t)
+	return slices.Clone(g.log.events)
 }
 
 func (g *processCodexGoalAttention) sync(t *testing.T) {
@@ -187,5 +232,27 @@ func TestProcessAttentionCodexGoalRequestsNotifyAtOnce(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"permission", "question"}) {
 		t.Fatalf("requests during a goal: %q", got)
+	}
+}
+
+// A goal confirmed by a reply alone notifies once, and a stop reported around
+// that reply, in either order, still notifies in its turn.
+func TestProcessAttentionCodexGoalConfirmedByReply(t *testing.T) {
+	const threeTurns = "end=completed start end=completed start set=complete end=completed"
+	for _, tc := range []struct{ name, objective, script string }{
+		{"set reply only", "quiet", threeTurns},
+		{"read back", "lost", threeTurns},
+		{"complete after the reply", "lost+after=complete", "end=completed"},
+		{"cleared after the reply", "lost+after=cleared", "end=completed"},
+		{"complete before the reply", "lost+before=complete", "end=completed"},
+		{"cleared before the reply", "lost+before=cleared", "end=completed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newProcessCodexGoalAttention(t)
+			got := g.steer(t, tc.objective, tc.script)
+			if !slices.Equal(got, []string{"turn-complete"}) || g.badge(t) != aibadge.ResponseComplete {
+				t.Fatalf("notices %q, badge %q", got, g.badge(t))
+			}
+		})
 	}
 }

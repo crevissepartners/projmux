@@ -31,7 +31,20 @@ func (g *codexFixtureGoal) answer(mode, method string, id, raw json.RawMessage, 
 		if g.status != "" {
 			goal = map[string]string{"objective": g.objective, "status": g.status}
 		}
+		// A "+before=" or "+after=" suffix reports a stop around this reply,
+		// which still reads the goal as it was.
+		report := func(when string) {
+			switch _, status, _ := strings.Cut(mode, "+"+when+"="); status {
+			case "":
+			case "cleared":
+				emit("thread/goal/cleared", map[string]any{"threadId": "thread"})
+			default:
+				emit("thread/goal/updated", map[string]any{"threadId": "thread", "turnId": nil, "goal": map[string]string{"objective": g.objective, "status": status}})
+			}
+		}
+		report("before")
 		reply(map[string]any{"goal": goal})
+		report("after")
 		return ""
 	}
 	if strings.Contains(mode, "goals-set-dropped") {
@@ -46,7 +59,9 @@ func (g *codexFixtureGoal) answer(mode, method string, id, raw json.RawMessage, 
 	if strings.Contains(mode, "goals-reply-lost") {
 		return ""
 	}
-	emit("thread/goal/updated", map[string]any{"threadId": "thread", "turnId": nil, "goal": map[string]string{"objective": g.objective, "status": g.status}})
+	if !strings.Contains(mode, "goals-unannounced") {
+		emit("thread/goal/updated", map[string]any{"threadId": "thread", "turnId": nil, "goal": map[string]string{"objective": g.objective, "status": g.status}})
+	}
 	opened := ""
 	// Codex opens a turn itself for an active goal on an idle thread, and its
 	// start can be on the wire before the reply.
@@ -296,6 +311,55 @@ func TestCodexGoalConfirmationNeedsActiveGoal(t *testing.T) {
 			}
 			if !slices.Equal(notices.all(), tc.notices) {
 				t.Fatalf("notices: %v", notices.all())
+			}
+		})
+	}
+}
+
+// A goal confirmed by a reply alone marks its turn results, and a stop reported
+// around that reply wins over it in either order.
+func TestCodexConfirmedGoalMarksTurnResults(t *testing.T) {
+	// The third turn ends after the goal was reported complete.
+	const threeTurns = "steps:end start end start goal=complete end"
+	for _, tc := range []struct {
+		name, mode, steps string
+		want              []bool
+	}{
+		{"read back", "codex-goals-reply-lost", threeTurns, []bool{true, true, false}},
+		{"set reply only", "codex-goals-unannounced", threeTurns, []bool{true, true, false}},
+		{"complete after the reply", "codex-goals-reply-lost+after=complete", "steps:end", []bool{false}},
+		{"cleared after the reply", "codex-goals-reply-lost+after=cleared", "steps:end", []bool{false}},
+		{"complete before the reply", "codex-goals-reply-lost+before=complete", "steps:end", []bool{false}},
+		{"cleared before the reply", "codex-goals-reply-lost+before=cleared", "steps:end", []bool{false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, notices := goalStart(t, tc.mode)
+			a := codexAuthority(c)
+			if err := c.OperatorTurn(context.Background(), a, "goal-input", "/goal hold"); err != nil {
+				t.Fatal(err)
+			}
+			if len(notices.all()) != 0 {
+				t.Fatalf("notices: %v", notices.all())
+			}
+			if _, err := c.OperatorSteer(context.Background(), a, "finish", tc.steps); err != nil {
+				t.Fatal(err)
+			}
+			var got []bool
+			observeUntil(t, c.handle, func(Snapshot) bool {
+				events, _, err := c.Events(binding(), 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = nil
+				for _, event := range events {
+					if event.Kind == "turn-result" {
+						got = append(got, event.GoalContinues)
+					}
+				}
+				return len(got) == len(tc.want)
+			})
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("continued turns: %v, want %v", got, tc.want)
 			}
 		})
 	}

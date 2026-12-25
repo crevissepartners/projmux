@@ -24,9 +24,9 @@ import (
 //
 // A caller's 5s also runs while its request waits behind an earlier one, which
 // this owner cannot see. Registration therefore stays well under half of it, so
-// an input queued behind an unanswered one still returns its own result. A
-// request that outlives its bound was still written, so a slow server applies
-// it and only the confirmation is lost.
+// an input queued behind an unanswered one still returns its own result. Once a
+// bound passes, whether the server applied the request is unknown; it is not
+// sent again.
 const (
 	goalRegisterTimeout = time.Second
 	goalConfirmTimeout  = 500 * time.Millisecond
@@ -132,12 +132,11 @@ func (c *codexAdapter) registerGoalLocked(ctx context.Context, thread, prompt st
 		return
 	}
 	defer cancel()
-	err := c.client.SetUserThreadGoal(set, thread, objective)
+	reports := c.goalReportCount()
+	applied, err := c.client.SetUserThreadGoal(set, thread, objective)
 	switch {
 	case err == nil:
-		// Frames that preceded the reply are applied before the next admission.
-		// A failure here is the connection's, which its reader reports.
-		_ = c.flushNotifications(ctx)
+		c.confirmGoal(ctx, reports, applied)
 	case codexappserver.IsResponseError(err):
 		c.goalNotice(GoalRegister, GoalRefused)
 	default:
@@ -153,7 +152,33 @@ func (c *codexAdapter) registerGoalLocked(ctx context.Context, thread, prompt st
 		// or that it has already stopped again; neither is a confirmation.
 		if getErr != nil || goal == nil || goal.Objective != objective || goal.Status != codexappserver.GoalStatusActive {
 			c.goalNotice(GoalRegister, GoalNoReply)
+			return
 		}
+		c.confirmGoal(ctx, reports, goal)
+	}
+}
+
+// goalReportCount is how many goal notifications have been applied.
+func (c *codexAdapter) goalReportCount() uint64 {
+	c.p.mu.Lock()
+	defer c.p.mu.Unlock()
+	return c.goalReports
+}
+
+// confirmGoal marks the goal active when the reply shows it so and no
+// notification has reported on it since reports was read, before the set. A
+// notification always wins: one still queued is applied later by the same
+// reader, ahead of any turn end that followed it on the wire. A Codex that
+// reports the goal neither active nor stopped leaves it marked active.
+func (c *codexAdapter) confirmGoal(ctx context.Context, reports uint64, goal *codexappserver.ThreadGoal) {
+	// A failure here is the connection's, which its reader reports.
+	if c.flushNotifications(ctx) != nil || goal == nil || goal.Status != codexappserver.GoalStatusActive {
+		return
+	}
+	c.p.mu.Lock()
+	defer c.p.mu.Unlock()
+	if c.goalReports == reports {
+		c.goalActive = true
 	}
 }
 
@@ -163,8 +188,10 @@ func (c *codexAdapter) registerGoalLocked(ctx context.Context, thread, prompt st
 func (c *codexAdapter) observeGoalLocked(n codexappserver.Notification) {
 	switch n.Method {
 	case "thread/goal/cleared":
+		c.goalReports++
 		c.goalActive = false
 	case "thread/goal/updated":
+		c.goalReports++
 		var params struct {
 			Goal codexappserver.ThreadGoal `json:"goal"`
 		}
