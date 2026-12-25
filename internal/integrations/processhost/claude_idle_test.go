@@ -206,10 +206,14 @@ func TestClaudeIdleCron(t *testing.T) {
 	create("t1", "once", false, idleStart.Add(5*time.Minute), "")
 	create("t2", "later", false, idleStart.Add(50*time.Minute), "")
 	f.want("cron=2")
-	fire() // nothing is due yet
+	// Past its time, a one-shot counts while a turn runs and until the
+	// provider has then been quiet long enough to have fired it.
+	f.now = idleStart.Add(10 * time.Minute)
+	f.line(`{"type":"stream_event","session_id":"` + idleSession + `","event":{"type":"content_block_delta"}}`)
+	f.want("cron=2 turn=1")
+	f.result()
 	f.want("cron=2")
-	f.now = idleStart.Add(5 * time.Minute)
-	fire()
+	f.now = f.now.Add(scheduleSlack + time.Second)
 	f.want("cron=1")
 	f.call("t3", "CronDelete", `{"id":"later"}`)
 	f.answer("t3", `{"id":"later"}`)
@@ -343,6 +347,57 @@ func TestClaudeIdleResumedSchedules(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.want("unknown=1")
+}
+
+// The fire line names no job: another job's fire must not drop a one-shot.
+func TestClaudeIdleCronFireNamesNoJob(t *testing.T) {
+	f := newIdleFixture(t)
+	for _, job := range []struct {
+		id        string
+		recurring bool
+		after     time.Duration
+	}{{"every", true, 5 * time.Minute}, {"later", false, 6 * time.Minute}} {
+		f.call("create-"+job.id, "CronCreate", `{}`)
+		f.answer("create-"+job.id, fmt.Sprintf(`{"id":%q,"recurring":%t,"nextFireAt":%d}`, job.id, job.recurring, millis(f.now.Add(job.after))))
+		f.result()
+	}
+	f.now = idleStart.Add(5 * time.Minute)
+	f.line(`{"type":"command_lifecycle","state":"started","wakeup_source":"schedule_wakeup","session_id":"` + idleSession + `"}`)
+	f.call("delete", "CronDelete", `{"id":"every"}`)
+	f.answer("delete", `{"id":"every"}`)
+	f.result()
+	f.want("cron=1")
+}
+
+func TestClaudeIdleDurableFile(t *testing.T) {
+	f := newIdleFixture(t)
+	durable := filepath.Join(f.p.launch.Command.Dir, ".claude", "scheduled_tasks.json")
+	if err := os.MkdirAll(filepath.Dir(durable), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	save := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(durable, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, broken := range []string{
+		`{"tasks":[]}garbage`,
+		`{"tasks":[]}{"tasks":[]}`,
+		`{"tasks":[]}` + strings.Repeat(" ", 1<<20),
+		`{"tasks":[{}]}`,
+	} {
+		save(broken)
+		f.want("unknown=1")
+	}
+	// Jobs are one per ID, whether the stream, the file or both named them.
+	for _, id := range []string{"session", "shared"} {
+		f.call("create-"+id, "CronCreate", `{}`)
+		f.answer("create-"+id, fmt.Sprintf(`{"id":%q,"recurring":true,"nextFireAt":%d}`, id, millis(f.now.Add(time.Hour))))
+		f.result()
+	}
+	save(`{"tasks":[{"id":"shared"},{"id":"other"}]}` + "\n")
+	f.want("cron=3")
 }
 
 // The report carries kinds and counts only.
