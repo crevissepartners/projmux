@@ -30,29 +30,33 @@ type threadGoalSetParams struct {
 
 // ThreadGoal reads the thread's goal. A thread without one returns nil.
 func (c *Client) ThreadGoal(ctx context.Context, threadID string) (*ThreadGoal, error) {
+	return c.threadGoal(ctx, 0, threadID)
+}
+
+func (c *Client) threadGoal(ctx context.Context, mark uint64, threadID string) (*ThreadGoal, error) {
 	var result struct {
 		Goal *ThreadGoal `json:"goal"`
 	}
 	params := struct {
 		ThreadID string `json:"threadId"`
 	}{threadID}
-	if err := c.Request(ctx, methodThreadGoalGet, params, &result); err != nil {
+	if err := c.request(ctx, mark, methodThreadGoalGet, params, &result); err != nil {
 		return nil, err
 	}
 	return result.Goal, nil
 }
 
+// ConfirmThreadGoal is ThreadGoal with a reply mark. See Notification.ReplyMark.
+func (c *Client) ConfirmThreadGoal(ctx context.Context, threadID string, mark uint64) (*ThreadGoal, error) {
+	return c.threadGoal(ctx, mark, threadID)
+}
+
 // SetUserThreadGoal makes objective the thread's active goal on a user's
-// behalf. Codex then continues the thread on its own until the goal stops. It
-// returns the goal the reply names, or nil when the reply names none.
-func (c *Client) SetUserThreadGoal(ctx context.Context, threadID, objective string) (*ThreadGoal, error) {
-	var result struct {
-		Goal *ThreadGoal `json:"goal"`
-	}
-	if err := c.Request(ctx, methodThreadGoalSet, threadGoalSetParams{ThreadID: threadID, Objective: objective, Status: GoalStatusActive, Origin: "user"}, &result); err != nil {
-		return nil, err
-	}
-	return result.Goal, nil
+// behalf. Codex then continues the thread on its own until the goal stops. A
+// nonzero mark places the success reply in the notification stream; see
+// Notification.ReplyMark.
+func (c *Client) SetUserThreadGoal(ctx context.Context, threadID, objective string, mark uint64) error {
+	return c.request(ctx, mark, methodThreadGoalSet, threadGoalSetParams{ThreadID: threadID, Objective: objective, Status: GoalStatusActive, Origin: "user"}, nil)
 }
 
 // PauseThreadGoal pauses the current goal. Read the goal first: the server

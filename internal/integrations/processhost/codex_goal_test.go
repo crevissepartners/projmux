@@ -26,21 +26,21 @@ func (g *codexFixtureGoal) answer(mode, method string, id, raw json.RawMessage, 
 		return ""
 	}
 	reply := func(result any) { _ = out.Encode(map[string]any{"id": id, "result": result}) }
+	// A "+before=" or "+after=" suffix reports a stop around a reply that still
+	// reads the goal as it was: the read-back's, or before an unannounced set's.
+	report := func(when string) {
+		switch _, status, _ := strings.Cut(mode, "+"+when+"="); status {
+		case "":
+		case "cleared":
+			emit("thread/goal/cleared", map[string]any{"threadId": "thread"})
+		default:
+			emit("thread/goal/updated", map[string]any{"threadId": "thread", "turnId": nil, "goal": map[string]string{"objective": g.objective, "status": status}})
+		}
+	}
 	if method == "thread/goal/get" {
 		var goal any
 		if g.status != "" {
 			goal = map[string]string{"objective": g.objective, "status": g.status}
-		}
-		// A "+before=" or "+after=" suffix reports a stop around this reply,
-		// which still reads the goal as it was.
-		report := func(when string) {
-			switch _, status, _ := strings.Cut(mode, "+"+when+"="); status {
-			case "":
-			case "cleared":
-				emit("thread/goal/cleared", map[string]any{"threadId": "thread"})
-			default:
-				emit("thread/goal/updated", map[string]any{"threadId": "thread", "turnId": nil, "goal": map[string]string{"objective": g.objective, "status": status}})
-			}
 		}
 		report("before")
 		reply(map[string]any{"goal": goal})
@@ -69,6 +69,7 @@ func (g *codexFixtureGoal) answer(mode, method string, id, raw json.RawMessage, 
 		g.open, opened = true, "goal-turn"
 		emit("turn/started", map[string]any{"threadId": "thread", "turn": map[string]string{"id": opened}})
 	}
+	report("before")
 	reply(map[string]any{"goal": map[string]string{"objective": g.objective, "status": g.status}})
 	return opened
 }
@@ -207,9 +208,10 @@ func TestCodexOperatorInputRegistersGoal(t *testing.T) {
 			if tc.running {
 				want = "turn-1"
 			}
-			s := observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn == want })
-			if s.State != "ready" || len(notices.all()) != 0 {
-				t.Fatalf("after registration: %+v %v", s, notices.all())
+			// No wait: the goal's turn is known before the next input is admitted.
+			s, err := c.Observe(binding())
+			if err != nil || s.Turn != want || s.State != "ready" || len(notices.all()) != 0 {
+				t.Fatalf("after registration: %+v %v %v", s, err, notices.all())
 			}
 		})
 	}
@@ -331,6 +333,8 @@ func TestCodexConfirmedGoalMarksTurnResults(t *testing.T) {
 		{"cleared after the reply", "codex-goals-reply-lost+after=cleared", "steps:end", []bool{false}},
 		{"complete before the reply", "codex-goals-reply-lost+before=complete", "steps:end", []bool{false}},
 		{"cleared before the reply", "codex-goals-reply-lost+before=cleared", "steps:end", []bool{false}},
+		{"complete before the set reply", "codex-goals-unannounced+before=complete", "steps:end", []bool{false}},
+		{"cleared before the set reply", "codex-goals-unannounced+before=cleared", "steps:end", []bool{false}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _, notices := goalStart(t, tc.mode)
@@ -354,6 +358,13 @@ func TestCodexConfirmedGoalMarksTurnResults(t *testing.T) {
 				for _, event := range events {
 					if event.Kind == "turn-result" {
 						got = append(got, event.GoalContinues)
+					}
+					// A marked reply stays inside the adapter: no event carries a
+					// goal reply's result, a goal that names no thread beside it.
+					var params map[string]json.RawMessage
+					if event.Kind == "provider-event" && json.Unmarshal(event.Raw, &params) == nil &&
+						params["goal"] != nil && params["threadId"] == nil {
+						t.Fatalf("goal reply as an event: %s", event.Raw)
 					}
 				}
 				return len(got) == len(tc.want)

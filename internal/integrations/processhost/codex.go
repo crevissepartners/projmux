@@ -230,6 +230,7 @@ type codexAdapter struct {
 	providerTurns  []string        // bounded provider turn ID fence, guarded by p.mu
 	goalActive     bool            // the last goal status read is active; guarded by p.mu
 	goalReports    uint64          // goal notifications applied; guarded by p.mu
+	goalAwaited    codexGoalReply  // the goal reply still to be applied; guarded by p.mu
 }
 
 func (cfg CodexConfig) clone() adapterConfig { cfg.Roots = slices.Clone(cfg.Roots); return cfg }
@@ -752,6 +753,11 @@ func (c *codexAdapter) consume(n codexappserver.Notification) error {
 // consumeLocked runs in wire order after exact turn admission is known.
 func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 	p := c.p
+	if n.ReplyMark != 0 {
+		// This adapter's own goal reply, not a provider event.
+		c.applyGoalReplyLocked(n)
+		return nil
+	}
 	var identity struct {
 		ThreadID   string          `json:"threadId"`
 		TurnID     string          `json:"turnId"`

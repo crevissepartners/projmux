@@ -33,14 +33,26 @@ def complete():`
 // processCodexGoalReplies answers goal requests as the objective says, without
 // ever reporting the goal active: "lost" applies the set and does not reply to
 // it, and "+before=" or "+after=" reports a stop around the read-back, which
-// still reads the goal as it was.
+// still reads the goal as it was. "quiet+before=" reports it before the set's
+// reply. "burst" and "burst-lost" write the confirming reply, of the set or of
+// the read-back, together with three whole turns behind it.
 const processCodexGoalReplies = `  mode,_,when=(goal['objective'] if goal else '').partition('+')
   def report(status):
    if status=='cleared':notify('thread/goal/cleared',{'threadId':'process-thread'})
    else:notify('thread/goal/updated',{'threadId':'process-thread','turnId':None,'goal':{'objective':goal['objective'],'status':status}})
-  if method=='thread/goal/set' and mode=='lost':pass
+  def burst():
+   global emit,current,turn
+   send,frames=emit,[]
+   emit=lambda n:frames.append(json.dumps(n))
+   reply({'goal':goal});complete()
+   for _ in range(2):
+    turn+=1;current='turn-'+str(turn)
+    notify('turn/started',{'threadId':'process-thread','turn':{'id':current}});complete()
+   emit=send;print('\n'.join(frames),flush=True)
+  if method=='thread/goal/set' and mode in ('lost','burst-lost'):pass
+  elif mode in ('burst','burst-lost'):burst()
   else:
-   if method=='thread/goal/get' and when.startswith('before='):report(when[7:])
+   if when.startswith('before=') and (method=='thread/goal/get' or mode=='quiet'):report(when[7:])
    reply({'goal':goal})
    if method=='thread/goal/get' and when.startswith('after='):report(when[6:])
 `
@@ -246,12 +258,39 @@ func TestProcessAttentionCodexGoalConfirmedByReply(t *testing.T) {
 		{"cleared after the reply", "lost+after=cleared", "end=completed"},
 		{"complete before the reply", "lost+before=complete", "end=completed"},
 		{"cleared before the reply", "lost+before=cleared", "end=completed"},
+		{"complete before the set reply", "quiet+before=complete", "end=completed"},
+		{"cleared before the set reply", "quiet+before=cleared", "end=completed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newProcessCodexGoalAttention(t)
 			got := g.steer(t, tc.objective, tc.script)
 			if !slices.Equal(got, []string{"turn-complete"}) || g.badge(t) != aibadge.ResponseComplete {
 				t.Fatalf("notices %q, badge %q", got, g.badge(t))
+			}
+		})
+	}
+}
+
+// Turns that end right behind the confirming reply, in the same write, are read
+// with the goal already known.
+func TestProcessAttentionCodexGoalReplyBeforeQueuedTurns(t *testing.T) {
+	for _, tc := range []struct{ name, objective string }{
+		{"set reply", "burst"},
+		{"read back", "burst-lost"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newProcessCodexGoalAttention(t)
+			if err := g.f.endpoint.handle.OperatorTurn(context.Background(), g.f.endpoint.authority(), "register", "/goal "+tc.objective); err != nil {
+				t.Fatal(err)
+			}
+			g.f.wait(t, func(processhost.Snapshot) bool { return g.count(t, "turn-result") == 3 })
+			g.sync(t)
+			if len(g.log.events) != 0 || g.badge(t) != aibadge.InProgress {
+				t.Fatalf("queued goal turns: notices %q, badge %q", g.log.events, g.badge(t))
+			}
+			got := g.run(t, "set=complete end=completed")
+			if !slices.Equal(got, []string{"turn-complete"}) || g.badge(t) != aibadge.ResponseComplete {
+				t.Fatalf("achieved goal: notices %q, badge %q", got, g.badge(t))
 			}
 		})
 	}

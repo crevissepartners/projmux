@@ -124,6 +124,8 @@ type Client struct {
 	mu      sync.Mutex
 	nextID  int64
 	pending map[int64]chan response
+	// marks holds the reply mark of each pending request that asked for one.
+	marks   map[int64]uint64
 	events  chan Notification
 	done    chan struct{}
 	err     error
@@ -172,6 +174,7 @@ func newClient(stream readWriteCloser, eventLimit int) *Client {
 		stream:   stream,
 		nextID:   1,
 		pending:  make(map[int64]chan response),
+		marks:    make(map[int64]uint64),
 		events:   make(chan Notification, eventLimit),
 		done:     make(chan struct{}),
 		answered: make(map[string]struct{}),
@@ -247,7 +250,13 @@ func (c *Client) initialize(ctx context.Context, version string, experimental bo
 // Request sends one request and waits until its matching response, local
 // cancellation, disconnect, or protocol failure. Late responses to cancelled
 // IDs are ignored.
-func (c *Client) Request(ctx context.Context, method string, params, result any) (err error) {
+func (c *Client) Request(ctx context.Context, method string, params, result any) error {
+	return c.request(ctx, 0, method, params, result)
+}
+
+// request is Request, and for a nonzero mark also puts the success reply into
+// the notification stream. See Notification.ReplyMark.
+func (c *Client) request(ctx context.Context, mark uint64, method string, params, result any) (err error) {
 	defer func() { err = withRequestFailure(method, err) }()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -262,6 +271,9 @@ func (c *Client) Request(ctx context.Context, method string, params, result any)
 	c.nextID++
 	wait := make(chan response, 1)
 	c.pending[id] = wait
+	if mark != 0 {
+		c.marks[id] = mark
+	}
 	c.mu.Unlock()
 
 	if err := c.writeJSONContext(ctx, wireRequest{Method: method, ID: id, Params: params}); err != nil {
@@ -468,6 +480,7 @@ func (c *Client) dropOversizedAnswer() {
 	c.oversized++
 	pending := c.pending
 	c.pending = make(map[int64]chan response)
+	clear(c.marks)
 	c.mu.Unlock()
 	for _, wait := range pending {
 		wait <- response{err: ErrPayloadTooLarge}
@@ -526,6 +539,17 @@ func (c *Client) routeFrame(frame []byte) error {
 	wait, ok := c.pending[id]
 	if ok {
 		delete(c.pending, id)
+		if mark := c.marks[id]; mark != 0 {
+			delete(c.marks, id)
+			if envelope.Error == nil && c.err == nil {
+				// Only this reader enqueues, so the mark keeps the reply's place
+				// on the wire. A full backlog loses the mark, not the connection.
+				select {
+				case c.events <- Notification{ReplyMark: mark, Params: append(json.RawMessage(nil), envelope.Result...)}:
+				default:
+				}
+			}
+		}
 	}
 	c.mu.Unlock()
 	if !ok {
@@ -639,6 +663,7 @@ func normalizeServerRequestID(raw json.RawMessage) (string, error) {
 func (c *Client) cancelPending(id int64) {
 	c.mu.Lock()
 	delete(c.pending, id)
+	delete(c.marks, id)
 	c.mu.Unlock()
 }
 
@@ -648,6 +673,7 @@ func (c *Client) fail(err error) {
 		c.err = err
 		pending := c.pending
 		c.pending = make(map[int64]chan response)
+		clear(c.marks)
 		close(c.done)
 		close(c.events)
 		c.mu.Unlock()
