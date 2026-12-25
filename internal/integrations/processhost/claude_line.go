@@ -503,6 +503,7 @@ func (p *Handle) consumeDropped(line droppedLine) error {
 		return fmt.Errorf("malformed Claude frame: unreadable %s", line.unreadable)
 	case kind == "":
 		defer p.mu.Unlock()
+		p.idle.lineUnknown = true
 		if p.state == "starting" || p.state == "ready" {
 			p.emitLocked("provider-event", payload, nil)
 		}

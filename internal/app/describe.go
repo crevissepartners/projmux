@@ -39,6 +39,8 @@ type describeCommand struct {
 	// processRevision asks the live owner of a process Agent's current
 	// activation for its build revision.
 	processRevision processHostRevisionLookup
+	// processIdle asks that owner what keeps a Claude Agent from sleeping.
+	processIdle processIdleLookup
 }
 
 func (c *describeCommand) readSnapshot(registry coremetadata.Registry) resourceReadSnapshot {
@@ -55,6 +57,7 @@ func newDescribeCommand() *describeCommand {
 		activeTarget:    defaultActiveTargetLookup(),
 		codexAuthority:  defaultCodexLifecycleAuthorityLookup(),
 		processRevision: defaultProcessHostRevisionLookup(),
+		processIdle:     defaultProcessIdleLookup(),
 	}
 }
 
@@ -129,6 +132,7 @@ func (c *describeCommand) runKind(token string, kind coremetadata.Kind, args []s
 	var runtimeRows [][2]string
 	if kind == coremetadata.KindAgent {
 		runtimeRows = append(runtimeRows, c.processHostRevisionRows(registry, match.UID)...)
+		runtimeRows = append(runtimeRows, c.processIdleRows(registry, match.UID)...)
 		if agent, ok := registry.Agent(match.UID); ok && agent.Spec.Provider == aiModeCodex && agent.Status.PaneRef != "" && c.codexAuthority != nil {
 			diagnostic := c.codexAuthority(agent.Status.PaneRef)
 			runtimeRows = append(runtimeRows,
