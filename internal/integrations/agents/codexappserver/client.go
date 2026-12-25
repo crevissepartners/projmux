@@ -125,7 +125,9 @@ type Client struct {
 	nextID  int64
 	pending map[int64]chan response
 	// marks holds the reply mark of each pending request that asked for one.
-	marks   map[int64]uint64
+	marks map[int64]uint64
+	// reply is the marked reply the next notification will carry.
+	reply   *MarkedReply
 	events  chan Notification
 	done    chan struct{}
 	err     error
@@ -254,8 +256,8 @@ func (c *Client) Request(ctx context.Context, method string, params, result any)
 	return c.request(ctx, 0, method, params, result)
 }
 
-// request is Request, and for a nonzero mark also puts the success reply into
-// the notification stream. See Notification.ReplyMark.
+// request is Request, and for a nonzero mark also has the next notification
+// carry the success reply. See Notification.Reply.
 func (c *Client) request(ctx context.Context, mark uint64, method string, params, result any) (err error) {
 	defer func() { err = withRequestFailure(method, err) }()
 	if err := ctx.Err(); err != nil {
@@ -519,8 +521,10 @@ func (c *Client) routeFrame(frame []byte) error {
 			c.mu.Unlock()
 			return err
 		}
+		event.Reply = c.reply
 		select {
 		case c.events <- event:
+			c.reply = nil
 			c.mu.Unlock()
 			return nil
 		default:
@@ -541,13 +545,10 @@ func (c *Client) routeFrame(frame []byte) error {
 		delete(c.pending, id)
 		if mark := c.marks[id]; mark != 0 {
 			delete(c.marks, id)
-			if envelope.Error == nil && c.err == nil {
-				// Only this reader enqueues, so the mark keeps the reply's place
-				// on the wire. A full backlog loses the mark, not the connection.
-				select {
-				case c.events <- Notification{ReplyMark: mark, Params: append(json.RawMessage(nil), envelope.Result...)}:
-				default:
-				}
+			if envelope.Error == nil {
+				// Only this reader enqueues, so the next notification is the
+				// first one behind the reply on the wire.
+				c.reply = &MarkedReply{Mark: mark, Result: append(json.RawMessage(nil), envelope.Result...)}
 			}
 		}
 	}

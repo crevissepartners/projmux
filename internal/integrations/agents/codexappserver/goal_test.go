@@ -54,7 +54,7 @@ func goalReply(id int64) string {
 }
 
 // notificationsUntil reads up to and including the one named last, naming a
-// reply mark by its number.
+// carried reply by its mark ahead of its carrier.
 func notificationsUntil(t *testing.T, client *Client, last string) []string {
 	t.Helper()
 	var seen []string
@@ -64,15 +64,15 @@ func notificationsUntil(t *testing.T, client *Client, last string) []string {
 			if !ok {
 				t.Fatalf("stream closed after %q", seen)
 			}
-			if n.ReplyMark != 0 {
+			if n.Reply != nil {
 				var reply struct {
 					Goal ThreadGoal `json:"goal"`
 				}
-				if n.Method != "" || json.Unmarshal(n.Params, &reply) != nil || reply.Goal.Status != GoalStatusActive {
-					t.Fatalf("mark: method %q params %s", n.Method, n.Params)
+				if json.Unmarshal(n.Reply.Result, &reply) != nil || reply.Goal.Status != GoalStatusActive {
+					t.Fatalf("marked reply: %s", n.Reply.Result)
 				}
-				seen = append(seen, fmt.Sprintf("mark-%d", n.ReplyMark))
-				continue
+				// The reply reached the wire ahead of the message carrying it.
+				seen = append(seen, fmt.Sprintf("mark-%d", n.Reply.Mark))
 			}
 			seen = append(seen, n.Method)
 			if n.Method == last {
@@ -137,8 +137,8 @@ func TestMarkedReplyKeepsItsWirePosition(t *testing.T) {
 }
 
 // A server request leaves the process as its Notification's JSON.
-func TestReplyMarkStaysOutOfNotificationJSON(t *testing.T) {
-	raw, err := json.Marshal(Notification{Method: "m", Params: json.RawMessage(`{}`), RequestID: "1", RawRequestID: json.RawMessage(`1`), ReplyMark: 7})
+func TestMarkedReplyStaysOutOfNotificationJSON(t *testing.T) {
+	raw, err := json.Marshal(Notification{Method: "m", Params: json.RawMessage(`{}`), RequestID: "1", RawRequestID: json.RawMessage(`1`), Reply: &MarkedReply{Mark: 7}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,23 +168,37 @@ func TestCancelledMarkedRequestLeavesNoMark(t *testing.T) {
 	}
 }
 
-func TestFullBacklogDropsTheMarkOnly(t *testing.T) {
-	client := goalPeer(t, 1, func(n int, id int64) []string {
-		if n == 1 {
-			return []string{goalNote("before"), goalReply(id)}
-		}
-		return []string{goalReply(id)}
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := client.SetUserThreadGoal(ctx, "thread", "o", 7); err != nil {
-		t.Fatal(err)
-	}
-	// The connection still answers.
-	if _, err := client.ThreadGoal(ctx, "thread"); err != nil {
-		t.Fatal(err)
-	}
-	if got := notificationsUntil(t, client, "before"); len(client.Notifications()) != 0 {
-		t.Fatalf("notifications %q with more queued", got)
+// A marked reply takes no place in the backlog: it fills as it would without
+// the mark, on either side of the reply.
+func TestMarkedReplyTakesNoBacklogSlot(t *testing.T) {
+	const limit = 4
+	for _, behind := range []int{0, 1, 2} {
+		t.Run(fmt.Sprint(behind), func(t *testing.T) {
+			client := goalPeer(t, limit, func(n int, id int64) []string {
+				if n > 1 {
+					return []string{goalReply(id)}
+				}
+				frames := slices.Repeat([]string{goalNote("before")}, limit-behind)
+				frames = append(frames, goalReply(id))
+				return append(frames, slices.Repeat([]string{goalNote("after")}, behind)...)
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := client.SetUserThreadGoal(ctx, "thread", "o", 7); err != nil {
+				t.Fatal(err)
+			}
+			// Its reply is behind every frame above: the connection still answers.
+			if _, err := client.ThreadGoal(ctx, "thread"); err != nil {
+				t.Fatal(err)
+			}
+			if n := len(client.Notifications()); n != limit {
+				t.Fatalf("%d notifications queued, want %d", n, limit)
+			}
+			for i := range limit {
+				if n := <-client.Notifications(); (n.Reply != nil) != (i == limit-behind) {
+					t.Fatalf("notification %d carries %v", i, n.Reply)
+				}
+			}
+		})
 	}
 }

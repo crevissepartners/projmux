@@ -46,15 +46,15 @@ func (c *Client) threadGoal(ctx context.Context, mark uint64, threadID string) (
 	return result.Goal, nil
 }
 
-// ConfirmThreadGoal is ThreadGoal with a reply mark. See Notification.ReplyMark.
+// ConfirmThreadGoal is ThreadGoal with a reply mark. See Notification.Reply.
 func (c *Client) ConfirmThreadGoal(ctx context.Context, threadID string, mark uint64) (*ThreadGoal, error) {
 	return c.threadGoal(ctx, mark, threadID)
 }
 
 // SetUserThreadGoal makes objective the thread's active goal on a user's
 // behalf. Codex then continues the thread on its own until the goal stops. A
-// nonzero mark places the success reply in the notification stream; see
-// Notification.ReplyMark.
+// nonzero mark has the next notification carry the success reply; see
+// Notification.Reply.
 func (c *Client) SetUserThreadGoal(ctx context.Context, threadID, objective string, mark uint64) error {
 	return c.request(ctx, mark, methodThreadGoalSet, threadGoalSetParams{ThreadID: threadID, Objective: objective, Status: GoalStatusActive, Origin: "user"}, nil)
 }
