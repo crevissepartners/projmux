@@ -208,29 +208,22 @@ func (s *claudeIdle) observeLifecycle(raw []byte) {
 		return
 	}
 	s.touch()
-	switch frame.Source {
-	case "loop_wakeup":
-		if frame.ScheduledFor != nil && !s.wakeup.IsZero() && !s.wakeup.After(unixMillis(*frame.ScheduledFor)) {
-			s.wakeup = time.Time{}
-		}
-	case "schedule_wakeup":
-		s.retireFiredCron(s.clock())
+	// A cron fire ("schedule_wakeup") names no job, so it retires none; see
+	// pendingCron.
+	if frame.Source == "loop_wakeup" && frame.ScheduledFor != nil && !s.wakeup.IsZero() && !s.wakeup.After(unixMillis(*frame.ScheduledFor)) {
+		s.wakeup = time.Time{}
 	}
 }
 
-// retireFiredCron removes the earliest due one-shot job. The fire line names no
-// job, so one line retires at most one.
-func (s *claudeIdle) retireFiredCron(now time.Time) {
-	due := ""
-	for id, job := range s.crons {
-		if job.recurring || job.next.After(now.Add(scheduleSlack)) {
-			continue
-		}
-		if due == "" || job.next.Before(s.crons[due].next) {
-			due = id
-		}
+// pendingCron says whether a job may still fire. The CLI fires a due job as
+// soon as it is between turns, and a one-shot is never later than that. So a
+// one-shot is gone once the provider has stayed between turns, past its time,
+// for longer than the slack. A fire would have opened a turn.
+func (s *claudeIdle) pendingCron(job claudeCron, now time.Time, inTurn bool) bool {
+	if !job.expires.IsZero() && now.After(job.expires.Add(scheduleSlack)) {
+		return false
 	}
-	delete(s.crons, due)
+	return job.recurring || inTurn || now.Sub(job.next) <= scheduleSlack || now.Sub(s.lastActive) <= scheduleSlack
 }
 
 func contentBlocks(raw []byte) (blocks []claudeToolBlock, ok bool) {
@@ -467,28 +460,44 @@ func (s *claudeIdle) observeHistoryLine(line []byte, now time.Time) {
 	}
 }
 
-// durableCrons counts the jobs in the CLI's durable schedule file, which this
-// session may run whoever created them.
-func durableCrons(dir string) (int, bool) {
+// durableCrons lists the jobs in the CLI's durable schedule file, which this
+// session may run whoever created them. It is false when the file cannot be
+// read whole or a job has no ID.
+func durableCrons(dir string) (map[string]bool, bool) {
 	if dir == "" {
-		return 0, false
+		return nil, false
 	}
 	// #nosec G304 -- a fixed name under the provider's own working directory.
 	file, err := os.Open(filepath.Join(dir, filepath.FromSlash(scheduledTasksFile)))
 	if errors.Is(err, os.ErrNotExist) {
-		return 0, true
+		return nil, true
 	}
 	if err != nil {
-		return 0, false
+		return nil, false
 	}
 	defer file.Close()
+	content, err := io.ReadAll(io.LimitReader(file, scheduledTasksMax+1))
+	if err != nil || len(content) > scheduledTasksMax {
+		return nil, false
+	}
 	var stored struct {
-		Tasks *[]json.RawMessage `json:"tasks"`
+		Tasks *[]struct {
+			ID string `json:"id"`
+		} `json:"tasks"`
 	}
-	if json.NewDecoder(io.LimitReader(file, scheduledTasksMax)).Decode(&stored) != nil || stored.Tasks == nil {
-		return 0, false
+	// Unmarshal also refuses anything after the first value.
+	if json.Unmarshal(content, &stored) != nil || stored.Tasks == nil {
+		return nil, false
 	}
-	return len(*stored.Tasks), true
+	jobs, whole := make(map[string]bool, len(*stored.Tasks)), true
+	for _, task := range *stored.Tasks {
+		if task.ID == "" {
+			whole = false
+			continue
+		}
+		jobs[task.ID] = true
+	}
+	return jobs, whole
 }
 
 // IdleReport says what keeps this Claude provider from being stopped now. held
@@ -503,8 +512,9 @@ func (p *Handle) IdleReport(binding Binding, held int) (IdleReport, error) {
 	defer p.mu.Unlock()
 	s := &p.idle
 	now := s.clock()
+	busy := p.turn != "" || p.firstInputWriting
 	for id, job := range s.crons {
-		if !job.expires.IsZero() && now.After(job.expires.Add(scheduleSlack)) {
+		if !s.pendingCron(job, now, busy) {
 			delete(s.crons, id)
 		}
 	}
@@ -514,7 +524,6 @@ func (p *Handle) IdleReport(binding Binding, held int) (IdleReport, error) {
 			report.Blockers = append(report.Blockers, SleepBlocker{Kind: kind, Count: count})
 		}
 	}
-	busy := p.turn != "" || p.firstInputWriting
 	if busy {
 		add(BlockerTurn, 1)
 	} else {
@@ -530,8 +539,14 @@ func (p *Handle) IdleReport(binding Binding, held int) (IdleReport, error) {
 	if !s.wakeup.IsZero() {
 		add(BlockerWakeup, 1)
 	}
-	// The file also holds the durable jobs seen on the stream.
-	add(BlockerCron, max(len(s.crons), durable))
+	// The file also holds the durable jobs seen on the stream: one job per ID.
+	jobs := len(durable)
+	for id := range s.crons {
+		if !durable[id] {
+			jobs++
+		}
+	}
+	add(BlockerCron, jobs)
 	if s.baseModel != "" && (s.model != s.baseModel || s.mode != s.baseMode) {
 		add(BlockerSettings, 1)
 	}

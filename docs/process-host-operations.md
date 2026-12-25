@@ -306,7 +306,7 @@ the provider now would lose. Nothing is stopped or put to sleep by this read.
 | `message` | Peer messages being handed over, or accepted and held for the Agent |
 | `background` | Background Bash, Monitor and subagent tasks |
 | `wakeup` | A `ScheduleWakeup` that has not fired |
-| `cron` | Cron jobs, including those in the working directory's `.claude/scheduled_tasks.json` |
+| `cron` | Cron jobs by ID, including those in the working directory's `.claude/scheduled_tasks.json`. A one-shot job stops counting 90 seconds after both its time and the last turn |
 | `settings` | The model or permission mode differs from what this generation started with |
 | `unknown` | Something could not be read, so it counts as busy |
 
