@@ -35,6 +35,9 @@ type CodexConfig struct {
 	Version, DeveloperInstructions string
 	Roots                          []string
 	Settings                       codexappserver.ThreadSettings
+	// GoalNotice hears, without any input text, that a goal was left as it was.
+	// It is called while provider control is held and must not call back.
+	GoalNotice func(GoalOperation, GoalCause)
 }
 
 // CodexHandle exposes typed control for only the owned connection. It does not
@@ -62,7 +65,7 @@ type UserTurnDelivery struct {
 // DeliverUserTurn starts while idle or steers the exact admitted active turn.
 // A refused or uncertain steer is never retried as another turn or a start.
 func (c *CodexHandle) DeliverUserTurn(ctx context.Context, a Authority, operation, prompt string) (UserTurnDelivery, error) {
-	return c.handle.adapter.(*codexAdapter).deliver(ctx, a, operation, prompt, true, false)
+	return c.handle.adapter.(*codexAdapter).deliver(ctx, a, operation, prompt, true, false, false)
 }
 
 // ValidateUserTurnFrame checks both operator routes before app claim admission.
@@ -97,12 +100,6 @@ func (c *CodexHandle) ValidateUserTurnFrame(ctx context.Context, a Authority, op
 // admission semaphore, before consuming the bounded message operation claim.
 func (c *CodexHandle) DeliverPeerContext(ctx context.Context, a Authority, operation, envelope string, validate func(context.Context) error) (UserTurnDelivery, error) {
 	return c.handle.adapter.(*codexAdapter).peer(ctx, a, operation, envelope, validate)
-}
-
-// SteerUserTurn only delivers to the running turn selected at owned admission.
-// Idle refusal occurs before consuming the operation or writing provider bytes.
-func (c *CodexHandle) SteerUserTurn(ctx context.Context, a Authority, operation, prompt string) (UserTurnDelivery, error) {
-	return c.handle.adapter.(*codexAdapter).deliver(ctx, a, operation, prompt, true, true)
 }
 
 // A local refusal has no provider turn ID; the consumed operation is its ID.
@@ -320,11 +317,11 @@ func (c *codexAdapter) initialize(ctx context.Context) error {
 	return c.drainReplyLocked()
 }
 func (c *codexAdapter) turn(ctx context.Context, a Authority, operation, prompt string) error {
-	_, err := c.deliver(ctx, a, operation, prompt, false, false)
+	_, err := c.deliver(ctx, a, operation, prompt, false, false, false)
 	return err
 }
 
-func (c *codexAdapter) deliver(ctx context.Context, a Authority, operation, prompt string, allowSteer, steerOnly bool) (UserTurnDelivery, error) {
+func (c *codexAdapter) deliver(ctx context.Context, a Authority, operation, prompt string, allowSteer, steerOnly, goalInput bool) (UserTurnDelivery, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.p.host.limits.Startup)
 	defer cancel()
 	if err := c.lock(ctx); err != nil {
@@ -418,6 +415,9 @@ func (c *codexAdapter) deliver(ctx context.Context, a Authority, operation, prom
 	if err != nil {
 		p.protocolFailure(err)
 		return UserTurnDelivery{WriteAttempted: true}, err
+	}
+	if goalInput {
+		c.registerGoalLocked(ctx, a.Session, prompt)
 	}
 	return UserTurnDelivery{Mode: mode, Operation: operation, TurnID: turn, WriteAttempted: true}, nil
 }
@@ -592,8 +592,12 @@ func (c *codexAdapter) interrupt(ctx context.Context, a Authority, turn string) 
 	p.mu.Unlock()
 	if err != nil {
 		p.protocolFailure(err)
+		return err
 	}
-	return err
+	// An accepted interrupt leaves the goal active, so the next input would
+	// start its continuation again. Pause it before other control is admitted.
+	c.pauseGoalLocked(ctx, a.Session)
+	return nil
 }
 func (c *codexAdapter) respond(ctx context.Context, a Authority, token Request, build func(codexappserver.Notification) (any, error)) error {
 	ctx, cancel := context.WithTimeout(ctx, c.p.host.limits.Startup)

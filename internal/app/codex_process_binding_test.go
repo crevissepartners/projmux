@@ -67,6 +67,12 @@ for line in sys.stdin:
   elif prompt.startswith('echo:'):notify('item/agentMessage/delta',{'threadId':'process-thread','turnId':current,'itemId':'echo','delta':prompt[5:]});complete()
   elif prompt!='hold':complete()
  elif method=='turn/interrupt':reply({});complete()
+ elif method.startswith('thread/goal/'):
+  path=os.path.join(os.environ['HOME'],'goal.json')
+  goal=json.load(open(path)) if os.path.exists(path) else None
+  if method=='thread/goal/set':
+   p=n['params'];goal={'objective':p.get('objective') or goal['objective'],'status':p['status']};json.dump(goal,open(path,'w'))
+  reply({'goal':goal})
  elif 'result' in n:
   responses+=1
   if responses==2:complete()

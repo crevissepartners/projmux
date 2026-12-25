@@ -444,7 +444,7 @@ func TestCodexSteerUserTurnIdleAndCompletionAdmission(t *testing.T) {
 	refuse := func(operation string) {
 		t.Helper()
 		before := codexWire(t, log)
-		got, err := c.SteerUserTurn(context.Background(), a, operation, "more")
+		got, err := c.OperatorSteer(context.Background(), a, operation, "more")
 		if !errors.Is(err, ErrBusy) || got != (UserTurnDelivery{}) {
 			t.Fatalf("idle steer=%+v %v", got, err)
 		}
@@ -463,7 +463,7 @@ func TestCodexSteerUserTurnIdleAndCompletionAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := c.SteerUserTurn(context.Background(), a, "steer", "more")
+	got, err := c.OperatorSteer(context.Background(), a, "steer", "more")
 	if err != nil || got != (UserTurnDelivery{Mode: UserTurnSteer, Operation: "steer", TurnID: first.TurnID, WriteAttempted: true}) {
 		t.Fatalf("steer=%+v %v", got, err)
 	}
@@ -471,7 +471,7 @@ func TestCodexSteerUserTurnIdleAndCompletionAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := make(chan error, 1)
-	go func() { _, err := c.SteerUserTurn(context.Background(), a, "queued", "more"); result <- err }()
+	go func() { _, err := c.OperatorSteer(context.Background(), a, "queued", "more"); result <- err }()
 	ctx, cancel := context.WithTimeout(context.Background(), c.handle.host.limits.Startup)
 	defer cancel()
 	if _, err := adapter.client.InterruptExactTurn(ctx, a.Session, first.TurnID); err != nil {

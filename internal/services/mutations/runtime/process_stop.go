@@ -49,11 +49,14 @@ func (s *ProcessAgentStopper) identityReader() ProcessIdentityReader {
 	}
 	return localipc.Process
 }
-func (s *ProcessAgentStopper) stop(ctx context.Context, reg coremetadata.Registry, agent coremetadata.Agent) error {
+func (s *ProcessAgentStopper) stop(ctx context.Context, reg coremetadata.Registry, agent coremetadata.Agent, explicit bool) error {
 	if s.CallStop != nil {
 		return s.CallStop(ctx, reg, agent)
 	}
-	return CallProcessAgentStop(ctx, s.RegistryPath, reg, agent)
+	if explicit {
+		return CallProcessAgentStop(ctx, s.RegistryPath, reg, agent)
+	}
+	return callProcessAgentStopAction(ctx, s.RegistryPath, reg, agent, "stop", "", false)
 }
 func ProcessIdentityAbsent(recorded coremetadata.ProcessIdentity, read ProcessIdentityReader) bool {
 	if !recorded.Valid() || int64(recorded.OwnerUID) != int64(os.Getuid()) {
@@ -147,7 +150,7 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 		if err := admission.Err(); err != nil {
 			return err
 		}
-		if err := s.stop(ctx, reg, agent); err != nil {
+		if err := s.stop(ctx, reg, agent, explicit); err != nil {
 			return err
 		}
 	}
