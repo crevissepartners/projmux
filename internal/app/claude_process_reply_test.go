@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +32,7 @@ func processClaudeReplyProvider(root, _ string) processhost.Command {
    emit({'type':'result','subtype':'success','session_id':'process-session'})
   elif prompt=='register-again':
 `
-	script := strings.Replace(processClaudeProviderFixture, "  elif prompt=='register-again':\n", branch, 1)
+	script := mustPatchFixture(processClaudeProviderFixture, "  elif prompt=='register-again':\n", branch)
 	return processhost.Command{Path: "python3", Args: []string{"-u", "-c", script}, Env: append(os.Environ(), "HOME="+root), Dir: root}
 }
 

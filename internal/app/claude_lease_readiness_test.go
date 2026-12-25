@@ -4,35 +4,32 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
-// Only tests that read the helper identity right after proof opt in: the lease
-// readiness test and the delayed helper cleanup test. Registration can be
-// discoverable before SessionStart's hook exits and its helper finishes
-// changing parents.
-// This marker follows subprocess.run's actual Wait, not the first stream init
-// (which this provider emits only after input). It grants no lease authority.
+// processClaudeLeaseReadyProvider runs the shared provider script with HOME set
+// to the fixture root. The script marks SessionStart's Wait, so proof on this
+// provider, as on the default one, returns only after it.
 func processClaudeLeaseReadyProvider(root, _ string) processhost.Command {
-	const hook = "hook('claude-endpoint-register',{'hook_event_name':'SessionStart','session_id':'process-session'})"
-	script := strings.Replace(processClaudeProviderFixture, hook, hook+`
-with open(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'session-start-wait-complete'),'x') as completed:
- completed.write('complete\n')`, 1)
-	return processhost.Command{Path: "python3", Args: []string{"-u", "-c", script}, Env: append(os.Environ(), "HOME="+root), Dir: root}
+	return processhost.Command{Path: "python3", Args: []string{"-u", "-c", processClaudeProviderFixture}, Env: append(os.Environ(), "HOME="+root), Dir: root}
 }
 
+// processClaudeLeaseHookWaitComplete reports the shared script's mark. It
+// follows subprocess.run's actual Wait, not the first stream init (which the
+// provider emits only after input). It grants no lease authority.
 func processClaudeLeaseHookWaitComplete(root string) bool {
 	marker, err := os.ReadFile(filepath.Join(root, "session-start-wait-complete"))
 	return err == nil && string(marker) == "complete\n"
 }
 
 // Hold the real subprocess.run at its Wait boundary after registration is
-// discoverable. No sleep or kernel stat race is needed to establish that the
-// old proof could return before the provider completed its SessionStart Wait.
+// discoverable. No sleep or kernel stat race is needed to establish that a
+// proof that asks only for the registration would return before the provider
+// completed its SessionStart Wait. An earlier run's mark is left in the root
+// and must not count.
 func TestClaudeLeaseProofWaitsForSessionStartWait(t *testing.T) {
 	var gate *os.File
 	released := false
@@ -64,6 +61,9 @@ func TestClaudeLeaseProofWaitsForSessionStartWait(t *testing.T) {
 		if err != nil {
 			t.Fatal("could not open SessionStart Wait gate")
 		}
+		if err := os.WriteFile(filepath.Join(root, "session-start-wait-complete"), []byte("complete\n"), 0600); err != nil {
+			t.Fatal("could not leave an earlier run's mark")
+		}
 		command := processClaudeLeaseReadyProvider(root, binary)
 		const hook = "hook('claude-endpoint-register',{'hook_event_name':'SessionStart','session_id':'process-session'})"
 		// subprocess.run still sends the real hook input and collects its output.
@@ -81,12 +81,15 @@ def fixture_wait(self,timeout=None):
  return fixture_original_wait(self,timeout=timeout)
 subprocess.Popen.wait=fixture_wait
 `, gatePath)
-		command.Args[2] = strings.Replace(command.Args[2], hook, beforeHook+hook+"\nsubprocess.Popen.wait=fixture_original_wait", 1)
+		command.Args[2] = patchFixture(t, command.Args[2], hook, beforeHook+hook+"\nsubprocess.Popen.wait=fixture_original_wait")
 		return command
 	})
-	observedBeforeWait := false
+	// prepared only observes: it never holds proof back, so what keeps proof
+	// waiting is proof's own condition. The hook is released at the second poll
+	// that sees the registration, after proof has judged the first one.
+	registeredPolls := 0
 	proof := f.proof(t, func() bool {
-		if processClaudeLeaseHookWaitComplete(f.root) {
+		if released {
 			return true
 		}
 		if _, err := os.Stat(filepath.Join(f.root, "hook-wait-entered")); err != nil {
@@ -96,11 +99,13 @@ subprocess.Popen.wait=fixture_wait
 		if _, ok := discoverProcessClaudeProof(f.path, reg, f.binding.Agent); !ok {
 			return false
 		}
-		observedBeforeWait = true
-		release()
-		return false
+		registeredPolls++
+		if registeredPolls == 2 {
+			release()
+		}
+		return true
 	})
-	if !observedBeforeWait || !processClaudeLeaseHookWaitComplete(f.root) {
+	if registeredPolls < 2 || !processClaudeLeaseHookWaitComplete(f.root) {
 		t.Fatal("proof returned before SessionStart Wait completion")
 	}
 	reg, _ := f.store.LoadDegradedReadOnly()

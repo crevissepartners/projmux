@@ -295,6 +295,22 @@ for a shorter critical path; runner time and wall time must be measured separate
   focused fixture, and `make fix` runs the complete deadcode gate after
   `go fix`.
 
+## Static contracts by changed path
+
+The [Local checks](../AGENTS.md#commands) include the static contracts that read
+what you changed. CI runs every contract on every pull request, so this table
+only shortens the feedback loop. It lists the areas that are changed often, not
+every input; CI judges whatever it does not list.
+
+| Changed area | Run |
+| --- | --- |
+| `.github/workflows/`, `Makefile`, `go.mod`, `go.sum`, `scripts/build-vcs-flag.sh` | `make ci-contract release-contract fmt-contract build-vcs-contract docker-workspace-contract test-e2e-shards test-e2e-residual-policy` |
+| `test/` shell scripts and fixtures, `scripts/*e2e*`, `scripts/test-docker-run.sh` | `make ci-contract smoke-assert-contract docker-workspace-contract e2e-admission-contract e2e-evidence-contract e2e-pipe-contract e2e-terminal-line-contract e2e-traceback-guard-contract test-e2e-reliability test-e2e-residual-policy test-e2e-shards` |
+| Other CI helpers in `scripts/` and the Python contracts `test/*_test.py` | `make ci-contract release-contract deadcode-contract security-pin-contract test-e2e-shards` |
+| Release and npm: release-please files, `package.json`, `npm/`, `scripts/package-npm.sh` | `make release-contract` |
+| `.security/`, its pin scripts, an added or removed Go package | `make security-pin-contract` |
+| `pkg/projmux`, `internal/tools/sdkboundary`, `test/sdk` | `make test-sdk-boundary` |
+
 ## Security gates
 
 - `make security` runs three groups in parallel; CI runs each as its own job: `make security-go` (govulncheck, gosec), `make security-static` (staticcheck), `make security-policy` (gitleaks, actionlint, shellcheck).

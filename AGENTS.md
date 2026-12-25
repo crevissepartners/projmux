@@ -15,10 +15,16 @@ git status --short
 git fetch origin main
 git merge-base --is-ancestor origin/main HEAD
 
-# Local checks
+# Local checks: only what this branch changed; CI runs the full suite
 make fmt
-make fix
-make test
+make fix     # skip `make fix` and `go test` when no Go file, go.mod or Makefile changed
+# go test for the changed Go packages (runs nothing when there are none)
+{ git -c core.quotePath=false diff --no-renames --name-only "$(git merge-base origin/main HEAD)" -- '*.go'
+  git -c core.quotePath=false ls-files --others --exclude-standard -- '*.go'; } |
+  sed -e '/\/testdata\//d' -e '/^test\/sdk\//d' -e 's|[^/]*$||' -e 's|^|./|' | sort -u |
+  xargs -r go list -e -f '{{if or .GoFiles .CgoFiles .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' |
+  xargs -r go test
+# plus the static contracts for what changed: docs/testing.md#static-contracts-by-changed-path
 
 # publish: re-run the base check right before pushing
 git fetch origin main
@@ -30,8 +36,9 @@ gh pr create --title '<type>(<scope>): <summary>' --body-file <body.md>   # body
 # `Integration Tests`, `E2E Tests`) and the aggregate `Test`. Integration and e2e are judged here, not run locally.
 gh pr checks <num> --watch
 
-# merge only when the Local checks passed and the CI checks are green on the same head
-gh pr merge <num> --squash --delete-branch   # primary checkout; add --auto to queue it
+# merge only when the Local checks passed and, on the same head, the five required checks and
+# `Test` are green. Do not queue with --auto: it waits only for the required checks, not `Test`.
+gh pr merge <num> --squash --delete-branch   # primary checkout
 
 # from a linked worktree, merge without --delete-branch (it checks out `main`, which another worktree holds)
 # and delete the remote branch separately
@@ -91,8 +98,8 @@ See [docs/architecture.md](docs/architecture.md), [docs/repo-layout.md](docs/rep
 - If a target is missing for the area you are changing, add it or leave the gap explicit in docs and review notes.
 - Check ancestry before every first push or force-push. The repository-policy range scan rejects a PR base that is not an ancestor of its head, so publishing that state only produces a failed CI run.
 - If `main` advanced before publishing, rebase and restart the Local checks for the new head.
-- Do not skip `fmt` or `fix` because tests passed. Formatting, automatic fixes, and tests are separate gates.
-- Publish as soon as the Local checks pass. Integration and e2e coverage comes from the CI checks `Integration Tests` and `E2E Tests` on the same head, not from local runs.
+- Formatting, automatic fixes, and tests are separate gates. Passing tests never excuses `make fmt`, or `make fix` when a Go file, `go.mod`, or `Makefile` changed.
+- Publish as soon as the Local checks pass. The full unit suite, integration, and e2e coverage come from the CI checks `Unit Tests`, `Integration Tests`, and `E2E Tests` on the same head, not from local runs.
 - If a Local check or a CI check fails, keep the merge blocked, fix the cause, and publish a new head the same way: Local checks, then new CI checks on that head.
 - Any rebase invalidates earlier evidence from both Local checks and CI checks. Rerun the Local checks for the rebased head, publish it, and judge it by its own new CI checks.
 - `make install` atomically replaces `$(go env GOPATH)/bin/projmux` and runs `projmux config apply`.
@@ -121,12 +128,12 @@ Branch protection:
 - `main` is protected by the ruleset `main-protect`. Direct pushes are blocked, even for repository admins.
 - Every change ships through a pull request. Admin bypass mode is `pull_request`: an admin can self-merge without approvals, but the PR is mandatory.
 - The required checks are five CI job names: `Format`, `Unit Tests`, `NPM Packages`, `Integration Tests`, `E2E Tests`.
-- The aggregate `Test` job is not required. It fans in every child, including security and Darwin jobs the ruleset does not require.
+- The aggregate `Test` job is not required by the ruleset. It fans in every child, including security and Darwin jobs the ruleset does not require, so do not merge unless it is green too.
 - Never rename or split a required job without keeping an aggregate under the old name. See [docs/pr-guideline.md](docs/pr-guideline.md#branch-protection-in-effect).
 
 ## Testing
 - Unit tests cover pure naming, selection, parsing, and state logic.
-- `make test-process-host-cli` builds this checkout and runs the process-host CLI fixture tests against a copy of that binary, with an isolated HOME and protocol fixtures instead of real providers. CI runs it as `Process Host CLI Tests` behind the aggregate `Test`; it is not one of the five required checks or a required Local check. Run it manually when you change process-host or provider-process code, the default agent guidance, or how Agent creation builds prompts and instructions: its projection fixtures pin the guidance digest a create records, which `make test` does not check. Details: [docs/testing.md](docs/testing.md).
+- `make test-process-host-cli` builds this checkout and runs the process-host CLI fixture tests against a copy of that binary, with an isolated HOME and protocol fixtures instead of real providers. CI runs it as `Process Host CLI Tests` behind the aggregate `Test`; it is not one of the five required checks or a Local check. `make test` does not run these fixtures (its projection fixtures, for example, pin the guidance digest a create records), so their failures show only in `Test`: read `Test` before merging. Details: [docs/testing.md](docs/testing.md).
 - Integration tests cover tmux command orchestration, config loading, and state file interactions.
 - End-to-end tests cover full session flows against real tmux behavior.
 - When adding a feature, decide where it belongs in that stack and add or update the test there.

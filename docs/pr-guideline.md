@@ -80,7 +80,7 @@ changes.
 - Out of scope (and follow-ups):
 
 ## Verification
-- [ ] Local checks: `make fmt` → `make fix` → `make test`
+- [ ] Local checks: `make fmt` → `make fix` → `go test` on changed packages → related static contracts (no Go file, `go.mod`, or `Makefile` change: `make fix` and `go test` skipped)
 - [ ] CI checks on the same head: required `Format`, `Unit Tests`, `NPM Packages`, `Integration Tests`, `E2E Tests`, and aggregate `Test` green
 - [ ] Manual steps (if relevant):
 - Globalization (check exactly one):
@@ -109,9 +109,11 @@ Per-section rules:
   [AGENTS.md](../AGENTS.md) runs them: the Local checks, then the CI checks
   on the same published head (the five required checks, which include
   `Integration Tests` and `E2E Tests`, and the aggregate `Test`), then any
-  manual steps. Integration and e2e are judged by those CI checks, not by local
-  runs. A rebase or any new head needs the Local checks and its own CI checks
-  again. For any new or changed
+  manual steps. The Local checks cover only what the branch changed; when no
+  Go file, `go.mod`, or `Makefile` changed, skip `make fix` and `go test`. The
+  full unit suite, integration, and e2e are judged by those CI checks, not by
+  local runs. A rebase or any new head needs the Local checks and its own CI
+  checks again. For any new or changed
   user-facing text, check exactly one Globalization item. Normal UX copy needs
   a catalog key and test coverage. Commands, paths, config keys, env vars,
   provider payloads, locale enum values, product names, debug logs, and
@@ -134,6 +136,9 @@ same across PRs.
 - Required status checks are the five CI job names `Format`, `Unit Tests`,
   `NPM Packages`, `Integration Tests`, and `E2E Tests`. The aggregate `Test`
   job is observed as the project-wide fan-in, but it is not ruleset-required.
+  Merge only when it is green too, on the same head. `gh pr merge --auto` waits
+  only for the required checks, so it can merge while `Test` is red; do not use
+  it to queue a merge.
 - A required check is a job *name*. Renaming or splitting one of those five
   stops that context from ever being reported, and GitHub holds the PR at
   `expected` forever: every check green, merge blocked. Keep a thin aggregate

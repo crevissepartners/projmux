@@ -101,9 +101,10 @@ projmux create claude --project mobile-client -- "마이그레이션 계획 초�
 make build
 make fmt
 make fix
-make test
+make test   # 전체 시험. CI가 모든 pull request에서 실행합니다
 ```
 
+올리기 전에는 바꾼 부분에 대한 [Local checks](AGENTS.md#commands)만 실행합니다.
 자세한 내용은 [테스트](docs/testing.md), [구조](docs/architecture.md),
 [저장소 구성](docs/repo-layout.md)에 있습니다.
 
