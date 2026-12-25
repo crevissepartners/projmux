@@ -557,7 +557,7 @@ public name, CLI output or screen changes.
 | `(*projmux.PreparedRegistrySnapshot).ResolveProcessChainAgent(chain, chainErr)`, `projmux.ProcessChainAgent{AgentUID, PaneUID}`, `projmux.ProcessChainSkip` with `ProcessChainSkipUnobservable` (`process-chain-unobservable`), `ProcessChainSkipIdentityMismatch` (`process-child-identity-mismatch`), `ProcessChainSkipBindingMismatch` (`process-binding-mismatch`) and `ProcessChainSkipAmbiguous` (`process-child-ambiguous`) | Find the single process Agent whose provider child is the nearest valid matching one in a caller's ancestry. A nearer recorded child that fails the identity or binding check does not stop the search; that failure becomes a skip only when no farther valid child is found. `chain` and `chainErr` are the two results of `ReadProcessAncestry`, passed through unchanged; the caller's user id is read by the SDK (`os.Getuid()`). The answer is one of three: **found** (`AgentUID` and `PaneUID` set, skip empty), **skipped** (empty Agent, one of the four tokens: refused evidence, and a partial walk never proves an actor) or **none** (both empty, nothing to observe, also the answer for a handle that was not prepared). The tokens are a closed public spelling; the sentence that explains one is the caller's. A caller that needs the Pane confirmed reads `Snapshot()` and checks that the Agent's `PaneRef` names `PaneUID`. The judgment has one definition, `Registry.ResolveProcessChainActor` in `internal/core/metadata`, shared with the CLI creator provenance, and the ancestry bound (`64`) is `metadata.ProcessChainMaxSteps`. Pinned by `TestProcessChainAgentEqualsRegistryJudgment`, `TestProcessChainAgentUnpreparedHandleObservesNothing` and `TestProcessChainSkipSpellingIsPinned` |
 | `(*projmux.PreparedRegistrySnapshot).DeleteCascade(kind, uid)` | Read the resources one delete of `(kind, uid)` removes besides the target, as `[]core.DeleteResource{Kind, UID, Name}` in the same items and order `mutations.CascadeOf` collects for that one target. A delete plan for several Panes at once may append a virtual Window the targets empty together; this method does not include it. The collecting rule has one definition, `mutations.CascadeOf`; the method only copies its items. A Project lists each Window followed by that Window's cascade; a Window lists each Agent followed by its Panes, then its own Panes; an Agent lists its Panes; a Pane is a leaf. Deleting the last Pane or Agent of a virtual Window also lists the parent Window and then the Agents that stay in it, so the result is not only what lies below the target. An item carries no Pane runtime; read it from `Snapshot()` of the same handle. The cascade is collected from the rows' owner references, and whether `(kind, uid)` is an actual resource of that kind is not checked. An orphan row of a degraded handle (a Window whose Project is missing) or a uid of the wrong kind (a `KindAgent` lookup with a Window uid) therefore returns the rows that name it, as `CascadeOf` does; a caller that needs the target to exist checks `Snapshot()` first. The result is nil exactly when `CascadeOf` collects nothing for `(kind, uid)`, the virtual Window tail included, and for a handle that was not prepared or a kind other than Project, Window, Agent or Pane, with no error. The caller owns the slice. Pinned by `TestDeleteCascadeEqualsInternal`, `TestDeleteCascadeVirtualWindowTail`, `TestDeleteCascadeNilForNothingToCascade`, `TestDeleteCascadeOrphanWindowFollowsCascadeOf`, `TestDeleteCascadeWrongKindUIDFollowsCascadeOf` and `TestDeleteCascadeResultIsCopied` |
 | `(*projmux.PreparedRegistrySnapshot).ProcessAgentPane(agentUID)` | Read a copy of the one process Pane the Agent `agentUID` owns, found by the internal rule the CLI uses for process Agents: `ok` is true when the Agent owns exactly one Pane whose runtime is process. `ambiguous` is true, with `ok` false and the zero Pane, when it owns more than one. Both are false, with the zero Pane, when it owns none, when the copy fails, for an `agentUID` with no Agent row (the internal rule does not check for the Agent row), and for a handle that was not prepared. There is no error, the handle's rows are read and not changed, and the caller owns the result. The rule has one definition, `ProcessAgentPane` in `internal/services/mutations/runtime`; the method adds only the Agent-row check and the copy. Pinned by `TestProcessAgentPaneEqualsInternal`, `TestProcessAgentPaneNotFoundForUnpreparedHandleAndMissingAgent`, `TestProcessAgentPaneNotFoundForMissingAgentWithOrphanProcessPane` and `TestProcessAgentPaneReturnsACopy` |
-| `(*projmux.PreparedRegistrySnapshot).RelaunchCurrentHost(agentUID)` | Read the host a plain relaunch of the Agent `agentUID` launches on, exactly as the CLI relaunch decides it: `"process"` when exactly one Pane the Agent owns is a process Pane, else `"tmux"` (no process Pane, or more than one). It returns `""` for a handle that was not prepared and for an `agentUID` with no Agent row; the internal rule does not check for the Agent row. There is no error, and the handle's rows are read and not changed. The rule has one definition, `RelaunchCurrentHost` in `internal/services/mutations/runtime`; the method adds only the empty answers. It is not the host `ReadAgentDisplaySettingsFromSnapshot` shows, which follows the Pane the Agent's `PaneRef` names. Pinned by `TestRelaunchCurrentHostEqualsInternal`, `TestRelaunchCurrentHostEmptyForUnpreparedHandleAndMissingAgentDiffersFromInternal` and `TestRelaunchCurrentHostEmptyForMissingAgentWithOrphanProcessPane` |
+| `(*projmux.PreparedRegistrySnapshot).RelaunchCurrentHost(agentUID)` | Read the host a plain relaunch of the Agent `agentUID` launches on, exactly as the CLI relaunch decides it: `"process"` when exactly one Pane the Agent owns is a process Pane, else `"tmux"` (no process Pane, or more than one). One case is decided on more than the held rows: for an Agent with no Pane row whose retirement evidence on disk restores its deleted headless Pane, the rule is applied to an in-memory copy carrying that row, so the answer is `"process"`. It returns `""` for a handle that was not prepared and for an `agentUID` with no Agent row; the internal rule does not check for the Agent row. There is no error, and nothing is written: neither the handle's rows nor the Registry. The rule has one definition, `RelaunchCurrentHost` in `internal/services/mutations/runtime`; the method adds the empty answers and that projection. It is not the host `ReadAgentDisplaySettingsFromSnapshot` shows, which follows the Pane the Agent's `PaneRef` names. Pinned by `TestRelaunchCurrentHostEqualsInternal`, `TestRelaunchCurrentHostEmptyForUnpreparedHandleAndMissingAgentDiffersFromInternal` and `TestRelaunchCurrentHostEmptyForMissingAgentWithOrphanProcessPane` |
 | `projmux.CodeProfileOutOfScope` (`profile-out-of-scope`) | The refusal Code of a profile scoped to one Project that is used in another. Pinned equal to the internal reason by `TestPublicClassificationParity` |
 | `projmux.AINewWindowModes()` | The modes a new AI window can open with, in the order refusals name them; the caller owns the returned slice |
 
@@ -2200,6 +2200,12 @@ record; a child-free claim does not prove provider birth or a response.
 
 ### Resume preview
 
+`ResumeAgent`, `RelaunchAgent` and both previews treat an Agent whose process
+Pane row was removed by `delete pane` as a process Agent; see [Resuming after the
+Pane was deleted](process-host-operations.md#resuming-after-the-pane-was-deleted).
+`ResumeCandidateCode` reads records only and does not restore that row, so it
+reports such an Agent as not resumable.
+
 `ResumeAgentRequest{Ref: "uid:agent-…", DryRun: true}` asks whether a process
 Agent can resume now, with the judgement `agent resume --dry-run` uses, and
 changes nothing: no Registry or claim write, no provider process and no tmux
@@ -3004,10 +3010,14 @@ caller owns the slice (`TestDeleteCascadeEqualsInternal`,
 
 `handle.RelaunchCurrentHost(agentUID)` returns the host a plain relaunch of
 that Agent launches on: `"process"` when exactly one Pane the Agent owns is a
-process Pane, else `"tmux"`, the value the CLI relaunch decides from. It
-returns `""` for a handle that was not prepared and for an `agentUID` with no
-Agent row, where the internal rule does not check for the Agent row, never an
-error. It reads only the held rows (`TestRelaunchCurrentHostEqualsInternal`,
+process Pane, else `"tmux"`, the value the CLI relaunch decides from. One case
+is decided on more than the held rows: for an Agent with no Pane row whose
+retirement evidence on disk restores its deleted headless Pane, the rule is
+applied to an in-memory copy carrying that row. Nothing is written
+(`TestDeletedProcessPaneSettingsReportTheRelaunchHost`). It returns `""` for a
+handle that was not prepared and for an `agentUID` with no Agent row, where the
+internal rule does not check for the Agent row, never an error
+(`TestRelaunchCurrentHostEqualsInternal`,
 `TestRelaunchCurrentHostEmptyForUnpreparedHandleAndMissingAgentDiffersFromInternal` and
 `TestRelaunchCurrentHostEmptyForMissingAgentWithOrphanProcessPane`).
 
@@ -3058,7 +3068,10 @@ re-validate their own targets.
 
 `Client.ReadAgentSettings(ctx, core.ReadAgentSettingsRequest{AgentUIDs: ...})`
 returns, for each selected Agent, the settings its plain `agent relaunch` would
-resolve, without admitting that relaunch. An empty `AgentUIDs` selects every
+resolve, without admitting that relaunch. An Agent whose headless Pane row was
+deleted reports the `process` host its relaunch restores, or
+`process-resume-not-resumable` when the deletion is recorded without evidence;
+the read writes nothing. An empty `AgentUIDs` selects every
 Agent in the Registry; otherwise it holds bare Agent UIDs, read once each, and
 a UID the Registry does not hold yields an entry with `Unavailable`
 `resource-not-found`. An empty or `uid:`-prefixed UID is a `CodeSelectorInvalid`

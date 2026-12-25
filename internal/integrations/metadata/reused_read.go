@@ -24,6 +24,9 @@ type reusedRead struct {
 	sum       [sha256.Size]byte
 	registry  coremetadata.Registry
 	validated bool
+	// changes counts every read that did not answer from the decode already
+	// kept, so an equal count means every read in between saw the same bytes.
+	changes uint64
 }
 
 // LoadReadOnlyReused answers as LoadReadOnly does, for a caller that reads an
@@ -56,9 +59,11 @@ func (s *Store) loadReused(validate bool) (coremetadata.Registry, error) {
 	defer entry.mu.Unlock()
 	sum, err := FileDigest(s.path)
 	if err != nil {
+		entry.changes++
 		return plain()
 	}
 	if !entry.kept || sum != entry.sum {
+		entry.changes++
 		entry.kept, entry.validated, entry.registry = false, false, coremetadata.Registry{}
 		data, err := os.ReadFile(s.path)
 		if err != nil || len(strings.TrimSpace(string(data))) == 0 {

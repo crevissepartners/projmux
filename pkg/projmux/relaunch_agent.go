@@ -81,6 +81,12 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 	if err = resources.Enforce(selector.Target{Verb: selector.VerbResume, Kind: metadata.KindAgent}, query, selected); err != nil {
 		return out, resourceRefusal(err)
 	}
+	// An explicit Host wins over the deletion record of a headless Pane.
+	// The row is written back by relaunchProcessAgent, right before its effect.
+	reg, deleted := c.deletedProcessPane(reg, selected.Matches[0].UID)
+	if deleted == runtime.DeletedProcessPaneUnproven && q.Host == "" {
+		return out, deletedProcessPaneRefusal(reg, selected.Matches[0].UID)
+	}
 	target, _ := reg.Agent(selected.Matches[0].UID)
 	verdict, err := runtime.JudgeRelaunchRoute(runtime.RelaunchRouteRequest{
 		Surface: runtime.RelaunchSurfaceSDK, Registry: reg, Target: *target,

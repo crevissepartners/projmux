@@ -237,6 +237,11 @@ func TestOwnRecordsReadFallsBackToTheWholeRead(t *testing.T) {
 			})
 			return replace(`"uid": "agent-own",`, `"uid": "agent-\u006fwn",`)(t, data)
 		},
+		// Only another record's "created by" mark still carries the own Agent UID.
+		"own agent only named by another": without(func(reg *coremetadata.Registry) {
+			reg.Agents[1].Metadata.Annotations = map[string]string{"creator": "agent-own"}
+			reg.Agents = reg.Agents[1:]
+		}),
 		"repeated top-level key":         replace(`"agents": [`, `"agents": [], "agents": [`),
 		"differently cased second key":   replace(`"agents": [`, `"Agents": [], "agents": [`),
 		"differently cased only key":     replace(`"agents": [`, `"Agents": [`),

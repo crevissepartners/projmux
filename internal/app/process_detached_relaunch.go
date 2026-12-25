@@ -40,22 +40,32 @@ func detachedRelaunchSession(ctx context.Context) *processDetachedRelaunchSessio
 	return session
 }
 
-func (c *agentCommand) runDetachedProcessRelaunch(reg coremetadata.Registry, target coremetadata.Agent, request agentRelaunchRequest, stdout, stderr io.Writer) error {
-	// The public planner rejects unsupported destinations and validates the source
-	// before a launcher exists. The owner repeats admission with the original caller.
+// previewRelaunch runs request as a dry run and returns the plan, or what it
+// would refuse. It writes nothing.
+func (c *agentCommand) previewRelaunch(reg coremetadata.Registry, target coremetadata.Agent, request agentRelaunchRequest) (agentHostTransferResult, error) {
 	preview := request
 	preview.dryRun = true
 	var planned agentHostTransferResult
 	planner := *c
 	planner.hostTransferResult = &planned
 	if err := planner.dispatchRelaunch(reg, target, preview, io.Discard, io.Discard); err != nil {
-		return err
+		return planned, err
 	}
 	if planned.Result.PromptRequired {
-		return usageError(fmt.Sprintf("agent relaunch: lost-host Claude requires an explicit first prompt; nothing was changed; recover with: %s", planned.Result.RelaunchCommand))
+		return planned, usageError(fmt.Sprintf("agent relaunch: lost-host Claude requires an explicit first prompt; nothing was changed; recover with: %s", planned.Result.RelaunchCommand))
 	}
 	if planned.Result.ConfirmationRequired && !request.yes {
-		return usageError(fmt.Sprintf("agent relaunch: agent/%s is %s with interaction %s; restarting would cut that turn; re-run with --yes (%s); nothing was changed", target.Metadata.Name, target.Status.Phase, planned.Result.Interaction, relaunchReasonAgentBusy))
+		return planned, usageError(fmt.Sprintf("agent relaunch: agent/%s is %s with interaction %s; restarting would cut that turn; re-run with --yes (%s); nothing was changed", target.Metadata.Name, target.Status.Phase, planned.Result.Interaction, relaunchReasonAgentBusy))
+	}
+	return planned, nil
+}
+
+func (c *agentCommand) runDetachedProcessRelaunch(reg coremetadata.Registry, target coremetadata.Agent, request agentRelaunchRequest, stdout, stderr io.Writer) error {
+	// The public planner rejects unsupported destinations and validates the source
+	// before a launcher exists. The owner repeats admission with the original caller.
+	planned, err := c.previewRelaunch(reg, target, request)
+	if err != nil {
+		return err
 	}
 	if c.rebind == nil || c.rebind.create == nil {
 		return errors.New("agent relaunch: process launcher unavailable")
@@ -153,6 +163,10 @@ func runProcessDetachedRelaunchOwner(conn net.Conn, encoder *json.Encoder, decod
 	}
 	request.allowHostLost = wire.AllowHostLost
 	request.prepare = wire.Prepare
+	if request.dryRun {
+		// The SDK previews a deleted headless Pane without writing it back.
+		command = command.previewingDeletedProcessPane(wire.Source.Metadata.UID)
+	}
 	reg, err := command.loadRegistry()
 	if err != nil {
 		return err

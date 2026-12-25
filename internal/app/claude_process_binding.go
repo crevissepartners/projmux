@@ -99,8 +99,31 @@ type claudeProcessService struct {
 	registrationGeneration string
 	registeredHelper       *claudeRegisteredHelper
 	// hookRegistry gates the Registry part of the helper's read-only check and
-	// lookup. Only the serial exchange loop touches it.
+	// lookup. hookRecords tells whether a change left this Agent's own records
+	// alone, and hookDeferred is the earliest moment such a change, not yet
+	// judged whole, may have happened; zero when none. Only the serial exchange
+	// loop touches them.
 	hookRegistry *claudeEndpointIdleRegistryGate
+	hookRecords  *intmetadata.OwnRecordsGuard
+	hookDeferred time.Time
+	// now overrides the clock of that gate in tests.
+	now func() time.Time
+}
+
+// claudeProcessOwnerDeferBound is how long the owner may answer the helper's
+// plain check and lookup without judging the whole Registry after a change that
+// left its own four records alone: no check or lookup that arrives later is
+// answered from the earlier judgment. With the helper asking every 100ms tick,
+// a change seen up to one tick late and the check that finds the bound reached
+// coming up to one tick later, such a change is judged within 10s. A helper or
+// owner held up longer judges it at its first check after that.
+const claudeProcessOwnerDeferBound = 9800 * time.Millisecond
+
+type claudeProcessOwnerClockKey struct{}
+
+func claudeProcessOwnerClock(ctx context.Context) func() time.Time {
+	now, _ := ctx.Value(claudeProcessOwnerClockKey{}).(func() time.Time)
+	return now
 }
 
 func (s *claudeProcessService) close(ctx context.Context) error {
@@ -327,7 +350,14 @@ func claudeProcessOperation(r claudeProcessCheck) (string, bool) {
 	return operation, true
 }
 
-func (s *claudeProcessService) check(ctx context.Context, request claudeProcessCheck, peer coremetadata.ProcessIdentity, parent int) claudeProcessCheckResult {
+func (s *claudeProcessService) check(ctx context.Context, request claudeProcessCheck, peer coremetadata.ProcessIdentity, parent int) (answer claudeProcessCheckResult) {
+	// helper reads the Registry again after checkHook accepted it: any refusal
+	// answered here drops what was kept.
+	defer func() {
+		if !answer.Valid {
+			s.forgetHookJudgment()
+		}
+	}()
 	refused := claudeProcessCheckResult{}
 	operation, valid := claudeProcessOperation(request)
 	if !valid {
@@ -376,26 +406,78 @@ func (s *claudeProcessService) check(ctx context.Context, request claudeProcessC
 // checkHook revalidates the observed SessionStart. The endpoint helper sends a
 // plain check every idle tick and two lookups on each of its own Registry
 // reloads. Those read-only operations reload the Registry only when its stat
-// identity changed, the last reload refused, or the idle floor elapsed. Input
-// and registration (helper) mutate state and run the full Registry transaction.
-func (s *claudeProcessService) checkHook(ctx context.Context, operation string, binding processhost.Binding, pid int, session string) error {
+// identity changed, the last reload refused, or the idle floor elapsed, and a
+// reload that finds this Agent's own records as last accepted is put off, never
+// past claudeProcessOwnerDeferBound. Input and registration (helper) mutate
+// state and run the full Registry transaction. After a request is refused, or
+// input finds the Registry no longer owning this Agent, the next check or lookup
+// judges the whole Registry.
+func (s *claudeProcessService) checkHook(ctx context.Context, operation string, binding processhost.Binding, pid int, session string) (err error) {
+	defer func() {
+		if err != nil {
+			s.forgetHookJudgment()
+		}
+	}()
 	if operation != "check" && operation != "lookup" {
 		return s.handle.CheckClaudeHook(ctx, binding, pid, session)
 	}
 	if s.hookRegistry == nil {
 		store := intmetadata.NewStore(s.registryPath)
-		s.hookRegistry = &claudeEndpointIdleRegistryGate{stat: store.RegistryFileIdentity, now: time.Now, floor: claudeEndpointIdleRegistryFloor,
+		now := s.now
+		if now == nil {
+			now = time.Now
+		}
+		s.hookRegistry = &claudeEndpointIdleRegistryGate{stat: store.RegistryFileIdentity, now: now, floor: claudeEndpointIdleRegistryFloor,
 			digest: func() ([sha256.Size]byte, error) { return intmetadata.FileDigest(s.registryPath) }}
+		s.hookRecords = store.OwnRecordsGuard(intmetadata.OwnRecordUIDs{Project: s.binding.Project,
+			Window: s.binding.Window, Pane: s.binding.Pane, Agent: s.binding.Agent})
 	}
-	err := processhost.ErrStale
-	s.hookRegistry.current(func() bool {
+	gate := s.hookRegistry
+	// A change that was put off is judged at the bound even when the file has
+	// been quiet since, which alone would not run the Registry part again.
+	if !s.hookDeferred.IsZero() && gate.now().Sub(s.hookDeferred) >= claudeProcessOwnerDeferBound {
+		gate.evaluated = false
+	}
+	err = processhost.ErrStale
+	gate.current(func() bool {
 		err = s.handle.CheckClaudeHookObserved(ctx, binding, pid, session)
 		return err == nil
 	}, func() bool {
-		err = s.handle.CheckClaudeHook(ctx, binding, pid, session)
-		return err == nil
+		if s.deferHookCheck() {
+			return true
+		}
+		s.hookDeferred = time.Time{}
+		return s.hookRecords.CheckWhole(func() bool {
+			err = s.handle.CheckClaudeHook(ctx, binding, pid, session)
+			return err == nil
+		})
 	})
 	return err
+}
+
+// forgetHookJudgment drops the accepted records and any change put off.
+func (s *claudeProcessService) forgetHookJudgment() {
+	if s.hookRegistry == nil {
+		return
+	}
+	s.hookRecords.Forget()
+	s.hookRegistry.evaluated = false
+	s.hookDeferred = time.Time{}
+}
+
+// deferHookCheck reports whether this reload may be put off. The bound runs from
+// the gate's last evaluation before the first change put off: the file held the
+// judged bytes then, so the change came no earlier.
+func (s *claudeProcessService) deferHookCheck() bool {
+	since := s.hookDeferred
+	if since.IsZero() {
+		since = s.hookRegistry.at
+	}
+	if s.hookRegistry.now().Sub(since) >= claudeProcessOwnerDeferBound || !s.hookRecords.Unchanged() {
+		return false
+	}
+	s.hookDeferred = since
+	return true
 }
 
 // The client preflight and host admission use the same ownership and birth
@@ -529,10 +611,9 @@ func (s *claudeProcessService) recordActivation(process coremetadata.ProcessIden
 // helper's kernel birth identity may enter it. A payload cannot claim that role.
 func (s *claudeProcessService) inputCurrent(request claudeProcessCheck, peer coremetadata.ProcessIdentity) bool {
 	reg, err := intmetadata.NewStore(s.registryPath).LoadDegradedReadOnlyReused()
-	if err != nil {
-		return false
-	}
-	if !s.ownershipCurrent(reg, s.ownedProcess) {
+	if err != nil || !s.ownershipCurrent(reg, s.ownedProcess) {
+		// Input answers this as not admitted rather than refused.
+		s.forgetHookJudgment()
 		return false
 	}
 	registration := s.registration
@@ -744,7 +825,7 @@ func prepareProcessClaude(ctx context.Context, launch processhost.Launch, regist
 	if err != nil {
 		return nil, err
 	}
-	service := &claudeProcessService{registryPath: registryPath, ownerMode: processOwnerMode(ctx), stopRecorder: processStopRecorder(ctx), binding: launch.Binding, listener: listener, closeLease: closeLease, ready: make(chan struct{})}
+	service := &claudeProcessService{registryPath: registryPath, ownerMode: processOwnerMode(ctx), stopRecorder: processStopRecorder(ctx), now: claudeProcessOwnerClock(ctx), binding: launch.Binding, listener: listener, closeLease: closeLease, ready: make(chan struct{})}
 	// Startup cancellation does not shorten the already owned child lifetime.
 	lifetime := context.WithoutCancel(ctx)
 	go service.serve(lifetime)

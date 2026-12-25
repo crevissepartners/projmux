@@ -15,7 +15,7 @@ import (
 // runResumeDryRun reports the judgement an explicit resume of one process Agent
 // would get. It reads the registry it was given, the claim sidecar and kernel
 // identities, and writes nothing. A resume refusal is a successful answer.
-func (c *agentCommand) runResumeDryRun(flags resourceQueryFlags, registry coremetadata.Registry, agent coremetadata.Agent, stdout io.Writer) error {
+func (c *agentCommand) runResumeDryRun(flags resourceQueryFlags, registry coremetadata.Registry, agent coremetadata.Agent, stdout io.Writer, deletedPane bool) error {
 	mode, err := resolveLifecycleProjection("agent resume", flags.output)
 	if err != nil {
 		return err
@@ -23,7 +23,7 @@ func (c *agentCommand) runResumeDryRun(flags resourceQueryFlags, registry coreme
 	if mode != cli.OutputModeDefault && mode != cli.OutputModeJSON {
 		return usageError("agent resume: --dry-run supports only -o json")
 	}
-	if pane, ambiguous := processResumePane(registry, agent.Metadata.UID); pane == nil && !ambiguous {
+	if pane, ambiguous := processResumePane(registry, agent.Metadata.UID); pane == nil && !ambiguous && !deletedPane {
 		return usageError("agent resume: --dry-run supports only process Agents")
 	}
 	opts := processAgentResumeOptions{Agent: selector.Ref{Kind: coremetadata.KindAgent, UID: agent.Metadata.UID}, allowHostLost: true}
