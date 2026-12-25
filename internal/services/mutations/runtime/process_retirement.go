@@ -49,35 +49,49 @@ func checkRetirementDirectory(path string) error {
 	return nil
 }
 func ReadProcessRetirement(registryPath string, binding m.ProcessBinding, wait *m.TerminationEvidence) (m.ProcessActivation, error) {
+	record, err := readRetirementWitness(registryPath, binding)
+	if err != nil {
+		return m.ProcessActivation{}, err
+	}
+	if !validRetirement(record) || record.Activation.Binding != binding || !m.SameProcessWait(record.Wait, wait) {
+		return m.ProcessActivation{}, processhost.ErrStale
+	}
+	return record.Activation, nil
+}
+
+// readRetirementWitness reads the private file named by the binding's Agent and
+// generation. It proves the file's ownership and shape, not its content; the
+// caller checks that.
+func readRetirementWitness(registryPath string, binding m.ProcessBinding) (RetirementWitness, error) {
 	path, err := retirementPath(registryPath, binding)
 	if err != nil {
-		return m.ProcessActivation{}, err
+		return RetirementWitness{}, err
 	}
 	if err = checkRetirementDirectory(path); err != nil {
-		return m.ProcessActivation{}, err
+		return RetirementWitness{}, err
 	}
 	// #nosec G304 -- exact explicit state root and single-component resource names; nofollow private evidence read.
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return m.ProcessActivation{}, err
+		return RetirementWitness{}, err
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return m.ProcessActivation{}, err
+		return RetirementWitness{}, err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !localipc.OwnedByCurrentUser(info) {
-		return m.ProcessActivation{}, processhost.ErrStale
+		return RetirementWitness{}, processhost.ErrStale
 	}
 	data, err := io.ReadAll(io.LimitReader(file, 8193))
 	if err != nil {
-		return m.ProcessActivation{}, err
+		return RetirementWitness{}, err
 	}
 	var record RetirementWitness
-	if len(data) > 8192 || json.Unmarshal(data, &record) != nil || !validRetirement(record) || record.Activation.Binding != binding || !m.SameProcessWait(record.Wait, wait) {
-		return m.ProcessActivation{}, processhost.ErrStale
+	if len(data) > 8192 || json.Unmarshal(data, &record) != nil {
+		return RetirementWitness{}, processhost.ErrStale
 	}
-	return record.Activation, nil
+	return record, nil
 }
 func WriteProcessRetirement(registryPath string, activation m.ProcessActivation, wait *m.TerminationEvidence) error {
 	record := RetirementWitness{Version: 1, Activation: activation, Wait: wait.Clone()}

@@ -143,7 +143,10 @@ var relaunchTokens = agentRestartTokens{
 // Nothing is written before the stop. The settings are recorded by the rebind
 // transaction, the way `agent resume --model/--effort` records them, so a
 // launch that fails records none of them. Every refusal happens before any
-// change and leaves no trace.
+// change and leaves no trace. The one exception is an Agent whose headless Pane
+// row was deleted: the relaunch is planned on the restorable row in memory, and
+// the row is written back once that plan succeeds, so a later refusal or a failed
+// launch can leave that Offline row.
 //
 // A stop that reports an error is not taken at its word, because `delete
 // pane` can fail after the Pane is already gone: the Registry and the exact
@@ -171,6 +174,28 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) erro
 	}
 	agent, ok := registry.Agent(resolution.Matches[0].UID)
 	if !ok {
+		return fmt.Errorf("%s: resolved uid %q is no longer in the registry", spelling, resolution.Matches[0].UID)
+	}
+	// An explicit --host wins over the deletion record of a headless Pane.
+	projected, state := c.deletedProcessPane(registry, agent.Metadata.UID)
+	if state == mutationruntime.DeletedProcessPaneUnproven && request.host == "" {
+		return MapMetadataError(mutationruntime.DeletedProcessPaneRefusal(registry, agent.Metadata.UID))
+	}
+	if state == mutationruntime.DeletedProcessPaneRestorable {
+		if request.dryRun {
+			c, registry = c.previewingDeletedProcessPane(agent.Metadata.UID), projected
+		} else {
+			// Plan the whole relaunch on the projection first, so that a refusal
+			// of the plan is made before the row is written back.
+			if _, err := c.previewingDeletedProcessPane(agent.Metadata.UID).previewRelaunch(projected, agent.Clone(), request); err != nil {
+				return err
+			}
+			if registry, err = c.commitDeletedProcessPane(agent.Metadata.UID); err != nil {
+				return err
+			}
+		}
+	}
+	if agent, ok = registry.Agent(resolution.Matches[0].UID); !ok {
 		return fmt.Errorf("%s: resolved uid %q is no longer in the registry", spelling, resolution.Matches[0].UID)
 	}
 	target := agent.Clone()

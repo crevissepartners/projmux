@@ -177,6 +177,13 @@ func newProcessClaudeFixtureInDomain(t *testing.T, command func(string, string) 
 func newProcessClaudeFixtureWithOwnerCheck(t *testing.T, command func(string, string) processhost.Command, sharedPath, domain string,
 	ownerCheck func(string) func(context.Context, processhost.Binding) error, lifetime ...processOwnerLifetime) *processClaudeFixture {
 	t.Helper()
+	return newProcessClaudeFixtureWithOwnerContext(t, command, sharedPath, domain, ownerCheck, context.Background(), lifetime...)
+}
+
+// ownerContext is the context the fixture's owner is started in.
+func newProcessClaudeFixtureWithOwnerContext(t *testing.T, command func(string, string) processhost.Command, sharedPath, domain string,
+	ownerCheck func(string) func(context.Context, processhost.Binding) error, ownerContext context.Context, lifetime ...processOwnerLifetime) *processClaudeFixture {
+	t.Helper()
 	// Allocate a private short root without changing the test environment.
 	root := codexHostMoveFixtureShortState(t, domain)
 	t.Logf("isolated provider HOME=%s", root)
@@ -281,7 +288,7 @@ func newProcessClaudeFixtureWithOwnerCheck(t *testing.T, command func(string, st
 		cmd = command(root, binary)
 		cmd.Env = append(cmd.Env, "PMX_TEST_PROCESS_BINARY="+binary, "PMX_TEST_PROCESS_ROOT="+root, "PMX_TEST_PROCESS_CLAUDE_CHILD=1")
 	}
-	ctx := context.Background()
+	ctx := ownerContext
 	if len(lifetime) > 0 {
 		ctx = lifetime[0].withContext(ctx)
 	}

@@ -856,8 +856,10 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 		return identityCurrent() && registryCurrent()
 	}
 	// A process host helper's idle check judges only its own four records, and
-	// its identity part has already asked the owner, which reads the whole
-	// Registry. So it decodes only when those records change. A tmux route is
+	// its identity part has already asked the owner, which judges the whole
+	// Registry within claudeProcessOwnerDeferBound of a change. So it decodes
+	// only when those records, or a record naming one of them, change, and reads
+	// the whole Registry when the bytes cannot settle that. A tmux route is
 	// judged from other records too.
 	idleRegistryCurrent := registryCurrent
 	if proof := bootstrap.ProcessProof; proof != nil {
