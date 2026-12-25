@@ -207,10 +207,14 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 		}
 		if first != nil {
 			kind, reason := coremessage.EventFail, processResumeRefused
-			unknown := result.inputHandedOff || first.HandoffObserved || first.Delivery.OutcomeUnknown
+			unknown := first.HandoffObserved || first.Delivery.OutcomeUnknown
+			// A passed message deadline stays expired even after the write:
+			// nothing sends a message again once its deadline passed.
+			expired := !unknown && resumeCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil
+			unknown = unknown || (!expired && result.inputHandedOff)
 			if unknown {
 				reason = "provider-handoff-outcome-unknown"
-			} else if resumeCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+			} else if expired {
 				kind, reason = coremessage.EventExpire, "deadline-expired"
 			}
 			_, applyErr := c.terminalCoordination(*first, kind, reason, unknown, nil)

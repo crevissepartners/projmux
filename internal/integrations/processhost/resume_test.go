@@ -363,6 +363,20 @@ func TestResumeRefusalsNeverCreateReplacementConversation(t *testing.T) {
 	}
 }
 
+// The startup limit ends a resume with a deadline error too, while the message
+// behind it is still due: the failure must keep saying the input was written.
+func TestResumeClaudeStartupLimitLeavesInputOutcomeUnknown(t *testing.T) {
+	h := testHost(t, func(_ *Transactions, l *Limits) { l.Startup = 300 * time.Millisecond; l.Grace = 30 * time.Millisecond })
+	record := SessionRecord{Provider: "claude", Binding: binding(), Connection: "old", Session: "session"}
+	p, err := h.ResumeClaude(context.Background(), Launch{Binding: resumedBinding(), Command: fixtureCommand("blocked")}, record, "new-turn", "ordinary")
+	if p != nil {
+		t.Cleanup(func() { stopResume(t, p) })
+	}
+	if !errors.Is(err, ErrResumeInputUnknown) || !errors.Is(err, ErrResumeRefused) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("startup limit: %v", err)
+	}
+}
+
 func TestResumeRecordUnknownAndGenerationRefusalBeforeSpawn(t *testing.T) {
 	h := testHost(t, nil)
 	base := SessionRecord{Provider: "codex", Binding: binding(), Connection: "old", Session: "thread"}

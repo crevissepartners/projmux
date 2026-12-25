@@ -524,7 +524,7 @@ message deadline passes during it, its receipt ends as `failed` or `expired`
 and a `Process attention error` notification is queued for a person. Once the
 provider may have been given the text, the receipt is `failed` with an unknown
 outcome and nothing sends it again; only an explicit provider refusal stays a
-known failure. The notice
+known failure. A receipt whose message deadline passed stays `expired`. The notice
 carries no message text. It lists as inactive, since no live generation backs
 it, and `projmux notification ack <id>` removes it. A resume a person stopped
 queues no notice.
