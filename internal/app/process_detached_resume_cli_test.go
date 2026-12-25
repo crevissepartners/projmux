@@ -20,6 +20,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/cli"
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/core/notify"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/aisessions"
@@ -1434,6 +1435,10 @@ func TestDetachedProcessResumeClaimSelfNoticeOrderCLI(t *testing.T) {
 				})
 			}
 			detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
+			queue, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(f.store.Path())), notify.NotifyFileName))
+			if (err != nil && !os.IsNotExist(err)) || bytes.Contains(queue, []byte(":wake")) {
+				t.Fatalf("wake failure notice after a successful wake: %s %v", queue, err)
+			}
 			var got []string
 			traces := []string{f.trace}
 			if provider == "claude" {
