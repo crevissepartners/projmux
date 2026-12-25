@@ -1382,31 +1382,35 @@ func TestDetachedProcessResumeClaimSelfNoticeOrderCLI(t *testing.T) {
 			if err = localstate.EnsurePrivateDir(filepath.Dir(inbox)); err != nil {
 				t.Fatal(err)
 			}
-			inboxGuard, err := localstate.AcquireFileLockContext(ctx, inbox+".flock", localstate.LockWaitLimit, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			unlock, err := mutationruntime.LockDeferredClaimContext(ctx, claimPath)
-			if err != nil {
-				_ = inboxGuard.Close()
-				t.Fatal(err)
-			}
-			err = process.Signal(syscall.SIGSTOP)
 			t.Cleanup(func() {
 				if identity, _, e := localipc.Process(claim.Process.PID); e == nil && identity == claim.Process {
 					_ = process.Signal(syscall.SIGCONT)
 				}
 			})
-			if err == nil {
+			// A function so that both locks are released on every failure too.
+			func() {
+				inboxGuard, err := localstate.AcquireFileLockContext(ctx, inbox+".flock", localstate.LockWaitLimit, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if err := inboxGuard.Close(); err != nil {
+						t.Error(err)
+					}
+				}()
+				unlock, err := mutationruntime.LockDeferredClaimContext(ctx, claimPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unlock()
+				if err = process.Signal(syscall.SIGSTOP); err != nil {
+					t.Fatal(err)
+				}
 				processCLIUntil(t, ctx, func() bool {
 					out, e := exec.CommandContext(ctx, "/bin/ps", "-o", "state=", "-p", fmt.Sprint(claim.Process.PID)).Output()
 					return e == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "T")
 				})
-			}
-			unlock()
-			if closeErr := inboxGuard.Close(); err != nil || closeErr != nil {
-				t.Fatal(err, closeErr)
-			}
+			}()
 			refs := []string{"wake-self-first", "wake-peer", "wake-self-last"}
 			for i, ref := range refs {
 				sender := first.ref

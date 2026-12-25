@@ -255,13 +255,14 @@ use is bounded even though its history is not complete.
 ## Deferred process targets
 
 An Offline process Agent with a resumable conversation accepts peer messages
-only while a foreground claimant is alive:
+only while a claimant is alive, in the foreground or detached with `--detach`:
 
 ```sh
 projmux agent resume uid:<agent> --wait-for-peer
 ```
 
-Keep its stdin open. Before a provider starts, EOF, INT or TERM releases the
+A [detached claimant](process-host-operations.md#waiting-to-resume-on-a-peer-message)
+outlives its caller. For a foreground claimant, keep its stdin open. Before a provider starts, EOF, INT or TERM releases the
 claim and exits 0. The command first reports `foreground=claimed`, then the
 usual `foreground=owned` resume result. After startup, exit follows the actual
 provider Wait. `-o none` suppresses output. A second claimant or an ordinary
@@ -280,8 +281,9 @@ provider conversation. Other immutable envelope fields retain their bytes.
 
 An Agent's own message (source and target are the waiting Agent) is accepted
 too, although a stopped Agent has no live source route: it records the claim's
-retired route as its source, and that source moves to the new generation
-together with the target. The same live claim is required. The waiting Agent's
+retired route as its source. As the first frame it keeps the retired generation
+at both ends; held behind it, its source moves to the new generation together
+with the target when released. The same live claim is required. The waiting Agent's
 sends to other Agents and its `--reply-to` sends keep their source refusal.
 
 Provider refusal or supervisor spawn failure records `failed` with
