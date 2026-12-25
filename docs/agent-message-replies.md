@@ -278,6 +278,12 @@ queued receipts move to the new generation when released. Only that generation
 field changes, after the claimant proves the same Agent, Pane and recorded
 provider conversation. Other immutable envelope fields retain their bytes.
 
+An Agent's own message (source and target are the waiting Agent) is accepted
+too, although a stopped Agent has no live source route: it records the claim's
+retired route as its source, and that source moves to the new generation
+together with the target. The same live claim is required. The waiting Agent's
+sends to other Agents and its `--reply-to` sends keep their source refusal.
+
 Provider refusal or supervisor spawn failure records `failed` with
 `process-resume-refused` and preserves the resumable conversation. Deadline
 expiry records `expired`. Undispatched holds survive claimant SIGKILL and a new

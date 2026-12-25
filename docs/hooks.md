@@ -1738,7 +1738,9 @@ previous owner releases the primary lock. No previous process is killed. Both
 locks are released together under the question writer lock on idle exit, so a
 concurrent question mutation cannot mistake a departing owner for its successor.
 An answer waits there for the same UID's current route after resume/relaunch,
-for up to 24 hours after result creation. A deleted target ends with
+for up to 24 hours after result creation. A process Agent that is
+[waiting to resume on a peer message](process-host-operations.md#waiting-to-resume-on-a-peer-message)
+is woken by the answer instead. A deleted target ends with
 `target-deleted`; a replacement Agent with the same name receives nothing.
 `outcome`, `outcomeUnknown`, `resultDeadline`, and `resultReason` in list output expose delivery
 settlement. `unknown` means a provider write cannot be disproved: never resubmit

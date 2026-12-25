@@ -93,6 +93,14 @@ func (s Service) ExecuteSend(ctx context.Context, req SendRequest, report func(R
 	// accepting or dispatching a message. Refusals may read earlier reply receipts.
 	sourceRoute, err := s.ResolveRoute(ctx, registry, source)
 	if err != nil {
+		// A sleeping Agent has no live route, yet its own notices (a CI watch, a
+		// question answer) must wake it. Only the claim gate inside Deferred can
+		// admit one; a send to anyone else keeps the refusal below.
+		if replyTo == "" && source.Metadata.UID == target.Metadata.UID {
+			if handled, deferredErr := s.Deferred(ctx, registry, source, target, metadata.AgentRouteRef{}, messageRef, replyTo, req.Text, ttl, report); handled {
+				return deferredErr
+			}
+		}
 		if replyTo != "" {
 			return fmt.Errorf("%s: %s: %w; %w", spelling, s.RouteRefusalPrefix("source", err), err,
 				s.ReplyCorrelationRefusal(replyTo, "explicit-reply-source-route-stale"))
@@ -140,6 +148,10 @@ func (s Service) ExecuteSend(ctx context.Context, req SendRequest, report func(R
 			return getErr
 		} else if found && existing.Delivery.Reason == "provider-resume-first-frame" && existing.Envelope.Target.AgentUID == target.Metadata.UID && targetRoute.AcceptsIncarnation(existing.Envelope.Target.Incarnation) {
 			envelope.Target = existing.Envelope.Target
+			// An Agent's own notice stored the retired address on both ends.
+			if source.Metadata.UID == target.Metadata.UID && existing.Envelope.Source.AgentUID == source.Metadata.UID && sourceRoute.AcceptsIncarnation(existing.Envelope.Source.Incarnation) {
+				envelope.Source = existing.Envelope.Source
+			}
 		}
 	}
 	if replyTo != "" {

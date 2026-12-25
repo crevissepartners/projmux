@@ -38,8 +38,14 @@ func deferredClaimMatches(record runtime.DeferredClaimRecord, registry coremetad
 
 // handled=false preserves the original route refusal bytes and exit when no
 // eligible live claim exists. The guard excludes close and resume reservation
-// until both acceptance and hold have been committed.
+// until both acceptance and hold have been committed. A zero sourceRoute asks
+// for an Agent's own notice: the sender is the sleeping target itself and
+// speaks with the retired route the live claim records.
 func (s Service) SendDeferred(ctx context.Context, registry coremetadata.Registry, source, target coremetadata.Agent, sourceRoute coremetadata.AgentRouteRef, ref, reply, payload string, ttl time.Duration, report func(Receipt, int) error, accepted func(coremetadata.Registry, coremetadata.Agent, coremetadata.AgentRouteRef)) (bool, error) {
+	own := sourceRoute.AgentUID == ""
+	if own && (source.Metadata.UID != target.Metadata.UID || reply != "") {
+		return false, nil
+	}
 	if !deferredCandidate(registry, target.Metadata.UID) {
 		return false, nil
 	}
@@ -70,7 +76,11 @@ func (s Service) SendDeferred(ctx context.Context, registry coremetadata.Registr
 		ref = s.NewRef("message")
 	}
 	now := s.clock()
-	envelope := coremessage.Envelope{Version: coremessage.Version, MessageRef: ref, ConversationRef: conversationRefFor(ref), ReplyTo: reply, Source: PublicRoute(sourceRoute), Target: deferredMessageRoute(claim), Authority: coremessage.PeerAuthority(), Payload: payload, AcceptedAt: now, Deadline: now.Add(ttl)}
+	from := PublicRoute(sourceRoute)
+	if own {
+		from = deferredMessageRoute(claim)
+	}
+	envelope := coremessage.Envelope{Version: coremessage.Version, MessageRef: ref, ConversationRef: conversationRefFor(ref), ReplyTo: reply, Source: from, Target: deferredMessageRoute(claim), Authority: coremessage.PeerAuthority(), Payload: payload, AcceptedAt: now, Deadline: now.Add(ttl)}
 	if reply != "" {
 		original, found, e := s.Store.Get(reply)
 		if e != nil {
@@ -96,6 +106,9 @@ func (s Service) SendDeferred(ctx context.Context, registry coremetadata.Registr
 	} else if found {
 		if existing.Envelope.Target.AgentUID == envelope.Target.AgentUID && existing.Envelope.Target.Provider == envelope.Target.Provider && existing.Envelope.Target.Incarnation == envelope.Target.Incarnation {
 			envelope.Target = existing.Envelope.Target
+			if own && existing.Envelope.Source.AgentUID == envelope.Source.AgentUID && existing.Envelope.Source.Incarnation == envelope.Source.Incarnation {
+				envelope.Source = existing.Envelope.Source
+			}
 		}
 	}
 	if err = envelope.Validate(); err != nil {

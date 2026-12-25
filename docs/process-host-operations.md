@@ -512,6 +512,13 @@ their deadlines. Successful receipts become `delivered`. The first receipt
 retains the retired target generation; subsequent receipts show the resumed
 generation with the same Agent, Pane, provider and conversation incarnation.
 
+The waiting Agent's own notices wake it the same way: a send whose `--source`
+and target are both that Agent (a CI watch reporting back to it, for example),
+and the answer to its `agent question ask`. They keep their place among other
+peers' messages. This needs the same live claim, matching the Registry and not
+being stopped. The waiting Agent still cannot send to any other Agent, and
+`--reply-to` on its own message stays refused.
+
 A second claimant or ordinary resume is refused with `process-resume-owned`.
 Without a live claim, sending to an Offline Agent keeps its existing refusal.
 Claims use the exact OS process identity and a private state file; a restarted

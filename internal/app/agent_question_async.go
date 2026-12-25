@@ -18,6 +18,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/tmuxexec"
 	"github.com/crevissepartners/projmux/internal/services/agentmessages"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
 func (c *agentCommand) askQuestion(req agentQuestionRequest, a metadata.Agent, out io.Writer) error {
@@ -300,16 +301,20 @@ func (c *agentCommand) dispatchQuestionOutbox(ctx context.Context, st *agentques
 				}
 				continue
 			} else {
-				if a.Status.Phase != metadata.PhaseRunning {
-					continue
-				}
-				// Route admission failures occur before claiming a provider write and can
-				// safely wait for resume/relaunch of this same UID.
-				if _, e = c.resolveMessageRoute(reg, *a); e != nil {
-					continue
-				}
-				if _, e = c.resolveMessageTargetRoute(reg, *a); e != nil {
-					continue
+				// A sleeping Agent has no route to prove: its live waiting claim
+				// takes the answer, and Send judges that claim again under its lock.
+				if !c.questionTargetAsleep(reg, *a) {
+					if a.Status.Phase != metadata.PhaseRunning {
+						continue
+					}
+					// Route admission failures occur before claiming a provider write and
+					// can safely wait for resume/relaunch of this same UID.
+					if _, e = c.resolveMessageRoute(reg, *a); e != nil {
+						continue
+					}
+					if _, e = c.resolveMessageTargetRoute(reg, *a); e != nil {
+						continue
+					}
 				}
 				if e = st.MutateResult(r.ID, func(v *agentquestion.CLIAsyncRecord) error { v.Parts[n].State = "sending"; return nil }); e != nil {
 					return e
@@ -382,6 +387,16 @@ func (c *agentCommand) dispatchQuestionOutbox(ctx context.Context, st *agentques
 		}
 	}
 	return nil
+}
+
+// questionTargetAsleep reports an Offline Agent that a live claim is waiting to
+// wake for its next message.
+func (c *agentCommand) questionTargetAsleep(reg metadata.Registry, agent metadata.Agent) bool {
+	if agent.Status.Phase != metadata.PhaseOffline {
+		return false
+	}
+	claim, err := readDeferredClaim(c.deferredClaimPath(agent.Metadata.UID))
+	return err == nil && mutationruntime.DeferredClaimWaiting(claim, agent.Spec.Provider, deferredClaimLive(claim), deferredClaimMatches(claim, reg, agent.Metadata.UID))
 }
 
 // Mutation startup recovers an owner lost to machine/process termination.

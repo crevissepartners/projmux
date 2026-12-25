@@ -29,7 +29,9 @@ func (s *Store) DeferredFor(uid, reason string) ([]Record, error) {
 // ReaddressDeferred is the sole narrow exception to immutable target routes.
 // The caller proves the retired binding and same provider conversation against
 // its claimed resume result before calling. Only unsubmitted deferred holds can
-// move, and only generation changes; every other envelope byte stays fixed.
+// move, and only generation changes; every other envelope byte stays fixed. An
+// Agent's own notice names that retired route as its source too, so the source
+// moves with the target.
 func (s *Store) ReaddressDeferred(ref string, old, next coremessage.Route, reason string, now time.Time) (Record, error) {
 	var result Record
 	if !old.Valid() || !next.Valid() || old.AgentUID != next.AgentUID || old.PaneUID != next.PaneUID || old.Provider != next.Provider || old.Incarnation != next.Incarnation || reason != "target-awaiting-resume" {
@@ -50,6 +52,9 @@ func (s *Store) ReaddressDeferred(ref string, old, next coremessage.Route, reaso
 			}
 			if !record.Envelope.Deadline.After(now) {
 				return errors.New("deferred message deadline expired")
+			}
+			if record.Envelope.Source.Same(old) {
+				record.Envelope.Source = next
 			}
 			record.Envelope.Target = next
 			result = *record
