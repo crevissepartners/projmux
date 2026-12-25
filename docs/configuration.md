@@ -833,6 +833,12 @@ or `--detach=false` overrides the process lifetime. Direct Window creation does
 not accept `--detach`. Shell-only Windows/Panes, internal TUI topology, SDK
 creation, and existing Agent resume/relaunch keep their existing contracts.
 
+A create run by a process-hosted Agent without `--host` creates a
+process-hosted Agent with detached startup, even when the saved default is
+`tmux`. The caller is the one observed from the process chain; `--creator`
+does not change the host. An explicit `--host tmux` wins, and a tmux Agent or a
+person in a terminal follows the saved default.
+
 Process creation requires Claude or Codex and an exact Project or Window.
 Promptless Claude keeps the existing explicit process/detached behavior.
 Unsupported providers, fan-out, Pane anchors, placement, interactive modes, and `-o pane-id` fail before creation, with no tmux

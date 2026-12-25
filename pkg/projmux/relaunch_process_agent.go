@@ -11,6 +11,7 @@ import (
 	m "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	runtime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
+	"github.com/crevissepartners/projmux/internal/services/resources"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
@@ -141,6 +142,27 @@ func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentR
 			return processhost.ErrStale
 		}
 		return ctx.Err()
+	}
+	// A process source that is not on disk is a restorable row. A pending Codex
+	// host transfer also comes here for an Agent with no Pane at all.
+	if !q.DryRun && current == "process" {
+		disk, err := resources.Load(c.paths)
+		if err != nil {
+			return out, resourceRefusal(err)
+		}
+		if len(disk.PanesOf(target.Metadata.UID)) == 0 {
+			// Plan the whole relaunch on the projection first, so that a refusal
+			// of the plan is made before the deleted row is written back.
+			preview := q
+			preview.DryRun = true
+			if planned, err := c.relaunchProcessAgent(ctx, preview, target, reg, pendingTransfer); err != nil {
+				planned.DryRun = false
+				return planned, err
+			}
+			if err := c.commitDeletedProcessPane(ctx, target.Metadata.UID); err != nil {
+				return out, err
+			}
+		}
 	}
 	reply, err := runtime.ExecuteDetachedProcessRelaunch(ctx, c.processCreateContext, wire, readPlan, destination == "tmux")
 	if len(reply.Relaunch) != 0 {

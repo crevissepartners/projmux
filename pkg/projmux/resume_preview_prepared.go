@@ -80,10 +80,15 @@ func (c *Client) previewPreparedResume(ctx context.Context, prepared *PreparedRe
 	if err != nil {
 		return core.AgentResumePreview{}, err
 	}
+	reg := prepared.registry
 	if !process {
-		return core.AgentResumePreview{}, resumeDryRunNeedsProcess(agent.Metadata.UID)
+		projected, state := c.deletedProcessPane(reg, agent.Metadata.UID)
+		if state == mutationruntime.DeletedProcessPaneNone {
+			return core.AgentResumePreview{}, resumeDryRunNeedsProcess(agent.Metadata.UID)
+		}
+		reg = projected
 	}
-	result, err := c.previewProcessResume(ctx, core.ResumeAgentRequest{Ref: ref, HostLost: hostLost, DryRun: true}, agent.Metadata.UID, prepared.registry)
+	result, err := c.previewProcessResume(ctx, core.ResumeAgentRequest{Ref: ref, HostLost: hostLost, DryRun: true}, agent.Metadata.UID, reg)
 	if err != nil {
 		return core.AgentResumePreview{}, err
 	}
