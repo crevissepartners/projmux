@@ -363,18 +363,18 @@ func TestResumeRefusalsNeverCreateReplacementConversation(t *testing.T) {
 	}
 }
 
-// The startup limit ends a resume while the message behind it is still due: the
-// failure must keep saying the input was written. Which error it ends with
-// depends on whether the host or the resume wait sees the limit first.
-func TestResumeClaudeStartupLimitLeavesInputOutcomeUnknown(t *testing.T) {
-	h := testHost(t, func(_ *Transactions, l *Limits) { l.Startup = 300 * time.Millisecond; l.Grace = 30 * time.Millisecond })
-	record := SessionRecord{Provider: "claude", Binding: binding(), Connection: "old", Session: "session"}
-	p, err := h.ResumeClaude(context.Background(), Launch{Binding: resumedBinding(), Command: fixtureCommand("blocked")}, record, "new-turn", "ordinary")
-	if p != nil {
-		t.Cleanup(func() { stopResume(t, p) })
-	}
-	if !errors.Is(err, ErrResumeInputUnknown) || !errors.Is(err, ErrResumeRefused) {
-		t.Fatalf("startup limit: %v", err)
+// Claude sends init before it acts on the input, so only a failure after one
+// leaves the input's outcome unknown.
+func TestResumeClaudeInitDecidesInputOutcome(t *testing.T) {
+	for mode, unknown := range map[string]bool{"resume-claude-refused": false, "resume-claude-wrong-session": true} {
+		t.Run(mode, func(t *testing.T) {
+			h := testHost(t, func(_ *Transactions, l *Limits) { l.Grace = time.Second })
+			record := SessionRecord{Provider: "claude", Binding: binding(), Connection: "old", Session: "session"}
+			_, err := h.ResumeClaude(context.Background(), Launch{Binding: resumedBinding(), Command: fixtureCommand(mode)}, record, "new-turn", "ordinary")
+			if !errors.Is(err, ErrResumeRefused) || errors.Is(err, ErrResumeInputUnknown) != unknown {
+				t.Fatalf("unknown=%t: %v", errors.Is(err, ErrResumeInputUnknown), err)
+			}
+		})
 	}
 }
 

@@ -522,9 +522,11 @@ being stopped. The waiting Agent still cannot send to any other Agent, and
 When a held message cannot wake the Agent, because the resume fails or the
 message deadline passes during it, its receipt ends as `failed` or `expired`
 and a `Process attention error` notification is queued for a person. Once the
-provider may have been given the text, the receipt is `failed` with an unknown
-outcome and nothing sends it again; only an explicit provider refusal stays a
-known failure. A receipt whose message deadline passed stays `expired`. The notice
+provider has the text, the receipt is `failed` with an unknown outcome and
+nothing sends it again. Claude has it from its `init` message on, so a resume
+that fails before `init` stays a known failure. Codex has it once the turn
+request is written, unless the server answers with an error. A receipt whose
+message deadline passed stays `expired`. The notice
 carries no message text. It lists as inactive, since no live generation backs
 it, and `projmux notification ack <id>` removes it. A resume a person stopped
 queues no notice.

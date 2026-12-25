@@ -21,7 +21,10 @@ func TestDetachedProcessResumeWakeHandoffOutcomeCLI(t *testing.T) {
 		name, provider, script, old, replacement string
 		unknown                                  bool
 	}{
-		{"claude dies after reading", "claude", "provider.py", " frame=json.loads(line)", " if '" + marker + "' in line: os._exit(0)\n frame=json.loads(line)", true},
+		// Claude has the input from its init on. An init for another session
+		// fails the resume after one.
+		{"claude dies before init", "claude", "provider.py", " frame=json.loads(line)", " if '" + marker + "' in line: os._exit(0)\n frame=json.loads(line)", false},
+		{"claude fails after init", "claude", "provider.py", " frame=json.loads(line)", " if '" + marker + "' in line:print(json.dumps({'type':'system','subtype':'init','session_id':'foreign-session'}),flush=True);continue\n frame=json.loads(line)", true},
 		{"codex dies after reading", "codex", "codex-provider.py", "  turn+=1;", "  if '" + marker + "' in line: os._exit(0)\n  turn+=1;", true},
 		{"codex refuses the turn", "codex", "codex-provider.py", "  turn+=1;", "  if '" + marker + "' in line:emit({'id':n['id'],'error':{'code':-32000,'message':'refused'}});continue\n  turn+=1;", false},
 	} {

@@ -126,11 +126,14 @@ type unknownResumeInput struct{ error }
 func (e unknownResumeInput) Unwrap() error        { return e.error }
 func (e unknownResumeInput) Is(target error) bool { return target == ErrResumeInputUnknown }
 
-// initializeResume treats every failure from the write on as unknown: a partial
-// or cancelled write cannot be disproved.
+// initializeResume marks a failure unknown only once Claude sent an init. Claude
+// answers its first input with init before it asks the model or records the
+// input (measured on 2.1.357), so a failure without one is a refusal.
 func (p *Handle) initializeResume(ctx context.Context) (err error) {
 	defer func() {
-		if err != nil {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if err != nil && p.resumeInitSeen {
 			err = unknownResumeInput{err}
 		}
 	}()
