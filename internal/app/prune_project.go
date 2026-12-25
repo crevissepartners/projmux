@@ -90,7 +90,8 @@ func (c *pruneProjectCommand) Run(args []string, stdout, stderr io.Writer) error
 	if err := mutator.ObserveProjectRoots(&preview); err != nil {
 		return MapMetadataError(err)
 	}
-	candidates := pruneProjectCandidates(preview, c.now().UTC(), age)
+	claims := newAgentClaimLookup(c.store.stateDir)
+	candidates, kept := holdPruneProjects(preview, pruneProjectCandidates(preview, c.now().UTC(), age), claims)
 
 	var protectedUIDs []string
 	for _, entry := range candidates {
@@ -100,10 +101,10 @@ func (c *pruneProjectCommand) Run(args []string, stdout, stderr io.Writer) error
 		return err
 	}
 	if !*yes {
-		return writePruneProjectPlan(stdout, spelling, candidates, true)
+		return writePruneProjectPlan(stdout, spelling, candidates, kept, true)
 	}
 	if len(candidates) == 0 {
-		return writePruneProjectPlan(stdout, spelling, candidates, false)
+		return writePruneProjectPlan(stdout, spelling, candidates, kept, false)
 	}
 
 	uids := make([]string, 0, len(candidates))
@@ -112,6 +113,15 @@ func (c *pruneProjectCommand) Run(args []string, stdout, stderr io.Writer) error
 	}
 	var actor DeletionActor
 	var affected []DeletionAffected
+	var agents []string
+	for _, uid := range uids {
+		agents = append(agents, projectAgentUIDs(preview, uid)...)
+	}
+	release, err := lockAgentClaims(c.store.stateDir, preview, agents)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := c.store.mutate(coremetadata.KindProject, uids,
 		func(working *coremetadata.Registry, mutator coremetadata.Mutator) error {
 			if err := mutations.ValidatePruneTargets(*working, coremetadata.KindProject, uids); err != nil {
@@ -124,7 +134,8 @@ func (c *pruneProjectCommand) Run(args []string, stdout, stderr io.Writer) error
 				return err
 			}
 			approved := map[string]bool{}
-			for _, candidate := range pruneProjectCandidates(*working, c.now().UTC(), age) {
+			current, _ := holdPruneProjects(*working, pruneProjectCandidates(*working, c.now().UTC(), age), claims)
+			for _, candidate := range current {
 				approved[candidate.UID] = true
 			}
 			for _, uid := range uids {
@@ -149,7 +160,47 @@ func (c *pruneProjectCommand) Run(args []string, stdout, stderr io.Writer) error
 		targets = append(targets, DeletionTarget{Kind: string(coremetadata.KindProject), UID: candidate.UID, Name: candidate.Name})
 	}
 	c.actor.record(c.store, deletionOperationPruneProject, actor, targets, affected, stderr)
-	return writePruneProjectPlan(stdout, spelling, candidates, false)
+	return writePruneProjectPlan(stdout, spelling, candidates, kept, false)
+}
+
+// projectAgentUIDs lists the Agents deleting one Project would delete.
+func projectAgentUIDs(registry coremetadata.Registry, projectUID string) []string {
+	var out []string
+	for _, window := range registry.WindowsOf(projectUID) {
+		for _, agent := range registry.AgentsOf(window.Metadata.UID) {
+			out = append(out, agent.Metadata.UID)
+		}
+	}
+	return out
+}
+
+// holdPruneProjects drops every candidate that holds a sleeping or waking
+// Agent, and returns apart those kept only because a claim cannot be read.
+func holdPruneProjects(registry coremetadata.Registry, candidates []pruneProjectCandidate, claims agentClaimLookup) (remaining, unreadable []pruneProjectCandidate) {
+	for _, candidate := range candidates {
+		verdict := agentClaimNone
+		for _, uid := range projectAgentUIDs(registry, candidate.UID) {
+			agent, ok := registry.Agent(uid)
+			if !ok {
+				continue
+			}
+			switch claim := claims.judge(registry, *agent); claim {
+			case agentClaimSleeping, agentClaimWaking:
+				verdict = claim
+			case agentClaimUnreadable:
+				if verdict == agentClaimNone {
+					verdict = claim
+				}
+			}
+		}
+		switch verdict {
+		case agentClaimNone:
+			remaining = append(remaining, candidate)
+		case agentClaimUnreadable:
+			unreadable = append(unreadable, candidate)
+		}
+	}
+	return remaining, unreadable
 }
 
 // pruneProjectCandidates selects the Projects eligible for a missing-root prune.
@@ -184,9 +235,9 @@ func pruneProjectCandidates(registry coremetadata.Registry, now time.Time, age t
 // The listing is capped at the same bound the selector contract uses for
 // ambiguity output, so a wide match reports a count instead of flooding a
 // terminal or a log.
-func writePruneProjectPlan(stdout io.Writer, spelling string, candidates []pruneProjectCandidate, dryRun bool) error {
+func writePruneProjectPlan(stdout io.Writer, spelling string, candidates, unreadable []pruneProjectCandidate, dryRun bool) error {
 	var b strings.Builder
-	if len(candidates) == 0 {
+	if len(candidates) == 0 && len(unreadable) == 0 {
 		fmt.Fprintf(&b, "%s: no Project matches --missing --older-than\n", spelling)
 		_, err := io.WriteString(stdout, b.String())
 		return err
@@ -208,6 +259,13 @@ func writePruneProjectPlan(stdout io.Writer, spelling string, candidates []prune
 	}
 	if omitted > 0 {
 		fmt.Fprintf(&b, "  ... %d more omitted\n", omitted)
+	}
+	for i, candidate := range unreadable {
+		if i == selector.MaxCandidates {
+			fmt.Fprintf(&b, "  ... %d more kept\n", len(unreadable)-i)
+			break
+		}
+		fmt.Fprintf(&b, "  kept project/%s uid=%s claim=unreadable\n", candidate.Name, candidate.UID)
 	}
 	if dryRun {
 		b.WriteString("dry-run: nothing was deleted; re-run with --yes to delete\n")

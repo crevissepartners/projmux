@@ -31,6 +31,8 @@ type describeCommand struct {
 	// from; see runtime_observation.go.
 	runtime runtimeLookup
 	reads   resourceReadLookup
+	// claims tells a sleeping Agent from a stopped one.
+	claims agentClaimLookup
 	// activeTarget is the empty-selector fallback seam; see active_target.go.
 	activeTarget activeTargetLookup
 	// codexAuthority is a bounded, content-free runtime observation for the
@@ -51,6 +53,7 @@ func (c *describeCommand) readSnapshot(registry coremetadata.Registry) resourceR
 func newDescribeCommand() *describeCommand {
 	return &describeCommand{
 		loadRegistry:    loadResourceRegistry,
+		claims:          newAgentClaimLookup(defaultResourceStateDir),
 		runtime:         defaultRuntimeLookup(),
 		activeTarget:    defaultActiveTargetLookup(),
 		codexAuthority:  defaultCodexLifecycleAuthorityLookup(),
@@ -126,6 +129,9 @@ func (c *describeCommand) runKind(token string, kind coremetadata.Kind, args []s
 		return writeResourceProjection(stdout, spelling, mode, kind, resolution.Matches, registry, false, time.Time{})
 	}
 	match := resolution.Matches[0]
+	if kind == coremetadata.KindAgent {
+		match = markSleepingAgents(resolution.Matches[:1], registry, c.claims)[0]
+	}
 	var runtimeRows [][2]string
 	if kind == coremetadata.KindAgent {
 		runtimeRows = append(runtimeRows, c.processHostRevisionRows(registry, match.UID)...)

@@ -2263,6 +2263,7 @@ var routes = []Route{
 				CanonicalSummary: "Prune stale Offline and Failed Agents by age and session-ref or Pane evidence",
 				Usage:            []string{"projmux prune agent --older-than <duration> [--no-session-ref] [--no-pane] [--exclude <agent-ref>]... [--yes]"},
 				Canonical:        []string{"prune agent"},
+				Notes:            []string{"An Agent asleep on a live agent resume --wait-for-peer claim is never selected, and one whose claim cannot be read is listed as kept."},
 			},
 			{
 				Effects:          pruneProjectEffects(),
@@ -2272,6 +2273,7 @@ var routes = []Route{
 				CanonicalSummary: "Prune Projects whose spec.root has been missing for a bounded age",
 				Usage:            []string{"projmux prune project --missing --older-than <duration> [--yes]"},
 				Canonical:        []string{"prune project"},
+				Notes:            []string{"A Project holding an Agent asleep on a live agent resume --wait-for-peer claim is not selected, and one holding an unreadable claim is listed as kept."},
 			},
 		},
 	},

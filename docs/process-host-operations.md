@@ -490,6 +490,20 @@ claim ownership is confirmed. Caller EOF does not release a detached claim.
 `agent stop <agent-ref>` releases it without a child or new Wait record. Once
 the first peer wakes the provider, Stop uses actual provider Wait instead.
 
+An `Offline` Agent with such a claim is asleep, not stopped. The claim must be
+live, match the Registry, name the Agent's provider, hold no selected input and
+carry no stop request. `get agents` then prints `sleeping` in the `STATUS`
+column, and `describe agent` prints it in the `Status` row. The stored phase
+stays `Offline`, and structured output is unchanged.
+
+The bulk cleanups leave such an Agent alone, including while its claimant is
+delivering the first input: `prune agent` does not select it, and `prune
+project` does not select a Project that holds it. Both read the claim again
+under its lock before deleting. An Agent or Project whose claim file cannot be
+read is listed as `kept ... claim=unreadable` and not deleted. A dead claimant,
+a stop request, or a claim that no longer matches protects nothing. `delete`
+and `agent stop` on a named Agent act as before.
+
 In foreground mode, keep stdin open: EOF, `SIGINT`, or `SIGTERM`
 before resume releases the claim and exits 0. With `</dev/null` or a cron stdin,
 the command ends immediately. After resume the command owns the provider and
