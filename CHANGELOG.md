@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.19.4](https://github.com/crevissepartners/projmux/compare/v0.19.3...v0.19.4) (2026-12-26)
+
+
+### Features
+
+* **agent:** add the idle Agent sleep setting and prune spent crons ([#1871](https://github.com/crevissepartners/projmux/issues/1871)) ([a29699b](https://github.com/crevissepartners/projmux/commit/a29699b0cecb5b8103f5cb62123a16f2cf98a3ff))
+* **agent:** keep headless agents headless after their pane is deleted ([#1861](https://github.com/crevissepartners/projmux/issues/1861)) ([08dd35e](https://github.com/crevissepartners/projmux/commit/08dd35e8a6e901c026321597a96940827a241cbd))
+* **agent:** put an idle headless Claude agent to sleep ([#1873](https://github.com/crevissepartners/projmux/issues/1873)) ([b81be06](https://github.com/crevissepartners/projmux/commit/b81be069adbc8e63d78fc6680308315287f7c3de))
+* **agent:** register a /goal input as a Codex goal and pause it on stop ([#1864](https://github.com/crevissepartners/projmux/issues/1864)) ([154c2d0](https://github.com/crevissepartners/projmux/commit/154c2d05df1d94a21c880ca56e4abc0cb218dcfe))
+* **agent:** show what keeps a headless Claude agent from being put to sleep ([#1868](https://github.com/crevissepartners/projmux/issues/1868)) ([1584852](https://github.com/crevissepartners/projmux/commit/15848523bdc5ef069c84697591084b72d9a263a6))
+
+
+### Bug Fixes
+
+* **agent:** do not record a late wake as refused ([#1872](https://github.com/crevissepartners/projmux/issues/1872)) ([81b7bbc](https://github.com/crevissepartners/projmux/commit/81b7bbcbe533b8b4aae5dc59fa04c27111bb603b))
+* **agent:** let a waiting agent be woken by its own notices and question answers ([#1869](https://github.com/crevissepartners/projmux/issues/1869)) ([2cc43f1](https://github.com/crevissepartners/projmux/commit/2cc43f1992a5a5af382f2bc2bb09b2faf8a2bc36))
+* **agent:** notify once when a Codex goal stops, not after every turn ([#1867](https://github.com/crevissepartners/projmux/issues/1867)) ([9776aed](https://github.com/crevissepartners/projmux/commit/9776aed131fa3028352a2fc4c0aaaf111492c791))
+* **agent:** treat a waiting agent as asleep, not as stale ([#1870](https://github.com/crevissepartners/projmux/issues/1870)) ([d68ced5](https://github.com/crevissepartners/projmux/commit/d68ced5ee2e37062b667abecdbd6d6ff3be08964))
+
+
+### Performance Improvements
+
+* **agent:** let an idle process owner defer whole registry checks for up to ten seconds ([#1862](https://github.com/crevissepartners/projmux/issues/1862)) ([cfada2c](https://github.com/crevissepartners/projmux/commit/cfada2c0705cc8f64534ee9ab7ad6e592955edf7))
+
 ## [0.19.3](https://github.com/crevissepartners/projmux/compare/v0.19.2...v0.19.3) (2026-12-24)
 
 
