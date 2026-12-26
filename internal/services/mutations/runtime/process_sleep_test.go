@@ -311,7 +311,9 @@ func TestStopFindsAClaimPublishedWhileItLooksForASleep(t *testing.T) {
 // The caller of a Stop saw the generation running; it went to sleep before the
 // Stop looked at its claim. The sleeping claim of that generation still ends.
 func TestStopEndsTheClaimOfAGenerationItSawRunning(t *testing.T) {
-	for _, loads := range []int{0, 1} {
+	// The sleep is published on the publishOn-th read, and the first loads reads
+	// still show Running: {1, 1} is the change just before the waiting lock.
+	for _, c := range []struct{ loads, publishOn int }{{0, 1}, {1, 2}, {1, 1}} {
 		claimant := exec.Command("sleep", "30")
 		if err := claimant.Start(); err != nil {
 			t.Fatal(err)
@@ -338,10 +340,7 @@ func TestStopEndsTheClaimOfAGenerationItSawRunning(t *testing.T) {
 		}
 		read := 0
 		stopper := &ProcessAgentStopper{RegistryPath: path, Load: func() (m.Registry, error) {
-			if read++; read <= loads {
-				return running.Clone(), nil
-			}
-			if read == loads+1 {
+			if read++; read == c.publishOn {
 				if err := WriteProcessRetirement(path, activation, asleep.Panes[0].Status.LastTermination); err != nil {
 					t.Fatal(err)
 				}
@@ -349,6 +348,9 @@ func TestStopEndsTheClaimOfAGenerationItSawRunning(t *testing.T) {
 				if err := WriteDeferredClaim(claimPath, record); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if read <= c.loads {
+				return running.Clone(), nil
 			}
 			return asleep.Clone(), nil
 		}, CallStop: func(context.Context, m.Registry, m.Agent) error { return processhost.ErrStale },
@@ -359,11 +361,16 @@ func TestStopEndsTheClaimOfAGenerationItSawRunning(t *testing.T) {
 				end()
 				return os.Remove(claimPath)
 			}}
+		stopper.Update = func(_ context.Context, change func(*m.Registry) error) (m.Registry, bool, error) {
+			err := change(&asleep)
+			return asleep.Clone(), err == nil, err
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		err = stopper.StopExact(ctx, running, running.Agents[0].Clone(), running.Panes[0].Clone())
+		err = stopper.StopExplicit(ctx, running, running.Agents[0].Clone(), running.Panes[0].Clone())
 		cancel()
-		if err != nil || !stopper.ClaimReleased || stopper.Termination == nil {
-			t.Fatalf("claim published after %d loads: stop = %v, released %t, termination %v", loads, err, stopper.ClaimReleased, stopper.Termination)
+		recorded := asleep.Panes[0].Status
+		if err != nil || !stopper.ClaimReleased || !recorded.ProcessSession.StopRequested || !m.SameProcessWait(stopper.Termination, recorded.LastTermination) {
+			t.Fatalf("case %+v: stop = %v, released %t, requested %t, termination %v", c, err, stopper.ClaimReleased, recorded.ProcessSession.StopRequested, stopper.Termination)
 		}
 	}
 }
@@ -396,8 +403,12 @@ func TestSleepInProgressChangesNoMode(t *testing.T) {
 		if got := SleepInProgress(path, reg, uid, alive); got != held {
 			t.Fatalf("lock held %t: in progress %t", held, got)
 		}
-		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o500 {
-			t.Fatalf("lock held %t: directory %v, %v", held, info.Mode(), err)
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatalf("lock held %t: directory: %v", held, err)
+		}
+		if info.Mode().Perm() != 0o500 {
+			t.Fatalf("lock held %t: directory mode %v", held, info.Mode())
 		}
 	}
 }
