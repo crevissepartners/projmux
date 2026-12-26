@@ -28,15 +28,8 @@ func SleepInProgress(registryPath string, registry coremetadata.Registry, uid st
 	if err != nil || ProcessIdentityAbsent(activation.HostProcess, read) {
 		return false
 	}
-	// This is read by previews, so it creates nothing: without the lock file
-	// no owner ever held it.
-	messages := messagestore.NewStore(filepath.Dir(filepath.Dir(registryPath)))
-	if !messages.HasTargetDispatch(uid) {
-		return false
-	}
-	unlock, err := messages.LockTargetDispatch(uid, time.Millisecond)
-	if err == nil {
-		unlock()
+	// This is read by previews, so it changes nothing.
+	if !messagestore.NewStore(filepath.Dir(filepath.Dir(registryPath))).TargetDispatchHeld(uid) {
 		return false
 	}
 	// The claim is read after the lock: an owner publishes it before it unlocks,

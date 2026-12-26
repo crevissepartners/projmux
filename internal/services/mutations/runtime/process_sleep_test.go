@@ -308,6 +308,100 @@ func TestStopFindsAClaimPublishedWhileItLooksForASleep(t *testing.T) {
 	}
 }
 
+// The caller of a Stop saw the generation running; it went to sleep before the
+// Stop looked at its claim. The sleeping claim of that generation still ends.
+func TestStopEndsTheClaimOfAGenerationItSawRunning(t *testing.T) {
+	for _, loads := range []int{0, 1} {
+		claimant := exec.Command("sleep", "30")
+		if err := claimant.Start(); err != nil {
+			t.Fatal(err)
+		}
+		end := sync.OnceFunc(func() { _ = claimant.Process.Kill(); _ = claimant.Wait() })
+		defer end()
+		id, _, err := localipc.Process(claimant.Process.Pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		running, _, _ := stopFixture()
+		running.Panes[0].Status.ProcessSession.ResumeState = m.ProcessResumeUnknown
+		running.Panes[0].Status.Activation.Process.HostProcess = id
+		activation := *running.Panes[0].Status.Activation.Process
+		session := *running.Panes[0].Status.ProcessSession
+		asleep := running.Clone()
+		writeStopWait(&asleep)
+		asleep.Panes[0].Status.ProcessSession.ResumeState = m.ProcessResumable
+		uid := running.Agents[0].Metadata.UID
+		path := filepath.Join(t.TempDir(), "metadata", "registry.json")
+		claimPath := DeferredClaimPath(path, uid)
+		if err := os.MkdirAll(filepath.Dir(claimPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		read := 0
+		stopper := &ProcessAgentStopper{RegistryPath: path, Load: func() (m.Registry, error) {
+			if read++; read <= loads {
+				return running.Clone(), nil
+			}
+			if read == loads+1 {
+				if err := WriteProcessRetirement(path, activation, asleep.Panes[0].Status.LastTermination); err != nil {
+					t.Fatal(err)
+				}
+				record := DeferredClaimRecord{Version: 1, Nonce: "claim", Process: id, Detached: true, Agent: uid, Provider: session.Provider, Binding: session.Binding, Session: session.SessionID, Thread: session.ThreadID}
+				if err := WriteDeferredClaim(claimPath, record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return asleep.Clone(), nil
+		}, CallStop: func(context.Context, m.Registry, m.Agent) error { return processhost.ErrStale },
+			ClaimStopAdmission: func(_ m.Registry, apply func() error) error {
+				if err := apply(); err != nil {
+					return err
+				}
+				end()
+				return os.Remove(claimPath)
+			}}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		err = stopper.StopExact(ctx, running, running.Agents[0].Clone(), running.Panes[0].Clone())
+		cancel()
+		if err != nil || !stopper.ClaimReleased {
+			t.Fatalf("claim published after %d loads: stop = %v, released %t", loads, err, stopper.ClaimReleased)
+		}
+	}
+}
+
+// Asking whether a sleep is in progress changes no file or directory mode.
+func TestSleepInProgressChangesNoMode(t *testing.T) {
+	reg, _, pane := stopFixture()
+	activation := *pane.Status.Activation.Process
+	writeStopWait(&reg)
+	state := t.TempDir()
+	path := filepath.Join(state, "metadata", "registry.json")
+	if err := WriteProcessRetirement(path, activation, reg.Panes[0].Status.LastTermination); err != nil {
+		t.Fatal(err)
+	}
+	uid := reg.Agents[0].Metadata.UID
+	unlock, err := messagestore.NewStore(state).LockTargetDispatch(uid, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(state, "agent-messages")
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	alive := func(int) (m.ProcessIdentity, int, error) { return activation.HostProcess, 1, nil }
+	for _, held := range []bool{true, false} {
+		if !held {
+			unlock()
+		}
+		if got := SleepInProgress(path, reg, uid, alive); got != held {
+			t.Fatalf("lock held %t: in progress %t", held, got)
+		}
+		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o500 {
+			t.Fatalf("lock held %t: directory %v, %v", held, info.Mode(), err)
+		}
+	}
+}
+
 // A sleep is in progress only while the recorded Wait's owner still runs and
 // the dispatch lock is held: neither a send nor a long-lived owner alone is one.
 func TestSleepInProgressNeedsTheOwnerAndTheDispatchLock(t *testing.T) {

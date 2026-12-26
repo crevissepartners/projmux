@@ -85,6 +85,29 @@ func (s *Store) HasTargetDispatch(agentUID string) bool {
 	return !errors.Is(err, os.ErrNotExist)
 }
 
+// TargetDispatchHeld reports whether someone holds the target's dispatch lock,
+// for a read that must change nothing: it creates no file and repairs no mode.
+// An absent lock file is held by nobody; one that cannot be tried counts held.
+func (s *Store) TargetDispatchHeld(agentUID string) bool {
+	path := s.targetLockPath("dispatch", agentUID)
+	lock, err := os.Open(path) // #nosec G304 -- private store sibling named by a digest.
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	defer lock.Close()
+	value, _ := targetLocks.LoadOrStore(path, &sync.Mutex{})
+	inProcess := value.(*sync.Mutex)
+	if !inProcess.TryLock() {
+		return true
+	}
+	defer inProcess.Unlock()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return true
+	}
+	_ = unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+	return false
+}
+
 func (s *Store) targetLockPath(kind, agentUID string) string {
 	digest := sha256.Sum256([]byte(agentUID))
 	return filepath.Join(filepath.Dir(s.path), fmt.Sprintf("%s-%x.flock", kind, digest[:12]))

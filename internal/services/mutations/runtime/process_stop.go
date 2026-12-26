@@ -138,7 +138,7 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 	if err := admission.Err(); err != nil {
 		return err
 	}
-	if handled, err := s.stopDetachedClaim(ctx, admission, agent, pane); handled || err != nil {
+	if handled, err := s.stopDetachedClaim(ctx, admission, agent, &pane); handled || err != nil {
 		s.ClaimReleased = handled && err == nil
 		if err == nil && explicit {
 			return s.recordStopRequested(ctx, pane)
