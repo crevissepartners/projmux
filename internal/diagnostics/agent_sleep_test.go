@@ -5,6 +5,21 @@ import (
 	"testing"
 )
 
+func TestRecordAgentSleepHandoverNamesOnlyAKnownStep(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), LogFileName))
+	r := NewLifecycleRecorder(store, "run-sleep", "test", "tmux")
+	r.RecordAgentSleepHandover("target-route", "agent-fixture", "pane-fixture")
+	r.RecordAgentSleepHandover("lease-peer-mismatch: secret text", "agent-fixture", "pane-fixture")
+	r.RecordAgentSleepHandover("", "agent-fixture", "pane-fixture")
+	events, err := store.Read()
+	if err != nil || len(events) != 1 {
+		t.Fatalf("events = %+v, %v", events, err)
+	}
+	if got := events[0]; got.Event != "agent.sleep" || got.Code != "sleep.handover-failed" || got.Result != "error" || got.Disposition != "target-route" || got.Message != "" {
+		t.Fatalf("event = %+v", got)
+	}
+}
+
 func TestRecordAgentSleepKeepsOnlyIdentityAndOutcome(t *testing.T) {
 	store := NewStore(filepath.Join(t.TempDir(), LogFileName))
 	r := NewLifecycleRecorder(store, "run-sleep", "test", "tmux")

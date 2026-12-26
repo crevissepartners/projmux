@@ -1,0 +1,10 @@
+
+{"schemaVersion":1,"at":"2026-01-02T03:04:05Z","operation":"delete-agent","operationID":"op-delete","via":"cli","actor":{"agentUID":"agent-actor","paneUID":"pane-actor","basis":"process-chain"},"targets":[{"kind":"Agent","uid":"agent-one","name":"one"}],"affected":[{"kind":"Agent","uid":"agent-one","name":"one","action":"deleted"}]}
+
+{"schemaVersion":1,"at":"2026-01-02T03:05:05Z","operation":"future-operation","operationID":"op-window","via":"future-via","actor":{"agentUID":"agent-one","paneUID":"","basis":"future-basis"},"targets":[{"kind":"Window","uid":"win-one","name":"w"}],"affected":[{"kind":"Window","uid":"win-one","name":"w","action":"deleted"},{"kind":"Agent","uid":"agent-two","name":"two","action":"future-action"}]}
+
+{"schemaVersion":2,"at":"2026-01-02T03:06:05Z","operation":"delete-agent"}
+
+{"operation":"delete-agent"}
+
+{"schemaVersion":1,"at":"2026-01-02

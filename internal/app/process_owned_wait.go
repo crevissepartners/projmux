@@ -208,6 +208,11 @@ func (w processOwnedWait) runGeneration(ctx context.Context, end context.CancelF
 		}
 		return nil
 	}, w.attention)
+	// A claim file this owner could not close would outlive it and refuse a
+	// later relaunch or delete.
+	if sleeper != nil {
+		_ = sleeper.agents.closeLeftoverClaim(w.binding)
+	}
 	var asleep *processAsleep
 	// failed marks an end that leaves a generation stopped for sleep without a
 	// claim; a Stop or the end of this owner is no failure to report.

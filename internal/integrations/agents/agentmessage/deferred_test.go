@@ -122,6 +122,54 @@ func TestHoldUnsubmittedKeepsOrderAndExactRoute(t *testing.T) {
 	}
 }
 
+// Readdressing may stop part way, so what a claim hands over may name either
+// route. A record the provider may have seen never moves.
+func TestReleaseDeferredTakesBothRoutesAndSkipsWhatMayBeSent(t *testing.T) {
+	s := NewStore(t.TempDir())
+	now := time.Now().UTC()
+	old := storeEnvelope(0).Target
+	old.Provider = "claude"
+	next := old
+	next.ActivationGeneration = "resumed-generation"
+	var envelopes []coremessage.Envelope
+	for i := range 5 {
+		e := storeEnvelope(i)
+		e.AcceptedAt, e.Deadline, e.Target = now, now.Add(time.Hour), old
+		if i == 1 {
+			e.Target, e.Source = next, next
+		}
+		if i == 2 {
+			e.Deadline = now.Add(time.Second)
+		}
+		envelopes = append(envelopes, e)
+		if _, _, err := s.PutDeferred(e, "claude-coordination"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.Apply(e.MessageRef, coremessage.Event{Kind: coremessage.EventHold, MessageRef: e.MessageRef, ConversationRef: e.ConversationRef, Target: e.Target, Reason: "target-awaiting-resume", ObservedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := s.MarkHandoff(envelopes[3].MessageRef); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := s.ReleaseDeferred(old, next, "target-turn-active", envelopes[4].MessageRef, now.Add(time.Minute))
+	if err != nil || moved != 2 {
+		t.Fatal(moved, err)
+	}
+	for i := range envelopes {
+		record, _, err := s.Get(envelopes[i].MessageRef)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if handed := i < 2; handed != (record.Delivery.Reason == "target-turn-active") || handed && record.Envelope.Target != next {
+			t.Fatalf("record %d: %+v %+v", i, record.Delivery, record.Envelope.Target)
+		}
+	}
+	if _, err = s.ReleaseDeferred(old, next, "target-awaiting-resume", "", now); err == nil {
+		t.Fatal("a hand over that keeps the claim's reason was accepted")
+	}
+}
+
 func TestUnsettledCountsLiveUndelivered(t *testing.T) {
 	s := NewStore(t.TempDir())
 	now := time.Now().UTC()

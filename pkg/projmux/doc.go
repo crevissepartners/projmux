@@ -331,6 +331,12 @@
 // Payload access: 권한: 같은 사용자의 StateDir 읽기, 비밀 처리 없음.
 // Full live Payload text is exposed without redaction or secret filtering.
 //
+// ReadDeletionRecords, ReadTerminationRecords and ReadAgentLifecycleRecords
+// read the record files of the captured StateDir in file order, without a lock
+// and without creating anything. A missing file is empty, lines that cannot be
+// read are counted in Skipped and unknown string values are kept. They join
+// nothing: an empty actor does not mean that a human asked.
+//
 // ListRecordedSessions reads the complete persisted session history, including
 // deleted Agents and missing Projects, without reading Registry or adding its
 // current sessions. Agents follow first appearance in the file; each Agent uses

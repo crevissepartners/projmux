@@ -32,7 +32,7 @@ func CheckDeferredClaimUnowned(registryPath, uid string) error {
 		return err
 	}
 	if DeferredClaimLive(record) {
-		return fmt.Errorf("%s: %w: deferred process Agent has a live claimant", ProcessResumeOwned, processhost.ErrResumeRefused)
+		return fmt.Errorf("%s: %w: deferred process Agent has a live claimant; run `projmux agent stop uid:%s`, then run this again", ProcessResumeOwned, processhost.ErrResumeRefused, uid)
 	}
 	return nil
 }
@@ -61,10 +61,14 @@ func ResolveProcessResumeCandidate(reg coremetadata.Registry, req ProcessResumeC
 			return ProcessResumeCandidate{}, err
 		}
 	}
-	if req.CheckClaim != nil {
-		err = req.CheckClaim(uid)
-	} else {
-		err = CheckDeferredClaimUnowned(req.RegistryPath, uid)
+	// The claim a sleep made does not refuse the judgment; the reservation
+	// that follows ends it first.
+	if _, asleep := SleepClaim(req.RegistryPath, reg, uid); !asleep {
+		if req.CheckClaim != nil {
+			err = req.CheckClaim(uid)
+		} else {
+			err = CheckDeferredClaimUnowned(req.RegistryPath, uid)
+		}
 	}
 	if err != nil {
 		return ProcessResumeCandidate{}, err

@@ -62,6 +62,44 @@ func (s *Store) HoldUnsubmitted(route coremessage.Route, reason string, now time
 	})
 }
 
+// ReleaseDeferred hands what a claim still holds to the ordinary release: in one
+// write, every unsubmitted deferred hold on old or next is addressed to next
+// and held for reason. Both addresses count because readdressing may have
+// stopped part way. skip names a record the claim may have submitted, which
+// stays where it is. It reports how many records moved.
+func (s *Store) ReleaseDeferred(old, next coremessage.Route, reason, skip string, now time.Time) (int, error) {
+	if !old.Valid() || !next.Valid() || old.AgentUID != next.AgentUID || old.PaneUID != next.PaneUID || old.Provider != next.Provider || old.Incarnation != next.Incarnation || reason == "target-awaiting-resume" || reason == "" {
+		return 0, coremessage.ErrRetryMismatch
+	}
+	moved := 0
+	err := s.withLock(func() error {
+		state, err := s.loadLocked()
+		if err != nil {
+			return err
+		}
+		for i := range state.Records {
+			record := &state.Records[i]
+			if record.Envelope.MessageRef == skip || record.Delivery.State != coremessage.StateHeld || record.Delivery.Reason != "target-awaiting-resume" ||
+				record.HandoffObserved || !record.Envelope.Deadline.After(now) || !record.Envelope.Target.Same(old) && !record.Envelope.Target.Same(next) {
+				continue
+			}
+			if record.Envelope.Source.Same(old) {
+				record.Envelope.Source = next
+			}
+			record.Envelope.Target, record.Delivery.Reason = next, reason
+			moved++
+		}
+		if moved == 0 {
+			return nil
+		}
+		return s.writeLocked(state, nil)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return moved, nil
+}
+
 // Unsettled counts the messages for an Agent that may still be handed to it:
 // accepted or held, and not past their deadline.
 func (s *Store) Unsettled(uid string, now time.Time) (int, error) {

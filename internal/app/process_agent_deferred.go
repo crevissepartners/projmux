@@ -223,65 +223,336 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 			} else if expired {
 				kind, reason = coremessage.EventExpire, "deadline-expired"
 			}
-			_, applyErr := c.terminalCoordination(*first, kind, reason, unknown, nil)
+			ended, applyErr := c.terminalCoordination(*first, kind, reason, unknown, nil)
 			err = errors.Join(err, applyErr)
-			if applyErr == nil {
+			// An outcome the store ignored leaves the frame inflight: unsettled,
+			// so it is not sent again.
+			if applyErr == nil && ended.Delivery.State.Terminal() {
 				err = errors.Join(err, claim.markInflight(""))
 			}
 			claim.pushWakeFailureNotice()
 		}
 		return result, err
 	}
-	// Provider init/resume proved the original conversation. Persist delivery
-	// before clearing its crash witness, so no new claimant can duplicate it.
+	return claim.handover(ctx, first, result)
+}
+
+// handover takes over a provider whose init proved the original conversation.
+// A running Claude provider is not stopped for a step that fails: the step is
+// tried again, what still waits goes to the ordinary release, and only a
+// missing synchronization stops it. Codex has no ordinary release, so there a
+// failed step stops the provider.
+func (claim *deferredProcessClaim) handover(ctx context.Context, first *messagestore.Record, result processAgentResumeResult) (processAgentResumeResult, error) {
+	c := claim.command
+	keep := claim.record.Provider == aiModeClaude
+	attempt := func(step string, run func() error) error {
+		once := func() error {
+			if err := claim.faultAt(step); err != nil {
+				return err
+			}
+			return run()
+		}
+		if !keep {
+			return once()
+		}
+		return retryHandover(ctx, once)
+	}
+	stop := func(step string, cause error) error {
+		claim.reportHandover(result, step)
+		return result.fail(fmt.Errorf("resume handover %s: %w", step, cause))
+	}
+	// Persist delivery before clearing its crash witness, so no new claimant can
+	// duplicate it.
+	undelivered := false
 	if first != nil {
-		_, _, err = c.messageStore.Apply(first.Envelope.MessageRef, c.publicMessageEvent(*first, coremessage.EventDeliver, "provider-resume-first-frame", false))
+		err := attempt("deliver", func() error {
+			record, _, err := c.messageStore.Apply(first.Envelope.MessageRef, c.publicMessageEvent(*first, coremessage.EventDeliver, "provider-resume-first-frame", false))
+			// The store ignores an outcome observed before the acceptance, as
+			// after a clock step, and reports no error: the record is still open.
+			if err == nil && keep && !record.Delivery.State.Terminal() {
+				return errors.New("delivery was not recorded")
+			}
+			return err
+		})
 		if err != nil {
-			return result, result.fail(err)
+			if !keep {
+				return result, stop("deliver", err)
+			}
+			undelivered = true
+			claim.reportHandover(result, "deliver")
+			// The provider has the frame the store still holds: at least its
+			// deadline must then end it as an unknown outcome.
+			if marker, ok := c.messageStore.(interface {
+				MarkHandoff(string) (messagestore.Record, bool, error)
+			}); ok {
+				_, _, _ = marker.MarkHandoff(first.Envelope.MessageRef)
+			}
+		} else if err = attempt("clear-inflight", func() error { return claim.markInflight("") }); err != nil {
+			if !keep {
+				return result, stop("clear-inflight", err)
+			}
+			claim.reportHandover(result, "clear-inflight")
 		}
-		if err = claim.markInflight(""); err != nil {
-			return result, result.fail(err)
+	}
+	var synchronization processResumeSynchronization
+	if err := attempt("synchronization", func() (err error) {
+		synchronization.changed, synchronization.controls, synchronization.attention, err = result.resumeSynchronization(c.rebind.create)
+		return err
+	}); err != nil {
+		// Nothing could show what the provider asks, so it is stopped, and
+		// what waits for it is ended rather than left without a sender.
+		if keep && ctx.Err() == nil {
+			claim.endHeld(coremessage.EventFail, processResumeRefused)
+			claim.pushWakeFailureNotice()
+		}
+		return result, stop("synchronization", err)
+	}
+	result.deferredSynchronization = &synchronization
+	if err := attempt("settle-input", func() error {
+		return c.settleDeferredInput(claim, true, false, result.Binding.Operation+"-resume", "")
+	}); err != nil {
+		if !keep {
+			return result, stop("settle-input", err)
+		}
+		// Close settles what is still pending.
+		claim.reportHandover(result, "settle-input")
+	}
+	if undelivered {
+		// A release would find the delivered frame still held and send it again.
+		claim.handOver(ctx, result)
+	} else if err := claim.drain(ctx, result); err != nil && err != ctx.Err() {
+		step := "held-release"
+		var failed *handoverFailure
+		if errors.As(err, &failed) {
+			step = failed.step
+		}
+		if !keep {
+			return result, stop(step, err)
+		}
+		// Even a stale generation does not stop the provider here: the owned
+		// Wait judges a replaced generation, an ending owner and an exit.
+		claim.reportHandover(result, step)
+		if errors.Is(err, processhost.ErrStale) {
+			claim.endHeld(coremessage.EventStale, "stale-binding")
+		} else {
+			claim.handOver(ctx, result)
 		}
 	}
-	changed, controls, attention, syncErr := result.resumeSynchronization(c.rebind.create)
-	if syncErr != nil {
-		return result, result.fail(syncErr)
-	}
-	result.deferredSynchronization = &processResumeSynchronization{changed, controls, attention}
-	if err = c.settleDeferredInput(claim, true, false, result.Binding.Operation+"-resume", ""); err != nil {
-		return result, result.fail(err)
-	}
-	if err = claim.drain(ctx, result); err != nil && err != ctx.Err() {
-		return result, result.fail(err)
-	}
-	if err = claim.Close(); err != nil {
-		return result, result.fail(err)
+	if err := attempt("close-claim", claim.Close); err != nil {
+		if !keep {
+			return result, stop("close-claim", err)
+		}
+		claim.reportHandover(result, "close-claim")
 	}
 	return result, nil
 }
 
-func (claim *deferredProcessClaim) drain(ctx context.Context, result processAgentResumeResult) error {
+// handoverRetries and handoverFirstWait bound the retries of one handover step
+// to about a second and a half of waiting.
+const (
+	handoverRetries   = 5
+	handoverFirstWait = 100 * time.Millisecond
+)
+
+// retryHandover runs a step until it succeeds, the tries run out or ctx ends.
+func retryHandover(ctx context.Context, step func() error) error {
+	wait := handoverFirstWait
+	for try := 1; ; try++ {
+		err := step()
+		if err == nil || try == handoverRetries {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(wait):
+		}
+		wait *= 2
+	}
+}
+
+// handoverFailure names the release step a failure came from.
+type handoverFailure struct {
+	step  string
+	cause error
+}
+
+func (f *handoverFailure) Error() string { return f.step + ": " + f.cause.Error() }
+func (f *handoverFailure) Unwrap() error { return f.cause }
+
+func (claim *deferredProcessClaim) reportHandover(result processAgentResumeResult, step string) {
+	if recorder := result.owner.stopRecorder; recorder != nil {
+		recorder.journal.RecordAgentSleepHandover(step, result.Binding.Agent, result.Binding.Pane)
+	}
+}
+
+// settleInflight ends the record the claim was submitting, which may have
+// reached the provider. It returns the ref that could not be ended. An error
+// means nobody can tell what was being sent: the claim file cannot be read, or
+// another claimant wrote it, whose submission is not this claim's to end.
+func (claim *deferredProcessClaim) settleInflight() (string, error) {
+	record, err := readDeferredClaim(claim.path)
+	if err != nil {
+		return "", err
+	}
+	// A claim file that is gone or another claimant's says nothing about what
+	// this claim was sending, so this is judged before the inflight record.
+	if !deferredClaimIdentityEqual(record, claim.record) {
+		return "", deferredRefused("deferred claim changed before inflight cleanup")
+	}
+	if record.Inflight == "" {
+		return "", nil
+	}
+	ref, c := record.Inflight, claim.command
+	message, found, err := c.messageStore.Get(ref)
+	if err != nil {
+		return ref, nil
+	}
+	if found && !message.Delivery.State.Terminal() {
+		ended, endErr := c.terminalCoordination(message, coremessage.EventFail, "provider-handoff-outcome-unknown", true, nil)
+		if endErr != nil || !ended.Delivery.State.Terminal() {
+			return ref, nil
+		}
+	}
+	if claim.markInflight("") != nil {
+		return ref, nil
+	}
+	return "", nil
+}
+
+// handOver gives what the claim still holds to the ordinary release of the
+// woken generation, which retries and waits on its own. An owner that is ending
+// or a provider that has exited keeps the records for the owned Wait to judge.
+func (claim *deferredProcessClaim) handOver(ctx context.Context, result processAgentResumeResult) {
+	if ctx.Err() != nil {
+		return
+	}
+	if result.Handle != nil {
+		if snapshot, err := result.Handle.Observe(result.Binding); err == nil && snapshot.Exit != nil {
+			return
+		}
+	}
+	c := claim.command
+	// Records stay held while it is unknown which of them was being sent: a
+	// release could send that one again.
+	var skip string
+	if err := retryHandover(ctx, func() (err error) {
+		skip, err = claim.settleInflight()
+		return err
+	}); err != nil {
+		claim.pushWakeFailureNotice()
+		return
+	}
+	// A late record that cannot be held does not keep the held ones waiting.
+	if err := retryHandover(ctx, func() error { return claim.holdLate(agentMessageReleaseLockWait) }); err != nil {
+		claim.reportHandover(result, "hold-late")
+	}
+	old := deferredMessageRoute(claim.record)
+	next := old
+	next.ActivationGeneration = result.Binding.Generation
+	// A write can report an error after it took effect, and the retry then finds
+	// nothing to move: any failed try may have left records for the release.
+	handed, unsure := 0, false
+	err := retryHandover(ctx, func() error {
+		store, ok := c.messageStore.(interface {
+			ReleaseDeferred(old, next coremessage.Route, reason, skip string, now time.Time) (int, error)
+		})
+		if !ok {
+			return errors.New("process-host-unavailable: deferred release store unavailable")
+		}
+		var err error
+		handed, err = store.ReleaseDeferred(old, next, claudeHoldReasonTurnActive, skip, c.messageClock())
+		unsure = unsure || err != nil
+		return err
+	})
+	if (handed > 0 || unsure) && c.messageRelease != nil {
+		// A launch that fails leaves them to the next turn end's release.
+		_ = c.messageRelease(claim.record.Agent)
+	}
+	if err != nil {
+		claim.pushWakeFailureNotice()
+	}
+}
+
+// endHeld ends every record the claim still holds, so its sender learns now.
+func (claim *deferredProcessClaim) endHeld(kind coremessage.EventKind, reason string) {
+	// With the submission unknown the records are left to their deadline: an
+	// end written now could call a delivered one undelivered.
+	skip, err := claim.settleInflight()
+	if err != nil {
+		return
+	}
+	held, err := claim.held()
+	if err != nil {
+		return
+	}
+	for _, record := range held {
+		if record.Envelope.MessageRef != skip {
+			_, _ = claim.command.terminalCoordination(record, kind, reason, false, nil)
+		}
+	}
+}
+
+func (claim *deferredProcessClaim) drain(ctx context.Context, result processAgentResumeResult) (failure error) {
+	// The step a failure came from. The end of ctx stays as it is: the caller
+	// compares it.
+	at := "hold-late"
+	defer func() {
+		if failure != nil && failure != ctx.Err() {
+			failure = &handoverFailure{step: at, cause: failure}
+		}
+	}()
 	c := claim.command
 	// Dispatch is taken and freed before release: the lock order.
+	if err := claim.faultAt(at); err != nil {
+		return err
+	}
 	if err := claim.holdLate(agentMessageReleaseLockWait); err != nil {
 		return err
 	}
 	// Deferred and ordinary held release share one target queue. Hold this
 	// before listing/readdressing so neither can submit a stale held snapshot.
+	at = "release-lock"
+	if err := claim.faultAt(at); err != nil {
+		return err
+	}
 	unlock, err := c.lockDeferredRelease(ctx, claim.record.Agent)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	// With nothing held there is nothing to address: the owned Wait records the
+	// session and judges the generation itself.
+	if claim.record.Provider == aiModeClaude {
+		if held, heldErr := claim.held(); heldErr == nil && len(held) == 0 {
+			return nil
+		}
+	}
+	at = "observe"
+	if err := claim.faultAt(at); err != nil {
+		return err
+	}
 	snapshot, err := result.Handle.Observe(result.Binding)
 	if err != nil {
+		return err
+	}
+	at = "record-snapshot"
+	if err := claim.faultAt(at); err != nil {
 		return err
 	}
 	if err = result.owner.recordProcessSnapshot(snapshot); err != nil {
 		return err
 	}
+	at = "read-registry"
+	if err := claim.faultAt(at); err != nil {
+		return err
+	}
 	registry, err := c.readMessageRegistry()
 	if err != nil {
+		return err
+	}
+	at = "session-snapshot"
+	if err := claim.faultAt(at); err != nil {
 		return err
 	}
 	pane, _ := processResumePane(registry, claim.record.Agent)
@@ -296,8 +567,16 @@ func (claim *deferredProcessClaim) drain(ctx context.Context, result processAgen
 	if !found {
 		return processhost.ErrStale
 	}
+	at = "target-route"
+	if err := claim.faultAt(at); err != nil {
+		return err
+	}
 	route, err := c.resolveMessageTargetRoute(registry, *target)
 	if err != nil {
+		return err
+	}
+	at = "held-release"
+	if err := claim.faultAt(at); err != nil {
 		return err
 	}
 	old, next := deferredMessageRoute(claim.record), publicMessageRoute(route)

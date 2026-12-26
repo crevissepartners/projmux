@@ -538,12 +538,16 @@ lists no pending question. `agent stop` and `delete` are accepted
 throughout: they either stop the provider before the Agent goes to sleep or wait
 for the transition and then stop or delete as they do for any waiting Agent.
 
-A sleeping Agent holds a waiting claim, so `agent resume`, `agent relaunch` and
-moving it to another host are refused, as for any waiting Agent. Run
-`agent stop` first. While the Agent is still going to sleep, a resume is
-refused because the Agent still has its host until the provider's end is
-recorded; after that and before the claim stands, it waits for the claim and is
-then refused the same way.
+`agent resume`, `agent relaunch` and moving a sleeping Agent to another host end
+its waiting claim and go on, once every other check has passed; a dry run ends
+nothing. While the Agent is still going to sleep, a resume is refused because
+the Agent still has its host until the provider's end is recorded; after that
+and before the claim stands, one of these waits for the claim first. While a
+message or input is waking the Agent they are refused as busy. A failure after
+the claim ended leaves the Agent offline and names the command to run; no
+message wakes it until then. A claim made by `agent resume --wait-for-peer` is
+not ended this way: run `agent stop` first. A Claude `agent relaunch` without a
+prompt leaves a waiting claim of that kind, as it does for a running Agent.
 
 A provider still running about four seconds after the stop, for example in a
 slow exit hook, is killed with its process group. The Agent still goes to sleep
@@ -565,6 +569,17 @@ otherwise it expires at its deadline and the sender learns that.
 code `sleep.asleep`, `sleep.woken` or `sleep.failed`, carrying only `agent_uid`
 and `pane_uid`, plus `disposition: forced-stop` on a `sleep.asleep` whose
 provider had to be killed.
+
+Waking takes several more steps after the provider has the first message. A
+Claude Agent is not stopped when one of them fails: a file or store step is
+retried, and messages still waiting are handed to the ordinary held-message
+release. The exception is the step that lets the owner show the provider's
+questions and approvals: without it the provider is stopped, the waiting
+messages fail and one notification is pushed. A failed takeover step is
+recorded as `sleep.handover-failed` with the step's name in `disposition`, for
+Codex too, whose takeover still stops the provider on any failed step. A failure
+while the waiting messages are then handed over, or while the release is
+started, gets no record of its own.
 
 ## Waiting to resume on a peer message
 
@@ -617,11 +632,12 @@ While that exact claimant process lives, peer sends are accepted with
 do not resend. The oldest unexpired message becomes the original conversation's
 first frame, retaining its untrusted coordination envelope. The remaining held
 messages follow in acceptance order after each provider turn finishes, within
-their deadlines. A send that reached its target just before the claim stood is
-held for it in the same way instead of being pushed, whether a sleeping owner or
-you made the claim. Successful receipts become `delivered`. The first receipt
-retains the retired target generation; subsequent receipts show the resumed
-generation with the same Agent, Pane, provider and conversation incarnation.
+their deadlines; two accepted at the same instant follow in message ref order.
+A send that reached its target just before the claim stood is held for it in
+the same way instead of being pushed, whether a sleeping owner or you made the
+claim. Successful receipts become `delivered`. The first receipt retains the
+retired target generation; subsequent receipts show the resumed generation with
+the same Agent, Pane, provider and conversation incarnation.
 
 The waiting Agent's own notices wake it the same way: a send whose `--source`
 and target are both that Agent (a CI watch reporting back to it, for example),
