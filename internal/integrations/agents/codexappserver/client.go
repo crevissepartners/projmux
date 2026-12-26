@@ -133,6 +133,9 @@ type Client struct {
 	err     error
 	version string
 	once    sync.Once
+	// sandbox and approval are what the last thread/start or thread/resume
+	// answer named, in CanonicalSetting form. Guarded by mu.
+	sandbox, approval string
 
 	closeOnce  sync.Once
 	closeErr   error

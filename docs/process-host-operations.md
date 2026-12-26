@@ -296,7 +296,9 @@ No answer ever grants anything. projmux tries to record each refusal as an
 `agent.subagent`
 [diagnostic](operational-diagnostics.md#headless-codex-spawned-threads), without
 holding up the conversation for it. A spawned agent inherits the approval policy of the Agent, so a policy that does
-not ask leaves it nothing to ask. Its messages to the user are not shown.
+not ask leaves it nothing to ask. Its messages to the user are not shown. A
+finished spawned agent is not loaded again when the Agent is resumed; the Agent
+brings it back with `resume_agent`.
 
 ## Reading its state
 
@@ -325,8 +327,8 @@ An owner keeps running the binary it started with, so after an upgrade
 relaunch or resume them. `describe -o json` stays the stored Registry
 resource and does not carry this live row.
 
-For a running Claude Agent, `describe agent` also asks the owner what stopping
-the provider now would lose. Nothing is stopped or put to sleep by this read.
+For a running Claude or Codex Agent, `describe agent` also asks the owner what
+stopping the provider now would lose. Nothing is stopped or put to sleep by this read.
 
 | Row | Meaning |
 | --- | --- |
@@ -338,16 +340,23 @@ the provider now would lose. Nothing is stopped or put to sleep by this read.
 | `turn` | A turn is running |
 | `request` | Unanswered permissions and questions |
 | `message` | Peer messages being handed over, or accepted and held for the Agent |
-| `background` | Background Bash, Monitor and subagent tasks |
-| `wakeup` | A `ScheduleWakeup` that has not fired |
-| `cron` | Cron jobs by ID, including those in the working directory's `.claude/scheduled_tasks.json`. A one-shot job stops counting 90 seconds after both its time and the last turn |
-| `settings` | The model or permission mode differs from what this generation started with |
+| `background` | Claude: background Bash, Monitor and subagent tasks. Codex: commands still running after their turn, and spawned agents that have not finished |
+| `wakeup` | A scheduled wake-up, or a goal that continues by itself. Claude: a `ScheduleWakeup` that has not fired. Codex: an `active` goal |
+| `cron` | Claude only. Cron jobs by ID, including those in the working directory's `.claude/scheduled_tasks.json`. A one-shot job stops counting 90 seconds after both its time and the last turn |
+| `settings` | A setting that waking would undo differs from what this generation started with. Claude: the model or permission mode. Codex: the sandbox, and the approval policy when a profile sets one |
 | `unknown` | Something could not be read, so it counts as busy |
 
 A resumed conversation gets its cron jobs back from the CLI, so the owner reads
 them once from the recorded transcript; the report stays `unknown` when that
 file cannot be read. A `/goal` is not counted: a live goal keeps its turn open.
 Processes that detached themselves from the provider are not visible to it.
+
+For Codex the owner counts what its app-server reported. Only when that names
+nothing does it also ask the app-server, within two seconds, for the commands
+each loaded thread still runs and for the goal. When a read fails, for example
+with a Codex that lacks `thread/backgroundTerminals/list` or goals, the row is
+`unknown=1` with the reason in parentheses, and the Agent counts as busy. A
+command detached with `&` or `setsid` is not visible.
 
 The owner answers observation with control protocol 1. Next to its process
 identities and state it reports `Protocol` (`1`), `Revision` (the same commit,

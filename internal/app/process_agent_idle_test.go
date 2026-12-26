@@ -37,13 +37,14 @@ func TestProcessIdleRows(t *testing.T) {
 		}
 	}
 
+	// A Codex Agent is asked too, and says why a report is unknown.
 	codex := registry.Clone()
 	codex.Agents[0].Spec.Provider = aiModeCodex
 	c := &describeCommand{processIdle: func(coremetadata.Registry, coremetadata.Pane) (processhost.IdleReport, bool) {
-		t.Fatal("a Codex Agent was asked")
-		return processhost.IdleReport{}, false
+		return processhost.IdleReport{Blockers: []processhost.SleepBlocker{{Kind: processhost.BlockerUnknown, Count: 1}}, Reason: processhost.IdleReasonGoal}, true
 	}}
-	if rows := c.processIdleRows(codex, "agent-a"); rows != nil {
+	want := [][2]string{{"SleepBlockers", "unknown=1 (the goal could not be read)"}}
+	if rows := c.processIdleRows(codex, "agent-a"); !reflect.DeepEqual(rows, want) {
 		t.Fatal(rows)
 	}
 }

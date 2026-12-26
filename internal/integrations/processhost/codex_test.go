@@ -82,6 +82,9 @@ func codexFixture(mode string) {
 			}
 			continue
 		}
+		if strings.HasPrefix(mode, "codex-idle-") && codexFixtureIdle(mode, message.Method, message.Params, message.ID, out, emit) {
+			continue
+		}
 		switch message.Method {
 		case "initialize":
 			if mode == "codex-handshake-stall" {

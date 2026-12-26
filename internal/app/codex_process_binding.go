@@ -6,6 +6,7 @@ import (
 	runtimeservice "github.com/crevissepartners/projmux/internal/services/runtime"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
+	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
@@ -246,6 +248,8 @@ type codexProcessExchange struct {
 	Questions  *processQuestionRequest
 	Foreground *processForegroundRequest
 	Events     *runtimeservice.ProcessEventsRequest `json:",omitempty"`
+	// Idle asks an Observe to report what keeps the provider from sleeping.
+	Idle bool `json:",omitempty"`
 }
 type codexProcessExchangeResult struct {
 	Valid   bool
@@ -262,7 +266,12 @@ func (e *codexProcessEndpoint) serve(ctx context.Context) {
 	}
 }
 func (e *codexProcessEndpoint) exchange(ctx context.Context, conn *net.UnixConn) {
-	defer conn.Close()
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			_ = conn.Close()
+		}
+	}()
 	_ = conn.SetDeadline(time.Now().Add(localipc.Deadline))
 	bounded, cancel := context.WithTimeout(ctx, localipc.Deadline)
 	defer cancel()
@@ -298,7 +307,17 @@ func (e *codexProcessEndpoint) exchange(ctx context.Context, conn *net.UnixConn)
 	case request.Events != nil:
 		e.exchangeEvents(conn, peer, request)
 	case request.Observe != nil:
-		e.exchangeObservation(conn, peer, request)
+		if !request.Idle {
+			e.exchangeObservation(ctx, conn, peer, request)
+			return
+		}
+		// An idle report may ask the app-server, so it does not hold up the
+		// other exchanges.
+		handedOff = true
+		go func() {
+			defer conn.Close()
+			e.exchangeObservation(ctx, conn, peer, request)
+		}()
 	case request.Foreground != nil:
 		if request.MessageRef == "" {
 			e.exchangeForeground(bounded, conn, peer, *request.Foreground)
@@ -310,7 +329,7 @@ func (e *codexProcessEndpoint) exchange(ctx context.Context, conn *net.UnixConn)
 
 // exchangeObservation answers the read-only observation protocol. It carries
 // no control, message, or route fields and requires the same user.
-func (e *codexProcessEndpoint) exchangeObservation(conn *net.UnixConn, peer coremetadata.ProcessIdentity, request codexProcessExchange) {
+func (e *codexProcessEndpoint) exchangeObservation(ctx context.Context, conn *net.UnixConn, peer coremetadata.ProcessIdentity, request codexProcessExchange) {
 	if int64(peer.OwnerUID) != int64(os.Getuid()) || request.Foreground != nil || request.MessageRef != "" || request.Binding != (processhost.Binding{}) || request.Evidence != (coremetadata.CodexProcessRouteEvidence{}) {
 		return
 	}
@@ -321,9 +340,32 @@ func (e *codexProcessEndpoint) exchangeObservation(conn *net.UnixConn, peer core
 	view := newProcessHostObservation(binding, e.evidence.HostProcess, e.evidence.Process, snap, codexForegroundActions)
 	view.OwnerMode = e.ownerMode
 	if readErr == nil && regErr == nil && binding == e.binding && snap.PID == e.evidence.Process.PID && processObservationMatches(reg, binding, view) {
+		if request.Idle {
+			view.Idle = e.idleReport(ctx, binding)
+		}
 		result = processForegroundResult{Accepted: true, Observation: &view}
 	}
 	_ = localipc.WriteJSON(conn, result)
+}
+
+// codexIdleReadLimit bounds the reads an idle report asks the app-server,
+// inside what the asking command waits.
+const codexIdleReadLimit = 2 * time.Second
+
+// idleReport is the owner's judgment of its own provider. The host does not see
+// the message store, so the owner counts the messages still on their way.
+func (e *codexProcessEndpoint) idleReport(ctx context.Context, binding processhost.Binding) *processhost.IdleReport {
+	held := -1
+	if count, err := messagestore.NewBoundedWaitStore(filepath.Dir(filepath.Dir(e.registryPath))).Unsettled(binding.Agent, time.Now()); err == nil {
+		held = count
+	}
+	bounded, cancel := context.WithTimeout(ctx, codexIdleReadLimit)
+	defer cancel()
+	report, err := e.handle.IdleReport(bounded, binding, held)
+	if err != nil {
+		return nil
+	}
+	return &report
 }
 
 // exchangeEvents answers one bounded events read with the observation of the

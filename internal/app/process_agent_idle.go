@@ -51,7 +51,7 @@ func readResumedClaudeSchedules(handle *processhost.Handle, registryPath, agentU
 	go func() { _ = handle.ReadResumedSchedules(path) }()
 }
 
-// processIdleLookup asks the live owner of a process Claude Agent's current
+// processIdleLookup asks the live owner of a process Agent's current
 // activation what keeps it from sleeping. false means no owner answered it.
 type processIdleLookup func(coremetadata.Registry, coremetadata.Pane) (processhost.IdleReport, bool)
 
@@ -63,14 +63,18 @@ func defaultProcessIdleLookup() processIdleLookup {
 			return processhost.IdleReport{}, false
 		}
 		binding := processSchemaBinding(activation.Binding)
-		socket := processHostSocket(aiModeClaude, intmetadata.PathFor(paths.StateDir), pane.Metadata.UID, binding.Generation)
+		provider, request := aiModeClaude, any(claudeProcessCheck{Observe: &binding, Idle: true})
+		if session := pane.Status.ProcessSession; session != nil && session.Provider == aiModeCodex {
+			provider, request = aiModeCodex, codexProcessExchange{Observe: &binding, Idle: true}
+		}
+		socket := processHostSocket(provider, intmetadata.PathFor(paths.StateDir), pane.Metadata.UID, binding.Generation)
 		identity, err := localipc.InspectOwnedSocket(socket)
 		if err != nil {
 			return processhost.IdleReport{}, false
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), processIdleReadLimit)
 		defer cancel()
-		result, err := callProcessForeground(ctx, socket, identity, activation.HostProcess, claudeProcessCheck{Observe: &binding, Idle: true})
+		result, err := callProcessForeground(ctx, socket, identity, activation.HostProcess, request)
 		// An owner built before this read answers without Idle.
 		if err != nil || !result.Accepted || result.Observation == nil || result.Observation.Binding != binding || result.Observation.Idle == nil {
 			return processhost.IdleReport{}, false
@@ -79,10 +83,10 @@ func defaultProcessIdleLookup() processIdleLookup {
 	}
 }
 
-// processIdleRows renders the report of a running process Claude Agent.
+// processIdleRows renders the report of a running process Agent.
 func (c *describeCommand) processIdleRows(registry coremetadata.Registry, uid string) [][2]string {
 	agent, ok := registry.Agent(uid)
-	if !ok || agent.Spec.Provider != aiModeClaude || c.processIdle == nil {
+	if !ok || agent.Spec.Provider != aiModeClaude && agent.Spec.Provider != aiModeCodex || c.processIdle == nil {
 		return nil
 	}
 	pane, ok := registry.Pane(agent.Status.PaneRef)
@@ -100,6 +104,9 @@ func (c *describeCommand) processIdleRows(registry coremetadata.Registry, uid st
 	value := strings.Join(blockers, ", ")
 	if value == "" {
 		value = "none"
+	}
+	if report.Reason != "" {
+		value += " (" + report.Reason + ")"
 	}
 	rows := [][2]string{{"SleepBlockers", value}}
 	if !report.IdleSince.IsZero() {

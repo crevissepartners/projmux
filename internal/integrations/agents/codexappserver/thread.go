@@ -235,6 +235,7 @@ func (c *Client) startThread(ctx context.Context, cwd string, roots []string, de
 	if settings.ManagedInstructions != nil {
 		settings.ManagedInstructions.Accepted = true
 	}
+	c.rememberThreadPermissions(result)
 	return ThreadBinding{ThreadID: threadID}, nil
 }
 
@@ -297,6 +298,7 @@ func (c *Client) resumeThread(ctx context.Context, threadID, cwd string, roots [
 	if returned == "" || returned != threadID {
 		return ThreadBinding{}, threadResult{}, fmt.Errorf("%w: thread/resume returned a different thread", ErrProtocol)
 	}
+	c.rememberThreadPermissions(result)
 	return ThreadBinding{ThreadID: returned}, result, nil
 }
 
