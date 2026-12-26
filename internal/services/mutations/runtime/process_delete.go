@@ -310,6 +310,10 @@ func ProcessTerminationSignature(receipt *coremetadata.TerminationEvidence) stri
 }
 
 func (d *ProcessAgentDeleter) ClassifyPlan(registry coremetadata.Registry, plan DeletePlan) ([]ProcessDeleteTarget, error) {
+	registry, err := d.afterSleeps(registry, plan)
+	if err != nil {
+		return nil, err
+	}
 	if err := mutations.ValidateDeleteTargets(registry, plan.Kind, plan.Uids()); err != nil {
 		return nil, err
 	}
@@ -385,6 +389,9 @@ func (h *ProcessStopHold) Stopped() int { return len(h.stopped) }
 func (d *ProcessAgentDeleter) StopPlan(ctx context.Context, plan DeletePlan) (*ProcessStopHold, error) {
 	registry, err := d.Load()
 	if err != nil {
+		return nil, d.mapError(err)
+	}
+	if registry, err = d.afterSleeps(registry, plan); err != nil {
 		return nil, d.mapError(err)
 	}
 	targets, err := d.classifyAdmittedPlan(registry, plan, false)

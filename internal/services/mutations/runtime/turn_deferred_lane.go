@@ -1,7 +1,10 @@
 package runtime
 
 import (
+	"fmt"
+
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
 // DeferredFirstInputLane names the lane one turn delivery takes before it
@@ -29,7 +32,14 @@ type DeferredFirstInputJudgment struct {
 	// question, so the caller can take its claim guard inside it. A claim that
 	// is absent reads as the zero record.
 	ReadClaim func() (DeferredClaimRecord, error)
+	// Sleeping reports that the Agent's owner is between its stop and its
+	// waiting claim. It is asked only when no claim takes the input.
+	Sleeping func() bool
 }
+
+// ErrGoingToSleep refuses a first input with zero writes while the Agent is
+// going to sleep; the same input wakes it a moment later.
+var ErrGoingToSleep = fmt.Errorf("%w: going-to-sleep: the agent is going to sleep; retry shortly and it wakes for the input", processhost.ErrBusy)
 
 // DeferredFirstInputVerdict is the lane the judgment chose. Claim is the
 // record ReadClaim returned. It is zero when the judgment never read the claim,
@@ -62,6 +72,9 @@ func JudgeDeferredFirstInput(in DeferredFirstInputJudgment) (DeferredFirstInputV
 	}
 	ordinary.Claim = claim
 	if !DeferredClaimStartsFirstInput(claim) {
+		if in.Sleeping != nil && in.Sleeping() {
+			return ordinary, ErrGoingToSleep
+		}
 		return ordinary, nil
 	}
 	ordinary.Lane = DeferredFirstInputDeferred

@@ -8,8 +8,11 @@ import (
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	runtime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
+	"os"
+	"slices"
 	"time"
 )
 
@@ -34,6 +37,113 @@ func deferredMessageRoute(record runtime.DeferredClaimRecord) coremessage.Route 
 
 func deferredClaimMatches(record runtime.DeferredClaimRecord, registry coremetadata.Registry, uid string) bool {
 	return runtime.DeferredClaimMatches(record, registry, uid)
+}
+
+// settledForSleep answers, under the dispatch lock, for a record that must not
+// be pushed: one its target's claim already took over while the sender waited,
+// or one whose target went to sleep behind a claim on the route it names. The
+// claim delivers a record it holds.
+func (s Service) settledForSleep(ctx context.Context, r messagestore.Record, uid string) (messagestore.Record, bool, error) {
+	current, found, err := s.Store.Get(r.Envelope.MessageRef)
+	if err != nil || !found {
+		return r, false, err
+	}
+	if current.Delivery.State != coremessage.StateAccepted {
+		return current, true, nil
+	}
+	path := runtime.DeferredClaimPath(s.RegistryPath, uid)
+	if path == "" || s.LoadRegistry == nil {
+		return r, false, nil
+	}
+	registry, err := s.LoadRegistry()
+	if err != nil || !deferredCandidate(registry, uid) {
+		return r, false, err
+	}
+	unlock, err := runtime.LockDeferredClaimContext(ctx, path)
+	if err != nil {
+		return r, false, err
+	}
+	defer unlock()
+	claim, err := runtime.ReadDeferredClaim(path)
+	if err != nil || claim.StopRequested || !runtime.DeferredClaimLive(claim) || !deferredClaimMatches(claim, registry, uid) || deferredMessageRoute(claim) != r.Envelope.Target {
+		return r, false, err
+	}
+	held, _, err := s.Store.Apply(r.Envelope.MessageRef, s.event(r, coremessage.EventHold, deferredHoldReason, false))
+	if err != nil {
+		return r, false, fmt.Errorf("hold message for the sleeping target: %w", err)
+	}
+	return held, true, nil
+}
+
+// applyUnlessMoved ends a record only while it is still the one that was
+// judged. A sleeping owner holds the target's dispatch lock while its records
+// move to the waiting claim: a busy lock leaves the record to a later read.
+func (s Service) applyUnlessMoved(read messagestore.Record, event coremessage.Event) (messagestore.Record, bool, error) {
+	if locker, ok := s.Store.(interface {
+		LockTargetDispatch(string, time.Duration) (func(), error)
+	}); ok {
+		unlock, err := locker.LockTargetDispatch(read.Envelope.Target.AgentUID, time.Millisecond)
+		if errors.Is(err, messagestore.ErrBusy) {
+			return read, false, nil
+		}
+		if err != nil {
+			return read, false, err
+		}
+		defer unlock()
+	}
+	return s.applyUnchanged(read, event)
+}
+
+// applyUnchanged applies an event only while the record is still the one that
+// was read.
+func (s Service) applyUnchanged(read messagestore.Record, event coremessage.Event) (messagestore.Record, bool, error) {
+	if unchanged, ok := s.Store.(interface {
+		ApplyUnchanged(messagestore.Record, coremessage.Event) (messagestore.Record, bool, error)
+	}); ok {
+		return unchanged.ApplyUnchanged(read, event)
+	}
+	return s.Store.Apply(read.Envelope.MessageRef, event)
+}
+
+// runsOutsideProvider reports that this sender does not run below the provider
+// of the Agent. One below it, as an exit hook is, would wait for a stop that
+// ends only when the provider is killed. Ancestors that cannot all be read
+// decide for refusing.
+func runsOutsideProvider(registry coremetadata.Registry, uid string) bool {
+	pane, ambiguous := runtime.ProcessAgentPane(registry, uid)
+	if ambiguous || pane == nil {
+		return false
+	}
+	activation := pane.Status.Activation.Process
+	if activation == nil {
+		return true
+	}
+	chain, ended, err := localipc.ProcessAncestryEnded(os.Getpid())
+	return err == nil && ended && !slices.Contains(chain, activation.Child)
+}
+
+// passDispatch waits for the dispatch lock of a headless Claude target and
+// frees it at once. It reports false for any other target, for one whose lock
+// was never taken and when the lock could not be had, which keeps the refusal
+// the caller already has.
+func (s Service) passDispatch(ctx context.Context, registry coremetadata.Registry, target coremetadata.Agent) bool {
+	pane, ambiguous := runtime.ProcessAgentPane(registry, target.Metadata.UID)
+	if ambiguous || pane == nil || pane.Status.ProcessSession == nil || target.Spec.Provider != "claude" {
+		return false
+	}
+	locker, ok := s.Store.(interface {
+		HasTargetDispatch(string) bool
+		LockTargetDispatchContext(context.Context, string, time.Duration) (func(), error)
+	})
+	if !ok || !locker.HasTargetDispatch(target.Metadata.UID) {
+		return false
+	}
+	unlock, err := locker.LockTargetDispatchContext(ctx, target.Metadata.UID, 30*time.Second)
+	if err != nil {
+		return false
+	}
+	unlock()
+	return true
 }
 
 // handled=false preserves the original route refusal bytes and exit when no

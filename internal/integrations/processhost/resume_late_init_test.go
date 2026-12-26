@@ -72,6 +72,14 @@ func lateInitClaudeFixture(mode string) {
 			// The unreadable frame stops the provider before its init.
 			fmt.Println("{no")
 			time.Sleep(200 * time.Millisecond)
+		case "resume-claude-unbound-init", "resume-claude-unbound-no-init":
+			// A readable frame that no session is bound to yet stops the
+			// provider: only the lines after it say whether init followed.
+			fmt.Println(`{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}`)
+			if mode == "resume-claude-unbound-no-init" {
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
 		default:
 			time.Sleep(lateInit)
 		}
@@ -133,6 +141,8 @@ func TestResumeClaudeInitWhileStoppingLeavesTheInputUnknown(t *testing.T) {
 		"resume-claude-garbled": true, "resume-claude-garbled-silent": true,
 		"resume-claude-odd-init": true, "resume-claude-no-init": false,
 		"resume-claude-large-untyped": true,
+		// A pair that differs only in the init after a readable refused frame.
+		"resume-claude-unbound-init": true, "resume-claude-unbound-no-init": false,
 		// Output left unread could have held the init.
 		"resume-claude-held-output": true,
 	} {

@@ -45,6 +45,11 @@ type processQuestionRequest struct {
 	Selections map[int]agentquestion.Selection
 }
 
+// isList reports a request that only reads the pending questions.
+func (r processQuestionRequest) isList() bool {
+	return r.Action == "" && r.QuestionID == ""
+}
+
 // Preserve the exact provider input bytes across JSON transport. RawMessage
 // encoding compacts whitespace, which would invalidate the host's exact token.
 type processForegroundToken struct {
@@ -142,6 +147,7 @@ const (
 	processBusyHandoffExpired   = "message-handoff-expired"
 	processBusyInterruptPending = "interrupt-pending"
 	processBusyEventLimit       = "event-limit"
+	processBusyGoingToSleep     = "going-to-sleep"
 )
 
 var processBusyReasons = []struct {
@@ -156,6 +162,7 @@ var processBusyReasons = []struct {
 	{processhost.ErrClaudeMessageHandoffExpired, processBusyHandoffExpired},
 	{processhost.ErrClaudeInterruptPending, processBusyInterruptPending},
 	{processhost.ErrClaudeEventLimit, processBusyEventLimit},
+	{processhost.ErrClaudeGoingToSleep, processBusyGoingToSleep},
 }
 
 func processBusyReason(err error) string {
@@ -173,7 +180,12 @@ func controlProcessForeground(ctx context.Context, peer coremetadata.ProcessIden
 		return result
 	}
 	identity, _, err := localipc.Process(peer.PID)
-	if err != nil || identity != peer || current(ctx, request.Authority) != nil {
+	if err != nil || identity != peer {
+		return result
+	}
+	if err = current(ctx, request.Authority); errors.Is(err, processhost.ErrClaudeGoingToSleep) {
+		return processForegroundResult{Busy: true, BusyReason: processBusyReason(err)}
+	} else if err != nil {
 		return result
 	}
 	err = apply()

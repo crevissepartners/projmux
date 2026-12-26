@@ -119,6 +119,7 @@ func (c *agentCommand) resumeCandidateRequest(opts processAgentResumeOptions) mu
 		RegistryPath:  c.messagePaths.registryPath,
 		ReadIdentity:  c.readProcessIdentity(),
 		CheckClaim:    func(uid string) error { return c.checkDeferredClaim(uid, opts.claim) },
+		Reload:        c.loadRegistry,
 	}
 }
 

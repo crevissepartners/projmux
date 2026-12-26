@@ -244,6 +244,27 @@ func TestHeldReleaseStartupFailurePreservesReceiptAndCause(t *testing.T) {
 	}
 }
 
+// A sender that waited for the dispatch lock does not push a record the
+// sleeping target's claim already holds.
+func TestDeliverOrHoldLeavesARecordHeldWhileItWaited(t *testing.T) {
+	s, r := receiptFixture(t)
+	target := metadata.Agent{}
+	target.Metadata.UID = r.Envelope.Target.AgentUID
+	target.Spec.Provider = "claude"
+	if _, _, err := s.Store.Apply(r.Envelope.MessageRef, s.event(r, message.EventHold, "target-awaiting-resume", false)); err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.DeliverOrHold(context.Background(), r, target, metadata.AgentRouteRef{}, r.Envelope,
+		func(context.Context, store.Record, metadata.Agent, metadata.AgentRouteRef, message.Envelope) (store.Record, error) {
+			t.Fatal("held record pushed")
+			return store.Record{}, nil
+		},
+		func() error { t.Fatal("ordinary release started for a claim's record"); return nil })
+	if err != nil || result.Delivery.State != message.StateHeld || result.Delivery.Reason != "target-awaiting-resume" {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+}
+
 func TestPartialReceiptPreservesCLITextAndStorageCause(t *testing.T) {
 	_, record := receiptFixture(t)
 	cause := errors.New("private storage cause")

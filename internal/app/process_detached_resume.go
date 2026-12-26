@@ -120,7 +120,7 @@ func runProcessDetachedResumeOwner(conn net.Conn, encoder *json.Encoder, decoder
 	}
 	life, cancel := processForegroundLifetime()
 	defer cancel()
-	life = (processOwnerLifetime{}).withContext(life)
+	life = newProcessIdleSleeper(c).withContext((processOwnerLifetime{}).withContext(life))
 	timer := time.AfterFunc(processDetachedStartupTimeout, cancel)
 	defer timer.Stop()
 	if wire.WaitForPeer {

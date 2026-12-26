@@ -112,6 +112,23 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 	if err != nil {
 		return err
 	}
+	if SleepInProgress(s.RegistryPath, latest, agent.Metadata.UID, s.identityReader()) {
+		// The claim that is about to stand is what this Stop ends.
+		if latest, err = s.awaitSleep(ctx, latest, agent.Metadata.UID); err != nil {
+			return err
+		}
+		if p, ok := latest.Pane(pane.Metadata.UID); ok {
+			// The wait refreshes the status, never the generation to stop.
+			if p.Status.ProcessSession == nil || p.Status.ProcessSession.Binding != pane.Status.ProcessSession.Binding {
+				return processhost.ErrStale
+			}
+			pane = p.Clone()
+		}
+		if a, ok := latest.Agent(agent.Metadata.UID); ok {
+			agent = a.Clone()
+		}
+		reg = latest
+	}
 	current, ok := latest.Pane(pane.Metadata.UID)
 	target, found := latest.Agent(agent.Metadata.UID)
 	exact, ambiguous := ProcessAgentPane(latest, agent.Metadata.UID)
@@ -121,8 +138,13 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 	if err := admission.Err(); err != nil {
 		return err
 	}
-	if handled, err := s.stopDetachedClaim(ctx, admission, agent, pane); handled || err != nil {
+	if handled, err := s.stopDetachedClaim(ctx, admission, agent, &pane); handled || err != nil {
 		s.ClaimReleased = handled && err == nil
+		if s.ClaimReleased {
+			// The judged pane, not the one given, holds the end of a
+			// generation that was seen running.
+			s.Termination = pane.Status.LastTermination.Clone()
+		}
 		if err == nil && explicit {
 			return s.recordStopRequested(ctx, pane)
 		}
@@ -151,6 +173,12 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 			return err
 		}
 		if err := s.stop(ctx, reg, agent, explicit); err != nil {
+			// An owner going to sleep refuses a Stop once its provider ended and
+			// closes its control socket with its Wait. Once that Wait is
+			// recorded, stop what it left instead.
+			if later, a, p, ok := s.leftBySleep(ctx, agent.Metadata.UID, pane); ok {
+				return s.stopExact(admission, later, a, p, explicit)
+			}
 			return err
 		}
 	}
@@ -172,6 +200,14 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 			return processhost.ErrStale
 		}
 		s.Termination = current.Status.LastTermination.Clone()
+		// A claim published after this Stop was accepted still stands. The
+		// Stop of a claim above ends it, so this runs once.
+		if target.Status.Phase == coremetadata.PhaseOffline {
+			record, err := ReadDeferredClaim(DeferredClaimPath(s.RegistryPath, agent.Metadata.UID))
+			if err == nil && record.Detached && DeferredClaimLive(record) && DeferredClaimMatches(record, latest, agent.Metadata.UID) {
+				return s.stopExact(admission, latest, target.Clone(), current.Clone(), explicit)
+			}
+		}
 		if target.Status.Phase == coremetadata.PhaseOffline && coremetadata.MatchesProcessWait(current.Status.ProcessSession.Binding, current.Status.LastTermination) && coremetadata.SameProcessWait(current.Status.LastTermination, target.Status.LastTermination) {
 			if !witnessed {
 				if err := WriteProcessRetirement(s.RegistryPath, activation, current.Status.LastTermination); err != nil {

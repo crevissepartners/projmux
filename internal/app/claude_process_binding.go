@@ -221,7 +221,12 @@ func (s *claudeProcessService) exchange(ctx context.Context, conn *net.UnixConn)
 			return
 		}
 		result := applyExactProcessQuestions(bounded, peer, *request.Questions, func(ctx context.Context, b processhost.Binding) error {
-			if err := s.currentForegroundBinding(ctx, b); err != nil {
+			admit := s.currentForegroundBinding
+			if request.Questions.isList() {
+				// A provider going to sleep has an empty list, not a stale one.
+				admit = s.currentStoppableBinding
+			}
+			if err := admit(ctx, b); err != nil {
 				return err
 			}
 			snap, err := s.handle.Observe(b)
@@ -280,7 +285,7 @@ func (s *claudeProcessService) exchange(ctx context.Context, conn *net.UnixConn)
 		current := s.currentForeground
 		if r.Action == "stop" || r.Action == "delete-stop" {
 			current = func(ctx context.Context, a processhost.Authority) error {
-				return s.currentForegroundBinding(ctx, a.Binding)
+				return s.currentStoppableBinding(ctx, a.Binding)
 			}
 		}
 		var admission processhost.TurnAdmission
@@ -297,7 +302,7 @@ func (s *claudeProcessService) exchange(ctx context.Context, conn *net.UnixConn)
 		if result.Accepted && admission.Joined {
 			result.Join = &processTurnJoin{Turn: admission.Turn, Origin: admission.Origin}
 		}
-		if result.Busy {
+		if result.Busy && applyErr != nil {
 			result.BusyReason = processBusyReason(applyErr)
 		}
 		_ = localipc.WriteJSON(conn, result)
@@ -545,18 +550,34 @@ func nextClaudeProcessRegistration(current *coremetadata.ClaudeRegistration, gen
 // Foreground control revalidates the same immutable owned child and Registry
 // chain as registration, without registering hooks or writing Registry state.
 func (s *claudeProcessService) currentForeground(ctx context.Context, a processhost.Authority) error {
-	if a.Binding != s.binding || s.handle.ValidateAuthority(ctx, a) != nil {
+	if a.Binding != s.binding {
+		return processhost.ErrStale
+	}
+	// This generation and session going to sleep is busy by name, not replaced.
+	if err := s.handle.ValidateAuthority(ctx, a); errors.Is(err, processhost.ErrClaudeGoingToSleep) {
+		return err
+	} else if err != nil {
 		return processhost.ErrStale
 	}
 	return s.currentForegroundBinding(ctx, a.Binding)
 }
 
 func (s *claudeProcessService) currentForegroundBinding(ctx context.Context, b processhost.Binding) error {
+	return s.currentOwnedBinding(ctx, b, false)
+}
+
+// currentStoppableBinding also admits the generation whose provider is being
+// stopped for sleep, so that a Stop reaches its owner before a claim does.
+func (s *claudeProcessService) currentStoppableBinding(ctx context.Context, b processhost.Binding) error {
+	return s.currentOwnedBinding(ctx, b, true)
+}
+
+func (s *claudeProcessService) currentOwnedBinding(ctx context.Context, b processhost.Binding, sleeping bool) error {
 	if b != s.binding || s.handle.ValidateOwnership(ctx, b) != nil {
 		return processhost.ErrStale
 	}
 	snap, err := s.handle.Observe(s.binding)
-	if err != nil || (snap.State != "ready" && snap.State != "starting") {
+	if err != nil || (snap.State != "ready" && snap.State != "starting" && !(sleeping && snap.GoingToSleep())) {
 		return processhost.ErrStale
 	}
 	child, parent, err := localipc.Process(snap.PID)

@@ -180,6 +180,9 @@ func (c *agentCommand) startDeferredUserTurn(action string, reg coremetadata.Reg
 			unlock = release
 			return readDeferredClaim(path)
 		},
+		Sleeping: func() bool {
+			return mutationruntime.SleepInProgress(c.messagePaths.registryPath, reg, agent.Metadata.UID, mutationruntime.ProcessIdentityReader(c.readProcessIdentity()))
+		},
 	})
 	if err != nil {
 		if unlock != nil {

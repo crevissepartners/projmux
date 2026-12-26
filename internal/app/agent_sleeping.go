@@ -68,6 +68,12 @@ func newAgentClaimLookup(stateDir func() (string, error)) agentClaimLookup {
 			return agentClaimUnreadable
 		}
 		uid := agent.Metadata.UID
+		// An owner between its stop and its claim is about to be asleep: no
+		// cleanup may delete on the gap. Asked before the claim is read, so a
+		// claim published meanwhile is not missed.
+		if mutationruntime.SleepInProgress(store.PathFor(state), registry, uid, mutationruntime.KernelProcessIdentity(nil)) {
+			return agentClaimSleeping
+		}
 		record, err := mutationruntime.ReadDeferredClaim(mutationruntime.DeferredClaimPath(store.PathFor(state), uid))
 		if err != nil {
 			return agentClaimUnreadable

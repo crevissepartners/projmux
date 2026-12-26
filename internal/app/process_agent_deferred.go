@@ -262,6 +262,10 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 
 func (claim *deferredProcessClaim) drain(ctx context.Context, result processAgentResumeResult) error {
 	c := claim.command
+	// Dispatch is taken and freed before release: the lock order.
+	if err := claim.holdLate(agentMessageReleaseLockWait); err != nil {
+		return err
+	}
 	// Deferred and ordinary held release share one target queue. Hold this
 	// before listing/readdressing so neither can submit a stale held snapshot.
 	unlock, err := c.lockDeferredRelease(ctx, claim.record.Agent)

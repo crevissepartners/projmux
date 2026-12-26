@@ -531,7 +531,12 @@ jobs:
       - name: Exercise detached process CLI lifetime boundaries
         env:
           CGO_ENABLED: "1"
-        run: PMX_TEST_CLI="$PWD/projmux" go test -v -count=1 -timeout=120s -run '^TestDetached(Process|Create|OwnerLog|Identity|Stop)' ./internal/app
+        # The idle sleep cycles run a second CLI built with the regression tag
+        # and take about 22s on Linux; without them this step took about 83s
+        # here, which left too little of a 120s limit.
+        run: |
+          go build -tags=projmux_process_cli_regression -o "$RUNNER_TEMP/projmux-regression" ./cmd/projmux
+          PMX_TEST_CLI="$PWD/projmux" PMX_TEST_CLAUDE_REGRESSION_CLI="$RUNNER_TEMP/projmux-regression" go test -v -count=1 -timeout=180s -run '^TestDetached(Process|Create|OwnerLog|Identity|Stop)' ./internal/app
 
   darwin-process:
     name: Darwin / Process race

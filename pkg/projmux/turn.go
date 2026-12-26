@@ -7,6 +7,7 @@ import (
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	"github.com/crevissepartners/projmux/internal/integrations/agentcontrol"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"github.com/crevissepartners/projmux/internal/integrations/tmuxexec"
@@ -114,6 +115,9 @@ func (c *Client) turn(ctx context.Context, req core.TurnRequest, action string) 
 				unlock, claimRead = guard, true
 			}
 			return runtime.ReadDeferredClaim(path)
+		},
+		Sleeping: func() bool {
+			return runtime.SleepInProgress(store.PathFor(c.paths.StateDir), reg, a.Metadata.UID, localipc.Process)
 		},
 	})
 	if err != nil {

@@ -488,7 +488,8 @@ read and write the same `agent-idle-sleep` file as
 `config agent-idle-sleep` and Settings. `ConfigValue.SleepAfter` is `off` or a
 duration of at least one minute; the default is `30m`. A nil update pointer
 preserves the saved value. Invalid input returns `CodeConfigValueInvalid` and
-writes nothing. This version only stores the setting; no Agent is put to sleep.
+writes nothing. A detached headless Claude Agent follows the setting; see
+[Idle sleep](process-host-operations.md#idle-sleep).
 
 ## Central resources, mode and visibility
 

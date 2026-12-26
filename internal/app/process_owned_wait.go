@@ -162,8 +162,26 @@ type processOwnedWait struct {
 }
 
 // run starts trigger with end, then owns the Wait until ctx ends or the child
-// exits.
+// exits. An owner that put its idle provider to sleep goes on to own the Wait
+// of the generation that wakes it.
 func (w processOwnedWait) run(ctx context.Context, end context.CancelFunc, trigger processOwnerTrigger, stderr io.Writer) error {
+	for {
+		// Nothing of a retired generation stays referenced while asleep.
+		asleep, err := w.runGeneration(ctx, end, trigger, stderr)
+		if asleep == nil {
+			return err
+		}
+		next, err := asleep.sleep(ctx)
+		if next == nil {
+			return err
+		}
+		w, trigger = *next, nil
+	}
+}
+
+// runGeneration owns one generation's Wait. A non-nil processAsleep is a
+// generation the owner stopped to put to sleep, with the dispatch lock held.
+func (w processOwnedWait) runGeneration(ctx context.Context, end context.CancelFunc, trigger processOwnerTrigger, stderr io.Writer) (*processAsleep, error) {
 	if w.owner.stopRecorder == nil {
 		_, w.owner.stopRecorder = newProcessOwnerStop(ctx, w.owner.registryPath, w.binding)
 	}
@@ -175,12 +193,40 @@ func (w processOwnedWait) run(ctx context.Context, end context.CancelFunc, trigg
 			trigger(end)
 		}
 	}
-	snapshot, waitErr := w.owner.waitProcessAgentWithAttention(ctx, processSnapshotSynchronizer(w.changed, func(snapshot processhost.Snapshot) error {
+	sleeper, watch := w.startWatch(ctx)
+	synchronize := processSnapshotSynchronizer(w.changed, func(snapshot processhost.Snapshot) error {
 		if len(snapshot.Pending) > 0 {
 			return w.controls(context.WithoutCancel(ctx))
 		}
 		return nil
-	}), w.attention)
+	})
+	snapshot, waitErr := w.owner.waitProcessAgentWithAttention(ctx, func(snapshot processhost.Snapshot) error {
+		// A synchronization that meets the stop for sleep has nothing to do:
+		// controls close after the Wait.
+		if err := synchronize(snapshot); !errors.Is(err, processhost.ErrClaudeGoingToSleep) {
+			return err
+		}
+		return nil
+	}, w.attention)
+	var asleep *processAsleep
+	// failed marks an end that leaves a generation stopped for sleep without a
+	// claim; a Stop or the end of this owner is no failure to report.
+	failed := func(cause error) error { return cause }
+	handedOver := false
+	if watch != nil && watch.join() {
+		asleep = &processAsleep{sleeper: sleeper, watch: watch, binding: w.binding, registryPath: w.owner.registryPath, provider: w.owner.Provider, recorder: w.owner.stopRecorder}
+		defer func() {
+			if !handedOver {
+				watch.release()
+			}
+		}()
+		failed = func(cause error) error {
+			if ctx.Err() != nil || asleep.recorder.stopAsked() {
+				return cause
+			}
+			return asleep.failed(cause)
+		}
+	}
 	// A closed authority still closes answer records and projects termination.
 	controlErr := w.controls(context.Background())
 	if errors.Is(controlErr, processhost.ErrClosed) || errors.Is(controlErr, processhost.ErrStale) {
@@ -191,19 +237,28 @@ func (w processOwnedWait) run(ctx context.Context, end context.CancelFunc, trigg
 			// Another process owns what follows; this owner's cleanup guidance
 			// would act on a generation it no longer holds.
 			if ended, ok := processOwnerEnded(w.owner.registryPath, w.binding, false, snapshot, err, stderr); ok {
-				return ended
+				return nil, ended
 			}
-			return fmt.Errorf("agent uid:%s generation %s: %w", w.binding.Agent, w.binding.Generation, err)
+			return nil, fmt.Errorf("agent uid:%s generation %s: %w", w.binding.Agent, w.binding.Generation, err)
 		}
 		if w.endedElsewhere {
 			if ended, ok := processOwnerEnded(w.owner.registryPath, w.binding, w.owner.waitRecorded, snapshot, err, stderr); ok {
-				return ended
+				return nil, ended
 			}
 		}
 		if w.fail != nil {
-			return w.fail(err)
+			return nil, failed(w.fail(err))
 		}
-		return err
+		return nil, failed(err)
 	}
-	return processWaitExit(snapshot)
+	if exit := processWaitExit(snapshot); exit != nil {
+		// A stop for sleep that only a kill finished still ends in a claim,
+		// which itself requires a resumable record of this generation.
+		if asleep == nil || !snapshot.ForcedStop() || !sleeper.canWake(w.binding) {
+			return nil, failed(exit)
+		}
+		asleep.forced = true
+	}
+	handedOver = asleep != nil
+	return asleep, nil
 }

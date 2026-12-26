@@ -4,6 +4,7 @@ package app
 
 import (
 	"net"
+	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
@@ -15,6 +16,8 @@ func observeClaudeHostCheckForRegression(_ *claudeProcessService, _ claudeProces
 }
 
 func observeClaudeHelperRetainedForRegression(_ claudeEndpointBootstrap) {}
+
+func idleSleepAfterForRegression(after time.Duration) time.Duration { return after }
 
 func readClaudeHostResponseForRegression(conn *net.UnixConn, result *claudeProcessCheckResult, _ claudeProcessProof, _ claudeProcessCheck) error {
 	return localipc.ReadJSON(conn, result)

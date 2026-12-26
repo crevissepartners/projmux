@@ -17,7 +17,7 @@ import (
 // Stop's claim phase is distinct from provider Stop. The same guard used by
 // reservation serializes birth and exact claim cancellation. A claim is never
 // provider Wait evidence; no Registry termination record is written here.
-func (s *ProcessAgentStopper) stopDetachedClaim(ctx, admission context.Context, agent coremetadata.Agent, pane coremetadata.Pane) (bool, error) {
+func (s *ProcessAgentStopper) stopDetachedClaim(ctx, admission context.Context, agent coremetadata.Agent, pane *coremetadata.Pane) (bool, error) {
 	path := DeferredClaimPath(s.RegistryPath, agent.Metadata.UID)
 	unlock, err := LockDeferredClaimContext(admission, path)
 	if err != nil {
@@ -66,6 +66,11 @@ func (s *ProcessAgentStopper) stopDetachedClaim(ctx, admission context.Context, 
 			return true, processhost.ErrStale
 		}
 		return false, nil
+	}
+	// The caller saw this generation still running and it went to sleep since:
+	// what it left is what this Stop judges, and records as stopped.
+	if !pane.Status.Activation.IsZero() {
+		*pane = current.Clone()
 	}
 	if !DeferredClaimLive(record) {
 		unlock()

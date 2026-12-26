@@ -121,6 +121,12 @@ func (p *Handle) admitLocked(ctx context.Context, a Authority) error {
 	if a.Binding != p.launch.Binding || a.Connection != p.connection || !sessionMatches {
 		return ErrStale
 	}
+	// Ownership alone still admits a Stop of a provider going to sleep. An
+	// ended one is closed like any other, which the owner's last close of
+	// its control records expects.
+	if p.sleeping && p.state != "exited" && p.state != "unknown" {
+		return ErrClaudeGoingToSleep
+	}
 	return p.admitOwnershipLocked(ctx, a.Binding)
 }
 
@@ -130,7 +136,9 @@ func (p *Handle) admitOwnershipLocked(ctx context.Context, binding Binding) erro
 	if binding != p.launch.Binding {
 		return ErrStale
 	}
-	if p.state != "starting" && p.state != "ready" {
+	// A Stop of a provider going to sleep is still admitted, so that the owner
+	// learns of it before it publishes a claim.
+	if p.state != "starting" && p.state != "ready" && !(p.sleeping && p.state == "stopping") {
 		return ErrClosed
 	}
 	currentCtx, cancel := context.WithTimeout(ctx, p.host.limits.Startup)
@@ -276,6 +284,10 @@ var (
 	// ErrClaudeEventLimit refuses input while the running turn holds the
 	// host's critical event limit.
 	ErrClaudeEventLimit = fmt.Errorf("claude turn holds its critical event limit: %w", ErrBusy)
+	// ErrClaudeGoingToSleep refuses input with zero writes while the owner
+	// stops an idle provider. The same input is accepted a moment later by the
+	// sleeping Agent, which wakes for it.
+	ErrClaudeGoingToSleep = fmt.Errorf("claude provider is going to sleep: %w", ErrBusy)
 )
 
 type claudePeerReservation struct {

@@ -201,6 +201,9 @@ written and exit status 1, when:
 | `event-limit` | The running turn holds the host's event limit |
 
 Each refusal reads `process admission capacity exhausted: <reason>: <advice>`.
+Input sent while the owner is putting an idle Agent to sleep is refused the same
+way with the reason `going-to-sleep`, joined or not: nothing was written, and the
+same input wakes the Agent a moment later.
 A turn started for a peer message accepts joined input as soon as Claude
 visibly starts it, even when the handoff outcome is late or never arrives.
 
@@ -514,6 +517,55 @@ is unverified. See [managed Codex instructions](cli-guide.md#managed-codex-base-
 The new writer uses `thread/resume` after the old dedicated app server exits; an
 active-writer (`-32600`) refusal does not create a replacement conversation.
 
+## Idle sleep
+
+The owner of a detached headless Claude Agent stops its provider once nothing has
+kept it busy for the [configured time](configuration.md#idle-agent-sleep) (`30m`
+unless set; `off` turns it off), then waits for the next input the way
+[`agent resume --wait-for-peer`](#waiting-to-resume-on-a-peer-message) does.
+The next peer message, the Agent's own notice, a question answer or an operator
+input wakes the same conversation in a new generation. Any
+[sleep blocker](#reading-its-state), a held message included, keeps the provider
+running. Foreground owners, SDK or embedding consumers that hold the lifetime,
+Codex Agents and tmux Agents are never put to sleep. A sleeping Agent does not
+survive a reboot.
+
+While the provider is being stopped, a sender waits and its message is held until
+the Agent wakes. This includes the Agent's own notice sent from outside its
+provider, such as by a watcher. Operator input is refused with the reason
+`going-to-sleep` and nothing is written; `agent question list` succeeds and
+lists no pending question. `agent stop` and `delete` are accepted
+throughout: they either stop the provider before the Agent goes to sleep or wait
+for the transition and then stop or delete as they do for any waiting Agent.
+
+A sleeping Agent holds a waiting claim, so `agent resume`, `agent relaunch` and
+moving it to another host are refused, as for any waiting Agent. Run
+`agent stop` first. While the Agent is still going to sleep, a resume is
+refused because the Agent still has its host until the provider's end is
+recorded; after that and before the claim stands, it waits for the claim and is
+then refused the same way.
+
+A provider still running about four seconds after the stop, for example in a
+slow exit hook, is killed with its process group. The Agent still goes to sleep
+when that end is recorded as resumable and the Agent could still be woken. If the
+provider died by itself, its end is not confirmed, or the waiting claim cannot be
+made, the Agent is left offline and resumable, one notification is pushed, and it
+is not retried.
+
+As with `agent stop`, an `agent message send` from the provider's exit hook is
+refused, whoever it is addressed to: its sender is no longer eligible. Nothing is
+accepted and the command exits 1.
+
+If the owner of a sleeping Agent dies, a message held for that Agent is not
+delivered by an ordinary `agent resume`. Claim it with
+[`agent resume --wait-for-peer`](#waiting-to-resume-on-a-peer-message);
+otherwise it expires at its deadline and the sender learns that.
+
+`projmux diagnostics log --component agent` shows an `agent.sleep` record with
+code `sleep.asleep`, `sleep.woken` or `sleep.failed`, carrying only `agent_uid`
+and `pane_uid`, plus `disposition: forced-stop` on a `sleep.asleep` whose
+provider had to be killed.
+
 ## Waiting to resume on a peer message
 
 An Offline Agent with a recorded resumable conversation can have one claimant,
@@ -565,7 +617,9 @@ While that exact claimant process lives, peer sends are accepted with
 do not resend. The oldest unexpired message becomes the original conversation's
 first frame, retaining its untrusted coordination envelope. The remaining held
 messages follow in acceptance order after each provider turn finishes, within
-their deadlines. Successful receipts become `delivered`. The first receipt
+their deadlines. A send that reached its target just before the claim stood is
+held for it in the same way instead of being pushed, whether a sleeping owner or
+you made the claim. Successful receipts become `delivered`. The first receipt
 retains the retired target generation; subsequent receipts show the resumed
 generation with the same Agent, Pane, provider and conversation incarnation.
 

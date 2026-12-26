@@ -26,6 +26,42 @@ func (s *Store) DeferredFor(uid, reason string) ([]Record, error) {
 	return records, err
 }
 
+// HoldUnsubmitted holds, in acceptance order, every message accepted for the
+// exact route that was never handed to a provider, so the claim standing on
+// that retired route delivers it. A message past its deadline expires instead.
+// The caller holds the target's dispatch lock or has otherwise proved that no
+// sender is submitting these records.
+func (s *Store) HoldUnsubmitted(route coremessage.Route, reason string, now time.Time) error {
+	if !route.Valid() || reason != "target-awaiting-resume" {
+		return coremessage.ErrRetryMismatch
+	}
+	return s.withLock(func() error {
+		state, err := s.loadLocked()
+		if err != nil {
+			return err
+		}
+		changed := false
+		for i := range state.Records {
+			record := &state.Records[i]
+			if record.Envelope.Target != route || record.Delivery.State != coremessage.StateAccepted || record.HandoffObserved || record.Delivery.OutcomeUnknown {
+				continue
+			}
+			event := coremessage.Event{Kind: coremessage.EventHold, MessageRef: record.Envelope.MessageRef, ConversationRef: record.Envelope.ConversationRef, Target: route, Reason: reason, ObservedAt: now}
+			if !record.Envelope.Deadline.After(now) {
+				event.Kind, event.Reason = coremessage.EventExpire, "deadline-expired"
+			}
+			next, did := coremessage.Reduce(record.Delivery, record.Envelope, event)
+			if did {
+				record.Delivery, changed = next, true
+			}
+		}
+		if !changed {
+			return nil
+		}
+		return s.writeLocked(state, nil)
+	})
+}
+
 // Unsettled counts the messages for an Agent that may still be handed to it:
 // accepted or held, and not past their deadline.
 func (s *Store) Unsettled(uid string, now time.Time) (int, error) {

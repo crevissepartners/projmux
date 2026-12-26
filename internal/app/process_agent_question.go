@@ -181,7 +181,9 @@ func (c *claudeProcessControl) exactQuestions(ctx context.Context, r processQues
 		return nil, err
 	}
 	authority := processhost.Authority{Binding: c.binding, Connection: snap.Connection, Session: snap.Session}
-	if err = c.handle.ValidateAuthority(ctx, authority); err != nil {
+	if err = c.handle.ValidateAuthority(ctx, authority); r.isList() && errors.Is(err, processhost.ErrClaudeGoingToSleep) {
+		return []ExactProcessQuestion{}, nil
+	} else if err != nil {
 		return nil, err
 	}
 	if err = captureExactQuestions(aiModeClaude, c.binding, snap, &c.records, &c.nativeQuestions, c.questionAnswering, c.questions, c.questionWindow, c.now); err != nil {
