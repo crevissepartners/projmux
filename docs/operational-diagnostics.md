@@ -358,8 +358,11 @@ of the envelope route can no longer be proved, writes one `component=agent`,
 `event=agent.message.claude-handoff-route` `error`/`error` record,
 `kind=runtime`. A process Claude target's helper proves the route before its
 busy reservation, which precedes the handoff, and writes the same record when
-that proof fails. The sender's receipt keeps `broker-handoff-persist-failed`
-(`provider-prewrite-refused` for that reservation proof), the known zero-write
+that proof fails. The helper also writes it when the store does not take the
+handoff, when the proof repeated before the provider write fails, and when one
+of its own checks before that write refuses. The sender's receipt keeps
+`broker-handoff-persist-failed` (`provider-prewrite-refused` for the
+reservation and everything after the handoff), the known zero-write
 reason every sender version reads; a new receipt reason
 would read as an invalid helper response on an older sender and turn a known
 zero write into an outcome-unknown failure. The record carries only:
@@ -380,13 +383,20 @@ zero write into an outcome-unknown failure. The record carries only:
   birth), or, for a Claude source, the registration lease probe step:
   `lease-authority-invalid`, `lease-process-mismatch`,
   `lease-socket-unavailable`, `lease-dial-stale`, `lease-dial-unanswered`,
-  `lease-peer-mismatch`, `lease-readiness-stale`,
+  `lease-peer-mismatch`, `lease-peer-closed` (the helper had closed every
+  dialed connection before its peer could be read), `lease-readiness-stale`,
   `lease-readiness-unanswered`, `lease-not-ready`, `lease-target-invalid`,
   `lease-probe-stale`, `lease-probe-unanswered`, `lease-probe-not-ready`, or
   `lease-unclassified`. `unanswered` means that step's client bound expired;
-  `stale` means it was refused. Each name is the result of a check the proof
-  already ran; recording it adds no read, probe, or wait. Records written by
-  older versions omit it.
+  `stale` means it was refused. Outside the route proof, on the target end:
+  `registry-unreadable`, `handoff-store-refused`, or a check of the target
+  helper's own, `target-not-current`, `reservation-refused`,
+  `provider-socket-mismatch`, `provider-dial-refused`,
+  `provider-peer-mismatch`, or `deadline-passed` (the envelope expired inside a
+  fence before the write). Each name is the result of a check that already
+  ran; recording it adds no probe or wait, and only a helper's own refusal
+  reads the Registry once more to name its host and provider. Records written
+  by older versions omit it.
 
 Message refs, payloads, provider sessions, process identities, sockets, and
 error text are never recorded. Like the registration records, it is best

@@ -87,7 +87,7 @@ func TestClaudeHandoffRouteShapeIsClosed(t *testing.T) {
 			t.Fatalf("stage %q rejected: %v", stage, err)
 		}
 	}
-	if len(claudeHandoffStages) != 19 {
+	if len(claudeHandoffStages) != 28 {
 		t.Fatalf("stage vocabulary has %d names", len(claudeHandoffStages))
 	}
 	// The operator doc names every stage.

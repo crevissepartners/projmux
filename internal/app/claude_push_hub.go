@@ -5,6 +5,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/services/agentmessages"
 
 	"github.com/crevissepartners/projmux/internal/core/agentdelivery"
+	"github.com/crevissepartners/projmux/internal/diagnostics"
 )
 
 const claudeNativePeerJoinedReason = "provider-native-peer-joined"
@@ -91,21 +92,35 @@ func (h *claudeCoordinationHub) submitPush(envelope claudeCoordinationEnvelope, 
 	// zero writes, leaving the durable record safe for held release.
 	processPoster, process := poster.(*processClaudeProviderPoster)
 	joined := false
-	if process {
-		// A proof that fails here precedes MarkHandoff, so it journals here.
-		prove := func() bool { return broker.Current(*envelope.BrokerEnvelope) }
-		if journal, ok := broker.(claudeReservationProver); ok {
-			prove = func() bool { return journal.CurrentBeforeReservation(*envelope.BrokerEnvelope) }
+	// A fence proof that fails journals its end, and a check of this helper's
+	// own that refuses journals its stage.
+	journal, _ := broker.(claudeHandoffJournal)
+	prove := func() bool { return broker.Current(*envelope.BrokerEnvelope) }
+	if journal != nil {
+		prove = func() bool { return journal.CurrentJournaled(*envelope.BrokerEnvelope) }
+	}
+	refused := func(outcome claudeProviderPostOutcome) {
+		if journal != nil && outcome.Refused != "" && envelope.BrokerEnvelope != nil {
+			journal.RecordTargetRefusal(*envelope.BrokerEnvelope, outcome.Refused)
 		}
-		outcome, reserveErr := processPoster.reserve(content, func() bool {
-			return envelope.Deadline.After(h.now()) && broker != nil && prove()
-		}, true)
+	}
+	// The fence both before the reservation and before the provider write.
+	fence := func() bool {
+		if !envelope.Deadline.After(h.now()) {
+			refused(claudeProviderPostOutcome{Refused: diagnostics.ClaudeHandoffStageDeadlinePassed})
+			return false
+		}
+		return broker != nil && prove()
+	}
+	if process {
+		outcome, reserveErr := processPoster.reserve(content, fence, true)
 		joined = outcome.Joined
 		if reserveErr != nil {
 			if outcome.Reason == claudeHoldReasonTurnActive {
 				delete(h.messages, envelope.MessageRef) // retry only this proven zero-write refusal
 				return agentdelivery.Delivery{MessageRef: envelope.MessageRef, State: agentdelivery.StateHeld, Reason: outcome.Reason}
 			}
+			refused(outcome)
 			message.delivery = agentdelivery.Delivery{State: agentdelivery.StateFailed, MessageRef: envelope.MessageRef,
 				WaiterRef: newCoordinationRef("push"), Reason: outcome.Reason}
 			return message.delivery
@@ -140,9 +155,8 @@ func (h *claudeCoordinationHub) submitPush(envelope claudeCoordinationEnvelope, 
 	if process {
 		post = processPoster.postReserved
 	}
-	outcome, postErr := post(content, func() bool {
-		return envelope.Deadline.After(h.now()) && broker.Current(*envelope.BrokerEnvelope)
-	})
+	outcome, postErr := post(content, fence)
+	refused(outcome)
 	if postErr != nil || !outcome.FullFrameWritten {
 		reason := outcome.Reason
 		if outcome.WroteAny || outcome.FullFrameWritten {

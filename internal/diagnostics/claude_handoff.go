@@ -62,6 +62,7 @@ const (
 	ClaudeHandoffStageLeaseDialStale           ClaudeHandoffRouteStage = "lease-dial-stale"
 	ClaudeHandoffStageLeaseDialUnanswered      ClaudeHandoffRouteStage = "lease-dial-unanswered"
 	ClaudeHandoffStageLeasePeerMismatch        ClaudeHandoffRouteStage = "lease-peer-mismatch"
+	ClaudeHandoffStageLeasePeerClosed          ClaudeHandoffRouteStage = "lease-peer-closed"
 	ClaudeHandoffStageLeaseReadinessStale      ClaudeHandoffRouteStage = "lease-readiness-stale"
 	ClaudeHandoffStageLeaseReadinessUnanswered ClaudeHandoffRouteStage = "lease-readiness-unanswered"
 	ClaudeHandoffStageLeaseNotReady            ClaudeHandoffRouteStage = "lease-not-ready"
@@ -71,6 +72,20 @@ const (
 	ClaudeHandoffStageLeaseProbeNotReady       ClaudeHandoffRouteStage = "lease-probe-not-ready"
 	// The lease probe refused at a step this vocabulary does not name.
 	ClaudeHandoffStageLeaseUnclassified ClaudeHandoffRouteStage = "lease-unclassified"
+	// The Registry could not be read, so neither end was judged.
+	ClaudeHandoffStageRegistryUnreadable ClaudeHandoffRouteStage = "registry-unreadable"
+	// The durable store did not take the handoff of a proved envelope.
+	ClaudeHandoffStageStoreRefused ClaudeHandoffRouteStage = "handoff-store-refused"
+	// The target helper's own checks before its provider write: its current
+	// judgment, the process host's reservation, and the provider socket, dial
+	// and peer.
+	ClaudeHandoffStageTargetNotCurrent     ClaudeHandoffRouteStage = "target-not-current"
+	ClaudeHandoffStageReservationRefused   ClaudeHandoffRouteStage = "reservation-refused"
+	ClaudeHandoffStageProviderSocketStale  ClaudeHandoffRouteStage = "provider-socket-mismatch"
+	ClaudeHandoffStageProviderDialRefused  ClaudeHandoffRouteStage = "provider-dial-refused"
+	ClaudeHandoffStageProviderPeerMismatch ClaudeHandoffRouteStage = "provider-peer-mismatch"
+	// The envelope's deadline passed inside a fence before the provider write.
+	ClaudeHandoffStageDeadlinePassed ClaudeHandoffRouteStage = "deadline-passed"
 )
 
 var (
@@ -86,7 +101,11 @@ var (
 		string(ClaudeHandoffStageLeaseReadinessUnanswered), string(ClaudeHandoffStageLeaseNotReady),
 		string(ClaudeHandoffStageLeaseTargetInvalid), string(ClaudeHandoffStageLeaseProbeStale),
 		string(ClaudeHandoffStageLeaseProbeUnanswered), string(ClaudeHandoffStageLeaseProbeNotReady),
-		string(ClaudeHandoffStageLeaseUnclassified))
+		string(ClaudeHandoffStageLeaseUnclassified), string(ClaudeHandoffStageLeasePeerClosed),
+		string(ClaudeHandoffStageRegistryUnreadable), string(ClaudeHandoffStageStoreRefused),
+		string(ClaudeHandoffStageTargetNotCurrent), string(ClaudeHandoffStageReservationRefused),
+		string(ClaudeHandoffStageProviderSocketStale), string(ClaudeHandoffStageProviderDialRefused),
+		string(ClaudeHandoffStageProviderPeerMismatch), string(ClaudeHandoffStageDeadlinePassed))
 )
 
 // ClaudeHandoffRouteRecord is one refused handoff. AgentUID is the unproved

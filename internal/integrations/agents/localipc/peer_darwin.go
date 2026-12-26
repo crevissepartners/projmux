@@ -16,6 +16,10 @@ func PeerProcess(conn *net.UnixConn) (coremetadata.ProcessIdentity, int, error) 
 	var pid int
 	var peerErr error
 	err = raw.Control(func(fd uintptr) { pid, peerErr = unix.GetsockoptInt(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERPID) })
+	// XNU answers ENOTCONN once the peer has closed its end.
+	if err == nil && errors.Is(peerErr, unix.ENOTCONN) {
+		return coremetadata.ProcessIdentity{}, 0, ErrPeerClosed
+	}
 	if err != nil || peerErr != nil {
 		return coremetadata.ProcessIdentity{}, 0, errors.New("peer unavailable")
 	}
