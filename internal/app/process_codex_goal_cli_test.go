@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -45,6 +47,75 @@ func processGoalWire(t *testing.T, path string) []string {
 		}
 	}
 	return seen
+}
+
+// A provider that never answers goal requests must not cost the next input its
+// result: the second one waits in the owner's queue while its caller's deadline
+// is already running.
+func TestProcessCodexGoalQueuedInputsOnSilentGoalsActualCLI(t *testing.T) {
+	copiedCLI(t, "PMX_TEST_CLI")
+	f := deferredResumeCLIFixture(t, aiModeCodex)
+	provider := filepath.Join(f.root, "codex-provider.py")
+	raw, err := os.ReadFile(provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := patchFixture(t, string(raw), "elif method.startswith('thread/goal/'):", "elif method.startswith('thread/goal/'):\n  continue")
+	if err = os.WriteFile(provider, []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", "codex", "--profile", "none", "--model", "stub-model", "--effort", "low", "--", "hello"))
+	awaitDetachedInitialConversation(t, ctx, f, first.ref)
+	cleanupDetachedResume(t, f, first.ref)
+
+	send := func(text string) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			out, err := exec.CommandContext(ctx, f.binary, "agent", "turn", "start", first.ref, "--", "/goal "+text).CombinedOutput()
+			if err != nil {
+				err = fmt.Errorf("%w: %s", err, out)
+			}
+			done <- err
+		}()
+		return done
+	}
+	one := send("first")
+	// input hello, input /goal first, and its unanswered set.
+	processCLIUntil(t, ctx, func() bool { return len(processGoalWire(t, f.trace)) >= 3 })
+	two := send("second")
+	if err := <-one; err != nil {
+		t.Fatalf("first input: %v", err)
+	}
+	if err := <-two; err != nil {
+		t.Fatalf("second input: %v", err)
+	}
+
+	log := diagnostics.NewStore(filepath.Join(filepath.Dir(filepath.Dir(f.store.Path())), diagnostics.LogDirName, diagnostics.LogFileName))
+	processCLIUntil(t, ctx, func() bool {
+		events, err := log.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		unanswered := 0
+		for _, event := range events {
+			if event.Event == "agent.goal" && event.Code == "goal.register.no-reply" {
+				unanswered++
+			}
+		}
+		return unanswered == 2
+	})
+	var inputs []string
+	for _, row := range processGoalWire(t, f.trace) {
+		if strings.HasPrefix(row, "input ") {
+			inputs = append(inputs, row)
+		}
+	}
+	if want := []string{"input hello", "input /goal first", "input /goal second"}; !slices.Equal(inputs, want) {
+		t.Fatalf("inputs: %q, want %q", inputs, want)
+	}
+	first.shutdown(t)
 }
 
 func TestProcessCodexGoalActualCLI(t *testing.T) {

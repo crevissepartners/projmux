@@ -228,6 +228,10 @@ type codexAdapter struct {
 	usedDeliveries map[string]bool // guarded by p.mu
 	deliveryOrder  []string        // guarded by p.mu
 	providerTurns  []string        // bounded provider turn ID fence, guarded by p.mu
+	goalActive     bool            // the last goal status read is active; guarded by p.mu
+	goalReports    uint64          // goal notifications applied; guarded by p.mu
+	goalMarks      uint64          // reply marks handed out; guarded by p.mu
+	goalAwaited    codexGoalReply  // the goal reply still to be applied; guarded by p.mu
 }
 
 func (cfg CodexConfig) clone() adapterConfig { cfg.Roots = slices.Clone(cfg.Roots); return cfg }
@@ -238,6 +242,14 @@ func (cfg CodexConfig) newAdapter(p *Handle) providerAdapter {
 func (c *codexAdapter) attach(stream io.ReadWriteCloser) {
 	c.client = codexappserver.NewProcessClient(stream, c.p.host.limits.Events)
 }
+
+// emitTurnResultLocked publishes the provider's end of the current turn.
+func (c *codexAdapter) emitTurnResultLocked(params []byte) {
+	event := c.p.nextEventLocked("turn-result", params, nil, c.p.turn)
+	event.GoalContinues = c.goalContinuesLocked(params)
+	c.p.publishLocked(event)
+}
+
 func (c *codexAdapter) lock(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -742,6 +754,10 @@ func (c *codexAdapter) consume(n codexappserver.Notification) error {
 // consumeLocked runs in wire order after exact turn admission is known.
 func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 	p := c.p
+	// A goal reply carried by n preceded it on the wire.
+	if n.Reply != nil {
+		c.applyGoalReplyLocked(*n.Reply)
+	}
 	var identity struct {
 		ThreadID   string          `json:"threadId"`
 		TurnID     string          `json:"turnId"`
@@ -761,6 +777,7 @@ func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 	if identity.Turn.ID != "" {
 		identity.TurnID = identity.Turn.ID
 	}
+	c.observeGoalLocked(n)
 	if n.RequestID != "" {
 		if identity.ThreadID != p.session || identity.TurnID == "" || identity.TurnID != p.turn {
 			return ErrStale
@@ -846,7 +863,7 @@ func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 		}
 		p.expireLocked()
 		p.endCompactionLocked()
-		p.emitLocked("turn-result", n.Params, nil)
+		c.emitTurnResultLocked(n.Params)
 		p.turn, p.interrupt = "", ""
 		p.interruptAck = false
 		p.trimCriticalLocked()

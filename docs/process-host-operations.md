@@ -256,6 +256,19 @@ goal stays paused: resuming the Agent asks the model nothing, and sending
 `/goal <objective>` again turns it on. While a goal is running, a turn is almost
 always in progress, so use `agent turn deliver` or `steer` rather than `start`.
 
+Deleting the Pane does not stop a goal: `delete pane` ends the running process
+and leaves an active goal active. When the Window keeps another Pane, the Agent
+remains, and the goal can continue when it is
+[resumed](#resuming-after-the-pane-was-deleted). Deleting the last Pane of a
+headless Window also deletes the
+[Window and the Agent](registry.md#virtual-window-lifecycle). Either way, run
+`agent stop` first to stop the goal.
+
+While a goal is active, a turn that completes sends no completion notice and the
+Agent stays in progress; the turn in which the goal completes, blocks, runs out,
+is paused or is cleared sends it. An interrupted or failed turn, an approval, a
+question and an error notify as they do without a goal.
+
 Registration and pausing never fail the input, interrupt or stop that caused
 them, and the input is never sent twice. If Codex refuses the request (the goals
 feature is off, or the version has no goals) or does not answer within a few
