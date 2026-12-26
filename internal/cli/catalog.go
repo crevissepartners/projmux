@@ -92,7 +92,7 @@ var (
 )
 
 // reasonNote documents --reason on every route that takes it.
-const reasonNote = "`--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before any change, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it."
+const reasonNote = "`--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before the command changes or records anything, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it."
 
 // creatorFlagNote documents --creator on every route that creates an Agent from
 // argv.

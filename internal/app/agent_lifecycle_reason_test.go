@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crevissepartners/projmux/internal/cli"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 )
 
@@ -149,9 +150,10 @@ func TestProjectStopRecordsEachHeadlessAgent(t *testing.T) {
 			f.switcher.managedStopStore = store
 			f.switcher.stopProcessAgents = stopProcessFixture(t, surface.failure)
 			judged := 0
-			cmd := &projectLifecycleCommand{verb: projectLifecycleStop, store: store, switcher: f.switcher, lookupEnv: f.switcher.lookupEnv, stderr: io.Discard,
-				actorSources: lifecycleActorSources{ancestors: func() ([]int, error) { judged++; return []int{90001}, nil },
-					identities: func() ([]coremetadata.ProcessIdentity, error) { return nil, nil }}}
+			// No ambient Pane: the caller is judged by its processes.
+			cmd := &projectLifecycleCommand{verb: projectLifecycleStop, store: store, switcher: f.switcher, lookupEnv: func(string) string { return "" }, stderr: io.Discard,
+				actorSources: lifecycleActorSources{ancestors: func() ([]int, error) { return []int{90001}, nil },
+					identities: func() ([]coremetadata.ProcessIdentity, error) { judged++; return nil, nil }}}
 			registry, err := store.load()
 			if err != nil {
 				t.Fatal(err)
@@ -193,11 +195,54 @@ func TestProjectStopRecordsEachHeadlessAgent(t *testing.T) {
 			if strings.Count(string(raw), `"reason":"stop-project"`) != len(lines) {
 				t.Fatalf("records = %s", raw)
 			}
-			if judged > 1 {
+			if judged != 1 {
 				t.Fatalf("the caller was judged %d times", judged)
 			}
 		})
 	}
+}
+
+// The lines name what the stop chose when it read the Registry, not what was
+// running when the command began.
+func TestProjectStopRecordsTheStopsOwnTargets(t *testing.T) {
+	f := newProjectStopRouteFixture(t)
+	dir := t.TempDir()
+	store := f.backing.store()
+	store.stateDir = func() (string, error) { return dir, nil }
+	f.switcher.managedStopStore = store
+	stop := stopProcessFixture(t, "")
+	f.switcher.stopProcessAgents = func(ctx context.Context, store *resourceStore, uid string) ([]cli.ReceiptResource, error) {
+		// One Agent stops running between the command and the stop.
+		changed := *store
+		changed.load = func() (coremetadata.Registry, error) {
+			registry, err := store.load()
+			if err != nil {
+				return registry, err
+			}
+			registry = registry.Clone()
+			if agent, ok := registry.Agent("agt-process-two"); ok {
+				agent.Status.Phase = coremetadata.PhaseOffline
+			}
+			return registry, nil
+		}
+		return stop(ctx, &changed, uid)
+	}
+	cmd := &projectLifecycleCommand{verb: projectLifecycleStop, store: store, switcher: f.switcher, lookupEnv: f.switcher.lookupEnv, stderr: io.Discard,
+		actorSources: lifecycleActorSources{ancestors: func() ([]int, error) { return []int{90001}, nil },
+			identities: func() ([]coremetadata.ProcessIdentity, error) { return nil, nil }}}
+	registry, err := store.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, _ := registry.Project(runtimeFixtureProject)
+	if _, err := cmd.execute(context.Background(), canonicalStopProject, *project, project.Spec.Root, f.session, false, nil); err != nil {
+		t.Fatalf("stop project: %v", err)
+	}
+	lines := readLifecycleCLILines(t, filepath.Join(dir, "agent-lifecycle-records.jsonl"))
+	if len(lines) != 2 {
+		t.Fatalf("lines = %+v", lines)
+	}
+	assertLifecyclePair(t, lines, "stop", "uid:agt-alpha-review", "succeeded")
 }
 
 // The stop an owner makes by itself is one settled line with no actor, written
@@ -213,7 +258,13 @@ func TestIdleSleepStopRecordedOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		f.sleeper.agents.store = &resourceStore{stateDir: func() (string, error) { return dir, nil }}
+		f.sleeper.agents.store = &resourceStore{stateDir: func() (string, error) {
+			// The record is written only once no sender waits for it.
+			if f.locked(f.binding.Agent) {
+				t.Error("recorded under the dispatch lock")
+			}
+			return dir, nil
+		}}
 		w := f.sleeper.watch(context.Background(), f.handle, f.binding)
 		<-f.waiting
 		f.handle.stop <- true
@@ -223,7 +274,13 @@ func TestIdleSleepStopRecordedOnce(t *testing.T) {
 			t.Fatal("not stopped")
 		}
 		var stderr bytes.Buffer
-		asleep := &processAsleep{sleeper: f.sleeper, watch: w, binding: f.binding, stderr: &stderr}
+		// A stop whose end of the provider was never recorded is not a
+		// success to record.
+		(&processAsleep{sleeper: f.sleeper, watch: &processIdleWatch{}, binding: f.binding, stderr: &stderr}).release()
+		if _, err := os.Stat(filepath.Join(dir, "agent-lifecycle-records.jsonl")); err == nil || stderr.Len() != 0 {
+			t.Fatalf("recorded an unconfirmed stop: %q", stderr.String())
+		}
+		asleep := &processAsleep{sleeper: f.sleeper, watch: w, binding: f.binding, stderr: &stderr, waitRecorded: true}
 		// A Stop or the end of the owner that wins over the claim still leaves
 		// the stop recorded.
 		ctx, cancel := context.WithCancel(context.Background())

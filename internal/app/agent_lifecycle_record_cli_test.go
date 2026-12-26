@@ -145,8 +145,7 @@ func TestAgentLifecycleActorActualCLI(t *testing.T) {
 	target := detachedTarget("target")
 	commands := [][]string{
 		{"agent", "stop", target, "--reason", "pause for review"},
-		// No reason: the record has none.
-		{"agent", "resume", target, "--detach", "--", "again"},
+		{"agent", "resume", target, "--detach", "--reason", "back to work", "--", "again"},
 		{"agent", "relaunch", target, "--detach", "--yes", "--effort", "high", "--reason=pick up the effort", "--", "more"},
 		{"delete", "agent", target, "--yes", "--reason", "task finished"},
 	}
@@ -200,7 +199,7 @@ func TestAgentLifecycleActorActualCLI(t *testing.T) {
 			t.Fatalf("actor = %+v, want caller %s pane %s", line.Actor, callerUID, callerPane)
 		}
 	}
-	for i, want := range []string{"pause for review", "pause for review", "", "", "pick up the effort", "pick up the effort"} {
+	for i, want := range []string{"pause for review", "pause for review", "back to work", "back to work", "pick up the effort", "pick up the effort"} {
 		if lines[i].Reason != want {
 			t.Fatalf("reason of line %d = %q, want %q: %+v", i, lines[i].Reason, want, lines)
 		}

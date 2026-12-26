@@ -7,19 +7,27 @@ import (
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/cli"
+	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
 // recordingProjectStop wraps the headless half of `stop project` with the
 // lifecycle records of each Agent it is about to stop: a `requested` line
-// before stop runs, so before its deadline starts, and a `settled` line by what
-// stop confirmed. The caller is judged once for the whole command. Only the
-// command records; the SDK and the UI surfaces that share the executor do not.
+// before its deadline starts, and a `settled` line by what stop confirmed. The
+// Agents are the ones the stop itself chose, so the lines name the generations
+// it acts on. The caller is judged once for the whole command. Only the command
+// records; the SDK and the UI surfaces that share the executor do not.
 func (c *projectLifecycleCommand) recordingProjectStop(stop projectProcessStopper, stderr io.Writer) projectProcessStopper {
 	return func(ctx context.Context, store *resourceStore, projectUID string) ([]cli.ReceiptResource, error) {
-		settle := c.requestProjectStop(store, projectUID, stderr)
+		var settle func([]cli.ReceiptResource)
+		ctx = mutationruntime.ObserveProjectStopTargets(ctx, func(registry coremetadata.Registry, targets []mutationruntime.ProjectProcessStopTarget) {
+			settle = c.requestProjectStop(store, registry.Clone(), targets, stderr)
+		})
 		stopped, err := stop(ctx, store, projectUID)
-		settle(stopped)
+		if settle != nil {
+			settle(stopped)
+		}
 		return stopped, err
 	}
 }
@@ -27,19 +35,9 @@ func (c *projectLifecycleCommand) recordingProjectStop(stop projectProcessStoppe
 // requestProjectStop writes the `requested` lines and returns what writes the
 // `settled` ones. A record that cannot be written costs one stderr line for the
 // whole command.
-func (c *projectLifecycleCommand) requestProjectStop(store *resourceStore, projectUID string, stderr io.Writer) func([]cli.ReceiptResource) {
-	nothing := func([]cli.ReceiptResource) {}
+func (c *projectLifecycleCommand) requestProjectStop(store *resourceStore, registry coremetadata.Registry, targets []mutationruntime.ProjectProcessStopTarget, stderr io.Writer) func([]cli.ReceiptResource) {
 	if store == nil || store.stateDir == nil {
-		return nothing
-	}
-	// A Registry that cannot be read is the stop's own refusal to make.
-	registry, err := store.load()
-	if err != nil {
-		return nothing
-	}
-	targets := runningProjectProcessAgents(registry, projectUID)
-	if len(targets) == 0 {
-		return nothing
+		return nil
 	}
 	sources := c.actorSources
 	sources.lookupEnv = c.lookupEnv
@@ -59,8 +57,8 @@ func (c *projectLifecycleCommand) requestProjectStop(store *resourceStore, proje
 			Operation:     intmetadata.AgentLifecycleStop,
 			Via:           intmetadata.AgentLifecycleViaCLI,
 			Actor:         actor,
-			Agent:         intmetadata.AgentLifecycleTarget{UID: target.agent.Metadata.UID, Name: target.agent.Metadata.Name},
-			Before:        agentLifecycleRun(registry, target.agent.Metadata.UID),
+			Agent:         intmetadata.AgentLifecycleTarget{UID: target.Agent.Metadata.UID, Name: target.Agent.Metadata.Name},
+			Before:        agentLifecycleRun(registry, target.Agent.Metadata.UID),
 			Reason:        lifecycleReasonStopProject,
 		}
 		// A missing operation id is reported by the writer.

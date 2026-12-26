@@ -209,8 +209,11 @@ type processAsleep struct {
 	// forced is set when only a kill ended the stopped provider.
 	forced bool
 	// stderr takes the line of a stop record that cannot be written.
-	stderr   io.Writer
-	recorded bool
+	stderr io.Writer
+	// waitRecorded is set when the end of the stopped provider is in the
+	// Registry. Without it the stop is not known to have succeeded.
+	waitRecorded bool
+	recorded     bool
 }
 
 // release frees the dispatch lock the stop kept and only then records the stop,
@@ -218,7 +221,7 @@ type processAsleep struct {
 // recorded once.
 func (a *processAsleep) release() {
 	a.watch.release()
-	if a.recorded {
+	if a.recorded || !a.waitRecorded {
 		return
 	}
 	a.recorded = true

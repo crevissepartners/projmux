@@ -476,7 +476,7 @@ projmux agent stop <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w
 
 Process Agents only; tmux targets are refused before a control write. A detached deferred claim is released by exact claimant identity before child birth, without creating Wait evidence. After birth, success requires the exact generation's durable provider Wait and kernel retirement of its owner and provider. A target already stopped with that evidence is a no-op. Unknown or stale owners never become successful stops. Resume uses the preserved conversation.
 
-`--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before any change, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it.
+`--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before the command changes or records anything, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it.
 
 ### `projmux agent mark-offline`
 
@@ -579,7 +579,7 @@ Model and effort are recorded with their launch source. In tmux, an explicit mod
 
 The new Pane carries the name of the Agent's old Pane row; when delete pane left no such row, it is named <agent-name>-pane as create agent names it. A name that cannot be used leaves the automatic one, and a held name is disclosed in one stderr line.
 
-`--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before any change, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it.
+`--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before the command changes or records anything, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it.
 
 Output modes (`-o`): `uid`, `name`, `ref`, `metadata`, `json`, `pane-id`, `none`, `receipt`
 
@@ -630,7 +630,7 @@ Recorded process resume recipe changes refuse before launch with safe recorded-t
 
 Process Claude and Codex relaunch preserve the Agent UID, Pane UID, and recorded conversation. It stops the old owned child, waits for its durable supervisor Wait and host retirement, then starts a fresh generation, foreground-owned unless --detach is selected. If the recorded owner and child kernel identities are both absent, explicit same-host relaunch skips Stop and rechecks their absence with the exact record when reserving a fresh generation. Missing endpoints alone grant no recovery. Lost-host Claude execution requires a nonempty -- <prompt>; an omitted or blank prompt is refused before effects with an exact detached relaunch command. Dry-run accepts an omitted or blank prompt without effects and reports the execution requirement and exact command; JSON adds promptRequired and relaunchCommand only for this preview. Existing promptless claims for live or normally retired Claude hosts are unchanged. The lost generation retains unknown termination evidence, without an invented Wait or exit status. Without --detach, on the same process host, an omitted or whitespace-only Claude prompt stops the old provider and waits with foreground=claimed and no child, even when settings are unchanged. It durably freezes the new launch configuration until the first peer message or user agent turn start; the peer retains its coordination envelope and user text is raw. EOF before input releases the claim with exit 0 and preserves the configuration; SIGKILL permits exact reclaim via agent resume --wait-for-peer. A changed snapshot or conflicting resume override is refused. Other output modes put the claim on stderr. Codex can reattach without a prompt; dry-run requires no prompt. A prompt explicitly restarts a Running Agent even with unchanged settings; use agent turn start to keep the current provider. In foreground mode keep stdin open: EOF, INT, or TERM stops the new owned provider. A process self-target or reply-only launch is refused before Stop. Codex resumes through a new dedicated app server after the old writer has an exact Wait; no settings probe is sent to the old writer. The existing resume barrier checks the new writer and uses thread/settings/update followed by another thread/resume when requested settings differ. An active-writer (-32600) refusal retains the recorded conversation and previous settings and prints an exact recovery command.
 
-`--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before any change, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it.
+`--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before the command changes or records anything, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it.
 
 Output modes (`-o`): `json`
 
@@ -2492,7 +2492,7 @@ projmux delete agent [<ref>...] [--project <ref> | -p <ref>] [--window <ref> | -
 
 Aliases: `agents`
 
-`--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before any change, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it.
+`--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before the command changes or records anything, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it.
 
 ### `projmux delete notification`
 

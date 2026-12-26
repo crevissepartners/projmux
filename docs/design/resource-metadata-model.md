@@ -518,7 +518,8 @@ Termination evidence transport:
   projmux made by itself, `automatic`, `result` is
   `succeeded` or `failed`, and `generation` is empty for a tmux Pane. `actor`
   is the deletion record's judgment, made only in the process the command was
-  typed into: a `--detach` owner records nothing. Its `display-message` is
+  typed into: a `--detach` owner records nothing of the command (it does
+  record its own [idle sleep](#reasons)). Its `display-message` is
   given two seconds, after which the pane chain is `anchor-query-failed` and the
   command goes on. `before` is what the Registry holds when the command is
   read, so a deleted headless Pane that the command writes back is empty there.
@@ -552,7 +553,8 @@ Termination evidence transport:
   stops share starts, and `result` is `succeeded` only for an Agent whose stop
   was confirmed. An Agent that was not running has no line.
 - When an owner puts its idle headless Agent to sleep it writes one `settled`
-  line, only after the stop succeeded: `operation` `stop`, `via` `automatic`,
+  line, only after the stop succeeded and the end of the provider is in the
+  Registry: `operation` `stop`, `via` `automatic`,
   `reason` `idle-sleep`, an empty actor (uids and `basis`), and `result`
   `succeeded`. There is no `requested` line, because nobody asked. It is written
   after the dispatch lock is released, so a record that cannot be written
@@ -562,8 +564,10 @@ Termination evidence transport:
 - <a id="reasons"></a>Reasons: `agent stop`, `agent resume`, `agent relaunch`,
   and `delete agent` take an optional `--reason <text>`: one line of UTF-8, 1 to
   200 bytes after the surrounding space is trimmed, without control characters.
-  A value that breaks the rule is a usage error before anything is changed or
-  recorded, and `--dry-run` checks it and records nothing. It is recorded as
+  A value that breaks the rule is a usage error before the command changes or
+  records anything (the one-time move of old hook scripts, which any command
+  makes before it reads its arguments, is separate), and `--dry-run` checks it
+  and records nothing. It is recorded as
   written in `reason`; the key is absent when none was given, and an empty
   reason means only that. It is the caller's claim, not a fact projmux verified,
   and nothing reads it to decide anything. **Do not put secrets in it.** `via`
