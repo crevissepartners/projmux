@@ -906,7 +906,11 @@ func (p *processClaudeProviderPoster) exchange(content, phase string, outcome cl
 
 func (p *processClaudeProviderPoster) reserve(content string, fence func() bool, beforeHandoff bool) (claudeProviderPostOutcome, error) {
 	refused := claudeProviderPostOutcome{Reason: "provider-prewrite-refused"}
-	if p.current == nil || !p.current() || (fence != nil && !fence()) || p.native == nil {
+	if p.current == nil || !p.current() || p.native == nil {
+		refused.Refused = diagnostics.ClaudeHandoffStageTargetNotCurrent
+		return refused, processhost.ErrStale
+	}
+	if fence != nil && !fence() {
 		return refused, processhost.ErrStale
 	}
 	phase := "reserve"
@@ -918,6 +922,7 @@ func (p *processClaudeProviderPoster) reserve(content string, fence func() bool,
 		return claudeProviderPostOutcome{Reason: claudeHoldReasonTurnActive}, err
 	}
 	if err != nil || !admission.Admitted {
+		refused.Refused = diagnostics.ClaudeHandoffStageReservationRefused
 		return refused, processhost.ErrBusy
 	}
 	return claudeProviderPostOutcome{Joined: admission.Joined}, nil

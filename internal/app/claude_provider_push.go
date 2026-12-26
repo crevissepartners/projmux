@@ -11,6 +11,7 @@ import (
 	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/diagnostics"
 	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 )
 
@@ -24,6 +25,10 @@ type claudeProviderPostOutcome struct {
 	WroteAny         bool
 	Reason           string
 	Joined           bool
+	// Refused names the helper's own check that refused before any write. It
+	// is journaled, never sent; a failed fence journals itself and leaves it
+	// empty.
+	Refused diagnostics.ClaudeHandoffRouteStage
 }
 
 func (o claudeProviderPostOutcome) Ambiguous() bool {
@@ -105,33 +110,51 @@ type liveClaudeProviderPoster struct {
 }
 
 func (p *liveClaudeProviderPoster) Post(content string, fence func() bool) (claudeProviderPostOutcome, error) {
+	var stage diagnostics.ClaudeHandoffRouteStage
 	current := func() bool {
-		return p.current != nil && p.current() && (fence == nil || fence())
+		if p.current == nil || !p.current() {
+			stage = diagnostics.ClaudeHandoffStageTargetNotCurrent
+			return false
+		}
+		return fence == nil || fence()
+	}
+	refuse := func() (claudeProviderPostOutcome, error) {
+		return claudeProviderPostOutcome{Reason: "provider-prewrite-refused", Refused: stage}, errors.New("claude provider push refused")
 	}
 	frame, err := buildClaudeProviderPushFrame(p.token, content)
 	if err != nil {
 		return claudeProviderPostOutcome{Reason: err.Error()}, err
 	}
 	if !current() {
-		return claudeProviderPostOutcome{Reason: "provider-prewrite-refused"}, errors.New("claude provider push refused")
+		return refuse()
 	}
 	identity, err := claudeadapter.InspectSocket(p.socket)
 	if err != nil || identity != p.socketIdentity {
-		return claudeProviderPostOutcome{Reason: "provider-prewrite-refused"}, errors.New("claude provider push refused")
+		stage = diagnostics.ClaudeHandoffStageProviderSocketStale
+		return refuse()
 	}
 	connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: p.socket, Net: "unix"})
 	if err != nil {
-		return claudeProviderPostOutcome{Reason: "provider-prewrite-refused"}, errors.New("claude provider push refused")
+		stage = diagnostics.ClaudeHandoffStageProviderDialRefused
+		return refuse()
 	}
 	defer connection.Close()
 	_ = connection.SetDeadline(time.Now().Add(2 * time.Second))
 	peer, err := claudeadapter.PeerProcess(connection)
-	if err != nil || peer != p.process || !current() {
-		return claudeProviderPostOutcome{Reason: "provider-prewrite-refused"}, errors.New("claude provider push refused")
+	if err != nil || peer != p.process {
+		stage = diagnostics.ClaudeHandoffStageProviderPeerMismatch
+		return refuse()
+	}
+	if !current() {
+		return refuse()
 	}
 	identity, err = claudeadapter.InspectSocket(p.socket)
-	if err != nil || identity != p.socketIdentity || !current() {
-		return claudeProviderPostOutcome{Reason: "provider-prewrite-refused"}, errors.New("claude provider push refused")
+	if err != nil || identity != p.socketIdentity {
+		stage = diagnostics.ClaudeHandoffStageProviderSocketStale
+		return refuse()
+	}
+	if !current() {
+		return refuse()
 	}
 	outcome := writeClaudeProviderPushFrame(connection, frame)
 	if !outcome.FullFrameWritten {

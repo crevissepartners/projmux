@@ -205,10 +205,10 @@ envelope or payload value chooses the authority. So a process Claude or Codex
 sender reaches a tmux or process Claude target the same way a tmux sender
 does. A source or target that cannot be proved writes zero and fails the
 receipt as `broker-handoff-persist-failed`, or as `provider-prewrite-refused`
-when a process Claude target's proof before its busy reservation fails; either
-way the helper's
+when a process Claude target's proof before its busy reservation, or a check
+repeated before the provider write, fails; either way the helper's
 `agent.message.claude-handoff-route` diagnostics record names which end failed,
-the proof step that refused it, and that Agent's Registry host and provider (see
+the step that refused it, and that Agent's Registry host and provider (see
 [operational diagnostics](operational-diagnostics.md)).
 
 The frame route is deliberately narrower than the durable one. The delivery

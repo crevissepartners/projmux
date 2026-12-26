@@ -252,7 +252,8 @@ func (b *liveClaudeDialogueBroker) current(envelope coremessage.Envelope) (corem
 	}
 	registry, err := intmetadata.NewStore(b.registryPath).LoadDegradedReadOnlyReused()
 	if err != nil {
-		return coremetadata.Registry{}, nil, false
+		return coremetadata.Registry{}, &claudeUnprovenRoute{agentUID: envelope.Target.AgentUID,
+			side: diagnostics.ClaudeHandoffTargetUnproven, stage: diagnostics.ClaudeHandoffStageRegistryUnreadable}, false
 	}
 	routes := []coremessage.Route{envelope.Source, envelope.Target}
 	if envelope.Operator() {
@@ -330,24 +331,45 @@ func probeCodexMessageAuthority(stateDir string, authority coremetadata.CodexRou
 }
 
 func (b *liveClaudeDialogueBroker) MarkHandoff(envelope coremessage.Envelope) error {
-	if registry, unproven, ok := b.current(envelope); !ok {
+	registry, unproven, ok := b.current(envelope)
+	if !ok {
 		b.recordHandoffRoute(registry, unproven)
 		return coremessage.EnvelopeRefusal(coremessage.ReasonRouteInvalid, "the envelope route is no longer current")
 	}
 	_, _, err := b.pushStore.MarkHandoffMatching(envelope, "claude-coordination")
+	if err != nil {
+		b.recordTargetRefusal(registry, envelope, diagnostics.ClaudeHandoffStageStoreRefused)
+	}
 	return err
 }
 
-// claudeReservationProver is a broker that journals a proof failing before a
-// process target's busy reservation, which precedes MarkHandoff.
-type claudeReservationProver interface {
-	CurrentBeforeReservation(coremessage.Envelope) bool
+// claudeHandoffJournal is a broker that journals the refusals outside
+// MarkHandoff: a proof failing in a fence before the provider write, and a
+// check of the target helper's own. Neither changes a receipt.
+type claudeHandoffJournal interface {
+	CurrentJournaled(coremessage.Envelope) bool
+	RecordTargetRefusal(coremessage.Envelope, diagnostics.ClaudeHandoffRouteStage)
 }
 
-// CurrentBeforeReservation is Current for a process Claude target's fence
-// before its reservation. A failed proof journals the unproved end exactly as
-// MarkHandoff does; the receipt keeps the reservation's zero-write reason.
-func (b *liveClaudeDialogueBroker) CurrentBeforeReservation(envelope coremessage.Envelope) bool {
+// RecordTargetRefusal journals a check of the target helper's own that refused.
+func (b *liveClaudeDialogueBroker) RecordTargetRefusal(envelope coremessage.Envelope, stage diagnostics.ClaudeHandoffRouteStage) {
+	if b == nil || b.handoffRoute == nil {
+		return
+	}
+	// An unread Registry only leaves the recorded peer unknown.
+	registry, _ := intmetadata.NewStore(b.registryPath).LoadDegradedReadOnlyReused()
+	b.recordTargetRefusal(registry, envelope, stage)
+}
+
+func (b *liveClaudeDialogueBroker) recordTargetRefusal(registry coremetadata.Registry, envelope coremessage.Envelope, stage diagnostics.ClaudeHandoffRouteStage) {
+	b.recordHandoffRoute(registry, &claudeUnprovenRoute{agentUID: envelope.Target.AgentUID,
+		side: diagnostics.ClaudeHandoffTargetUnproven, stage: stage})
+}
+
+// CurrentJournaled is Current for a fence before the provider write. A failed
+// proof journals the unproved end exactly as MarkHandoff does; the receipt
+// keeps the fence's zero-write reason.
+func (b *liveClaudeDialogueBroker) CurrentJournaled(envelope coremessage.Envelope) bool {
 	registry, unproven, ok := b.current(envelope)
 	if !ok {
 		b.recordHandoffRoute(registry, unproven)
@@ -382,6 +404,8 @@ func claudeHandoffLeaseStage(outcome claudeProbeOutcome, step claudeadapter.Leas
 		return diagnostics.ClaudeHandoffStageLeaseDialStale
 	case step == claudeadapter.LeaseStepPeer:
 		return diagnostics.ClaudeHandoffStageLeasePeerMismatch
+	case step == claudeadapter.LeaseStepPeerClosed:
+		return diagnostics.ClaudeHandoffStageLeasePeerClosed
 	case step == claudeadapter.LeaseStepReadiness && unanswered:
 		return diagnostics.ClaudeHandoffStageLeaseReadinessUnanswered
 	case step == claudeadapter.LeaseStepReadiness:

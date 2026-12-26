@@ -239,6 +239,7 @@ const (
 	LeaseStepSocket               LeaseStep = "socket"
 	LeaseStepDial                 LeaseStep = "dial"
 	LeaseStepPeer                 LeaseStep = "peer"
+	LeaseStepPeerClosed           LeaseStep = "peer-closed"
 	LeaseStepReadiness            LeaseStep = "readiness"
 	LeaseStepNotReady             LeaseStep = "not-ready"
 	LeaseStepTarget               LeaseStep = "target"
@@ -271,19 +272,11 @@ func ClassifyRegistrationLeaseStep(registryPath string, route coremetadata.Agent
 	}
 	// Dial only Projmux's readiness helper. Never connect to the provider inbox;
 	// its secret path exists only in serveClaudeRegistration's private memory.
-	connection, err := net.DialTimeout("unix", path, LeaseDialTimeout)
-	if err != nil {
-		return claudeProbeWaitOutcome(err), LeaseStepDial
+	connection, outcome, step := DialLeaseHelper(path, authority.LeaseProcess, PeerProcess)
+	if outcome != ProbeReady {
+		return outcome, step
 	}
 	defer connection.Close()
-	unixConnection, ok := connection.(*net.UnixConn)
-	if !ok {
-		return ProbeStale, LeaseStepPeer
-	}
-	peer, err := PeerProcess(unixConnection)
-	if err != nil || peer != authority.LeaseProcess {
-		return ProbeStale, LeaseStepPeer
-	}
 	_ = connection.SetDeadline(time.Now().Add(LeaseReadinessReadTimeout))
 	var ready [1]byte
 	if _, err := io.ReadFull(connection, ready[:]); err != nil {
@@ -309,6 +302,43 @@ func ClassifyRegistrationLeaseStep(registryPath string, route coremetadata.Agent
 	}
 	return ProbeReady, LeaseStepNone
 }
+
+// DialLeaseHelper connects to the readiness helper at path and returns the
+// connection only when lookup names its peer as exactly helper. On ProbeReady
+// the caller owns the connection. Production passes PeerProcess as lookup.
+//
+// The helper answers and closes without waiting for the asker, so on Darwin it
+// can be gone before the lookup, which then names nobody. Only that case dials
+// again, at most leaseDialAttempts times inside the one LeaseDialTimeout; the
+// new connection has to pass the same comparison.
+func DialLeaseHelper(path string, helper coremetadata.ProcessIdentity, lookup func(*net.UnixConn) (coremetadata.ProcessIdentity, error)) (net.Conn, ProbeOutcome, LeaseStep) {
+	dialer := net.Dialer{Deadline: time.Now().Add(LeaseDialTimeout)}
+	for attempt := 1; ; attempt++ {
+		connection, err := dialer.Dial("unix", path)
+		if err != nil {
+			return nil, claudeProbeWaitOutcome(err), LeaseStepDial
+		}
+		unixConnection, ok := connection.(*net.UnixConn)
+		if !ok {
+			_ = connection.Close()
+			return nil, ProbeStale, LeaseStepPeer
+		}
+		peer, err := lookup(unixConnection)
+		if err == nil && peer == helper {
+			return connection, ProbeReady, LeaseStepNone
+		}
+		_ = connection.Close()
+		if !errors.Is(err, localipc.ErrPeerClosed) {
+			return nil, ProbeStale, LeaseStepPeer
+		}
+		if attempt == leaseDialAttempts {
+			return nil, ProbeStale, LeaseStepPeerClosed
+		}
+	}
+}
+
+// leaseDialAttempts bounds the dials of one lease probe.
+const leaseDialAttempts = 3
 
 // CoordinationCallOutcome classifies a failed CallCoordination: only a bound
 // that ran out is unanswered. The connection carries the context deadline, so
