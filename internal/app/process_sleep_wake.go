@@ -1,0 +1,86 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
+)
+
+// endSleepClaim ends the claim uid sleeps behind, right before an explicit
+// resume or relaunch reserves the next generation. It reports whether it ended
+// one. A claim with a message or input still to take is left to wake itself.
+func (c *agentCommand) endSleepClaim(ctx context.Context, uid string) (bool, error) {
+	path := c.messagePaths.registryPath
+	registry, err := c.loadRegistry()
+	if err != nil {
+		return false, err
+	}
+	record, asleep := mutationruntime.SleepClaim(path, registry, uid)
+	if !asleep {
+		return false, nil
+	}
+	agent, found := registry.Agent(uid)
+	pane, _ := mutationruntime.ProcessAgentPane(registry, uid)
+	if !found || pane == nil {
+		return false, processhost.ErrStale
+	}
+	stopper := mutationruntime.ProcessAgentStopper{RegistryPath: path, Load: c.loadRegistry,
+		ReadIdentity:       mutationruntime.ProcessIdentityReader(c.readProcessIdentity()),
+		ExpectedClaimNonce: record.Nonce, ExpectedClaimOwner: record.Process,
+		// Judged under the claim lock, which a sender holds to accept a message.
+		ClaimStopAdmission: func(_ coremetadata.Registry, apply func() error) error {
+			if err := c.refuseWaking(uid); err != nil {
+				return err
+			}
+			if err := apply(); err != nil {
+				return err
+			}
+			mutationruntime.SignalProcessOwner(record.Process)
+			return nil
+		}}
+	if err := stopper.StopExact(ctx, registry, agent.Clone(), pane.Clone()); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// refuseWaking refuses while uid's claim has something to wake it for: ending
+// it would leave that message or input behind. The caller holds the claim lock.
+func (c *agentCommand) refuseWaking(uid string) error {
+	store, ok := c.messageStore.(interface {
+		DeferredFor(string, string) ([]messagestore.Record, error)
+	})
+	if !ok {
+		return errors.New("process-host-unavailable: deferred message store unavailable")
+	}
+	held, err := store.DeferredFor(uid, deferredHoldReason)
+	if err != nil {
+		return err
+	}
+	claim, err := readDeferredClaim(c.deferredClaimPath(uid))
+	if err != nil {
+		return err
+	}
+	input, err := c.readDeferredInput(uid)
+	if err != nil {
+		return err
+	}
+	if len(held) > 0 || claim.Inflight != "" || input != nil && input.Phase != "settled" {
+		return fmt.Errorf("%w: agent uid:%s is waking for a message; retry shortly", processhost.ErrBusy, uid)
+	}
+	return nil
+}
+
+// sleepEnded names the way back after a failure that followed endSleepClaim:
+// the Agent is offline and no message wakes it any more.
+func sleepEnded(ended bool, uid string, err error) error {
+	if !ended || err == nil {
+		return err
+	}
+	return fmt.Errorf("agent uid:%s is offline and no longer asleep; recover with: projmux agent resume uid:%s --wait-for-peer --detach, or projmux agent resume uid:%s -- <prompt>: %w", uid, uid, uid, err)
+}

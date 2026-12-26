@@ -38,6 +38,23 @@ func SleepInProgress(registryPath string, registry coremetadata.Registry, uid st
 	return err == nil && !DeferredClaimLive(record)
 }
 
+// SleepClaim returns the waiting claim the owner of uid made by putting it to
+// sleep: the process that hosted the retired provider holds it. A claim a
+// person made is another process. An explicit resume or relaunch ends the
+// former and is refused by the latter.
+func SleepClaim(registryPath string, registry coremetadata.Registry, uid string) (DeferredClaimRecord, bool) {
+	pane, _ := ProcessAgentPane(registry, uid)
+	if pane == nil || pane.Status.ProcessSession == nil {
+		return DeferredClaimRecord{}, false
+	}
+	record, err := ReadDeferredClaim(DeferredClaimPath(registryPath, uid))
+	if err != nil || !record.Detached || record.StopRequested || !DeferredClaimLive(record) || !DeferredClaimMatches(record, registry, uid) {
+		return DeferredClaimRecord{}, false
+	}
+	owner, err := ReadProcessRetirement(registryPath, record.Binding, pane.Status.LastTermination)
+	return record, err == nil && record.Process == owner.HostProcess
+}
+
 // awaitAnotherSleep waits while another owner puts uid to sleep, so that a
 // resume judges the claim that follows, and keeps the generation it was given.
 func awaitAnotherSleep(req ProcessResumeCandidateRequest, registry coremetadata.Registry, uid string) (coremetadata.Registry, error) {

@@ -165,7 +165,12 @@ func (c *agentCommand) moveProcessToTmux(reg coremetadata.Registry, target corem
 
 // Claim acquisition re-reads its candidate under this same sidecar lock.
 // Keep sidecar -> Registry order, after actual Wait and only through rebind.
-func (c *agentCommand) rebindRetiredProcessToTmux(plan agentResumePlan, stdout, stderr io.Writer) error {
+func (c *agentCommand) rebindRetiredProcessToTmux(plan agentResumePlan, stdout, stderr io.Writer) (returnErr error) {
+	woke, err := c.endSleepClaim(context.Background(), plan.agentUID)
+	if err != nil {
+		return err
+	}
+	defer func() { returnErr = sleepEnded(woke, plan.agentUID, returnErr) }()
 	unlock, err := lockDeferredClaim(c.deferredClaimPath(plan.agentUID))
 	if err != nil {
 		return err

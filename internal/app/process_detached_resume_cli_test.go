@@ -372,6 +372,12 @@ if at('crash-at-eof'): os._exit(7)
 	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
 	owner, retired = coremetadata.ProcessIdentity{}, ""
 	asleep("after resume")
+	// An explicit resume or relaunch ends the claim the sleep made.
+	for _, verb := range []string{"resume", "relaunch"} {
+		detachedResumeCLI(t, ctx, f, "agent", verb, first.ref, "--detach", "--", "continue dialogue")
+		owner, retired = coremetadata.ProcessIdentity{}, ""
+		asleep("after " + verb + " of a sleeping Agent")
+	}
 	detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
 	processCLIUntil(t, ctx, func() bool {
 		claim, err := mutationruntime.ReadDeferredClaim(claimPath)

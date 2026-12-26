@@ -402,6 +402,47 @@ func TestSleepInProgressChangesNoMode(t *testing.T) {
 	}
 }
 
+// The claim of a sleep is the one its retired host holds. It does not refuse a
+// resume; a claim a person made does, and says what to run.
+func TestSleepClaimIsTheRetiredHostsClaim(t *testing.T) {
+	reg, agent, pane := stopFixture()
+	writeStopWait(&reg)
+	reg.Windows = []m.Window{{Metadata: m.ObjectMeta{UID: "window", Name: "window"}}}
+	path := filepath.Join(t.TempDir(), "metadata", "registry.json")
+	own, _, err := localipc.Process(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	activation := *pane.Status.Activation.Process
+	activation.HostProcess = own
+	if err := WriteProcessRetirement(path, activation, reg.Panes[0].Status.LastTermination); err != nil {
+		t.Fatal(err)
+	}
+	claimPath := DeferredClaimPath(path, agent.Metadata.UID)
+	if err := os.MkdirAll(filepath.Dir(claimPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record := DeferredClaimRecord{Version: 1, Nonce: "claim", Process: own, Detached: true, Agent: agent.Metadata.UID, Provider: "codex", Binding: pane.Status.ProcessSession.Binding, Thread: "thread"}
+	if err := WriteDeferredClaim(claimPath, record); err != nil {
+		t.Fatal(err)
+	}
+	if _, asleep := SleepClaim(path, reg, agent.Metadata.UID); !asleep {
+		t.Fatal("the retired host's claim is a sleep")
+	}
+	// A claimant that hosted no provider of this generation is a person's.
+	activation.HostProcess.Start += "-other"
+	if err := os.RemoveAll(filepath.Join(filepath.Dir(filepath.Dir(path)), "process-retirements")); err != nil {
+		t.Fatal(err)
+	}
+	if _, asleep := SleepClaim(path, reg, agent.Metadata.UID); asleep {
+		t.Fatal("a claim without its host's retirement is no sleep")
+	}
+	_, err = ResolveProcessResumeCandidate(reg, ProcessResumeCandidateRequest{Agent: selector.Ref{Kind: m.KindAgent, UID: agent.Metadata.UID}, RegistryPath: path})
+	if !errors.Is(err, processhost.ErrResumeRefused) || !strings.Contains(err.Error(), "projmux agent stop uid:agent") {
+		t.Fatalf("resume of a claimed Agent = %v", err)
+	}
+}
+
 // A sleep is in progress only while the recorded Wait's owner still runs and
 // the dispatch lock is held: neither a send nor a long-lived owner alone is one.
 func TestSleepInProgressNeedsTheOwnerAndTheDispatchLock(t *testing.T) {
