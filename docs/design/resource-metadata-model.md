@@ -458,25 +458,31 @@ Termination evidence transport:
   deletion rows with `actor.basis: "protection-unavailable"`. When identities are
   unreadable, an evidence row has empty targets/affected. A single automatic
   transaction shares one `op-` operation identifier across its Agent rows.
-- The actor is the same pane-chain judgment creator provenance uses, run
-  against the pre-commit Registry inside the delete's own transaction, so a
-  delete that removes its own Agent still names it. `basis` is `pane-chain`
-  when it succeeds, creation's skip token otherwise (`anchor-invalid`,
-  `anchor-pane-unregistered`, `anchor-pane-ambiguous`, `caller-pane-not-agent`,
-  `pane-ref-mismatch`, `anchor-server-unproven`, `anchor-query-failed`,
-  `anchor-server-mismatch`, `anchor-pane-mismatch`,
-  `process-chain-unobservable`, `not-pane-descendant`), and empty when there
-  was no ambient Pane. The server step is the delete's own: one
+- The actor is the judgment creator provenance uses, run against the
+  pre-commit Registry inside the delete's own transaction, so a delete that
+  removes its own Agent still names it: the pane chain first, then the process
+  chain. `basis` is `pane-chain` or `process-chain` when one succeeds. A pane
+  chain whose ambient Pane is an Agent's and fails a later check keeps its own
+  token (`anchor-server-unproven`, `anchor-query-failed`,
+  `anchor-server-mismatch`, `anchor-pane-mismatch`, `anchor-pane-ambiguous`,
+  `pane-ref-mismatch`, `process-chain-unobservable`, `not-pane-descendant`).
+  Otherwise a process chain that refused its evidence names why
+  (`process-chain-unobservable`, `process-child-identity-mismatch`,
+  `process-binding-mismatch`, `process-child-ambiguous`); a walk that failed or
+  reached its bound before the last ancestor is
+  `process-chain-unobservable`; and a whole ancestry with no Agent in it is
+  `no-agent-ancestor`. The pane-chain server step is the delete's own: one
   `display-message -t %N` through the route the delete addresses must answer
   with the `$TMUX` socket and server pid, the same `%N`, and the Registry
   Pane's mirrored uid. `prune` has no socket flags and judges on the inherited
   `$TMUX`; `unregister project` judges on its `--socket`/`--socket-path` or
-  `$TMUX`. A `ui` deletion is never judged and records an empty actor.
+  `$TMUX`. A `ui` deletion is never judged and records an empty actor. A reader
+  keeps a `basis` it does not know as it is.
 - A deletion a detached daemon runs (a Codex app-server command, say) is never
   recorded as an Agent's. With no ambient Pane in its environment the actor is
-  empty with an empty basis; with an Agent Pane's inherited `TMUX`/`TMUX_PANE`
-  but a process that does not descend from that Pane, `basis` is
-  `not-pane-descendant` and both uids are empty.
+  empty with `basis` `no-agent-ancestor`; with an Agent Pane's inherited
+  `TMUX`/`TMUX_PANE` but a process that does not descend from that Pane,
+  `basis` is `not-pane-descendant` and both uids are empty.
 - **An empty actor does not mean a human ran the deletion.** The record is
   provenance, not authentication.
 - The file is appended with one framed `O_APPEND` write and `fsync`, like the
@@ -494,6 +500,33 @@ Termination evidence transport:
   no deletion record. A delete issued by a Codex Agent's command runs under the
   app-server rather than below the Pane's process and records
   `not-pane-descendant`. There is no retention policy and no reader CLI.
+- Agent lifecycle records: a CLI `agent stop`, `agent resume`, `agent relaunch`,
+  and the restart of `agent persona`/`agent instructions` append two lines to
+  `<state>/agent-lifecycle-records.jsonl`, saying which Agent asked. The line is
+  `{"schemaVersion":1,"at","phase","operation","operationID","via","actor":{"agentUID","paneUID","basis"},"agent":{"uid","name"},"before":{"paneUID","generation"}}`,
+  plus `"after":{"paneUID","generation"}` and `result` on the second.
+  `phase` is `requested`, written before the operation changes anything, or
+  `settled`; the two share `operationID`. `operation` is `stop`, `resume`, or
+  `relaunch` (a persona restart is a `relaunch`), `via` is `cli`, `result` is
+  `succeeded` or `failed`, and `generation` is empty for a tmux Pane. `actor`
+  is the deletion record's judgment, made only in the process the command was
+  typed into: a `--detach` owner records nothing. `settled` means the start or
+  the stop is over, not that the Agent ended: a foreground resume or relaunch
+  writes it once it has started. A command that is killed leaves `requested`
+  alone.
+- A `--dry-run`, and a refusal made before the target is resolved, record
+  nothing. A tmux relaunch and a persona restart record from the point where
+  every check has passed, so their `unchanged` and confirmation refusals record
+  nothing either. A stop records once the target is an exact process Agent. A
+  resume, and a relaunch that leaves tmux or runs a process Agent, record once
+  the target is resolved: a later refusal, a declined confirmation, or an
+  `unchanged` foreground process relaunch is a `requested` and a `settled` line.
+- The file is appended the way the deletion record is and is never truncated,
+  rotated, or read back by projmux. A record that cannot be written changes
+  nothing about the command: stderr gets one `agent lifecycle not recorded:
+  <token>` line, with the deletion record's tokens. Stops and resumes asked
+  through the public library, an automatic sleep, `stop project`, and a message
+  that wakes an Agent are not recorded here.
 - The supervisor resolves its state paths from the pane's own inherited
   environment, which is the tmux **server's** environment rather than the
   environment of the CLI call that created the pane. That is the correct

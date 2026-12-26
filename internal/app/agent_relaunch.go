@@ -16,6 +16,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/profile"
 	"github.com/crevissepartners/projmux/internal/core/resourcegraph"
 	"github.com/crevissepartners/projmux/internal/core/selector"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
@@ -100,6 +101,9 @@ type agentRelaunchRequest struct {
 	socket        deleteSocketFlags
 	allowHostLost bool // Only the public CLI opts into explicit lost-host recovery.
 	prepare       bool // Only the SDK asks a same-host Claude relaunch for a frozen, ownerless recipe.
+	// Only the public CLI records the relaunch: changing runs before the tmux
+	// lane changes anything, and started once a foreground start is complete.
+	changing, started func()
 }
 
 // settings is what the relaunch asks of the Agent's layers.
@@ -156,7 +160,7 @@ var relaunchTokens = agentRestartTokens{
 // fails and prints the command to re-run. A resume that fails after the stop
 // leaves the Agent Offline with its previous settings and prints the command,
 // overrides included, that finishes the job.
-func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) error {
+func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) (returnErr error) {
 	const spelling = agentRelaunchSpelling
 	request, err := parseAgentRelaunchArgs(args, stderr)
 	if err != nil {
@@ -181,6 +185,11 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) erro
 	if state == mutationruntime.DeletedProcessPaneUnproven && request.host == "" {
 		return MapMetadataError(mutationruntime.DeletedProcessPaneRefusal(registry, agent.Metadata.UID))
 	}
+	var life *agentLifecycle
+	if !request.dryRun {
+		life = c.agentLifecycleOf(intmetadata.AgentLifecycleRelaunch, projected, agent.Clone(), stderr)
+	}
+	defer func() { life.finish(returnErr) }()
 	if state == mutationruntime.DeletedProcessPaneRestorable {
 		if request.dryRun {
 			c, registry = c.previewingDeletedProcessPane(agent.Metadata.UID), projected
@@ -190,6 +199,7 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) erro
 			if _, err := c.previewingDeletedProcessPane(agent.Metadata.UID).previewRelaunch(projected, agent.Clone(), request); err != nil {
 				return err
 			}
+			life.request()
 			if registry, err = c.commitDeletedProcessPane(agent.Metadata.UID); err != nil {
 				return err
 			}
@@ -199,6 +209,14 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) erro
 		return fmt.Errorf("%s: resolved uid %q is no longer in the registry", spelling, resolution.Matches[0].UID)
 	}
 	target := agent.Clone()
+	request.started = life.started
+	if c.relaunchStaysInTmux(registry, target, request) {
+		// The tmux lane judges unchanged and confirmation before it changes
+		// anything, so it records from there.
+		request.changing = life.request
+	} else {
+		life.request()
+	}
 	if request.detach && !request.dryRun {
 		err := c.runDetachedProcessRelaunch(registry, target, request, stdout, stderr)
 		if err == nil {
@@ -207,6 +225,17 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) erro
 		return err
 	}
 	return c.dispatchRelaunch(registry, target, request, stdout, stderr)
+}
+
+// relaunchStaysInTmux reports a relaunch that dispatchRelaunch sends to the tmux
+// lane: no process Pane, no process destination, and no unfinished Codex host
+// transfer.
+func (c *agentCommand) relaunchStaysInTmux(registry coremetadata.Registry, target coremetadata.Agent, request agentRelaunchRequest) bool {
+	if pane, ambiguous := processResumePane(registry, target.Metadata.UID); pane != nil || ambiguous || request.host == "process" {
+		return false
+	}
+	_, pending, err := c.pendingCodexHostTransfer(target)
+	return err == nil && pending == nil
 }
 
 func (c *agentCommand) dispatchRelaunch(registry coremetadata.Registry, target coremetadata.Agent, request agentRelaunchRequest, stdout, stderr io.Writer) error {
@@ -313,6 +342,15 @@ func (c *agentCommand) runTmuxRelaunch(registry coremetadata.Registry, target co
 	var beforeStop func() error
 	if running && provider == aiModeCodex {
 		beforeStop = func() error { return c.refuseCodexSettingsUnsupported(restart) }
+	}
+	if changing, checked := request.changing, beforeStop; changing != nil {
+		beforeStop = func() error {
+			changing()
+			if checked != nil {
+				return checked()
+			}
+			return nil
+		}
 	}
 	newPane, err := c.run(restart, agentRestartSteps{
 		yes: request.yes, socket: request.socket, json: request.json,

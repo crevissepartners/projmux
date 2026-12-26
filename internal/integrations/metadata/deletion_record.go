@@ -180,7 +180,13 @@ type DeletionRecordLog struct {
 
 // append returns the not-recorded token, or "" once the line is durable.
 func (l DeletionRecordLog) Append(record DeletionRecord) string {
-	if strings.TrimSpace(l.Path) == "" {
+	return appendRecordLine(l.Path, record)
+}
+
+// appendRecordLine is the one append the record files of the state directory
+// share. It returns the not-recorded token, or "" once the line is durable.
+func appendRecordLine(path string, record any) string {
+	if strings.TrimSpace(path) == "" {
 		return DeletionSkipStateDirUnavailable
 	}
 	body, err := json.Marshal(record)
@@ -194,11 +200,11 @@ func (l DeletionRecordLog) Append(record DeletionRecord) string {
 	framed = append(framed, '\n')
 	framed = append(framed, body...)
 	framed = append(framed, '\n')
-	if err := localstate.EnsurePrivateDir(filepath.Dir(l.Path)); err != nil {
+	if err := localstate.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return DeletionSkipStateDirUnavailable
 	}
 	// #nosec G304 -- the path is resolved from projmux's own state directory.
-	file, err := os.OpenFile(l.Path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, localstate.PrivateFileMode)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, localstate.PrivateFileMode)
 	if err != nil {
 		return DeletionSkipAppendFailed
 	}

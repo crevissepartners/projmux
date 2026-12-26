@@ -19,7 +19,7 @@ import (
 // transaction appends exactly one JSON line to
 // <state>/deletion-records.jsonl, saying what the operator named, what the
 // cascade actually removed, which route ran it, and -- when it can be proven
-// the same way creation provenance is -- which Agent's Pane ran it.
+// the same way creation provenance is -- which Agent ran it (observeCommandActor).
 //
 // The record is written after the commit and never feeds back into the
 // deletion: a record that cannot be written costs one stderr line and nothing
@@ -29,9 +29,10 @@ import (
 // The actor is provenance, never authentication. An empty actor does not mean
 // a human ran the deletion: a UI route never judges one, and a command run by
 // a detached daemon (a Codex app-server command, for one) is never the Agent's.
-// With no ambient Pane its actor is empty with an empty basis; with an Agent
-// Pane's inherited TMUX/TMUX_PANE but a process that does not descend from that
-// Pane, the basis is not-pane-descendant.
+// With no ambient Pane and no Agent among its ancestors its actor is empty with
+// the basis no-agent-ancestor; with an Agent Pane's inherited TMUX/TMUX_PANE but
+// a process that does not descend from that Pane, the basis is
+// not-pane-descendant.
 
 type deletionVia = mutations.DeletionVia
 
@@ -53,25 +54,18 @@ func newDeletionRecord(operation, id string, via deletionVia, actor DeletionActo
 	return mutations.NewDeletionRecord(operation, id, via, actor, targets, affected)
 }
 
-// deletionActorFrom projects the shared pane-chain judgment onto the record.
-func deletionActorFrom(p creatorProvenance) DeletionActor {
-	if p.recorded() {
-		return DeletionActor{AgentUID: p.agentUID, PaneUID: p.paneUID, Basis: coremetadata.CreatorBasisPaneChain}
-	}
-	return DeletionActor{Basis: p.skip}
-}
-
 // observeDeletionActor judges the actor against the pre-commit working
 // Registry. A UI route is never judged: a human pressed the key, whatever Pane
 // the tmux client happens to report.
 func observeDeletionActor(ctx context.Context, via deletionVia, lookupEnv func(string) string,
-	processAncestors func() ([]int, error), runner tmuxCommandRunner, route tmuxTransport, working *coremetadata.Registry,
+	processAncestors func() ([]int, error), identities func() ([]coremetadata.ProcessIdentity, error),
+	runner tmuxCommandRunner, route tmuxTransport, working *coremetadata.Registry,
 ) DeletionActor {
 	if via == deletionViaUI {
 		return DeletionActor{}
 	}
-	return deletionActorFrom(observePaneChainActor(ctx, lookupEnv, processAncestors, working,
-		deletionAnchorConfirm(runner, route, lookupEnv)))
+	return observeCommandActor(ctx, lookupEnv, processAncestors, identities, working,
+		deletionAnchorConfirm(runner, route, lookupEnv))
 }
 
 // deletionAnchorConfirm proves the ambient `%N` on the deletion's own route.
@@ -159,23 +153,26 @@ func lenientDeletionRoute(flags deleteSocketFlags, lookupEnv func(string) string
 type pruneDeletionActor struct {
 	lookupEnv        func(string) string
 	processAncestors func() ([]int, error)
-	runner           tmuxCommandRunner
-	newOperationID   func() (string, error)
+	// processActorAncestors is the process-chain half; nil leaves it unjudged.
+	processActorAncestors func() ([]coremetadata.ProcessIdentity, error)
+	runner                tmuxCommandRunner
+	newOperationID        func() (string, error)
 }
 
 func newPruneDeletionActor() pruneDeletionActor {
 	return pruneDeletionActor{
-		lookupEnv:        os.Getenv,
-		processAncestors: processAncestry,
-		runner:           inttmux.ExecRunner{},
-		newOperationID:   newCreateOperationID,
+		lookupEnv:             os.Getenv,
+		processAncestors:      processAncestry,
+		processActorAncestors: processCreatorAncestry,
+		runner:                inttmux.ExecRunner{},
+		newOperationID:        newCreateOperationID,
 	}
 }
 
 // observe judges the prune's actor against the pre-commit working Registry.
 func (a pruneDeletionActor) observe(working *coremetadata.Registry) DeletionActor {
 	route := lenientDeletionRoute(deleteSocketFlags{}, a.lookupEnv)
-	return observeDeletionActor(context.Background(), deletionViaPrune, a.lookupEnv, a.processAncestors, a.runner, route, working)
+	return observeDeletionActor(context.Background(), deletionViaPrune, a.lookupEnv, a.processAncestors, a.processActorAncestors, a.runner, route, working)
 }
 
 // record appends the committed prune's one line, listing every pruned target.
