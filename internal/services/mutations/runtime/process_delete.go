@@ -314,7 +314,7 @@ func (d *ProcessAgentDeleter) ClassifyPlan(registry coremetadata.Registry, plan 
 	if err != nil {
 		return nil, err
 	}
-	if err :=mutations.ValidateDeleteTargets(registry, plan.Kind, plan.Uids()); err != nil {
+	if err := mutations.ValidateDeleteTargets(registry, plan.Kind, plan.Uids()); err != nil {
 		return nil, err
 	}
 	return d.classifyAdmittedPlan(registry, plan, true)

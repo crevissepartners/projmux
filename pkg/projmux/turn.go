@@ -8,7 +8,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	"github.com/crevissepartners/projmux/internal/integrations/agentcontrol"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
-	store"github.com/crevissepartners/projmux/internal/integrations/metadata"
+	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"github.com/crevissepartners/projmux/internal/integrations/tmuxexec"
 	runtime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
