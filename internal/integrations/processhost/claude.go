@@ -464,7 +464,8 @@ func (p *Handle) joinRefusalLocked(join bool) error {
 // visibly opened. Provider frames set turnOpen.
 func (p *Handle) beginTurnLocked(turn, origin string) {
 	p.turn, p.turnOrigin, p.turnOpen = turn, origin, false
-	p.idle.touch()
+	// The quiet time ends here, although the turn is already recorded.
+	p.idle.touch(false)
 	p.joined, p.joinedBytes, p.unattributed = nil, 0, nil
 	p.joinedBudget, p.claudeModelMessage = nil, ""
 	p.rememberTurnLocked(turn)
@@ -477,7 +478,7 @@ func (p *Handle) beginTurnLocked(turn, origin string) {
 func (p *Handle) endTurnLocked() {
 	p.carriedJoined = p.joined
 	p.turn, p.turnOrigin, p.turnOpen = "", "", false
-	p.idle.touch()
+	p.idle.touch(true) // the end of a turn, not of a quiet time
 	p.joined, p.joinedBytes, p.unattributed = nil, 0, nil
 	p.joinedBudget, p.claudeModelMessage = nil, ""
 	p.changedLocked()

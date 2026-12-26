@@ -124,6 +124,7 @@ var settingsDynamicEntryCatalog = []struct {
 	{settingsActionPrefixRootResult, "", settingsActionMeta("Settings", string(i18n.KeySettingsRootTitle), settingsAxisBoth, settingsOwnerRoot)},
 	{settingsAppearanceAgentUsageProviderPrefix, settingsNavStatusBar + ".agent-usage-hud.provider", settingsNavigationMeta("Agent Usage HUD provider", "settings.node.agent_usage_hud", settingsAxisGlobal, settingsOwnerAppearance)},
 	{settingsActionPrefixAgentHost, "", settingsActionMeta("Default agent host", "settings.text.default_agent_host", settingsAxisGlobal, settingsOwnerAI)},
+	{settingsActionPrefixAgentIdleSleep, "", settingsActionMeta("Idle agent sleep", "settings.text.idle_agent_sleep", settingsAxisGlobal, settingsOwnerAI)},
 	{settingsActionPrefixAI, "", settingsActionMeta("Default launch target", "settings.text.default_launch_target", settingsAxisGlobal, settingsOwnerAI)},
 	{settingsActionPrefixAIEnabledAgent, "", settingsActionMeta("Enabled providers", "settings.text.enabled_providers", settingsAxisGlobal, settingsOwnerAI)},
 	{settingsActionPrefixAINotifyDiagnostic, settingsNavNotifyProviders + ".item", settingsNavigationMeta("Provider Integrations", "settings.text.provider_integrations", settingsAxisGlobal, settingsOwnerNotifications)},
@@ -253,6 +254,7 @@ func settingsEntryOwnerHandles(owner settingsEntryOwner, value string) bool {
 			strings.HasPrefix(value, settingsActionPrefixRuntimeDiagnostics)
 	case settingsOwnerAI:
 		return value == settingsAIAgentHost || strings.HasPrefix(value, settingsActionPrefixAgentHost) || value == settingsAIDefaultMode || value == settingsAIEnabledAgents ||
+			value == settingsAIIdleSleep || strings.HasPrefix(value, settingsActionPrefixAgentIdleSleep) ||
 			value == settingsAIResumePicker || value == settingsAIResumePickerLimit ||
 			value == settingsAIResumePickerDepth || value == settingsAISplitCWDFrom ||
 			value == settingsAINotifyDiagnostics ||
@@ -401,6 +403,8 @@ const (
 	settingsKeybindingsProbe                   = "keybindings:probe"
 	settingsAIAgentHost                        = "ai-agent-host"
 	settingsActionPrefixAgentHost              = "agent-host:"
+	settingsAIIdleSleep                        = "ai-agent-idle-sleep"
+	settingsActionPrefixAgentIdleSleep         = "agent-idle-sleep:"
 	settingsAIDefaultMode                      = "ai-default-mode"
 	settingsAIEnabledAgents                    = "ai-enabled-agents"
 	settingsAIResumePicker                     = "ai-resume-picker"

@@ -480,6 +480,16 @@ and cancellation before admission writes nothing. This API uses the client's
 explicit ConfigDir and the same `agent-default-host` file as the CLI and Settings.
 It stores the preference only; SDK creation keeps its existing tmux contract.
 
+## Central idle Agent sleep setting
+
+`GetConfig(ctx, core.ConfigAgentIdleSleep)` and
+`SetConfig(ctx, core.ConfigUpdate{Key: core.ConfigAgentIdleSleep, SleepAfter: &after})`
+read and write the same `agent-idle-sleep` file as
+`config agent-idle-sleep` and Settings. `ConfigValue.SleepAfter` is `off` or a
+duration of at least one minute; the default is `30m`. A nil update pointer
+preserves the saved value. Invalid input returns `CodeConfigValueInvalid` and
+writes nothing. This version only stores the setting; no Agent is put to sleep.
+
 ## Central resources, mode and visibility
 
 `GetConfig` and `SetConfig` also accept these additive keys:
@@ -727,6 +737,7 @@ accepts, is one such case.
 | `ConfigUpdate.Answering` | `config agent-questions --answering` or `config agent-approvals --answering`, following `Key` |
 | `ConfigUpdate.Window` | `config agent-questions --window` or `config agent-approvals --window`, following `Key` |
 | `ConfigUpdate.DefaultHost` | `config agent-host --default` |
+| `ConfigUpdate.SleepAfter` | `config agent-idle-sleep --after` |
 | `ConfigUpdate.Resources` | `config resources --set` |
 | `ConfigUpdate.DefaultMode` | `config ai-default-mode --set` |
 | `ConfigUpdate.Visibility` | `config statusbar-visibility --set` for a value; empty for an unknown leaf |

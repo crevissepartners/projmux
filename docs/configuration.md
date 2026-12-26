@@ -845,6 +845,21 @@ Unsupported providers, fan-out, Pane anchors, placement, interactive modes, and 
 fallback. Use `--host tmux` for tmux topology. Saving the preference does not
 move existing Agents or change question and permission settings.
 
+## Idle Agent Sleep
+
+`projmux config agent-idle-sleep` prints `after <duration|off>`.
+`projmux config agent-idle-sleep --after <duration|off>` saves how long an idle
+Agent is kept running, in
+`${XDG_CONFIG_HOME:-$HOME/.config}/projmux/agent-idle-sleep`. Settings > AI >
+Idle agent sleep and the SDK's `ConfigAgentIdleSleep` read and write this same
+central file. The duration is a Go duration of at least `1m`, such as `45m` or
+`1h30m`; `off` turns sleep off. A missing file reads as `30m`, and stored content
+that is not a valid value reads as `off`. It also reads as `off` when the
+configuration directory cannot be resolved, for example without `HOME`. Invalid
+command or SDK input is refused before writing.
+
+This version only stores the setting. No Agent is put to sleep yet.
+
 ## Agent Question Answering
 
 How a Claude Agent's `AskUserQuestion` or a Codex Agent's blocking
@@ -1889,7 +1904,7 @@ Settings live in two layers:
 
 | Layer | Where | What |
 | --- | --- | --- |
-| central | `config.toml` central keys (`[ui] locale`, `[update]`, `[startup]`, `[hooks.*]`, `[env]`, `[ai] split_cwd_from`), `ai-enabled-agents`, `ai-new-window-mode`, `live-resources`, `statusbar-defaults.json`, `projdir`, `workdirs`, `pins`, `tags`, `project-hooks`, `desktop-notify-mode`, `ai-notify-dedupe-seconds`, `agent-question-window-seconds`, `agent-question-answering`, `agent-approval-window-seconds`, `agent-approval-answering`, `agent-default-host`, `provider-accounts.json`, `ai-hook-actions.json`, `ai-semantic-policies.json`, `ai-hooks.d/`, `hooks/`, `personas/`, `profiles/`, `project-links/`, `project-guidance/` | product behavior every surface shares |
+| central | `config.toml` central keys (`[ui] locale`, `[update]`, `[startup]`, `[hooks.*]`, `[env]`, `[ai] split_cwd_from`), `ai-enabled-agents`, `ai-new-window-mode`, `live-resources`, `statusbar-defaults.json`, `projdir`, `workdirs`, `pins`, `tags`, `project-hooks`, `desktop-notify-mode`, `ai-notify-dedupe-seconds`, `agent-question-window-seconds`, `agent-question-answering`, `agent-approval-window-seconds`, `agent-approval-answering`, `agent-default-host`, `agent-idle-sleep`, `provider-accounts.json`, `ai-hook-actions.json`, `ai-semantic-policies.json`, `ai-hooks.d/`, `hooks/`, `personas/`, `profiles/`, `project-links/`, `project-guidance/` | product behavior every surface shares |
 | TUI | `statusbar-visibility-*`, `statusbar-decoration*`, `ai-badge-style`, `runtime-diagnostics-visibility`, `keymap.toml`, `tmux-ai-split-mode`, `config.toml` `[theme]`, `[ui] native_keys`, `[ai] resume_*` | how the terminal looks and launches |
 
 Central files live under `${XDG_CONFIG_HOME:-$HOME/.config}/projmux/`, except
