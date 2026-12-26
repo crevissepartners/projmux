@@ -291,6 +291,30 @@ An owner keeps running the binary it started with, so after an upgrade
 relaunch or resume them. `describe -o json` stays the stored Registry
 resource and does not carry this live row.
 
+For a running Claude Agent, `describe agent` also asks the owner what stopping
+the provider now would lose. Nothing is stopped or put to sleep by this read.
+
+| Row | Meaning |
+| --- | --- |
+| `SleepBlockers` | `none`, or `kind=count` for each blocker below. `unknown (the owner did not report)` when no owner answers, including one started by a projmux that predates this row |
+| `IdleSince` | When the last turn ended or the last background notification arrived. Absent while a turn runs or before any activity |
+
+| Blocker | What it counts |
+| --- | --- |
+| `turn` | A turn is running |
+| `request` | Unanswered permissions and questions |
+| `message` | Peer messages being handed over, or accepted and held for the Agent |
+| `background` | Background Bash, Monitor and subagent tasks |
+| `wakeup` | A `ScheduleWakeup` that has not fired |
+| `cron` | Cron jobs by ID, including those in the working directory's `.claude/scheduled_tasks.json`. A one-shot job stops counting 90 seconds after both its time and the last turn |
+| `settings` | The model or permission mode differs from what this generation started with |
+| `unknown` | Something could not be read, so it counts as busy |
+
+A resumed conversation gets its cron jobs back from the CLI, so the owner reads
+them once from the recorded transcript; the report stays `unknown` when that
+file cannot be read. A `/goal` is not counted: a live goal keeps its turn open.
+Processes that detached themselves from the provider are not visible to it.
+
 The owner answers observation with control protocol 1. Next to its process
 identities and state it reports `Protocol` (`1`), `Revision` (the same commit,
 empty when unknown), `Actions` (the requests it implements), `Turn` (whether a

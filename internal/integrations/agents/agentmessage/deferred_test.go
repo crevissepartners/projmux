@@ -58,3 +58,37 @@ func TestDeferredReaddressIsNarrowAndAcceptanceOrdered(t *testing.T) {
 		t.Fatal("terminal record moved")
 	}
 }
+
+func TestUnsettledCountsLiveUndelivered(t *testing.T) {
+	s := NewStore(t.TempDir())
+	now := time.Now().UTC()
+	var envelopes []coremessage.Envelope
+	for i := range 3 {
+		e := storeEnvelope(i)
+		e.AcceptedAt, e.Deadline = now, now.Add(time.Minute)
+		envelopes = append(envelopes, e)
+		if _, _, err := s.PutAccepted(e, "codex-inbox"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held, done := envelopes[0], envelopes[1]
+	for _, step := range []struct {
+		envelope coremessage.Envelope
+		kind     coremessage.EventKind
+		reason   string
+	}{{held, coremessage.EventHold, "target-awaiting-resume"}, {done, coremessage.EventDeliver, ""}} {
+		e := step.envelope
+		if _, _, err := s.Apply(e.MessageRef, coremessage.Event{Kind: step.kind, MessageRef: e.MessageRef, ConversationRef: e.ConversationRef, Target: e.Target, Reason: step.reason, ObservedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	uid := held.Target.AgentUID
+	for at, want := range map[time.Time]int{now: 2, now.Add(time.Hour): 0} {
+		if got, err := s.Unsettled(uid, at); err != nil || got != want {
+			t.Fatal(got, want, err)
+		}
+	}
+	if got, err := s.Unsettled("other", now); err != nil || got != 0 {
+		t.Fatal(got, err)
+	}
+}
