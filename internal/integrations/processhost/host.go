@@ -148,6 +148,7 @@ type Handle struct {
 	claudeModelMessage     string
 	joinedMessages         map[string]claudePeerReservation
 	carriedJoined          []string
+	resumeInitSeen         bool // Claude sent an init: it has the resume input.
 	unattributed           []string
 	messageReservation     string
 	messageOutcomeRecorded bool

@@ -7,6 +7,29 @@ import (
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 )
 
+// An Agent's own notice waits with the retired route on both ends; a release
+// that moved only the target would leave a source that no longer exists.
+func TestDeferredReaddressMovesAnOwnNoticeSource(t *testing.T) {
+	s := NewStore(t.TempDir())
+	e := storeEnvelope(1)
+	e.Source = e.Target
+	if _, _, err := s.PutDeferred(e, "codex-inbox"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Apply(e.MessageRef, coremessage.Event{Kind: coremessage.EventHold, MessageRef: e.MessageRef, ConversationRef: e.ConversationRef, Target: e.Target, Reason: "target-awaiting-resume", ObservedAt: e.AcceptedAt}); err != nil {
+		t.Fatal(err)
+	}
+	next := e.Target
+	next.ActivationGeneration = "resumed-generation"
+	got, err := s.ReaddressDeferred(e.MessageRef, e.Target, next, "target-awaiting-resume", e.AcceptedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Envelope.Source != next || got.Envelope.Target != next {
+		t.Fatalf("routes: %+v %+v", got.Envelope.Source, got.Envelope.Target)
+	}
+}
+
 func TestDeferredReaddressIsNarrowAndAcceptanceOrdered(t *testing.T) {
 	s := NewStore(t.TempDir())
 	now := time.Now().UTC()

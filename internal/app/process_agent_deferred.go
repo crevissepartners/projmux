@@ -195,7 +195,7 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 			first.HandoffObserved = current.HandoffObserved
 			first.Delivery = current.Delivery
 		}
-		undispatched := first == nil || (!first.HandoffObserved && !first.Delivery.OutcomeUnknown && !first.Delivery.State.Terminal())
+		undispatched := first == nil || (!result.inputHandedOff && !first.HandoffObserved && !first.Delivery.OutcomeUnknown && !first.Delivery.State.Terminal())
 		if noChild && cancelled != nil && result.previousRecord == nil && undispatched {
 			if first != nil {
 				if clearErr := claim.markInflight(""); clearErr != nil {
@@ -208,9 +208,13 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 		if first != nil {
 			kind, reason := coremessage.EventFail, processResumeRefused
 			unknown := first.HandoffObserved || first.Delivery.OutcomeUnknown
+			// A passed message deadline stays expired even after the write:
+			// nothing sends a message again once its deadline passed.
+			expired := !unknown && resumeCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil
+			unknown = unknown || (!expired && result.inputHandedOff)
 			if unknown {
 				reason = "provider-handoff-outcome-unknown"
-			} else if resumeCtx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+			} else if expired {
 				kind, reason = coremessage.EventExpire, "deadline-expired"
 			}
 			_, applyErr := c.terminalCoordination(*first, kind, reason, unknown, nil)
@@ -218,6 +222,7 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 			if applyErr == nil {
 				err = errors.Join(err, claim.markInflight(""))
 			}
+			claim.pushWakeFailureNotice()
 		}
 		return result, err
 	}

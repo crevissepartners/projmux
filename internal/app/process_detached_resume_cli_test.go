@@ -20,6 +20,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/cli"
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/core/notify"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/aisessions"
@@ -1363,4 +1364,137 @@ func logDetachedPeerPrewriteFailure(t *testing.T, f processCreateCLI, primary []
 		}
 	}
 	result.Journal, result.Events = "complete", rows
+}
+
+// A sleeping Agent's own notices wake it and keep their place among a peer's
+// message, including the ones handed over after the first frame.
+func TestDetachedProcessResumeClaimSelfNoticeOrderCLI(t *testing.T) {
+	for _, provider := range []string{"claude", "codex"} {
+		t.Run(provider, func(t *testing.T) {
+			f := deferredResumeCLIFixture(t, provider)
+			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+			defer cancel()
+			first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", provider, "--profile", "none", "--model", "stub-model", "--effort", "low", "--", "initial"))
+			awaitDetachedInitialConversation(t, ctx, f, first.ref)
+			first.shutdown(t)
+			old := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+			source := startResumeCLIInvocation(t, ctx, f, f.args("--provider", provider, "--profile", "none", "--model", "stub-model", "--effort", "low", "--name", "source", "--", "source"))
+			defer source.shutdown(t)
+			awaitDetachedInitialConversation(t, ctx, f, source.ref)
+			cleanupDetachedResume(t, f, first.ref)
+			detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--wait-for-peer", "--detach")
+			c := &agentCommand{messagePaths: agentMessagePaths{registryPath: f.store.Path()}}
+			claimPath := c.deferredClaimPath(old.Binding.AgentUID)
+			claim, err := readDeferredClaim(claimPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Stop the claimant while it holds neither lock, so all three
+			// messages are accepted before it wakes on the first.
+			process, err := os.FindProcess(claim.Process.PID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			inbox := messagestore.NewStore(filepath.Dir(filepath.Dir(f.store.Path()))).Path()
+			if err = localstate.EnsurePrivateDir(filepath.Dir(inbox)); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if identity, _, e := localipc.Process(claim.Process.PID); e == nil && identity == claim.Process {
+					_ = process.Signal(syscall.SIGCONT)
+				}
+			})
+			// A function so that both locks are released on every failure too.
+			func() {
+				inboxGuard, err := localstate.AcquireFileLockContext(ctx, inbox+".flock", localstate.LockWaitLimit, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if err := inboxGuard.Close(); err != nil {
+						t.Error(err)
+					}
+				}()
+				unlock, err := mutationruntime.LockDeferredClaimContext(ctx, claimPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unlock()
+				if err = process.Signal(syscall.SIGSTOP); err != nil {
+					t.Fatal(err)
+				}
+				processCLIUntil(t, ctx, func() bool {
+					out, e := exec.CommandContext(ctx, "/bin/ps", "-o", "state=", "-p", fmt.Sprint(claim.Process.PID)).Output()
+					return e == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "T")
+				})
+			}()
+			refs := []string{"wake-self-first", "wake-peer", "wake-self-last"}
+			for i, ref := range refs {
+				sender := first.ref
+				if i == 1 {
+					sender = source.ref
+				}
+				out := detachedResumeCLI(t, ctx, f, "agent", "message", "send", first.ref, "--source", sender, "--message-ref", ref, "--", ref)
+				if !bytes.Contains(out, []byte("held")) {
+					t.Fatalf("send %s: %s", ref, out)
+				}
+			}
+			if err = process.Signal(syscall.SIGCONT); err != nil {
+				t.Fatal(err)
+			}
+			for _, ref := range refs {
+				processCLIUntil(t, ctx, func() bool {
+					raw, err := exec.CommandContext(ctx, f.binary, "agent", "message", "status", ref, "-o", "json").Output()
+					var receipt struct{ Delivery coremessage.Delivery }
+					if err != nil || json.Unmarshal(raw, &receipt) != nil {
+						return false
+					}
+					if receipt.Delivery.State.Terminal() && receipt.Delivery.State != coremessage.StateDelivered {
+						t.Fatalf("%s: %s", ref, raw)
+					}
+					return receipt.Delivery.State == coremessage.StateDelivered
+				})
+			}
+			detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
+			queue, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(f.store.Path())), notify.NotifyFileName))
+			if (err != nil && !os.IsNotExist(err)) || bytes.Contains(queue, []byte(":wake")) {
+				t.Fatalf("wake failure notice after a successful wake: %s %v", queue, err)
+			}
+			var got []string
+			traces := []string{f.trace}
+			if provider == "claude" {
+				traces = append(traces, filepath.Join(f.root, "messages.jsonl"))
+			}
+			for _, trace := range traces {
+				wire, err := os.ReadFile(trace)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for line := range bytes.SplitSeq(bytes.TrimSpace(wire), []byte("\n")) {
+					var frame struct {
+						Type, Method string
+						Message      struct{ Content any }
+						Params       struct{ Input []struct{ Text string } }
+					}
+					if json.Unmarshal(line, &frame) != nil {
+						continue
+					}
+					text := ""
+					switch {
+					case frame.Method == "turn/start" && len(frame.Params.Input) > 0:
+						text = frame.Params.Input[0].Text
+					case frame.Type == "user":
+						text, _ = frame.Message.Content.(string)
+					}
+					var body struct{ Kind, Payload string }
+					if json.Unmarshal([]byte(text), &body) == nil && body.Kind == "projmux-coordination" {
+						got = append(got, body.Payload)
+					}
+				}
+			}
+			if !reflect.DeepEqual(got, refs) {
+				t.Fatalf("frames %q, want %q once each in order", got, refs)
+			}
+		})
+	}
 }

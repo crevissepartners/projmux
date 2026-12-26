@@ -363,6 +363,21 @@ func TestResumeRefusalsNeverCreateReplacementConversation(t *testing.T) {
 	}
 }
 
+// Claude sends init before it acts on the input, so only a failure after one
+// leaves the input's outcome unknown.
+func TestResumeClaudeInitDecidesInputOutcome(t *testing.T) {
+	for mode, unknown := range map[string]bool{"resume-claude-refused": false, "resume-claude-wrong-session": true} {
+		t.Run(mode, func(t *testing.T) {
+			h := testHost(t, func(_ *Transactions, l *Limits) { l.Grace = time.Second })
+			record := SessionRecord{Provider: "claude", Binding: binding(), Connection: "old", Session: "session"}
+			_, err := h.ResumeClaude(context.Background(), Launch{Binding: resumedBinding(), Command: fixtureCommand(mode)}, record, "new-turn", "ordinary")
+			if !errors.Is(err, ErrResumeRefused) || errors.Is(err, ErrResumeInputUnknown) != unknown {
+				t.Fatalf("unknown=%t: %v", errors.Is(err, ErrResumeInputUnknown), err)
+			}
+		})
+	}
+}
+
 func TestResumeRecordUnknownAndGenerationRefusalBeforeSpawn(t *testing.T) {
 	h := testHost(t, nil)
 	base := SessionRecord{Provider: "codex", Binding: binding(), Connection: "old", Session: "thread"}

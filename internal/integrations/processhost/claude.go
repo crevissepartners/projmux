@@ -833,6 +833,7 @@ func (p *Handle) consumeFrame(raw, payload []byte) error {
 			p.emitLocked("provider-event", payload, nil)
 			return nil
 		}
+		p.resumeInitSeen = true
 		// After binding, a later init on the same session with no admitted turn
 		// is Claude opening a turn itself. Before binding only an owned first
 		// input may produce init.
