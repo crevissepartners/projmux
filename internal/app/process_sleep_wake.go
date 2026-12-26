@@ -16,6 +16,10 @@ import (
 // one. A claim with a message or input still to take is left to wake itself.
 func (c *agentCommand) endSleepClaim(ctx context.Context, uid string) (bool, error) {
 	path := c.messagePaths.registryPath
+	// Only a detached claim can be a sleep: without one nothing else is read.
+	if claim, err := readDeferredClaim(c.deferredClaimPath(uid)); err != nil || !claim.Detached {
+		return false, nil
+	}
 	registry, err := c.loadRegistry()
 	if err != nil {
 		return false, err

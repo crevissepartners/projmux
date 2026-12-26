@@ -19,6 +19,20 @@ import (
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
+// Without a claim there is nothing to end, and nothing else is read: a resume
+// of an Agent that never slept needs no more of its command than before.
+func TestEndSleepClaimReadsNothingWithoutAClaim(t *testing.T) {
+	path := intmetadata.PathFor(t.TempDir())
+	command := &agentCommand{messagePaths: agentMessagePaths{registryPath: path},
+		loadRegistry: func() (coremetadata.Registry, error) {
+			t.Fatal("the Registry was read with no claim")
+			return coremetadata.Registry{}, nil
+		}}
+	if woke, err := command.endSleepClaim(context.Background(), "agent"); woke || err != nil {
+		t.Fatalf("end with no claim = %v, %v", woke, err)
+	}
+}
+
 // An explicit resume or relaunch ends the claim a sleep made, but not while the
 // claim has a message to wake for: that message would stay behind.
 func TestEndSleepClaimLeavesAClaimThatHasAMessage(t *testing.T) {
