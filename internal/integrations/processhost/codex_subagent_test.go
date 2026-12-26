@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,13 +137,9 @@ func TestCodexSubagentOutputDuringAnAwaitedReply(t *testing.T) {
 
 func TestCodexSubagentRequestsAreRefused(t *testing.T) {
 	c, _, log := codexStart(t, testHost(t, nil), "codex-subagent")
-	refused := make(chan SubagentRequest, len(codexSubagentRequests))
-	p := c.handle
-	p.mu.Lock()
-	config := p.launch.adapter.(CodexConfig)
-	config.SubagentRefused = func(kind SubagentRequest) { refused <- kind }
-	p.launch.adapter = config
-	p.mu.Unlock()
+	// Buffered past what is wanted, so that a repeated notice is counted.
+	refused := make(chan SubagentRequest, 4*len(codexSubagentRequests))
+	codexOnSubagentRefused(c, func(kind SubagentRequest) { refused <- kind })
 	if err := c.Turn(context.Background(), codexAuthority(c), "op1", "sub-requests"); err != nil {
 		t.Fatal(err)
 	}
@@ -183,13 +180,112 @@ func TestCodexSubagentRequestsAreRefused(t *testing.T) {
 			t.Errorf("%s answered %d times", request.method, answers[id])
 		}
 	}
-	kinds := map[SubagentRequest]int{}
-	for len(kinds) == 0 || len(refused) > 0 {
-		kinds[<-refused]++
-	}
 	want := map[SubagentRequest]int{SubagentRequestCommand: 1, SubagentRequestFileChange: 1, SubagentRequestPermissions: 1, SubagentRequestElicitation: 1, SubagentRequestOther: 3}
-	if !maps.Equal(kinds, want) {
-		t.Fatalf("refusals heard %v, want %v", kinds, want)
+	kinds := map[SubagentRequest]int{}
+	deadline := time.After(5 * time.Second)
+	for range codexSubagentRequests {
+		select {
+		case kind := <-refused:
+			kinds[kind]++
+		case <-deadline:
+			t.Fatalf("refusals heard %v, want %v", kinds, want)
+		}
+	}
+	if !maps.Equal(kinds, want) || len(refused) != 0 {
+		t.Fatalf("refusals heard %v and %d more, want %v", kinds, len(refused), want)
+	}
+}
+
+func codexOnSubagentRefused(c *CodexHandle, notice func(SubagentRequest)) {
+	p := c.handle
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	config := p.launch.adapter.(CodexConfig)
+	config.SubagentRefused = notice
+	p.launch.adapter = config
+}
+
+// A notice that does not return, such as one waiting on a locked log, holds up
+// neither the refusals nor the conversation.
+func TestCodexSubagentSlowNoticeDoesNotStall(t *testing.T) {
+	c, _, _ := codexStart(t, testHost(t, nil), "codex-subagent")
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	codexOnSubagentRefused(c, func(SubagentRequest) {
+		select {
+		case <-release:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	// The end of the conversation waits for a notice only so long.
+	defer func() {
+		stopping := time.Now()
+		stopResume(t, c.handle)
+		if took := time.Since(stopping); took > 2*time.Second {
+			t.Errorf("stop waited %s for a notice", took)
+		}
+	}()
+	started := time.Now()
+	if err := c.Turn(context.Background(), codexAuthority(c), "op1", "sub-requests"); err != nil {
+		t.Fatal(err)
+	}
+	s := observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn == "" })
+	if took := time.Since(started); s.State != "ready" || took > time.Second {
+		t.Fatalf("state %q after %s: %s", s.State, took, s.Failure)
+	}
+}
+
+// A notice that ends in time has ended once the exit is published.
+func TestCodexSubagentNoticeEndsBeforeTheExit(t *testing.T) {
+	c, _, _ := codexStart(t, testHost(t, nil), "codex-subagent")
+	var ended atomic.Int32
+	codexOnSubagentRefused(c, func(SubagentRequest) {
+		time.Sleep(100 * time.Millisecond)
+		ended.Add(1)
+	})
+	if err := c.Turn(context.Background(), codexAuthority(c), "op1", "sub-requests"); err != nil {
+		t.Fatal(err)
+	}
+	observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn == "" })
+	stopResume(t, c.handle)
+	if got := int(ended.Load()); got != len(codexSubagentRequests) {
+		t.Fatalf("%d of %d notices ended before the exit", got, len(codexSubagentRequests))
+	}
+}
+
+// A resume already names its thread, so a spawned thread's output ahead of the
+// answer is not held with the thread's own.
+func TestCodexSubagentOutputAheadOfTheResumeAnswer(t *testing.T) {
+	old, launch, _ := codexStart(t, testHost(t, nil), "codex-resume-subagent")
+	prior, err := old.Observe(launch.Binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := savedRecord(t, "codex", prior)
+	stopResume(t, old.handle)
+	h := testHost(t, func(_ *Transactions, l *Limits) { l.Events = 64 })
+	launch.Binding = resumedBinding()
+	launch.Binding.Host = h.instance
+	c, err := h.ResumeCodex(context.Background(), launch, codexSettings(), record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopResume(t, c.handle) })
+	waitResume(t, c.handle, func(s Snapshot) bool { return s.State == "ready" })
+}
+
+// Only thread/started names its thread in an object: another frame's extra field
+// of that name does not make a spawned thread's frame the thread's own.
+func TestCodexSubagentExtraThreadFieldStaysForeign(t *testing.T) {
+	c, _, _ := codexStart(t, testHost(t, nil), "codex-normal")
+	p := c.handle
+	adapter := p.adapter.(*codexAdapter)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	adapter.goalActive = true
+	err := adapter.consumeLocked(codexappserver.Notification{Method: "thread/goal/cleared", Params: json.RawMessage(`{"threadId":"child","thread":"child"}`)})
+	if err != nil || !adapter.goalActive {
+		t.Fatalf("a spawned thread cleared the goal: active %t, %v", adapter.goalActive, err)
 	}
 }
 

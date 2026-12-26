@@ -292,9 +292,10 @@ change them.
 projmux answers a command or file change approval with `decline`, a permission
 request with no permissions, an MCP elicitation with `decline`, and any other
 request with an error, so the spawned agent continues without what it asked for.
-No answer ever grants anything. Each refusal is recorded as an `agent.subagent`
-[diagnostic](operational-diagnostics.md#headless-codex-spawned-threads). A
-spawned agent inherits the approval policy of the Agent, so a policy that does
+No answer ever grants anything. projmux tries to record each refusal as an
+`agent.subagent`
+[diagnostic](operational-diagnostics.md#headless-codex-spawned-threads), without
+holding up the conversation for it. A spawned agent inherits the approval policy of the Agent, so a policy that does
 not ask leaves it nothing to ask. Its messages to the user are not shown.
 
 ## Reading its state

@@ -235,6 +235,10 @@ type codexAdapter struct {
 	goalReports    uint64          // goal notifications applied; guarded by p.mu
 	goalMarks      uint64          // reply marks handed out; guarded by p.mu
 	goalAwaited    codexGoalReply  // the goal reply still to be applied; guarded by p.mu
+	// expected is the thread a resume or transfer names, known before the answer
+	// commits it. It only tells a spawned thread's frames apart; guarded by p.mu.
+	expected       string
+	refusalNotices refusalNotices
 }
 
 func (cfg CodexConfig) clone() adapterConfig { cfg.Roots = slices.Clone(cfg.Roots); return cfg }
@@ -298,9 +302,11 @@ func (c *codexAdapter) initialize(ctx context.Context) error {
 			return err
 		}
 		expected = transfer.Source.Thread
+		c.expectThread(expected)
 		thread, err = c.client.ResumeThreadWithSettings(ctx, expected, c.p.launch.Command.Dir, cfg.Roots, cfg.Settings)
 	} else if record := c.p.launch.resume; record != nil {
 		expected = record.Session
+		c.expectThread(expected)
 		thread, err = c.client.ResumeThreadWithSettings(ctx, record.Session, c.p.launch.Command.Dir, cfg.Roots, cfg.Settings)
 	} else {
 		thread, err = c.client.StartThreadWithSettings(ctx, c.p.launch.Command.Dir, cfg.Roots, cfg.DeveloperInstructions, cfg.Settings)
@@ -659,6 +665,8 @@ func (c *codexAdapter) respond(ctx context.Context, a Authority, token Request, 
 	return nil
 }
 func (c *codexAdapter) readOutput() {
+	// The exit is published only after this returns.
+	defer c.closeRefusalNotices()
 	defer c.client.Close()
 	reading := true
 	for reading {
