@@ -91,6 +91,12 @@ func (s Service) applyUnlessMoved(read messagestore.Record, event coremessage.Ev
 		}
 		defer unlock()
 	}
+	return s.applyUnchanged(read, event)
+}
+
+// applyUnchanged applies an event only while the record is still the one that
+// was read.
+func (s Service) applyUnchanged(read messagestore.Record, event coremessage.Event) (messagestore.Record, bool, error) {
 	if unchanged, ok := s.Store.(interface {
 		ApplyUnchanged(messagestore.Record, coremessage.Event) (messagestore.Record, bool, error)
 	}); ok {

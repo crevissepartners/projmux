@@ -144,8 +144,7 @@ func (s Service) Status(ctx context.Context, ref string) (Receipt, error) {
 			err = store.ErrNotFound
 		}
 	} else if r.Adapter == "claude-coordination" {
-		private, statusErr := s.ClaudeStatus(ctx, route, r.Envelope.MessageRef)
-		r, err = s.ProjectClaudeDelivery(r, private, statusErr)
+		r, err = s.refreshClaude(ctx, route, r)
 	} else if r.Adapter == "codex-inbox" {
 		r, found, err = s.Store.Status(ref, s.clock())
 		if err == nil && !found {
@@ -166,6 +165,14 @@ func (s Service) Status(ctx context.Context, ref string) (Receipt, error) {
 	return ReceiptFor(r), nil
 }
 
+// refreshClaude projects what the provider knows of a record. A status read
+// holds no dispatch lock, so what it concludes is applied only while the record
+// is still the one that was judged.
+func (s Service) refreshClaude(ctx context.Context, route metadata.AgentRouteRef, r store.Record) (store.Record, error) {
+	private, statusErr := s.ClaudeStatus(ctx, route, r.Envelope.MessageRef)
+	return s.projectClaude(r, private, statusErr, s.applyUnlessMoved)
+}
+
 func PublicRoute(route metadata.AgentRouteRef) message.Route {
 	provider := ""
 	if route.Authority() != nil {
@@ -175,7 +182,17 @@ func PublicRoute(route metadata.AgentRouteRef) message.Route {
 		ActivationGeneration: route.Generation, Provider: provider, Incarnation: route.Incarnation()}
 }
 
+// ProjectClaudeDelivery records what a submit reported. The sender holds the
+// target's dispatch lock, so it applies at once.
 func (s Service) ProjectClaudeDelivery(record store.Record, private agentdelivery.Delivery, adapterErr error) (store.Record, error) {
+	return s.projectClaude(record, private, adapterErr, func(read store.Record, event message.Event) (store.Record, bool, error) {
+		return s.Store.Apply(read.Envelope.MessageRef, event)
+	})
+}
+
+func (s Service) projectClaude(record store.Record, private agentdelivery.Delivery, adapterErr error,
+	apply func(store.Record, message.Event) (store.Record, bool, error),
+) (store.Record, error) {
 	kind, reason, unknown := message.EventKind(""), private.Reason, private.Ambiguous
 	if private.MessageRef != "" && private.MessageRef != record.Envelope.MessageRef {
 		return record, nil
@@ -217,7 +234,7 @@ func (s Service) ProjectClaudeDelivery(record store.Record, private agentdeliver
 	if kind == "" {
 		return record, nil
 	}
-	updated, _, err := s.Store.Apply(record.Envelope.MessageRef, s.event(record, kind, reason, unknown))
+	updated, _, err := apply(record, s.event(record, kind, reason, unknown))
 	if err != nil {
 		return record, err
 	}

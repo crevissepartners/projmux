@@ -533,14 +533,17 @@ survive a reboot.
 While the provider is being stopped, a sender waits and its message is held until
 the Agent wakes. This includes the Agent's own notice sent from outside its
 provider, such as by a watcher. Operator input is refused with the reason
-`going-to-sleep` and nothing is written. `agent stop` and `delete` are accepted
+`going-to-sleep` and nothing is written; `agent question list` succeeds and
+lists no pending question. `agent stop` and `delete` are accepted
 throughout: they either stop the provider before the Agent goes to sleep or wait
 for the transition and then stop or delete as they do for any waiting Agent.
 
 A sleeping Agent holds a waiting claim, so `agent resume`, `agent relaunch` and
 moving it to another host are refused, as for any waiting Agent. Run
-`agent stop` first. One of these run while the Agent is still going to sleep
-waits for the claim and is then refused the same way.
+`agent stop` first. While the Agent is still going to sleep, a resume is
+refused because the Agent still has its host until the provider's end is
+recorded; after that and before the claim stands, it waits for the claim and is
+then refused the same way.
 
 A provider still running about four seconds after the stop, for example in a
 slow exit hook, is killed with its process group. The Agent still goes to sleep

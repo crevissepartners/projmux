@@ -98,21 +98,25 @@ func (s Service) ExecuteSend(ctx context.Context, req SendRequest, report func(R
 		}
 		return fmt.Errorf("%s: %s: %w", spelling, s.RouteRefusalPrefix("source", err), err)
 	}
+	// A sleeping Agent has no live route, yet its own notices (a CI watch, a
+	// question answer) must wake it. Only the claim gate inside Deferred can
+	// admit one; a send to anyone else keeps its refusal.
+	self := replyTo == "" && source.Metadata.UID == target.Metadata.UID
+	// Judged before any wait: a sender below the provider must not wait for the
+	// stop that ends it.
+	outside := self && runsOutsideProvider(registry, target.Metadata.UID)
+	own := func() (bool, error) {
+		return s.Deferred(ctx, registry, source, target, metadata.AgentRouteRef{}, messageRef, replyTo, req.Text, ttl, report)
+	}
 	sourceRoute, err := s.ResolveRoute(ctx, registry, source)
 	if err != nil {
-		// A sleeping Agent has no live route, yet its own notices (a CI watch, a
-		// question answer) must wake it. Only the claim gate inside Deferred can
-		// admit one; a send to anyone else keeps the refusal below.
-		if replyTo == "" && source.Metadata.UID == target.Metadata.UID {
-			own := func() (bool, error) {
-				return s.Deferred(ctx, registry, source, target, metadata.AgentRouteRef{}, messageRef, replyTo, req.Text, ttl, report)
-			}
+		if self {
 			if handled, deferredErr := own(); handled {
 				return deferredErr
 			}
 			// A notice is sent once: one that meets the Agent going to sleep
 			// waits for the claim and is judged again.
-			if runsOutsideProvider(registry, target.Metadata.UID) && s.passDispatch(ctx, registry, target) {
+			if outside && s.passDispatch(ctx, registry, target) {
 				if registry, err = s.LoadRegistry(); err != nil {
 					return s.registryError(err)
 				}
@@ -140,7 +144,7 @@ func (s Service) ExecuteSend(ctx context.Context, req SendRequest, report func(R
 	targetRoute, err := s.ResolveTarget(ctx, registry, target)
 	// A headless target refused now may be going to sleep: its owner holds the
 	// dispatch lock until the claim stands. Judge it once more after that.
-	if err != nil && s.passDispatch(ctx, registry, target) {
+	if err != nil && (!self || outside) && s.passDispatch(ctx, registry, target) {
 		if registry, err = s.LoadRegistry(); err != nil {
 			return s.registryError(err)
 		}
@@ -153,6 +157,13 @@ func (s Service) ExecuteSend(ctx context.Context, req SendRequest, report func(R
 			return err
 		}
 		if sourceRoute, err = s.ResolveRoute(ctx, registry, source); err != nil {
+			// The sender went to sleep in the wait: its own notice is judged
+			// against the claim, as when its route was gone from the start.
+			if self {
+				if handled, deferredErr := own(); handled {
+					return deferredErr
+				}
+			}
 			return sourceRefused(err)
 		}
 		if handled, deferredErr := s.Deferred(ctx, registry, source, target, sourceRoute, messageRef, replyTo, req.Text, ttl, report); handled {

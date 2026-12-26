@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/core/agentdelivery"
 	message "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	store "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
@@ -126,6 +127,93 @@ func TestOwnNoticeDuringATransitionWaitsForTheClaim(t *testing.T) {
 		case !hook && (err != nil || len(f.judged) != 2):
 			t.Fatalf("detached sender: judged %v, err %v", f.judged, err)
 		}
+	}
+}
+
+// The sender's route can be resolved just before the stop and the target's
+// just after it: an Agent's own notice still waits for the claim.
+func TestOwnNoticeWhoseRouteGoesAfterTheSenderCheckWaitsForTheClaim(t *testing.T) {
+	parent, _, err := localipc.Process(os.Getppid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hook := range []bool{false, true} {
+		f := newTransitionSend(t)
+		f.sourceRoutes = 1
+		if hook {
+			f.registry.Panes[1].Status.Activation.Process = &metadata.ProcessActivation{Child: parent}
+		}
+		err := f.send("uid:agent-original", "uid:agent-original")
+		switch {
+		case hook && (err == nil || len(f.judged) != 1):
+			t.Fatalf("sender below the provider: judged %v, err %v", f.judged, err)
+		case !hook && (err != nil || len(f.judged) != 2):
+			t.Fatalf("detached sender: judged %v, err %v", f.judged, err)
+		}
+	}
+}
+
+// A status read whose provider closed under it never ends a record the sleeping
+// owner has not handed to any provider.
+func TestStatusReadFailureLeavesARecordOfAnAgentGoingToSleep(t *testing.T) {
+	for _, mode := range []string{"before the hold", "after the hold"} {
+		s, r := receiptFixture(t)
+		disk := s.Store.(interface {
+			HoldUnsubmitted(message.Route, string, time.Time) error
+			LockTargetDispatch(string, time.Duration) (func(), error)
+		})
+		unlock, err := disk.LockTargetDispatch(r.Envelope.Target.AgentUID, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := message.StateAccepted
+		s.ClaudeStatus = func(context.Context, metadata.AgentRouteRef, string) (agentdelivery.Delivery, error) {
+			if mode == "after the hold" {
+				if err := disk.HoldUnsubmitted(r.Envelope.Target, "target-awaiting-resume", s.clock()); err != nil {
+					t.Fatal(err)
+				}
+				unlock()
+			}
+			return agentdelivery.Delivery{}, errors.New("provider closed")
+		}
+		if mode == "after the hold" {
+			want = message.StateHeld
+		}
+		got, err := s.refreshClaude(context.Background(), metadata.AgentRouteRef{}, r)
+		stored, _, getErr := s.Store.Get(r.Envelope.MessageRef)
+		if err != nil || getErr != nil || got.Delivery.State != want || stored.Delivery.State != want {
+			t.Fatalf("%s: returned %+v, stored %+v, %v %v", mode, got.Delivery, stored.Delivery, err, getErr)
+		}
+		if mode == "before the hold" {
+			unlock()
+		}
+	}
+}
+
+// A sender that gives up waiting for the dispatch lock never ends a record the
+// sleeping owner holding that lock has meanwhile taken over.
+func TestGivingUpOnTheDispatchLockLeavesAHeldRecord(t *testing.T) {
+	s, r := receiptFixture(t)
+	disk := s.Store.(interface {
+		HoldUnsubmitted(message.Route, string, time.Time) error
+		LockTargetDispatch(string, time.Duration) (func(), error)
+	})
+	target := metadata.Agent{Metadata: metadata.ObjectMeta{UID: r.Envelope.Target.AgentUID}}
+	target.Spec.Provider = "claude"
+	unlock, err := disk.LockTargetDispatch(target.Metadata.UID, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if err := disk.HoldUnsubmitted(r.Envelope.Target, "target-awaiting-resume", s.clock()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	got, err := s.DeliverOrHold(ctx, r, target, metadata.AgentRouteRef{}, r.Envelope, nil, nil)
+	stored, _, getErr := s.Store.Get(r.Envelope.MessageRef)
+	if !errors.Is(err, context.DeadlineExceeded) || getErr != nil || got.Delivery.State != message.StateHeld || stored.Delivery.State != message.StateHeld {
+		t.Fatalf("returned %+v, stored %+v, %v %v", got.Delivery, stored.Delivery, err, getErr)
 	}
 }
 

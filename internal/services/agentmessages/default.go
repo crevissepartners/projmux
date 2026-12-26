@@ -171,7 +171,9 @@ func (s Service) DeliverOrHold(ctx context.Context, r store.Record, a metadata.A
 		}
 		unlock, err := lock()
 		if err != nil {
-			failed, _, applyErr := s.Store.Apply(r.Envelope.MessageRef, s.event(r, message.EventFail, "provider-prewrite-refused", false))
+			// The wait was for the lock, so a sleeping owner may have held the
+			// record meanwhile; then it stays held for the claim.
+			failed, _, applyErr := s.applyUnchanged(r, s.event(r, message.EventFail, "provider-prewrite-refused", false))
 			if applyErr != nil {
 				return r, fmt.Errorf("keep send order to the target: %w", errors.Join(err, applyErr))
 			}

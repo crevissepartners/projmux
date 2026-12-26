@@ -77,11 +77,12 @@ func (s *Store) LockTargetDispatch(agentUID string, wait time.Duration) (func(),
 	return s.lockTarget("dispatch", agentUID, wait)
 }
 
-// HasTargetDispatch reports whether the target's dispatch lock was ever taken.
-// Without the lock file nobody holds it, and asking creates nothing.
+// HasTargetDispatch reports whether the target's dispatch lock may have been
+// taken. Only a lock file known to be absent means nobody holds it; asking
+// creates nothing.
 func (s *Store) HasTargetDispatch(agentUID string) bool {
 	_, err := os.Stat(s.targetLockPath("dispatch", agentUID))
-	return err == nil
+	return !errors.Is(err, os.ErrNotExist)
 }
 
 func (s *Store) targetLockPath(kind, agentUID string) string {

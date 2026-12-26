@@ -28,15 +28,21 @@ func SleepInProgress(registryPath string, registry coremetadata.Registry, uid st
 	if err != nil || ProcessIdentityAbsent(activation.HostProcess, read) {
 		return false
 	}
-	if record, err := ReadDeferredClaim(DeferredClaimPath(registryPath, uid)); err != nil || DeferredClaimLive(record) {
+	// This is read by previews, so it creates nothing: without the lock file
+	// no owner ever held it.
+	messages := messagestore.NewStore(filepath.Dir(filepath.Dir(registryPath)))
+	if !messages.HasTargetDispatch(uid) {
 		return false
 	}
-	unlock, err := messagestore.NewStore(filepath.Dir(filepath.Dir(registryPath))).LockTargetDispatch(uid, time.Millisecond)
-	if err != nil {
-		return true
+	unlock, err := messages.LockTargetDispatch(uid, time.Millisecond)
+	if err == nil {
+		unlock()
+		return false
 	}
-	unlock()
-	return false
+	// The claim is read after the lock: an owner publishes it before it unlocks,
+	// so a false answer never hides a claim published meanwhile.
+	record, err := ReadDeferredClaim(DeferredClaimPath(registryPath, uid))
+	return err == nil && !DeferredClaimLive(record)
 }
 
 // awaitAnotherSleep waits while another owner puts uid to sleep, so that a

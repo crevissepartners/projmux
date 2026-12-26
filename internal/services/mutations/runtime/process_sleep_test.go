@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -225,6 +226,36 @@ func TestStopEndsAClaimPublishedAfterItWasAccepted(t *testing.T) {
 	err = stopper.StopExact(context.Background(), running, running.Agents[0].Clone(), running.Panes[0].Clone())
 	if err != nil || ended != 1 || !stopper.ClaimReleased {
 		t.Fatalf("stop with a late claim = %v, claim stops %d", err, ended)
+	}
+}
+
+// The sleep question is asked by previews: with no dispatch lock it creates
+// none, whether it answers for a resume or for a Running Agent.
+func TestSleepInProgressCreatesNoFile(t *testing.T) {
+	reg, _, pane := stopFixture()
+	activation := *pane.Status.Activation.Process
+	writeStopWait(&reg)
+	state := t.TempDir()
+	path := filepath.Join(state, "metadata", "registry.json")
+	if err := WriteProcessRetirement(path, activation, reg.Panes[0].Status.LastTermination); err != nil {
+		t.Fatal(err)
+	}
+	files := func() (out []string) {
+		if err := filepath.WalkDir(state, func(name string, _ fs.DirEntry, err error) error {
+			out = append(out, name)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	alive := func(int) (m.ProcessIdentity, int, error) { return activation.HostProcess, 1, nil }
+	before := files()
+	if SleepInProgress(path, reg, reg.Agents[0].Metadata.UID, alive) {
+		t.Fatal("no lock file is no sleep")
+	}
+	if after := files(); !slices.Equal(before, after) {
+		t.Fatalf("files %v, then %v", before, after)
 	}
 }
 
