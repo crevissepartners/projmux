@@ -162,8 +162,21 @@ type processOwnedWait struct {
 }
 
 // run starts trigger with end, then owns the Wait until ctx ends or the child
-// exits.
+// exits. An owner that put its idle provider to sleep goes on to own the Wait
+// of the generation that wakes it.
 func (w processOwnedWait) run(ctx context.Context, end context.CancelFunc, trigger processOwnerTrigger, stderr io.Writer) error {
+	for {
+		next, err := w.runGeneration(ctx, end, trigger, stderr)
+		if next == nil {
+			return err
+		}
+		w, trigger = *next, nil
+	}
+}
+
+// runGeneration owns one generation's Wait. A non-nil processOwnedWait is the
+// woken generation that follows a sleep.
+func (w processOwnedWait) runGeneration(ctx context.Context, end context.CancelFunc, trigger processOwnerTrigger, stderr io.Writer) (*processOwnedWait, error) {
 	if w.owner.stopRecorder == nil {
 		_, w.owner.stopRecorder = newProcessOwnerStop(ctx, w.owner.registryPath, w.binding)
 	}
@@ -175,12 +188,18 @@ func (w processOwnedWait) run(ctx context.Context, end context.CancelFunc, trigg
 			trigger(end)
 		}
 	}
+	sleeper, watch := w.startWatch(ctx)
 	snapshot, waitErr := w.owner.waitProcessAgentWithAttention(ctx, processSnapshotSynchronizer(w.changed, func(snapshot processhost.Snapshot) error {
 		if len(snapshot.Pending) > 0 {
 			return w.controls(context.WithoutCancel(ctx))
 		}
 		return nil
 	}), w.attention)
+	sleeping := watch != nil && watch.join()
+	if sleeping {
+		// sleep releases it sooner; every failed end releases it here.
+		defer watch.release()
+	}
 	// A closed authority still closes answer records and projects termination.
 	controlErr := w.controls(context.Background())
 	if errors.Is(controlErr, processhost.ErrClosed) || errors.Is(controlErr, processhost.ErrStale) {
@@ -191,19 +210,22 @@ func (w processOwnedWait) run(ctx context.Context, end context.CancelFunc, trigg
 			// Another process owns what follows; this owner's cleanup guidance
 			// would act on a generation it no longer holds.
 			if ended, ok := processOwnerEnded(w.owner.registryPath, w.binding, false, snapshot, err, stderr); ok {
-				return ended
+				return nil, ended
 			}
-			return fmt.Errorf("agent uid:%s generation %s: %w", w.binding.Agent, w.binding.Generation, err)
+			return nil, fmt.Errorf("agent uid:%s generation %s: %w", w.binding.Agent, w.binding.Generation, err)
 		}
 		if w.endedElsewhere {
 			if ended, ok := processOwnerEnded(w.owner.registryPath, w.binding, w.owner.waitRecorded, snapshot, err, stderr); ok {
-				return ended
+				return nil, ended
 			}
 		}
 		if w.fail != nil {
-			return w.fail(err)
+			return nil, w.fail(err)
 		}
-		return err
+		return nil, err
 	}
-	return processWaitExit(snapshot)
+	if exit := processWaitExit(snapshot); exit != nil || !sleeping {
+		return nil, exit
+	}
+	return sleeper.sleep(ctx, w, watch)
 }

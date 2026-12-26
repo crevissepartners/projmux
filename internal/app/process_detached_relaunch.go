@@ -183,7 +183,7 @@ func runProcessDetachedRelaunchOwner(conn net.Conn, encoder *json.Encoder, decod
 	}
 	life, cancel := processForegroundLifetime()
 	defer cancel()
-	life = (processOwnerLifetime{}).withContext(life)
+	life = newProcessIdleSleeper(command).withContext((processOwnerLifetime{}).withContext(life))
 	session := &processDetachedRelaunchSession{conn: conn, encoder: encoder, decoder: decoder, identity: identity, registryPath: req.RegistryPath}
 	session.timer = time.AfterFunc(processDetachedStartupTimeout, cancel)
 	defer session.timer.Stop()

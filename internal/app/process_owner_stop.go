@@ -27,9 +27,21 @@ type processForegroundCauseKey struct{}
 type processOwnerStopRecorder struct {
 	mu       sync.Mutex
 	recorded bool
-	binding  processhost.Binding
-	journal  *diagnostics.LifecycleRecorder
-	stderr   io.Writer
+	// asked stays set once a control Stop was admitted, so an owner that was
+	// putting its provider to sleep does not publish a waiting claim.
+	asked   bool
+	binding processhost.Binding
+	journal *diagnostics.LifecycleRecorder
+	stderr  io.Writer
+}
+
+func (r *processOwnerStopRecorder) stopAsked() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.asked
 }
 
 func newProcessOwnerStop(ctx context.Context, path string, binding processhost.Binding) (context.Context, *processOwnerStopRecorder) {
@@ -57,6 +69,7 @@ func (r *processOwnerStopRecorder) record(reason diagnostics.OwnerStopReason) {
 		return
 	}
 	r.mu.Lock()
+	r.asked = r.asked || reason == diagnostics.OwnerStopControl
 	if r.recorded {
 		r.mu.Unlock()
 		return

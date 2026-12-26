@@ -1,0 +1,194 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/crevissepartners/projmux/internal/config"
+	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/core/selector"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+)
+
+// processIdleDispatchWait is how long a due owner tries the target's dispatch
+// lock. A busy lock means a send is under way: the next round looks again.
+const processIdleDispatchWait = 20 * time.Millisecond
+
+// processIdleSleeper lets a detached owner stop its idle headless Claude
+// provider and wait, as a sleeping Agent, for the next input. The dispatch lock
+// of the Agent is held from the stop until the waiting claim stands, so a sender
+// never meets the moment in between.
+type processIdleSleeper struct {
+	agents *agentCommand
+	// after returns a channel that fires once period passed, and now reads the
+	// clock with its monotonic reading; tests replace both.
+	after func(period time.Duration) <-chan time.Time
+	now   func() time.Time
+}
+
+type processIdleSleeperKey struct{}
+
+func newProcessIdleSleeper(agents *agentCommand) *processIdleSleeper {
+	return &processIdleSleeper{agents: agents, after: time.After, now: time.Now}
+}
+
+func (s *processIdleSleeper) withContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, processIdleSleeperKey{}, s)
+}
+
+func processIdleSleeperFrom(ctx context.Context) *processIdleSleeper {
+	s, _ := ctx.Value(processIdleSleeperKey{}).(*processIdleSleeper)
+	return s
+}
+
+// setting is the configured idle time, zero when sleeping is off or unreadable.
+func (s *processIdleSleeper) setting() time.Duration {
+	if s.agents == nil || s.agents.controlPaths == nil {
+		return 0
+	}
+	paths, err := s.agents.controlPaths()
+	if err != nil {
+		return 0
+	}
+	after, err := config.LoadAgentIdleSleepFile(paths.AgentIdleSleepFile())
+	if err != nil {
+		return 0
+	}
+	return after
+}
+
+func processIdlePeriod(after time.Duration) time.Duration {
+	if after <= 0 {
+		return time.Minute
+	}
+	return min(max(after/10, time.Second), time.Minute)
+}
+
+type processIdleHandle interface {
+	StopIfIdle(processhost.Binding, int, time.Duration) (processhost.IdleReport, bool, error)
+}
+
+// processIdleWatch is the idle watch of one owned generation.
+type processIdleWatch struct {
+	quit, done chan struct{}
+	// stopped and unlock are written by the watch goroutine and read after done.
+	stopped bool
+	unlock  func()
+}
+
+// watch looks at the generation until it stops it or join ends the watch.
+func (s *processIdleSleeper) watch(ctx context.Context, handle processIdleHandle, binding processhost.Binding) *processIdleWatch {
+	w := &processIdleWatch{quit: make(chan struct{}), done: make(chan struct{})}
+	previous := s.now()
+	go func() {
+		defer close(w.done)
+		for {
+			period := processIdlePeriod(s.setting())
+			select {
+			case <-w.quit:
+				return
+			case <-ctx.Done():
+				return
+			case <-s.after(period):
+			}
+			now := s.now()
+			// A suspended machine adds wall time and no quiet time: that
+			// round is skipped.
+			jumped := now.Round(0).Sub(previous.Round(0))-now.Sub(previous) > period
+			previous = now
+			if after := s.setting(); !jumped && after > 0 && s.stop(w, handle, binding, after) {
+				return
+			}
+		}
+	}()
+	return w
+}
+
+// stop asks the host to stop the provider if it is idle, under the dispatch
+// lock. It keeps the lock only when the provider is stopping.
+func (s *processIdleSleeper) stop(w *processIdleWatch, handle processIdleHandle, binding processhost.Binding, after time.Duration) bool {
+	locker, ok := s.agents.messageStore.(interface {
+		LockTargetDispatch(string, time.Duration) (func(), error)
+	})
+	store, counts := s.agents.messageStore.(interface {
+		Unsettled(string, time.Time) (int, error)
+	})
+	if !ok || !counts {
+		return false
+	}
+	unlock, err := locker.LockTargetDispatch(binding.Agent, processIdleDispatchWait)
+	if err != nil {
+		return false
+	}
+	held, err := store.Unsettled(binding.Agent, s.agents.messageClock())
+	if err != nil {
+		held = -1
+	}
+	if _, stopped, err := handle.StopIfIdle(binding, held, after); err != nil || !stopped {
+		unlock()
+		return false
+	}
+	w.stopped, w.unlock = true, unlock
+	return true
+}
+
+// join ends the watch and reports whether it stopped the provider.
+func (w *processIdleWatch) join() bool {
+	close(w.quit)
+	<-w.done
+	return w.stopped
+}
+
+// release frees the dispatch lock a stop kept; it may be called twice.
+func (w *processIdleWatch) release() {
+	if w.unlock != nil {
+		w.unlock()
+		w.unlock = nil
+	}
+}
+
+// sleep turns the generation the watch stopped into a waiting claim and waits
+// for the next input. It returns the owned Wait of the woken generation; a nil
+// Wait with a nil error ends the owner normally.
+func (s *processIdleSleeper) sleep(ctx context.Context, stopped processOwnedWait, watch *processIdleWatch) (*processOwnedWait, error) {
+	defer watch.release()
+	// A Stop or the end of this owner that arrived during the stop wins.
+	if ctx.Err() != nil || stopped.owner.stopRecorder.stopAsked() {
+		return nil, nil
+	}
+	uid := stopped.binding.Agent
+	claim, err := s.agents.claimDeferredProcessAgent(ctx, processAgentResumeOptions{Agent: selector.Ref{Kind: coremetadata.KindAgent, UID: uid}})
+	if err != nil {
+		return nil, fmt.Errorf("agent uid:%s could not go to sleep and is offline; run `projmux agent resume uid:%s`: %w", uid, uid, err)
+	}
+	watch.release()
+	result, err := claim.WaitPeer(ctx)
+	if err != nil {
+		closeErr := claim.Close()
+		if result.Handle == nil && ctx.Err() != nil {
+			return nil, closeErr
+		}
+		return nil, errors.Join(err, closeErr)
+	}
+	changed, controls, attention, err := result.resumeSynchronization(s.agents.rebind.create)
+	if err != nil {
+		return nil, errors.Join(result.fail(err), claim.Close())
+	}
+	next := result.ownedWait(changed, controls, attention)
+	return &next, claim.Close()
+}
+
+// startWatch watches the generations that may sleep: headless Claude only.
+func (w processOwnedWait) startWatch(ctx context.Context) (*processIdleSleeper, *processIdleWatch) {
+	sleeper := processIdleSleeperFrom(ctx)
+	if sleeper == nil || w.owner.Provider != aiModeClaude || processOwnerMode(ctx) != processHostOwnerDetached {
+		return nil, nil
+	}
+	handle, ok := w.owner.Handle.(processIdleHandle)
+	if !ok {
+		return nil, nil
+	}
+	return sleeper, sleeper.watch(ctx, handle, w.binding)
+}

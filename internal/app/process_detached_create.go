@@ -240,6 +240,13 @@ func runProcessDetachedEntry(route string, command *createCommand, resume *agent
 	life, cancel := processForegroundLifetime()
 	life = (processOwnerLifetime{}).withContext(life)
 	defer cancel()
+	// A sleeping create wakes through the resume command, in the same context.
+	if resume != nil {
+		if req.Context != nil {
+			resume.bindProcessResumeContext(command, *req.Context)
+		}
+		life = newProcessIdleSleeper(resume).withContext(life)
+	}
 	// Cancellation is a startup transaction until the caller commits. Closing
 	// the handshake or reaching its deadline rolls back only this new generation.
 	startup := life
