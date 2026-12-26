@@ -89,6 +89,8 @@ func assertLifecyclePair(t *testing.T, lines []lifecycleCLILine, operation, targ
 // A headless Agent's own commands name it as the actor; a shell that is no
 // Agent's says only that no Agent ancestor was found.
 func TestAgentLifecycleActorActualCLI(t *testing.T) {
+	// Named here so the fixture inventory lists this file as a consumer.
+	copiedCLI(t, "PMX_TEST_CLI")
 	f := deferredResumeCLIFixture(t, aiModeClaude)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
