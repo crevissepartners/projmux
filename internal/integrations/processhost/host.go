@@ -215,7 +215,12 @@ type Snapshot struct {
 	Resume                                    *ResumeHistory
 	Compaction                                *Compaction
 	ownerStopped                              bool
+	sleeping                                  bool
 }
+
+// GoingToSleep reports a provider that StopIfIdle stopped and that has not yet
+// ended.
+func (s Snapshot) GoingToSleep() bool { return s.sleeping && s.State == "stopping" }
 
 // Event carries host-local sequence and exact binding; Raw is bounded by the
 // frame limit, and a longer Claude line leaves only its dropped marker. A gap
@@ -793,7 +798,7 @@ func (p *Handle) requestIDsLocked() []string {
 }
 
 func (p *Handle) snapshotLocked() Snapshot {
-	s := Snapshot{ownerStopped: p.ownerStopped, Provider: p.launch.provider, Binding: p.launch.Binding, State: p.state, Session: p.session, Connection: p.connection, Turn: p.turn, MessageReservation: p.messageReservation, PID: p.pid, SupervisorPID: p.supervisorPID, Sequence: p.seq, Failure: p.failure, Diagnostic: string(p.diagnostics)}
+	s := Snapshot{ownerStopped: p.ownerStopped, sleeping: p.sleeping, Provider: p.launch.provider, Binding: p.launch.Binding, State: p.state, Session: p.session, Connection: p.connection, Turn: p.turn, MessageReservation: p.messageReservation, PID: p.pid, SupervisorPID: p.supervisorPID, Sequence: p.seq, Failure: p.failure, Diagnostic: string(p.diagnostics)}
 	if p.exit != nil {
 		e := *p.exit
 		s.Exit = &e

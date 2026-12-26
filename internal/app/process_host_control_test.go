@@ -11,9 +11,11 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -306,6 +308,32 @@ func TestClaudeProcessHostLeaseBusyIsRetryableWithoutAdoption(t *testing.T) {
 	}
 	if err = closeNext(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The generation and session going to sleep answer busy by name, to the command
+// and to the SDK alike. Another generation stays stale.
+func TestProcessForegroundNamesGoingToSleep(t *testing.T) {
+	peer, _, err := localipc.Process(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse := func(cause error) processForegroundResult {
+		return controlProcessForeground(context.Background(), peer, processForegroundRequest{},
+			func(context.Context, processhost.Authority) error { return cause },
+			func() error { t.Fatal("refused request was applied"); return nil })
+	}
+	result := refuse(processhost.ErrClaudeGoingToSleep)
+	for name, err := range map[string]error{
+		"command": processTurnAcceptance(result),
+		"sdk":     mutationruntime.ProcessTurnAcceptance(mutationruntime.ProcessTurnResponse{Busy: result.Busy, Stale: result.Stale, BusyReason: result.BusyReason}),
+	} {
+		if !errors.Is(err, processhost.ErrBusy) || !strings.Contains(err.Error(), "going-to-sleep") {
+			t.Fatalf("%s while going to sleep = %v", name, err)
+		}
+	}
+	if result = refuse(processhost.ErrStale); !result.Stale || result.Busy {
+		t.Fatalf("another generation = %+v", result)
 	}
 }
 

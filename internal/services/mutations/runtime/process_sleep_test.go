@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -65,6 +66,52 @@ func TestStopAwaitingASleepRefusesAReplacedGeneration(t *testing.T) {
 	err = stopper.StopExact(context.Background(), sleeping, sleeping.Agents[0].Clone(), sleeping.Panes[0].Clone())
 	if !errors.Is(err, processhost.ErrStale) || stops != 0 {
 		t.Fatalf("stop of a replaced generation = %v, stop requests %d", err, stops)
+	}
+}
+
+// A provider that ended its sleep stop before its Wait was recorded refuses the
+// Stop. The Stop waits for that Wait and then ends the claim.
+func TestStopWaitsForTheWaitOfASleepingProvider(t *testing.T) {
+	running, agent, pane := stopFixture()
+	activation := *pane.Status.Activation.Process
+	offline := running.Clone()
+	writeStopWait(&offline)
+	state := t.TempDir()
+	path := filepath.Join(state, "metadata", "registry.json")
+	if err := WriteProcessRetirement(path, activation, offline.Panes[0].Status.LastTermination); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := messagestore.NewStore(state).LockTargetDispatch(agent.Metadata.UID, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(unlock)
+	defer release()
+	// The Wait is recorded some reads after the refusal, then the sleep ends
+	// and its owner with it.
+	loads, ended := 0, false
+	stopper := ProcessAgentStopper{RegistryPath: path,
+		ReadIdentity: func(int) (m.ProcessIdentity, int, error) {
+			if ended {
+				return m.ProcessIdentity{}, 0, localipc.ErrProcessAbsent
+			}
+			return activation.HostProcess, 1, nil
+		},
+		Load: func() (m.Registry, error) {
+			if loads++; loads < 4 {
+				return running.Clone(), nil
+			}
+			if loads > 5 {
+				ended = true
+				release()
+			}
+			return offline.Clone(), nil
+		},
+		CallStop: func(context.Context, m.Registry, m.Agent) error { return processhost.ErrStale },
+	}
+	err = stopper.StopExact(context.Background(), running, running.Agents[0].Clone(), running.Panes[0].Clone())
+	if err != nil || !ended {
+		t.Fatalf("stop of a provider ending for sleep = %v after %d reads", err, loads)
 	}
 }
 

@@ -37,6 +37,42 @@ func SleepInProgress(registryPath string, registry coremetadata.Registry, uid st
 	return false
 }
 
+// leftBySleep reports the Offline generation a sleep left of the given Pane,
+// waiting while its Wait is not recorded yet and the dispatch lock is held.
+func (s *ProcessAgentStopper) leftBySleep(ctx context.Context, uid string, pane coremetadata.Pane) (coremetadata.Registry, coremetadata.Agent, coremetadata.Pane, bool) {
+	ticker := time.NewTicker(ProcessAgentStopPoll)
+	defer ticker.Stop()
+	for {
+		// The lock is probed before the read: a free lock then a Running
+		// Registry is a failure that no sleep explains.
+		unlock, lockErr := messagestore.NewStore(filepath.Dir(filepath.Dir(s.RegistryPath))).LockTargetDispatch(uid, time.Millisecond)
+		if lockErr == nil {
+			unlock()
+		}
+		later, err := s.Load()
+		if err != nil {
+			break
+		}
+		agent, found := later.Agent(uid)
+		current, ok := later.Pane(pane.Metadata.UID)
+		if !found || !ok || current.Status.ProcessSession == nil || current.Status.ProcessSession.Binding != pane.Status.ProcessSession.Binding {
+			break
+		}
+		if agent.Status.Phase == coremetadata.PhaseOffline {
+			record, recordErr := ReadDeferredClaim(DeferredClaimPath(s.RegistryPath, uid))
+			if (recordErr == nil && DeferredClaimLive(record)) || SleepInProgress(s.RegistryPath, later, uid, s.identityReader()) {
+				return later, agent.Clone(), current.Clone(), true
+			}
+			break
+		}
+		if lockErr == nil || ctx.Err() != nil {
+			break
+		}
+		<-ticker.C
+	}
+	return coremetadata.Registry{}, coremetadata.Agent{}, coremetadata.Pane{}, false
+}
+
 // afterSleeps lets every Agent of a delete that is going to sleep reach its
 // claim before the delete judges it. It runs outside the Registry lock.
 func (d *ProcessAgentDeleter) afterSleeps(registry coremetadata.Registry, plan DeletePlan) (coremetadata.Registry, error) {

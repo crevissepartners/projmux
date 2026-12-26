@@ -244,7 +244,8 @@ func testDetachedClaudeIdleSleepCycles(t *testing.T) {
 	patched := patchFixtureAll(t, string(raw), "'subtype':'init',", "'subtype':'init','model':'stub-model','permissionMode':'default',") + `
 at=lambda name: os.path.exists(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],name))
 if at('hang-at-eof'):
-  import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); time.sleep(60)
+  import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN)
+  open(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'at-eof'),'w').close(); time.sleep(60)
 if at('crash-at-eof'): os._exit(7)
 `
 	if err = os.WriteFile(script, []byte(patched), 0600); err != nil {
@@ -376,6 +377,51 @@ if at('crash-at-eof'): os._exit(7)
 		claim, err := mutationruntime.ReadDeferredClaim(claimPath)
 		return err == nil && !mutationruntime.DeferredClaimLive(claim)
 	})
+
+	// While the provider still runs through its stop for sleep.
+	marker := filepath.Join(f.root, "at-eof")
+	// hanging returns once the provider that trigger runs has begun a stop for
+	// sleep that only a kill finishes.
+	hanging := func(trigger func()) {
+		t.Helper()
+		_ = os.Remove(marker)
+		flag("hang-at-eof", true)
+		trigger()
+		processCLIUntil(t, ctx, func() bool { _, err := os.Stat(marker); return err == nil })
+		flag("hang-at-eof", false)
+	}
+	resume := func() {
+		detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
+	}
+	noClaim := func(after string) {
+		t.Helper()
+		// The owner ends with the generation; a claim it published would stand.
+		time.Sleep(500 * time.Millisecond)
+		claim, err := mutationruntime.ReadDeferredClaim(claimPath)
+		if err == nil && mutationruntime.DeferredClaimLive(claim) {
+			t.Fatalf("claim after %s: %+v", after, claim)
+		}
+	}
+	hanging(resume)
+	out, err := exec.CommandContext(ctx, f.binary, "agent", "turn", "interrupt", first.ref, "--via", "cli-test").CombinedOutput()
+	if err == nil || !bytes.Contains(out, []byte("going-to-sleep")) {
+		t.Fatalf("interrupt while going to sleep: %v %s", err, out)
+	}
+	// The Agent's own notice from outside its provider waits for the claim.
+	out, err = exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", first.ref, "--message-ref", "own-notice", "--", "watch ended").CombinedOutput()
+	if err != nil {
+		t.Fatalf("own notice while going to sleep: %v %s", err, out)
+	}
+	processCLIUntil(t, ctx, func() bool {
+		record, found, err := store.Get("own-notice")
+		return err == nil && found && record.Delivery.State == coremessage.StateDelivered
+	})
+	hanging(func() {})
+	detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
+	noClaim("a stop during the stop for sleep")
+	hanging(resume)
+	detachedResumeCLI(t, ctx, f, "delete", "agent", first.ref, "--yes")
+	noClaim("a delete during the stop for sleep")
 }
 
 func TestDetachedProcessResumeClaimStopWithoutChildCLI(t *testing.T) {

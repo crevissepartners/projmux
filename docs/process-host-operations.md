@@ -531,9 +531,11 @@ Codex Agents and tmux Agents are never put to sleep. A sleeping Agent does not
 survive a reboot.
 
 While the provider is being stopped, a sender waits and its message is held until
-the Agent wakes. Operator input is refused with the reason `going-to-sleep` and
-nothing is written. `agent stop` and `delete` wait for the transition and then
-stop or delete as they do for any waiting Agent.
+the Agent wakes. This includes the Agent's own notice sent from outside its
+provider, such as by a watcher. Operator input is refused with the reason
+`going-to-sleep` and nothing is written. `agent stop` and `delete` are accepted
+throughout: they either stop the provider before the Agent goes to sleep or wait
+for the transition and then stop or delete as they do for any waiting Agent.
 
 A provider still running about four seconds after the stop, for example in a
 slow exit hook, is killed with its process group. The Agent still goes to sleep

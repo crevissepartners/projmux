@@ -168,15 +168,11 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 			return err
 		}
 		if err := s.stop(ctx, reg, agent, explicit); err != nil {
-			// An owner going to sleep closes its control socket with its Wait.
-			// Once that Wait is recorded, stop what it left instead.
-			later, loadErr := s.Load()
-			if loadErr == nil {
-				p, ok := later.Pane(pane.Metadata.UID)
-				a, exists := later.Agent(agent.Metadata.UID)
-				if ok && exists && a.Status.Phase == coremetadata.PhaseOffline && p.Status.ProcessSession != nil && p.Status.ProcessSession.Binding == pane.Status.ProcessSession.Binding && SleepInProgress(s.RegistryPath, later, agent.Metadata.UID, s.identityReader()) {
-					return s.stopExact(admission, later, a.Clone(), p.Clone(), explicit)
-				}
+			// An owner going to sleep refuses a Stop once its provider ended and
+			// closes its control socket with its Wait. Once that Wait is
+			// recorded, stop what it left instead.
+			if later, a, p, ok := s.leftBySleep(ctx, agent.Metadata.UID, pane); ok {
+				return s.stopExact(admission, later, a, p, explicit)
 			}
 			return err
 		}

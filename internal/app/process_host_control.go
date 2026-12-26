@@ -175,7 +175,12 @@ func controlProcessForeground(ctx context.Context, peer coremetadata.ProcessIden
 		return result
 	}
 	identity, _, err := localipc.Process(peer.PID)
-	if err != nil || identity != peer || current(ctx, request.Authority) != nil {
+	if err != nil || identity != peer {
+		return result
+	}
+	if err = current(ctx, request.Authority); errors.Is(err, processhost.ErrClaudeGoingToSleep) {
+		return processForegroundResult{Busy: true, BusyReason: processBusyReason(err)}
+	} else if err != nil {
 		return result
 	}
 	err = apply()
