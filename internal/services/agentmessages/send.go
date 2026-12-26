@@ -114,6 +114,20 @@ func (s Service) ExecuteSend(ctx context.Context, req SendRequest, report func(R
 		return deferredErr
 	}
 	targetRoute, err := s.ResolveTarget(ctx, registry, target)
+	// A headless target refused now may be going to sleep: its owner holds the
+	// dispatch lock until the claim stands. Judge it once more after that.
+	if err != nil && s.passDispatch(ctx, registry, target) {
+		if registry, err = s.LoadRegistry(); err != nil {
+			return s.registryError(err)
+		}
+		if target, err = s.ResolveAgent(ctx, registry, req.Target, spelling); err != nil {
+			return err
+		}
+		if handled, deferredErr := s.Deferred(ctx, registry, source, target, sourceRoute, messageRef, replyTo, req.Text, ttl, report); handled {
+			return deferredErr
+		}
+		targetRoute, err = s.ResolveTarget(ctx, registry, target)
+	}
 	if err != nil {
 		if replyTo != "" {
 			err = fmt.Errorf("%s: %s: %w; %w", spelling, s.RouteRefusalPrefix("target", err), err,
