@@ -24,16 +24,17 @@ const processIdleDispatchWait = 20 * time.Millisecond
 // never meets the moment in between.
 type processIdleSleeper struct {
 	agents *agentCommand
-	// after returns a channel that fires once period passed, and now reads the
-	// clock with its monotonic reading; tests replace both.
-	after func(period time.Duration) <-chan time.Time
-	now   func() time.Time
+	// after returns a channel that fires once period passed, now reads the
+	// clock with its monotonic reading and wall without it; tests replace all
+	// three.
+	after     func(period time.Duration) <-chan time.Time
+	now, wall func() time.Time
 }
 
 type processIdleSleeperKey struct{}
 
 func newProcessIdleSleeper(agents *agentCommand) *processIdleSleeper {
-	return &processIdleSleeper{agents: agents, after: time.After, now: time.Now}
+	return &processIdleSleeper{agents: agents, after: time.After, now: time.Now, wall: func() time.Time { return time.Now().Round(0) }}
 }
 
 func (s *processIdleSleeper) withContext(ctx context.Context) context.Context {
@@ -83,7 +84,7 @@ type processIdleWatch struct {
 // watch looks at the generation until it stops it or join ends the watch.
 func (s *processIdleSleeper) watch(ctx context.Context, handle processIdleHandle, binding processhost.Binding) *processIdleWatch {
 	w := &processIdleWatch{quit: make(chan struct{}), done: make(chan struct{})}
-	previous := s.now()
+	previous, previousWall := s.now(), s.wall()
 	go func() {
 		defer close(w.done)
 		for {
@@ -95,11 +96,11 @@ func (s *processIdleSleeper) watch(ctx context.Context, handle processIdleHandle
 				return
 			case <-s.after(period):
 			}
-			now := s.now()
+			now, wall := s.now(), s.wall()
 			// A suspended machine adds wall time and no quiet time: that
 			// round is skipped.
-			jumped := now.Round(0).Sub(previous.Round(0))-now.Sub(previous) > period
-			previous = now
+			jumped := wall.Sub(previousWall)-now.Sub(previous) > period
+			previous, previousWall = now, wall
 			if after := s.setting(); !jumped && after > 0 && s.stop(w, handle, binding, after) {
 				return
 			}

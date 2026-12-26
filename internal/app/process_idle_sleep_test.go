@@ -46,6 +46,7 @@ func newIdleSleepFixture(t *testing.T) *idleSleepFixture {
 	agents := &agentCommand{messageStore: f.store, controlPaths: func() (config.Paths, error) { return f.paths, nil }}
 	f.sleeper = newProcessIdleSleeper(agents)
 	f.sleeper.now = func() time.Time { return f.now }
+	f.sleeper.wall = func() time.Time { return f.now.Round(0).Add(f.step) }
 	f.sleeper.after = func(period time.Duration) <-chan time.Time {
 		f.waiting <- period
 		return f.round
@@ -128,7 +129,7 @@ func TestProcessIdleWatchFollowsTheSettingAndTheDispatchLock(t *testing.T) {
 	}
 
 	// A wall clock jump adds no quiet time.
-	f.now = f.now.Round(0).Add(time.Hour)
+	f.step = time.Hour
 	f.tick()
 	select {
 	case call := <-f.handle.calls:
