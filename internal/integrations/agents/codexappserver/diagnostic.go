@@ -24,7 +24,7 @@ func safeDiagnosticMethod(method string) string {
 	case "thread/inject_items", methodInitialize, methodInitialized, methodModelList, methodReviewStart,
 		methodThreadList, methodThreadLoadedList, methodThreadRead, methodThreadTurnsList, methodThreadStart,
 		methodThreadResume, methodThreadSettingsUpdate, methodTurnStart, methodTurnSteer, methodTurnInterrupt,
-		methodRemoteControlStatusRead:
+		methodRemoteControlStatusRead, methodThreadBackgroundTerminalsList:
 		return method
 	default:
 		return "unknown"

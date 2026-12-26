@@ -145,6 +145,13 @@ func NewBoundedWaitStore(stateDir string) *Store {
 	return store
 }
 
+// WithLockWait sets how long this view queues behind another holder, for a
+// caller with less time than the default.
+func (s *Store) WithLockWait(wait time.Duration) *Store {
+	s.lockWait = wait
+	return s
+}
+
 func NewStoreAt(path string) *Store {
 	return &Store{path: path, now: time.Now}
 }

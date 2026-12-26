@@ -239,6 +239,7 @@ type codexAdapter struct {
 	// commits it. It only tells a spawned thread's frames apart; guarded by p.mu.
 	expected       string
 	refusalNotices refusalNotices
+	idle           codexIdle // guarded by p.mu
 }
 
 func (cfg CodexConfig) clone() adapterConfig { cfg.Roots = slices.Clone(cfg.Roots); return cfg }
@@ -333,6 +334,8 @@ func (c *codexAdapter) initialize(ctx context.Context) error {
 		return fmt.Errorf("binding CAS: %w", err)
 	}
 	p.session, p.state = thread.ThreadID, "ready"
+	c.idle.sandbox, c.idle.approval = c.client.ThreadPermissions()
+	c.idle.touch()
 	p.emitLocked("ready", nil, nil)
 	c.awaitingReply = false
 	return c.drainReplyLocked()
@@ -665,8 +668,6 @@ func (c *codexAdapter) respond(ctx context.Context, a Authority, token Request, 
 	return nil
 }
 func (c *codexAdapter) readOutput() {
-	// The exit is published only after this returns.
-	defer c.closeRefusalNotices()
 	defer c.client.Close()
 	reading := true
 	for reading {
@@ -752,6 +753,7 @@ func (c *codexAdapter) consume(n codexappserver.Notification) error {
 	if p.state != "ready" && !(p.state == "starting" && c.awaitingReply) {
 		return nil
 	}
+	c.observeIdleLocked(n)
 	// A spawned thread is settled here, ahead of the bounded reply queue: what
 	// it sends must not fill the queue of the conversation.
 	if c.foreignThreadLocked(n) {

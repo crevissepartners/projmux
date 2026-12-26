@@ -33,10 +33,12 @@ type SleepBlocker struct {
 }
 
 // IdleReport is the owner's current judgment. IdleSince is zero while a turn
-// runs or when no activity has been observed.
+// runs or when no activity has been observed. Reason says, in fixed words, why
+// an unknown blocker is there; only Codex gives one.
 type IdleReport struct {
 	Blockers  []SleepBlocker `json:",omitempty"`
 	IdleSince time.Time      `json:",omitzero"`
+	Reason    string         `json:",omitempty"`
 }
 
 const (

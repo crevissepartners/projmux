@@ -573,6 +573,11 @@ func (p *Handle) readStatus(cmd *exec.Cmd, r, stdout, stderr *os.File, first cha
 	<-diagnosticDone
 	_ = stdout.Close()
 	_ = stderr.Close()
+	// Before the exit is published, and past the output's own drain budget:
+	// what an adapter still records is no part of the provider's output.
+	if adapter, ok := p.adapter.(interface{ closeRefusalNotices() }); ok {
+		adapter.closeRefusalNotices()
+	}
 	p.mu.Lock()
 	p.expireLocked()
 	p.stopAsyncQuestionTimerLocked()
