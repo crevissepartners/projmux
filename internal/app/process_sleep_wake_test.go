@@ -76,12 +76,17 @@ func TestEndSleepClaimLeavesAClaimThatHasAMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	command := &agentCommand{messageStore: store, messagePaths: agentMessagePaths{registryPath: path},
+		loadRegistry: func() (coremetadata.Registry, error) { return registry.Clone(), nil }}
+	// The owner publishes its claim before it holds what was accepted meanwhile.
+	woke, err := command.endSleepClaim(context.Background(), "agent")
+	if woke || !errors.Is(err, processhost.ErrBusy) {
+		t.Fatalf("end of a claim with a message not held yet = %v, %v", woke, err)
+	}
 	if _, _, err = store.Apply("message-held", coremessage.Event{Kind: coremessage.EventHold, ObservedAt: now, Reason: deferredHoldReason, MessageRef: "message-held", ConversationRef: "conversation-held", Target: held.Envelope.Target}); err != nil {
 		t.Fatal(err)
 	}
-	command := &agentCommand{messageStore: store, messagePaths: agentMessagePaths{registryPath: path},
-		loadRegistry: func() (coremetadata.Registry, error) { return registry.Clone(), nil }}
-	woke, err := command.endSleepClaim(context.Background(), "agent")
+	woke, err = command.endSleepClaim(context.Background(), "agent")
 	if woke || !errors.Is(err, processhost.ErrBusy) {
 		t.Fatalf("end of a claim with a held message = %v, %v", woke, err)
 	}
