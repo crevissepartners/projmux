@@ -92,8 +92,13 @@ func (s *ProcessAgentStopper) leftBySleep(ctx context.Context, uid string, pane 
 			break
 		}
 		if agent.Status.Phase == coremetadata.PhaseOffline {
+			// Asked before the claim is read, so a claim published meanwhile
+			// is not missed.
+			if SleepInProgress(s.RegistryPath, later, uid, s.identityReader()) {
+				return later, agent.Clone(), current.Clone(), true
+			}
 			record, recordErr := ReadDeferredClaim(DeferredClaimPath(s.RegistryPath, uid))
-			if (recordErr == nil && DeferredClaimLive(record)) || SleepInProgress(s.RegistryPath, later, uid, s.identityReader()) {
+			if recordErr == nil && DeferredClaimLive(record) {
 				return later, agent.Clone(), current.Clone(), true
 			}
 			break

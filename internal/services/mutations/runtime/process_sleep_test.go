@@ -259,6 +259,55 @@ func TestSleepInProgressCreatesNoFile(t *testing.T) {
 	}
 }
 
+// A Stop whose call was refused looks for what a sleep left. A claim published
+// while it looks, whether or not the owner has unlocked yet, is found.
+func TestStopFindsAClaimPublishedWhileItLooksForASleep(t *testing.T) {
+	for _, released := range []bool{false, true} {
+		reg, agent, pane := stopFixture()
+		activation := *pane.Status.Activation.Process
+		writeStopWait(&reg)
+		state := t.TempDir()
+		path := filepath.Join(state, "metadata", "registry.json")
+		if err := WriteProcessRetirement(path, activation, reg.Panes[0].Status.LastTermination); err != nil {
+			t.Fatal(err)
+		}
+		own, _, err := localipc.Process(os.Getpid())
+		if err != nil {
+			t.Fatal(err)
+		}
+		uid := agent.Metadata.UID
+		claimPath := DeferredClaimPath(path, uid)
+		if err := os.MkdirAll(filepath.Dir(claimPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		unlock, err := messagestore.NewStore(state).LockTargetDispatch(uid, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlock = sync.OnceFunc(unlock)
+		// The owner publishes while the Stop asks whether it still runs.
+		publish := func(int) (m.ProcessIdentity, int, error) {
+			record := DeferredClaimRecord{Version: 1, Nonce: "claim", Process: own, Detached: true, Agent: uid, Provider: "codex", Binding: pane.Status.ProcessSession.Binding, Thread: "thread"}
+			if err := WriteDeferredClaim(claimPath, record); err != nil {
+				t.Fatal(err)
+			}
+			if released {
+				unlock()
+			}
+			return activation.HostProcess, 1, nil
+		}
+		stopper := &ProcessAgentStopper{RegistryPath: path, ReadIdentity: publish,
+			Load: func() (m.Registry, error) { return reg.Clone(), nil }}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _, _, found := stopper.leftBySleep(ctx, uid, pane)
+		cancel()
+		unlock()
+		if !found {
+			t.Fatalf("released=%v: the Stop missed the claim", released)
+		}
+	}
+}
+
 // A sleep is in progress only while the recorded Wait's owner still runs and
 // the dispatch lock is held: neither a send nor a long-lived owner alone is one.
 func TestSleepInProgressNeedsTheOwnerAndTheDispatchLock(t *testing.T) {
