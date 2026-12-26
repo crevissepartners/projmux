@@ -192,7 +192,7 @@ func listenProcessHost(socket string) (*localipc.Listener, func(context.Context)
 
 func (s *claudeProcessService) serve(ctx context.Context) {
 	for {
-		conn, err := s.listener.Unix.AcceptUnix()
+		conn, err := acceptThroughClaudeShortage(s.listener.Unix)
 		if err != nil {
 			return
 		}

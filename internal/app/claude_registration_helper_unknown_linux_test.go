@@ -291,6 +291,31 @@ func (h *unknownHelper) touch(t *testing.T) {
 	})
 }
 
+// route is the helper's registration as a sender resolves it, and the socket a
+// delivery connects to.
+func (h *unknownHelper) route(t *testing.T) (coremetadata.AgentRouteRef, string) {
+	t.Helper()
+	reg := mustLoadClaudeIdleOwn(t, h.registryPath)
+	route, refusal := processClaudeRouteResolver(h.registryPath, h.host.proof)(reg, h.host.proof.Binding.Agent)
+	if refusal != "" {
+		t.Fatal(refusal)
+	}
+	target, ok := claudeadapter.TargetForRoute(route)
+	if !ok {
+		t.Fatal("route has no coordination target")
+	}
+	return route, claudeadapter.CoordinationSocket(h.registryPath, target)
+}
+
+// requireLease runs the whole probe a sender makes, past the readiness byte to
+// the coordination listener.
+func (h *unknownHelper) requireLease(t *testing.T, route coremetadata.AgentRouteRef) {
+	t.Helper()
+	if outcome, step := classifyClaudeRegistrationLeaseStep(h.registryPath, route); outcome != claudeProbeReady {
+		t.Fatalf("lease probe = %v at %v, want ready", outcome, step)
+	}
+}
+
 // ready asks the helper once whether it admits delivery now.
 func (h *unknownHelper) ready() (bool, error) {
 	conn, err := net.DialTimeout("unix", h.leaseSocket, time.Second)
@@ -451,8 +476,11 @@ func TestClaudeHelperStaysWhenLocalCheckFailsOnce(t *testing.T) {
 		}},
 		{"messaging socket lstat refused", func(t *testing.T, h *unknownHelper) { unreadable(t, h, h.inboxDir, 0o700) }},
 		{"host socket lstat refused", func(t *testing.T, h *unknownHelper) { unreadable(t, h, h.hostDir, 0o700) }},
-		// Not asked while it lasts: it cannot open what an answer needs.
+		// Not asked while it lasts: it cannot open what an answer needs. A peer
+		// that connects for delivery meanwhile must not cost the listener.
 		{"no free descriptor", func(t *testing.T, h *unknownHelper) {
+			route, coordination := h.route(t)
+			h.requireLease(t, route)
 			var old unix.Rlimit
 			if err := unix.Prlimit(h.cmd.Process.Pid, unix.RLIMIT_NOFILE, nil, &old); err != nil {
 				t.Skipf("prlimit: %v", err)
@@ -461,10 +489,17 @@ func TestClaudeHelperStaysWhenLocalCheckFailsOnce(t *testing.T) {
 			if err := unix.Prlimit(h.cmd.Process.Pid, unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: 0, Max: old.Max}, nil); err != nil {
 				t.Skipf("prlimit: %v", err)
 			}
+			peer, err := net.DialTimeout("unix", coordination, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
 			time.Sleep(held)
+			_ = peer.Close()
 			if err := unix.Prlimit(h.cmd.Process.Pid, unix.RLIMIT_NOFILE, &old, nil); err != nil {
 				t.Fatal(err)
 			}
+			h.requireStays(t, 0)
+			h.requireLease(t, route)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -754,5 +789,23 @@ func TestClaudeRealOwnerHelperStaysWhenOwnerCheckFailsOnce(t *testing.T) {
 	awaitClaudeHelperRecord(t, journal, diagnostics.ClaudeRegistrationEndedNotCurrent)
 	if event, _ := ended(); event.Classification != string(diagnostics.ClaudeRegistrationEvidenceHostAnswer) {
 		t.Fatalf("ended record = %+v, want the host answer named", event)
+	}
+}
+
+// A closed listener still ends the host's loop at once.
+func TestClaudeHelperHostServeEndsWhenClosed(t *testing.T) {
+	t.Parallel()
+	listener, err := localipc.Listen(filepath.Join(shortTempDomain(t), "host.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan struct{})
+	service := &claudeProcessService{listener: listener}
+	go func() { defer close(served); service.serve(context.Background()) }()
+	_ = listener.Close()
+	select {
+	case <-served:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the host loop outlived its listener")
 	}
 }

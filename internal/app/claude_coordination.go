@@ -468,7 +468,7 @@ func (s *claudeCoordinationServer) serve() {
 	defer close(s.done)
 	defer s.hub.close()
 	for {
-		conn, err := s.listener.Unix.AcceptUnix()
+		conn, err := acceptThroughClaudeShortage(s.listener.Unix)
 		if err != nil {
 			return
 		}

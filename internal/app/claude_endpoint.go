@@ -992,6 +992,19 @@ func claudeAcceptRanShort(err error) bool {
 		errors.Is(err, syscall.ENOBUFS) || errors.Is(err, syscall.ENOMEM)
 }
 
+// acceptThroughClaudeShortage keeps a serving listener through an accept that
+// ran short: a loop that ended there would never answer again, while its
+// process stays. A closed listener still ends it at once.
+func acceptThroughClaudeShortage(listener *net.UnixListener) (*net.UnixConn, error) {
+	for {
+		conn, err := listener.AcceptUnix()
+		if err == nil || !claudeAcceptRanShort(err) {
+			return conn, err
+		}
+		time.Sleep(claudeEndpointPollInterval)
+	}
+}
+
 // admitClaudeRegistration is the helper's one claim-and-record transaction.
 // Begin and Record commit together, so no helper ever publishes a claimed
 // registration without Ready. Every refusal is a *claudeRegistrationRefusal,
