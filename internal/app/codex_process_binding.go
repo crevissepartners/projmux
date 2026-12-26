@@ -131,6 +131,7 @@ func startProcessCodexConversation(ctx context.Context, host *processhost.Host, 
 	}
 	launch.Command.Env = processCodexLaunchEnv(launch, socket)
 	config.GoalNotice = processCodexGoalNotice(registryPath, launch.Binding)
+	config.SubagentRefused = processCodexSubagentRefused(registryPath, launch.Binding)
 	launch.Completion = &processhost.Completion{Cleanup: endpoint.close}
 	if transfer != nil {
 		endpoint.handle, err = host.TransferCodex(ctx, launch, config, *transfer)

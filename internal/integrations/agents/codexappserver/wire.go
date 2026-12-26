@@ -39,6 +39,11 @@ type wireServerResponse struct {
 	Result any             `json:"result"`
 }
 
+type wireServerRefusal struct {
+	ID    json.RawMessage `json:"id"`
+	Error wireError       `json:"error"`
+}
+
 type wireEnvelope struct {
 	Method string          `json:"method"`
 	ID     json.RawMessage `json:"id"`

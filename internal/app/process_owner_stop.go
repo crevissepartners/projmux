@@ -138,6 +138,16 @@ func processStartStdinEOF(ctx context.Context, end context.CancelFunc) {
 	processStdinEOFTrigger(end)
 }
 
+// processCodexSubagentRefused journals a spawned thread's refused request, under
+// the same journal and binding as the owner's other records.
+func processCodexSubagentRefused(registryPath string, binding processhost.Binding) func(processhost.SubagentRequest) {
+	logPath := filepath.Join(filepath.Dir(filepath.Dir(registryPath)), diagnostics.LogDirName, diagnostics.LogFileName)
+	journal := diagnostics.NewLifecycleRecorder(diagnostics.NewStore(logPath), binding.Operation, version.String(), diagnostics.MuxBackend())
+	return func(kind processhost.SubagentRequest) {
+		journal.RecordAgentSubagentRefusal(string(kind), binding.Agent, binding.Pane)
+	}
+}
+
 // processCodexGoalNotice journals a Codex goal that was left as it was, under
 // the same journal and binding as the owner's other records.
 func processCodexGoalNotice(registryPath string, binding processhost.Binding) func(processhost.GoalOperation, processhost.GoalCause) {
