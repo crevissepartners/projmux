@@ -507,7 +507,7 @@ func TestClaudeRefusalRecoveryAsksOnlyForTheFinalRefusal(t *testing.T) {
 			requireLookups(0, recoverySend(context.Background(), woken, recoverySender, o.uid), false)
 
 			// An operator send is refused the same way.
-			_, err := service.SendOperator(context.Background(), agentmessages.OperatorSendRequest{Client: "web", Target: "uid:" + o.uid, Payload: "text", TTL: time.Minute})
+			_, err := service.SendOperator(context.Background(), agentmessages.OperatorSendRequest{Client: "client-x", Target: "uid:" + o.uid, Payload: "text", TTL: time.Minute})
 			requireLookups(1, err, true)
 		})
 	}
