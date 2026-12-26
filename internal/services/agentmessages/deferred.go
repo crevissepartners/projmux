@@ -8,8 +8,11 @@ import (
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	runtime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
+	"os"
+	"slices"
 	"time"
 )
 
@@ -70,6 +73,47 @@ func (s Service) settledForSleep(ctx context.Context, r messagestore.Record, uid
 		return r, false, fmt.Errorf("hold message for the sleeping target: %w", err)
 	}
 	return held, true, nil
+}
+
+// applyUnlessMoved ends a record only while it is still the one that was
+// judged. A sleeping owner holds the target's dispatch lock while its records
+// move to the waiting claim: a busy lock leaves the record to a later read.
+func (s Service) applyUnlessMoved(read messagestore.Record, event coremessage.Event) (messagestore.Record, bool, error) {
+	if locker, ok := s.Store.(interface {
+		LockTargetDispatch(string, time.Duration) (func(), error)
+	}); ok {
+		unlock, err := locker.LockTargetDispatch(read.Envelope.Target.AgentUID, time.Millisecond)
+		if errors.Is(err, messagestore.ErrBusy) {
+			return read, false, nil
+		}
+		if err != nil {
+			return read, false, err
+		}
+		defer unlock()
+	}
+	if unchanged, ok := s.Store.(interface {
+		ApplyUnchanged(messagestore.Record, coremessage.Event) (messagestore.Record, bool, error)
+	}); ok {
+		return unchanged.ApplyUnchanged(read, event)
+	}
+	return s.Store.Apply(read.Envelope.MessageRef, event)
+}
+
+// runsOutsideProvider reports that this sender does not run below the provider
+// of the Agent. One below it, as an exit hook is, would wait for a stop that
+// ends only when the provider is killed. Ancestors that cannot all be read
+// decide for refusing.
+func runsOutsideProvider(registry coremetadata.Registry, uid string) bool {
+	pane, ambiguous := runtime.ProcessAgentPane(registry, uid)
+	if ambiguous || pane == nil {
+		return false
+	}
+	activation := pane.Status.Activation.Process
+	if activation == nil {
+		return true
+	}
+	chain, ended, err := localipc.ProcessAncestryEnded(os.Getpid())
+	return err == nil && ended && !slices.Contains(chain, activation.Child)
 }
 
 // passDispatch waits for the dispatch lock of a headless Claude target and

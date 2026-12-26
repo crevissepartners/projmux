@@ -122,7 +122,7 @@ func (s Service) Status(ctx context.Context, ref string) (Receipt, error) {
 		if r.HandoffObserved {
 			kind, reason, unknown = message.EventFail, "provider-handoff-outcome-unknown", true
 		}
-		return s.Store.Apply(r.Envelope.MessageRef, s.event(r, kind, reason, unknown))
+		return s.applyUnlessMoved(r, s.event(r, kind, reason, unknown))
 	}
 	if !ok {
 		r, _, err = stale("target-removed")

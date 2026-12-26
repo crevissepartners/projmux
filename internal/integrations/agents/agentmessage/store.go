@@ -385,6 +385,20 @@ func replyEnvelope(original coremessage.Envelope, messageRef, payload string, so
 }
 
 func (s *Store) Apply(messageRef string, event coremessage.Event) (Record, bool, error) {
+	return s.apply(messageRef, event, nil)
+}
+
+// ApplyUnchanged applies an event judged from read only while the record still
+// has the state and target that were read; otherwise it returns the record as
+// it is now.
+func (s *Store) ApplyUnchanged(read Record, event coremessage.Event) (Record, bool, error) {
+	return s.apply(read.Envelope.MessageRef, event, func(now Record) bool {
+		return now.Delivery.State == read.Delivery.State && now.Delivery.Reason == read.Delivery.Reason &&
+			now.HandoffObserved == read.HandoffObserved && now.Envelope.Target == read.Envelope.Target
+	})
+}
+
+func (s *Store) apply(messageRef string, event coremessage.Event, only func(Record) bool) (Record, bool, error) {
 	var out Record
 	var changed bool
 	err := s.withLock(func() error {
@@ -395,6 +409,10 @@ func (s *Store) Apply(messageRef string, event coremessage.Event) (Record, bool,
 		for i := range state.Records {
 			if state.Records[i].Envelope.MessageRef != messageRef {
 				continue
+			}
+			if only != nil && !only(state.Records[i]) {
+				out = state.Records[i]
+				return nil
 			}
 			next, didChange := coremessage.Reduce(state.Records[i].Delivery, state.Records[i].Envelope, event)
 			if didChange {

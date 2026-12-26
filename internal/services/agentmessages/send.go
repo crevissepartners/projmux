@@ -91,21 +91,45 @@ func (s Service) ExecuteSend(ctx context.Context, req SendRequest, report func(R
 	}
 	// Both static cells and both exact activation authorities are proved before
 	// accepting or dispatching a message. Refusals may read earlier reply receipts.
+	sourceRefused := func(err error) error {
+		if replyTo != "" {
+			return fmt.Errorf("%s: %s: %w; %w", spelling, s.RouteRefusalPrefix("source", err), err,
+				s.ReplyCorrelationRefusal(replyTo, "explicit-reply-source-route-stale"))
+		}
+		return fmt.Errorf("%s: %s: %w", spelling, s.RouteRefusalPrefix("source", err), err)
+	}
 	sourceRoute, err := s.ResolveRoute(ctx, registry, source)
 	if err != nil {
 		// A sleeping Agent has no live route, yet its own notices (a CI watch, a
 		// question answer) must wake it. Only the claim gate inside Deferred can
 		// admit one; a send to anyone else keeps the refusal below.
 		if replyTo == "" && source.Metadata.UID == target.Metadata.UID {
-			if handled, deferredErr := s.Deferred(ctx, registry, source, target, metadata.AgentRouteRef{}, messageRef, replyTo, req.Text, ttl, report); handled {
+			own := func() (bool, error) {
+				return s.Deferred(ctx, registry, source, target, metadata.AgentRouteRef{}, messageRef, replyTo, req.Text, ttl, report)
+			}
+			if handled, deferredErr := own(); handled {
 				return deferredErr
 			}
+			// A notice is sent once: one that meets the Agent going to sleep
+			// waits for the claim and is judged again.
+			if runsOutsideProvider(registry, target.Metadata.UID) && s.passDispatch(ctx, registry, target) {
+				if registry, err = s.LoadRegistry(); err != nil {
+					return s.registryError(err)
+				}
+				if target, err = s.ResolveAgent(ctx, registry, "uid:"+target.Metadata.UID, spelling); err != nil {
+					return err
+				}
+				source = target
+				if handled, deferredErr := own(); handled {
+					return deferredErr
+				}
+				_, err = s.ResolveRoute(ctx, registry, source)
+				if err == nil {
+					err = errors.New("source route changed while the Agent was going to sleep")
+				}
+			}
 		}
-		if replyTo != "" {
-			return fmt.Errorf("%s: %s: %w; %w", spelling, s.RouteRefusalPrefix("source", err), err,
-				s.ReplyCorrelationRefusal(replyTo, "explicit-reply-source-route-stale"))
-		}
-		return fmt.Errorf("%s: %s: %w", spelling, s.RouteRefusalPrefix("source", err), err)
+		return sourceRefused(err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -120,8 +144,16 @@ func (s Service) ExecuteSend(ctx context.Context, req SendRequest, report func(R
 		if registry, err = s.LoadRegistry(); err != nil {
 			return s.registryError(err)
 		}
-		if target, err = s.ResolveAgent(ctx, registry, req.Target, spelling); err != nil {
+		// The same two Agents are judged again, never another that took the
+		// name meanwhile, and the sender's route may have gone in the wait.
+		if target, err = s.ResolveAgent(ctx, registry, "uid:"+target.Metadata.UID, spelling); err != nil {
 			return err
+		}
+		if source, err = s.ResolveAgent(ctx, registry, "uid:"+source.Metadata.UID, spelling); err != nil {
+			return err
+		}
+		if sourceRoute, err = s.ResolveRoute(ctx, registry, source); err != nil {
+			return sourceRefused(err)
 		}
 		if handled, deferredErr := s.Deferred(ctx, registry, source, target, sourceRoute, messageRef, replyTo, req.Text, ttl, report); handled {
 			return deferredErr
