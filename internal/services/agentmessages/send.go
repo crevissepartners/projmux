@@ -92,6 +92,7 @@ func (s Service) ExecuteSend(ctx context.Context, req SendRequest, report func(R
 	// Both static cells and both exact activation authorities are proved before
 	// accepting or dispatching a message. Refusals may read earlier reply receipts.
 	sourceRefused := func(err error) error {
+		err = s.explainRefusal(ctx, registry, source, err)
 		if replyTo != "" {
 			return fmt.Errorf("%s: %s: %w; %w", spelling, s.RouteRefusalPrefix("source", err), err,
 				s.ReplyCorrelationRefusal(replyTo, "explicit-reply-source-route-stale"))
@@ -172,6 +173,7 @@ func (s Service) ExecuteSend(ctx context.Context, req SendRequest, report func(R
 		targetRoute, err = s.ResolveTarget(ctx, registry, target)
 	}
 	if err != nil {
+		err = s.explainRefusal(ctx, registry, target, err)
 		if replyTo != "" {
 			err = fmt.Errorf("%s: %s: %w; %w", spelling, s.RouteRefusalPrefix("target", err), err,
 				s.ReplyCorrelationRefusal(replyTo, "explicit-reply-target-route-stale"))

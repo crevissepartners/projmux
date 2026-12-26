@@ -70,6 +70,7 @@ func (s Service) executeOperatorSend(ctx context.Context, req OperatorSendReques
 	}
 	targetRoute, err := s.ResolveTarget(ctx, registry, target)
 	if err != nil {
+		err = s.explainRefusal(ctx, registry, target, err)
 		return fmt.Errorf("%s: %s: %w", spelling, s.RouteRefusalPrefix("target", err), err)
 	}
 	origin, err := message.OperatorOrigin(req.Client)

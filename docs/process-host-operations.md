@@ -412,12 +412,18 @@ anew, so the refusal says how to get there:
   uid:<agent>` and then `projmux agent resume uid:<agent> --detach -- <prompt>`.
   Stopping ends the session and loses the turn it is running. Run both from
   outside that Agent's own session, because the stop ends it.
+  Before stopping, check that the provider is still enabled and the Agent's
+  working directory exists. A resume needs both, and `agent resume --dry-run`
+  refuses a running Agent for its owner, so it cannot tell.
 - When the provider may still be running and nothing proves the helper gone, for
   example when the owner did not answer, the helper has not registered yet, or
   the Agent is going to sleep, the refusal says only to retry the send shortly.
   Do not stop the Agent on that.
 - When the provider or its owner is gone, or the Agent is stopped or asleep, the
   refusal names no next action.
+
+Only the final refusal of a send carries these words. `agent message status`
+and other checks of the same route add none.
 
 The words follow the existing refusal, whose leading text, exit code, and
 receipt fields are unchanged. An operator request that was approved and then

@@ -1,9 +1,10 @@
 package app
 
-// A refused route of a process-host Claude Agent names `agent stop` and `agent
-// resume` only on proof that its registration helper ended while its provider
-// runs. Anything less names a retry, and a gone provider names nothing. The CLI
-// resolver and the SDK refuse in the same words.
+// The final refusal of a send to or from a process-host Claude Agent names
+// `agent stop` and `agent resume` only on proof that its registration helper
+// ended while its provider runs. Anything less names a retry, and a gone
+// provider names nothing. The CLI and the SDK send in the same words. A route
+// judgment that is not a send's final refusal asks the owner nothing more.
 
 import (
 	"context"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -39,28 +41,96 @@ func recoveryCommands(uid string) string {
 }
 
 // requireRouteRefusals resolves the Agent as the CLI and as the SDK do. An
-// empty want is a route that resolves.
+// empty want is a route that resolves. A judgment adds no next action.
 func requireRouteRefusals(t *testing.T, registryPath string, reg coremetadata.Registry, agentUID, want string) {
 	t.Helper()
 	agent, ok := reg.Agent(agentUID)
 	if !ok {
 		t.Fatal("no Agent")
 	}
-	text := func(err error) string {
-		if err == nil {
-			return ""
-		}
-		return err.Error()
-	}
 	cli := liveAgentMessageRouteResolver{registryPath: registryPath}
 	_, err := cli.Resolve(reg, *agent)
-	if got := text(err); got != want {
+	if got := refusalText(err); got != want {
 		t.Errorf("CLI refusal = %q, want %q", got, want)
 	}
-	sdk := agentmessages.New(agentmessages.Options{RegistryPath: registryPath, StateDir: filepath.Dir(filepath.Dir(registryPath))})
+	sdk := agentmessages.New(agentmessages.Options{RegistryPath: registryPath, StateDir: recoveryStateDir(registryPath)})
 	_, err = sdk.ResolveRoute(context.Background(), reg, *agent)
-	if got := text(err); got != want {
+	if got := refusalText(err); got != want {
 		t.Errorf("SDK refusal = %q, want %q", got, want)
+	}
+}
+
+func refusalText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func recoveryStateDir(registryPath string) string { return filepath.Dir(filepath.Dir(registryPath)) }
+
+const recoverySender = "agent-recovery-sender"
+
+// noDispatchWait hides the dispatch locks from a send, so that a test holding
+// one is judged at once instead of after it.
+type noDispatchWait struct{ agentmessages.Store }
+
+// recoveryServices are the CLI's and the SDK's send, from a sender whose route
+// stands, over reg.
+func recoveryServices(registryPath string, reg coremetadata.Registry) map[string]agentmessages.Service {
+	command := &agentCommand{messagePaths: agentMessagePaths{registryPath: registryPath},
+		messageStore: messagestore.NewStore(recoveryStateDir(registryPath)),
+		messageRoute: liveAgentMessageRouteResolver{registryPath: registryPath}}
+	services := map[string]agentmessages.Service{
+		"CLI": command.peerMessageService(),
+		"SDK": agentmessages.New(agentmessages.Options{RegistryPath: registryPath, StateDir: recoveryStateDir(registryPath)}),
+	}
+	sender := coremetadata.Agent{Metadata: coremetadata.ObjectMeta{UID: recoverySender, Name: "sender"}, Spec: coremetadata.AgentSpec{Provider: aiModeClaude}}
+	agent := func(_ context.Context, reg coremetadata.Registry, ref, _ string) (coremetadata.Agent, error) {
+		if strings.Contains(ref, recoverySender) {
+			return sender, nil
+		}
+		found, ok := reg.Agent(strings.TrimPrefix(ref, "uid:"))
+		if !ok {
+			return coremetadata.Agent{}, errors.New("no Agent")
+		}
+		return found.Clone(), nil
+	}
+	for name, service := range services {
+		route := service.ResolveRoute
+		service.ResolveRoute = func(ctx context.Context, reg coremetadata.Registry, a coremetadata.Agent) (coremetadata.AgentRouteRef, error) {
+			if a.Metadata.UID == recoverySender {
+				return coremetadata.AgentRouteRef{}, nil
+			}
+			return route(ctx, reg, a)
+		}
+		service.ResolveSource, service.ResolveAgent = agent, agent
+		service.LoadRegistry = func() (coremetadata.Registry, error) { return reg.Clone(), nil }
+		service.RequireCapability = func(string, coremetadata.Agent) error { return nil }
+		service.Deferred = func(context.Context, coremetadata.Registry, coremetadata.Agent, coremetadata.Agent, coremetadata.AgentRouteRef, string, string, string, time.Duration, func(agentmessages.Receipt, int) error) (bool, error) {
+			return false, nil
+		}
+		services[name] = service
+	}
+	return services
+}
+
+func recoverySend(ctx context.Context, service agentmessages.Service, source, target string) error {
+	_, err := service.Send(ctx, agentmessages.SendRequest{Source: "uid:" + source, Target: "uid:" + target, Text: "text", TTL: time.Minute})
+	return err
+}
+
+// requireRefusals judges the route bare and sends to the Agent: the send's
+// refusal is the judged one behind the CLI's words, followed by next.
+func requireRefusals(t *testing.T, registryPath string, reg coremetadata.Registry, agentUID, refusal, next string) {
+	t.Helper()
+	requireRouteRefusals(t, registryPath, reg, agentUID, refusal)
+	for name, service := range recoveryServices(registryPath, reg) {
+		service.Store = noDispatchWait{service.Store}
+		want := "agent message send: target Agent is not eligible: " + refusal + next
+		if got := refusalText(recoverySend(context.Background(), service, recoverySender, agentUID)); got != want {
+			t.Errorf("%s send refusal = %q, want %q", name, got, want)
+		}
 	}
 }
 
@@ -114,14 +184,14 @@ func TestClaudeRefusalRecoveryForAKilledHelper(t *testing.T) {
 	killRecoveryHelper(t, authority.LeaseProcess)
 	reg := mustLoadClaudeIdleOwn(t, f.path)
 	uid := f.binding.Agent
-	requireRouteRefusals(t, f.path, reg, uid, recoveryStaleRefusal+recoveryCommands(uid))
+	requireRefusals(t, f.path, reg, uid, recoveryStaleRefusal, recoveryCommands(uid))
 
 	// A held dispatch lock can be an owner putting the Agent to sleep.
 	unlock, err := messagestore.NewStore(filepath.Dir(filepath.Dir(f.path))).LockTargetDispatch(uid, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireRouteRefusals(t, f.path, reg, uid, recoveryStaleRefusal+recoveryRetry)
+	requireRefusals(t, f.path, reg, uid, recoveryStaleRefusal, recoveryRetry)
 	unlock()
 }
 
@@ -145,7 +215,7 @@ func TestClaudeRefusalRecoveryForAnEndedHelper(t *testing.T) {
 	}
 	uid := f.binding.Agent
 	reg := mustLoadClaudeIdleOwn(t, f.path)
-	requireRouteRefusals(t, f.path, reg, uid, recoveryAuthorityRefusal+recoveryCommands(uid))
+	requireRefusals(t, f.path, reg, uid, recoveryAuthorityRefusal, recoveryCommands(uid))
 
 	// The provider ends: the same Registry read names no recovery.
 	if err := f.handle.Stop(f.binding); err != nil {
@@ -156,7 +226,7 @@ func TestClaudeRefusalRecoveryForAnEndedHelper(t *testing.T) {
 	if _, err := f.handle.Wait(ctx, f.binding); err != nil {
 		t.Fatal(err)
 	}
-	requireRouteRefusals(t, f.path, reg, uid, recoveryAuthorityRefusal)
+	requireRefusals(t, f.path, reg, uid, recoveryAuthorityRefusal, "")
 }
 
 // recoveryOwner stands in for the owner of a real child and grandchild of the
@@ -166,6 +236,8 @@ type recoveryOwner struct {
 	reg                  coremetadata.Registry
 	uid                  string
 	provider             coremetadata.ProcessIdentity
+
+	lookups atomic.Int32
 
 	mu     sync.Mutex
 	answer func(claudeProcessCheckResult) (claudeProcessCheckResult, bool)
@@ -248,6 +320,7 @@ func (o *recoveryOwner) exchange(conn *net.UnixConn) {
 	if localipc.ReadJSON(conn, &request) != nil {
 		return
 	}
+	o.lookups.Add(1)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	result, send := o.answer(claudeProcessCheckResult{Process: o.provider, Binding: request.Binding, Valid: true})
@@ -334,14 +407,14 @@ func TestClaudeRefusalRecoveryNeedsProof(t *testing.T) {
 			t.Parallel()
 			o := startRecoveryOwner(t)
 			tc.arrange(t, o)
-			want := tc.refusal
+			next := ""
 			switch tc.next {
 			case "retry":
-				want += recoveryRetry
+				next = recoveryRetry
 			case "recover":
-				want += recoveryCommands(o.uid)
+				next = recoveryCommands(o.uid)
 			}
-			requireRouteRefusals(t, o.registryPath, o.reg, o.uid, want)
+			requireRefusals(t, o.registryPath, o.reg, o.uid, tc.refusal, next)
 		})
 	}
 }
@@ -362,10 +435,159 @@ func TestClaudeRefusalRecoveryLeavesOtherAgents(t *testing.T) {
 			agent, _ := o.reg.Agent(o.uid)
 			pane, _ := o.reg.Pane(agent.Status.PaneRef)
 			change(agent, pane)
-			_, err := (liveAgentMessageRouteResolver{registryPath: o.registryPath}).Resolve(o.reg, *agent)
-			if err == nil || strings.Contains(err.Error(), "retry the send") || strings.Contains(err.Error(), "agent stop") {
-				t.Fatalf("refusal = %v", err)
+			for name, service := range recoveryServices(o.registryPath, o.reg) {
+				err := recoverySend(context.Background(), service, recoverySender, o.uid)
+				if err == nil || strings.Contains(err.Error(), "retry the send") || strings.Contains(err.Error(), "agent stop") {
+					t.Fatalf("%s refusal = %v", name, err)
+				}
 			}
 		})
+	}
+}
+
+// staleTarget refuses the target of a send as a route judgment would, without
+// asking the owner: every lookup the owner then serves explains a refusal.
+func staleTarget(context.Context, coremetadata.Registry, coremetadata.Agent) (coremetadata.AgentRouteRef, error) {
+	return coremetadata.AgentRouteRef{}, agentmessages.StaleClaudeRoute(errors.New(recoveryAuthorityRefusal))
+}
+
+// dispatched leaves uid's dispatch lock file behind, as an earlier delivery
+// does: a refused send then waits for the lock and judges once more.
+func (o *recoveryOwner) dispatched(t *testing.T) {
+	t.Helper()
+	unlock, err := messagestore.NewStore(recoveryStateDir(o.registryPath)).LockTargetDispatch(o.uid, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+}
+
+func TestClaudeRefusalRecoveryAsksOnlyForTheFinalRefusal(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"CLI", "SDK"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			o := startRecoveryOwner(t)
+			o.answers(clearedRegistration)
+			o.dispatched(t)
+			service := recoveryServices(o.registryPath, o.reg)[name]
+			requireLookups := func(want int32, err error, explained bool) {
+				t.Helper()
+				if got := o.lookups.Swap(0); got != want {
+					t.Errorf("lookups = %d, want %d (%v)", got, want, err)
+				}
+				if got := strings.Contains(refusalText(err), "agent stop"); got != explained {
+					t.Errorf("explained = %t, want %t: %v", got, explained, err)
+				}
+			}
+
+			// The real judgment, before and after the wait, asks once each; the
+			// final refusal asks once more.
+			requireLookups(3, recoverySend(context.Background(), service, recoverySender, o.uid), true)
+
+			// Refused, waited for the lock and refused again: one explanation.
+			service.ResolveTarget = staleTarget
+			requireLookups(1, recoverySend(context.Background(), service, recoverySender, o.uid), true)
+
+			// The Agent's own send, refused as its source.
+			source := service
+			source.ResolveRoute = func(ctx context.Context, reg coremetadata.Registry, a coremetadata.Agent) (coremetadata.AgentRouteRef, error) {
+				return staleTarget(ctx, reg, a)
+			}
+			requireLookups(1, recoverySend(context.Background(), source, o.uid, o.uid), true)
+
+			// Refused, then taken by the claim after the wait: no explanation.
+			woken := service
+			waited := false
+			woken.Deferred = func(context.Context, coremetadata.Registry, coremetadata.Agent, coremetadata.Agent, coremetadata.AgentRouteRef, string, string, string, time.Duration, func(agentmessages.Receipt, int) error) (bool, error) {
+				handled := waited
+				waited = true
+				return handled, nil
+			}
+			requireLookups(0, recoverySend(context.Background(), woken, recoverySender, o.uid), false)
+
+			// An operator send is refused the same way.
+			_, err := service.SendOperator(context.Background(), agentmessages.OperatorSendRequest{Client: "web", Target: "uid:" + o.uid, Payload: "text", TTL: time.Minute})
+			requireLookups(1, err, true)
+		})
+	}
+}
+
+// Status judges a route and drops the words of a refusal: an owner slow to
+// answer a second question must not turn a stale receipt into an error.
+func TestClaudeRefusalRecoveryLeavesStatusAlone(t *testing.T) {
+	t.Parallel()
+	o := startRecoveryOwner(t)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var asked atomic.Int32
+	o.answers(func(r claudeProcessCheckResult) (claudeProcessCheckResult, bool) {
+		// The caller gives up while a second question is being answered.
+		if asked.Add(1) > 1 {
+			cancel()
+			<-release
+		}
+		return clearedRegistration(r)
+	})
+	store := messagestore.NewStore(recoveryStateDir(o.registryPath))
+	envelope := refusalReasonEnvelopeFixture()
+	envelope.ReplyTo, envelope.Target.AgentUID = "", o.uid
+	if _, _, err := store.PutAccepted(envelope, "claude-coordination"); err != nil {
+		t.Fatal(err)
+	}
+	service := recoveryServices(o.registryPath, o.reg)["SDK"]
+	receipt, err := service.Status(ctx, envelope.MessageRef)
+	if err != nil || receipt.Delivery.Reason != "target-activation-stale" || o.lookups.Load() != 1 {
+		t.Fatalf("receipt = %+v err = %v lookups = %d", receipt.Delivery, err, o.lookups.Load())
+	}
+}
+
+// An owner may take the dispatch lock while it is being asked.
+func TestClaudeRefusalRecoveryReadsTheLockBehindItsProof(t *testing.T) {
+	t.Parallel()
+	o := startRecoveryOwner(t)
+	var unlock func()
+	o.answers(func(r claudeProcessCheckResult) (claudeProcessCheckResult, bool) {
+		held, err := messagestore.NewStore(recoveryStateDir(o.registryPath)).LockTargetDispatch(o.uid, time.Second)
+		if err != nil {
+			t.Error(err)
+		}
+		unlock = held
+		return clearedRegistration(r)
+	})
+	service := recoveryServices(o.registryPath, o.reg)["SDK"]
+	service.Store = noDispatchWait{service.Store}
+	service.ResolveTarget = staleTarget
+	err := recoverySend(context.Background(), service, recoverySender, o.uid)
+	if want := "agent message send: target Agent is not eligible: " + recoveryAuthorityRefusal + recoveryRetry; refusalText(err) != want {
+		t.Errorf("refusal = %q, want %q", refusalText(err), want)
+	}
+	if unlock != nil {
+		unlock()
+	}
+}
+
+// Asking why writes nothing to the owner, so a cancelled send stops waiting.
+func TestClaudeRefusalRecoveryStopsAskingWhenCancelled(t *testing.T) {
+	t.Parallel()
+	o := startRecoveryOwner(t)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	o.answers(func(r claudeProcessCheckResult) (claudeProcessCheckResult, bool) {
+		cancel()
+		<-release
+		return r, false
+	})
+	service := recoveryServices(o.registryPath, o.reg)["SDK"]
+	service.Store = noDispatchWait{service.Store}
+	service.ResolveTarget = staleTarget
+	started := time.Now()
+	err := recoverySend(ctx, service, recoverySender, o.uid)
+	if waited := time.Since(started); waited >= localipc.Deadline/2 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("waited %v, err = %v", waited, err)
 	}
 }

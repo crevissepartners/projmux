@@ -32,13 +32,13 @@ func resolveLiveRoute(ctx context.Context, path string, reg metadata.Registry, a
 		route, reason = metadata.ResolveAgentRoute(reg, a.Metadata.UID)
 	}
 	if reason != "" {
-		return metadata.AgentRouteRef{}, ExplainClaudeRefusal(ctx, path, reg, a, errors.New(reason))
+		return metadata.AgentRouteRef{}, StaleClaudeRoute(errors.New(reason))
 	}
 	if route.Authority().Provider() == "claude" {
 		refused := func(outcome claude.ProbeOutcome, probe string) error {
 			err := probeError(outcome, probe)
 			if outcome == claude.ProbeStale {
-				return ExplainClaudeRefusal(ctx, path, reg, a, err)
+				return StaleClaudeRoute(err)
 			}
 			return err
 		}

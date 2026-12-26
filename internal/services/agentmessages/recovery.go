@@ -26,13 +26,28 @@ const (
 	claudeHelperEnded
 )
 
-// ExplainClaudeRefusal appends the next action to a refusal of the route of the
-// process-host Claude Agent a. The refusal keeps its exact leading bytes and
-// stays in the error chain; for any other Agent it is returned untouched. The
-// destructive recovery is named only on proof that the registration helper
-// ended. The CLI and the SDK both refuse through it.
-func ExplainClaudeRefusal(ctx context.Context, registryPath string, reg metadata.Registry, a metadata.Agent, refusal error) error {
-	switch judgeClaudeHelper(ctx, registryPath, reg, a) {
+// staleClaudeRoute marks a route refusal that a send may add a next action to.
+// It reads as the refusal it wraps.
+type staleClaudeRoute struct{ error }
+
+func (e staleClaudeRoute) Unwrap() error { return e.error }
+
+// StaleClaudeRoute is how a route resolver says that refusal found a stale or
+// missing authority, not a slow or unqualified peer. It reads nothing: only the
+// final refusal of a send asks why.
+func StaleClaudeRoute(refusal error) error { return staleClaudeRoute{refusal} }
+
+// explainRefusal appends the next action to the final refusal of a send to or
+// from the process-host Claude Agent a. The refusal keeps its exact leading
+// bytes and stays in the error chain; any other refusal or Agent is returned
+// untouched. The destructive recovery is named only on proof that the
+// registration helper ended. The CLI and the SDK both send through it.
+func (s Service) explainRefusal(ctx context.Context, reg metadata.Registry, a metadata.Agent, refusal error) error {
+	var stale staleClaudeRoute
+	if !errors.As(refusal, &stale) {
+		return refusal
+	}
+	switch judgeClaudeHelper(ctx, s.RegistryPath, reg, a) {
 	case claudeHelperUnjudged:
 		return fmt.Errorf("%w; retry the send shortly", refusal)
 	case claudeHelperEnded:
@@ -65,7 +80,10 @@ func judgeClaudeHelper(ctx context.Context, registryPath string, reg metadata.Re
 	}
 	// A held dispatch lock is a send under way or an owner putting this Agent
 	// to sleep, which stops the helper on purpose.
-	if store.NewStore(filepath.Dir(filepath.Dir(registryPath))).TargetDispatchHeld(a.Metadata.UID) {
+	held := func() bool {
+		return store.NewStore(filepath.Dir(filepath.Dir(registryPath))).TargetDispatchHeld(a.Metadata.UID)
+	}
+	if held() {
 		return claudeHelperUnjudged
 	}
 	_, hostPID, err := localipc.Process(supervisor)
@@ -87,17 +105,25 @@ func judgeClaudeHelper(ctx context.Context, registryPath string, reg metadata.Re
 	bounded, cancel := context.WithTimeout(ctx, localipc.Deadline)
 	defer cancel()
 	var result claudeLookupResult
-	if err := localipc.ExchangeOwnedJSON(bounded, socket, identity, host, claudeLookupRequest{Binding: schemaBinding(binding), Session: pane.Status.ProcessSession.SessionID, Lookup: true}, &result); err != nil {
+	if err := localipc.ReadOwnedJSON(bounded, socket, identity, host, claudeLookupRequest{Binding: schemaBinding(binding), Session: pane.Status.ProcessSession.SessionID, Lookup: true}, &result); err != nil {
 		return claudeHelperUnjudged
 	}
 	if !result.Valid || result.Process != process || result.Binding != schemaBinding(binding) {
 		return claudeHelperUnjudged
 	}
+	// The lock is read again behind a proof: an owner may have taken it to stop
+	// the helper while this one was asking.
+	ended := func() claudeHelperState {
+		if held() {
+			return claudeHelperUnjudged
+		}
+		return claudeHelperEnded
+	}
 	if result.Registration == nil {
 		// The host keeps the generation when a helper clears its registration,
 		// and has none before the first helper registered.
 		if result.RegistrationGeneration != "" {
-			return claudeHelperEnded
+			return ended()
 		}
 		return claudeHelperUnjudged
 	}
@@ -108,7 +134,7 @@ func judgeClaudeHelper(ctx context.Context, registryPath string, reg metadata.Re
 	}
 	lease, _, err := localipc.Process(authority.LeaseProcess.PID)
 	if gone(authority.LeaseProcess, lease, err) {
-		return claudeHelperEnded
+		return ended()
 	}
 	return claudeHelperUnjudged
 }
