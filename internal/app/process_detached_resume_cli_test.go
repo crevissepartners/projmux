@@ -405,9 +405,12 @@ if at('crash-at-eof'): os._exit(7)
 	hanging(resume)
 	out, err := exec.CommandContext(ctx, f.binary, "agent", "turn", "interrupt", first.ref, "--via", "cli-test").CombinedOutput()
 	if err == nil || !bytes.Contains(out, []byte("going-to-sleep")) {
-		t.Fatalf("interrupt while going to sleep: %v %s", err, out)
+		t.Errorf("interrupt while going to sleep: %v %s", err, out)
 	}
-	detachedResumeCLI(t, ctx, f, "agent", "question", "list", first.ref)
+	out, err = exec.CommandContext(ctx, f.binary, "agent", "question", "list", first.ref).CombinedOutput()
+	if err != nil {
+		t.Errorf("question list while going to sleep: %v %s", err, out)
+	}
 	// The Agent's own notice from outside its provider waits for the claim.
 	out, err = exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", first.ref, "--message-ref", "own-notice", "--", "watch ended").CombinedOutput()
 	if err != nil {
