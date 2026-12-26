@@ -497,7 +497,7 @@ if at('crash-at-eof'): os._exit(7)
 		t.Fatal("asleep before the question was asked")
 	}
 	asleep("with a question open")
-	questions := agentquestion.NewStore(filepath.Dir(filepath.Dir(f.store.Path())))
+	questions := agentquestion.NewStore(filepath.Dir(filepath.Dir(f.store.Path()))).CLIAsyncStore()
 	if record, found, err := questions.Get(asked.ID); err != nil || !found || record.State != agentquestion.StateWaiting {
 		t.Fatalf("question of a sleeping Agent: %+v %t %v", record, found, err)
 	}
