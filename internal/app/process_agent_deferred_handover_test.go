@@ -10,8 +10,10 @@ import (
 	"time"
 
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
+	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
@@ -300,6 +302,53 @@ func TestProcessWakeSynchronizationAcceptsItsOwnAttentionRow(t *testing.T) {
 	_, _, _, err := result.resumeSynchronization(&createCommand{})
 	if err == nil || errors.Is(err, processhost.ErrStale) {
 		t.Fatal("its own row was taken for another generation's:", err)
+	}
+}
+
+// A provider that dies while it starts moves the Registry on and writes no
+// attention row, so the row stays a generation behind the one a resume names.
+// The Pane's newest generation takes the row over; any other is still refused.
+func TestProcessResumeSynchronizationTakesOverARowLeftBehind(t *testing.T) {
+	for _, newest := range []bool{true, false} {
+		t.Run(map[bool]string{true: "newest generation", false: "superseded generation"}[newest], func(t *testing.T) {
+			f := newHandoverFixture(t)
+			registry, err := f.c.loadRegistry()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err = intmetadata.NewStore(f.c.messagePaths.registryPath).UpdateConvergent(func(current *coremetadata.Registry) error {
+				*current = registry.Clone()
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			result := f.result
+			result.deferredSynchronization = nil
+			result.previousBinding = f.result.Binding
+			result.previousBinding.Generation = "died-while-starting"
+			left := f.result.Binding
+			left.Generation, left.Operation = "before-it", "before-it"
+			attention := newProcessAttentionStore(f.state)
+			if err := attention.activate(left, aiModeClaude, ""); err != nil {
+				t.Fatal(err)
+			}
+			if !newest {
+				result.Binding.Generation = "superseded"
+			}
+			// The fixture's handle is no real one, so the control after the row fails.
+			_, _, _, err = result.resumeSynchronization(&createCommand{})
+			records, readErr := attention.read()
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			row := records[f.result.Binding.Pane].Binding
+			if newest && (errors.Is(err, processhost.ErrStale) || row != result.Binding) {
+				t.Fatalf("newest generation: %v, row %+v", err, row)
+			}
+			if !newest && (!errors.Is(err, processhost.ErrStale) || row != left) {
+				t.Fatalf("superseded generation: %v, row %+v", err, row)
+			}
+		})
 	}
 }
 

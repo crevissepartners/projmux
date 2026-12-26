@@ -14,6 +14,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/cli"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
@@ -114,7 +115,7 @@ func (r *processAgentResumeResult) resumeSynchronization(creator *createCommand)
 		if old, ok := records[r.Binding.Pane]; ok {
 			// An earlier try of this takeover may already have written the row.
 			retried := old.Binding == r.Binding && old.Provider == r.owner.Provider
-			if old.Binding != r.previousBinding && !retried {
+			if old.Binding != r.previousBinding && !retried && !r.newestOfPane(old.Binding) {
 				return nil, nil, nil, processhost.ErrStale
 			}
 			previous = old.Binding.Generation
@@ -134,6 +135,23 @@ func (r *processAgentResumeResult) resumeSynchronization(creator *createCommand)
 		}
 		return control.syncControls(context.Background())
 	}, control.syncControls, func() error { return control.attention.sync(r.Handle, r.Binding) }, nil
+}
+
+// newestOfPane reports that the attention row of old, a generation of the same
+// Agent and Pane, is behind this one: the Registry names this generation as the
+// Pane's newest. A provider that dies while it starts moves the Registry on and
+// writes no row. A newer generation writes its row only after the Registry names
+// it, and activate refuses a row that changed since it was read.
+func (r *processAgentResumeResult) newestOfPane(old processhost.Binding) bool {
+	if old.Agent != r.Binding.Agent || old.Pane != r.Binding.Pane {
+		return false
+	}
+	registry, err := intmetadata.NewStore(r.owner.registryPath).LoadReadOnly()
+	if err != nil {
+		return false
+	}
+	pane, found := registry.Pane(r.Binding.Pane)
+	return found && pane.Status.ProcessSession != nil && pane.Status.ProcessSession.Binding == metadataProcessBinding(r.Binding)
 }
 
 func (r *processAgentResumeResult) writeResumeResult(creator *createCommand, stdout, stderr io.Writer, mode cli.OutputMode, detached ...bool) error {
