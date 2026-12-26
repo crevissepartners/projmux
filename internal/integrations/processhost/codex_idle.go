@@ -3,6 +3,7 @@ package processhost
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/integrations/agents/codexappserver"
@@ -36,8 +37,13 @@ type codexIdle struct {
 	// the lock can tell that something happened in it.
 	activity uint64
 	commands map[codexCommand]bool
-	// threads holds each spawned thread seen and whether it may still be working.
-	threads    map[string]bool
+	// threads holds each spawned thread seen.
+	threads map[string]codexSpawned
+	// calls holds what was known when each open collab call started.
+	calls map[codexCommand]codexCall
+	// probing is set while an idle check holds provider control, so that another
+	// check does not take it for a turn.
+	probing    bool
 	overflow   bool
 	unreadable bool
 	// sandbox and approval are what the start or resume answer named; current
@@ -66,16 +72,29 @@ func (s *codexIdle) setCommand(key codexCommand, open bool) {
 	s.commands[key] = true
 }
 
+// codexSpawned is one spawned thread: whether it may be working, and the
+// activity count at which it last reported work and the lack of it.
+type codexSpawned struct {
+	busy           bool
+	started, ended uint64
+}
+
+type codexCall struct {
+	at uint64
+	// busy names the threads that were working when the call started.
+	busy map[string]bool
+}
+
 // setThread records whether a spawned thread may be working. A finished one is
-// kept, so that a later listing of it does not count it again, until its place
-// is needed.
+// kept until its place is needed.
 func (s *codexIdle) setThread(thread string, busy bool) {
 	if thread == "" {
 		return
 	}
-	if _, known := s.threads[thread]; !known && len(s.threads) >= idleTrackedMax {
-		for id, working := range s.threads {
-			if !working {
+	state, known := s.threads[thread]
+	if !known && len(s.threads) >= idleTrackedMax {
+		for id, other := range s.threads {
+			if !other.busy {
 				delete(s.threads, id)
 				break
 			}
@@ -86,9 +105,41 @@ func (s *codexIdle) setThread(thread string, busy bool) {
 		}
 	}
 	if s.threads == nil {
-		s.threads = map[string]bool{}
+		s.threads = map[string]codexSpawned{}
 	}
-	s.threads[thread] = busy
+	state.busy = busy
+	if busy {
+		state.started = s.activity
+	} else {
+		state.ended = s.activity
+	}
+	s.threads[thread] = state
+}
+
+func (s *codexIdle) startCall(key codexCommand) {
+	if len(s.calls) >= idleTrackedMax {
+		s.overflow = true
+		return
+	}
+	call := codexCall{at: s.activity, busy: map[string]bool{}}
+	for id, state := range s.threads {
+		if state.busy {
+			call.busy[id] = true
+		}
+	}
+	if s.calls == nil {
+		s.calls = map[codexCommand]codexCall{}
+	}
+	s.calls[key] = call
+}
+
+// finishedInput reports whether the input a call gave a thread is known to be
+// over: the thread was not working when the call started, and since then it was
+// seen to work and then to stop. Anything else counts as working.
+func (s *codexIdle) finishedInput(key codexCommand, thread string) bool {
+	call, seen := s.calls[key]
+	state := s.threads[thread]
+	return seen && !call.busy[thread] && !state.busy && state.started > call.at && state.ended > state.started
 }
 
 // observeIdleLocked reads one frame of any thread, in the order it arrived and
@@ -145,7 +196,14 @@ func (c *codexAdapter) observeIdleLocked(n codexappserver.Notification) {
 				s.unreadable = true
 				return
 			}
-			busy = status.Type == "active"
+			switch status.Type {
+			case "active":
+				busy = true
+			case "idle", "notLoaded", "systemError":
+			default:
+				s.unreadable = true
+				return
+			}
 		}
 		s.setThread(frame.ThreadID, busy)
 	case "thread/settings/updated":
@@ -182,17 +240,22 @@ func (c *codexAdapter) observeIdleItemLocked(thread string, raw json.RawMessage,
 	case "commandExecution":
 		c.idle.setCommand(codexCommand{thread, item.ID}, !completed)
 	case "collabAgentToolCall":
-		if !completed || item.Status == "failed" {
+		key := codexCommand{thread, item.ID}
+		if !completed {
+			c.idle.startCall(key)
+			return
+		}
+		defer delete(c.idle.calls, key)
+		if item.Status == "failed" {
 			return
 		}
 		for _, receiver := range item.Receivers {
-			_, known := c.idle.threads[receiver]
 			switch {
 			case item.Tool == "closeAgent":
 				c.idle.setThread(receiver, false)
-			// A receiver of new input is working from here; one that already
-			// reported keeps what it reported.
-			case !known && (item.Tool == "spawnAgent" || item.Tool == "sendInput"):
+			// A receiver of new input is working from here, unless that input
+			// is already known to be over.
+			case (item.Tool == "spawnAgent" || item.Tool == "sendInput") && !c.idle.finishedInput(key, receiver):
 				c.idle.setThread(receiver, true)
 			}
 		}
@@ -209,7 +272,7 @@ func (c *codexAdapter) idleReportLocked(held int, probing bool) IdleReport {
 			report.Blockers = append(report.Blockers, SleepBlocker{Kind: kind, Count: count})
 		}
 	}
-	if p.turn != "" || p.compaction != nil || c.awaitingReply || !probing && len(c.control) > 0 {
+	if p.turn != "" || p.compaction != nil || c.awaitingReply || !probing && !s.probing && len(c.control) > 0 {
 		add(BlockerTurn, 1)
 	} else {
 		report.IdleSince = s.lastActive
@@ -227,8 +290,8 @@ func (c *codexAdapter) idleReportLocked(held int, probing bool) IdleReport {
 	}
 	add(BlockerMessage, messages)
 	working := len(s.commands)
-	for _, busy := range s.threads {
-		if busy {
+	for _, state := range s.threads {
+		if state.busy {
 			working++
 		}
 	}
@@ -277,7 +340,9 @@ func (c *CodexHandle) IdleReport(ctx context.Context, binding Binding, held int)
 		return report, nil
 	}
 	unknown := func(report IdleReport, reason string) IdleReport {
-		report.Blockers = append(report.Blockers, SleepBlocker{Kind: BlockerUnknown, Count: 1})
+		if !slices.ContainsFunc(report.Blockers, func(b SleepBlocker) bool { return b.Kind == BlockerUnknown }) {
+			report.Blockers = append(report.Blockers, SleepBlocker{Kind: BlockerUnknown, Count: 1})
+		}
 		report.Reason = reason
 		return report
 	}
@@ -285,7 +350,13 @@ func (c *CodexHandle) IdleReport(ctx context.Context, binding Binding, held int)
 		return unknown(report, IdleReasonControl), nil
 	}
 	defer a.unlock()
+	a.setProbing(true)
+	defer a.setProbing(false)
 	commands, goalActive, failed := a.probeIdle(ctx, thread)
+	// An answer can overtake the reports sent before it. Read those first.
+	if failed == "" && a.flushNotifications(ctx) != nil {
+		failed = IdleReasonChanged
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	report = a.idleReportLocked(held, true)
@@ -304,11 +375,17 @@ func (c *CodexHandle) IdleReport(ctx context.Context, binding Binding, held int)
 	return report, nil
 }
 
+func (c *codexAdapter) setProbing(probing bool) {
+	c.p.mu.Lock()
+	defer c.p.mu.Unlock()
+	c.idle.probing = probing
+}
+
 // probeIdle reads the commands every loaded thread still runs, and the thread's
 // goal. failed names the first read that did not answer.
 func (c *codexAdapter) probeIdle(ctx context.Context, thread string) (commands int, goalActive bool, failed string) {
-	loaded, err := c.client.ListLoadedThreadIDs(ctx)
-	if err != nil || len(loaded) > idleTrackedMax {
+	loaded, err := c.client.AllLoadedThreadIDs(ctx, idleTrackedMax)
+	if err != nil {
 		return 0, false, IdleReasonThreads
 	}
 	for _, id := range loaded {
@@ -318,7 +395,7 @@ func (c *codexAdapter) probeIdle(ctx context.Context, thread string) (commands i
 		}
 		commands += count
 	}
-	goal, err := c.client.ThreadGoal(ctx, thread)
+	goal, err := c.client.IdleThreadGoal(ctx, thread)
 	if err != nil {
 		return 0, false, IdleReasonGoal
 	}

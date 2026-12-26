@@ -346,9 +346,10 @@ stopping the provider now would lose. Nothing is stopped or put to sleep by this
 | `settings` | A setting that waking would undo differs from what this generation started with. Claude: the model or permission mode. Codex: the sandbox, and the approval policy when a profile sets one |
 | `unknown` | Something could not be read, so it counts as busy |
 
-A resumed conversation gets its cron jobs back from the CLI, so the owner reads
-them once from the recorded transcript; the report stays `unknown` when that
-file cannot be read. A `/goal` is not counted: a live goal keeps its turn open.
+A resumed Claude conversation gets its cron jobs back from the CLI, so the owner
+reads them once from the recorded transcript; the report stays `unknown` when
+that file cannot be read. A Claude `/goal` is not counted: a live goal keeps its
+turn open.
 Processes that detached themselves from the provider are not visible to it.
 
 For Codex the owner counts what its app-server reported. Only when that names

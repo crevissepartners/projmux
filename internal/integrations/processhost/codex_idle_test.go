@@ -21,6 +21,7 @@ func codexFixtureIdle(mode, method string, params, id json.RawMessage, out *json
 	}
 	var asked struct {
 		ThreadID string `json:"threadId"`
+		Cursor   string `json:"cursor"`
 	}
 	_ = json.Unmarshal(params, &asked)
 	switch method {
@@ -29,7 +30,21 @@ func codexFixtureIdle(mode, method string, params, id json.RawMessage, out *json
 			refuse()
 			return true
 		}
-		reply(map[string]any{"data": []string{"thread", "child"}, "nextCursor": nil})
+		var next any
+		switch {
+		case variant == "looping-loaded":
+			next = "page-2"
+		case variant == "more-loaded" && asked.Cursor == "":
+			next = "page-2"
+		case variant == "more-loaded":
+			reply(map[string]any{"data": []string{"later"}, "nextCursor": nil})
+			return true
+		}
+		if variant == "no-data" {
+			reply(map[string]any{"nextCursor": nil})
+			return true
+		}
+		reply(map[string]any{"data": []string{"thread", "child"}, "nextCursor": next})
 	case "thread/backgroundTerminals/list":
 		if variant == "no-terminals" {
 			refuse()
@@ -37,7 +52,7 @@ func codexFixtureIdle(mode, method string, params, id json.RawMessage, out *json
 		}
 		data := []any{}
 		// Only the spawned thread still runs a command.
-		if variant == "terminal" && asked.ThreadID == "child" {
+		if variant == "terminal" && asked.ThreadID == "child" || asked.ThreadID == "later" {
 			data = append(data, map[string]string{"processId": "1"})
 		}
 		if variant == "activity" {
@@ -56,6 +71,16 @@ func codexFixtureIdle(mode, method string, params, id json.RawMessage, out *json
 				status = "paused"
 			}
 			goal = map[string]any{"threadId": "thread", "objective": "keep", "status": status}
+		}
+		switch variant {
+		case "no-goal-field":
+			reply(map[string]any{})
+			return true
+		case "late-activity":
+			// The last answer of the check, right behind a report of work.
+			emit("turn/started", map[string]any{"threadId": "child", "turn": map[string]string{"id": "late"}})
+		case "slow":
+			time.Sleep(300 * time.Millisecond)
 		}
 		reply(map[string]any{"goal": goal})
 	default:
@@ -93,6 +118,11 @@ func TestCodexIdleReportAsksTheAppServer(t *testing.T) {
 		{"terminal", "", blockerList(BlockerBackground)},
 		{"goal", "", blockerList(BlockerWakeup)},
 		{"no-loaded", IdleReasonThreads, blockerList(BlockerUnknown)},
+		{"more-loaded", "", blockerList(BlockerBackground)},
+		{"looping-loaded", IdleReasonThreads, blockerList(BlockerUnknown)},
+		{"no-data", IdleReasonThreads, blockerList(BlockerUnknown)},
+		{"no-goal-field", IdleReasonGoal, blockerList(BlockerUnknown)},
+		{"late-activity", IdleReasonChanged, blockerList(BlockerBackground, BlockerUnknown)},
 		{"no-terminals", IdleReasonTerminals, blockerList(BlockerUnknown)},
 		{"no-goal", IdleReasonGoal, blockerList(BlockerUnknown)},
 		{"activity", IdleReasonChanged, blockerList(BlockerUnknown)},
@@ -119,6 +149,9 @@ func TestCodexIdleReportFromNotifications(t *testing.T) {
 	collab := func(tool, receiver string) codexappserver.Notification {
 		return frame("item/completed", `{"threadId":"thread","turnId":"old","item":{"type":"collabAgentToolCall","id":"call","tool":"`+tool+`","status":"completed","receiverThreadIds":["`+receiver+`"]}}`)
 	}
+	calling := func(tool, receiver string) codexappserver.Notification {
+		return frame("item/started", `{"threadId":"thread","turnId":"old","item":{"type":"collabAgentToolCall","id":"call","tool":"`+tool+`","status":"inProgress","receiverThreadIds":["`+receiver+`"]}}`)
+	}
 	childStart := frame("turn/started", `{"threadId":"child","turn":{"id":"c"}}`)
 	childEnd := frame("turn/completed", `{"threadId":"child","turn":{"id":"c","status":"failed"}}`)
 	status := func(value string) codexappserver.Notification {
@@ -140,7 +173,11 @@ func TestCodexIdleReportFromNotifications(t *testing.T) {
 		{"a spawned thread's active status", []codexappserver.Notification{status("active")}, blockerList(BlockerBackground)},
 		{"its idle status", []codexappserver.Notification{status("active"), status("idle")}, nil},
 		{"a listed receiver not yet heard", []codexappserver.Notification{collab("spawnAgent", "child")}, blockerList(BlockerBackground)},
-		{"a listing after the receiver ended", []codexappserver.Notification{childStart, childEnd, collab("spawnAgent", "child")}, nil},
+		{"a running receiver whose earlier turn ends during the call", []codexappserver.Notification{childStart, calling("sendInput", "child"), childEnd, collab("sendInput", "child")}, blockerList(BlockerBackground)},
+		{"a receiver that ended during the call", []codexappserver.Notification{calling("spawnAgent", ""), childStart, childEnd, collab("spawnAgent", "child")}, nil},
+		{"new input to a receiver that had ended", []codexappserver.Notification{childStart, childEnd, calling("sendInput", "child"), collab("sendInput", "child")}, blockerList(BlockerBackground)},
+		{"a receiver only said to be idle before it starts", []codexappserver.Notification{calling("spawnAgent", ""), status("idle"), collab("spawnAgent", "child")}, blockerList(BlockerBackground)},
+		{"an empty status does not end a spawned thread", []codexappserver.Notification{childStart, status("")}, blockerList(BlockerBackground, BlockerUnknown)},
 		{"a closed receiver", []codexappserver.Notification{childStart, collab("closeAgent", "child")}, nil},
 		{"a wait names no new work", []codexappserver.Notification{collab("wait", "child")}, nil},
 		{"a changed sandbox", []codexappserver.Notification{settings("workspaceWrite", "on-request")}, blockerList(BlockerSettings)},
@@ -173,6 +210,28 @@ func TestCodexIdleReportFromNotifications(t *testing.T) {
 				t.Fatalf("blockers %v %q, want %v", report.Blockers, report.Reason, tc.want)
 			}
 		})
+	}
+}
+
+// A check that is still reading is not a turn to a second one.
+func TestCodexIdleReportWhileAnotherReads(t *testing.T) {
+	c, _, log := codexStart(t, testHost(t, nil), "codex-idle-slow")
+	first := make(chan IdleReport, 1)
+	go func() {
+		report, _ := c.IdleReport(context.Background(), binding(), 0)
+		first <- report
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for countMethod(codexWire(t, log), "thread/goal/get") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the first check never read the goal")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	for _, report := range []IdleReport{codexIdleReport(t, c, 0), <-first} {
+		if len(report.Blockers) != 0 || report.IdleSince.IsZero() {
+			t.Fatalf("report %+v", report)
+		}
 	}
 }
 

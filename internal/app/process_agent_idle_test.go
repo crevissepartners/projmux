@@ -37,6 +37,11 @@ func TestProcessIdleRows(t *testing.T) {
 		}
 	}
 
+	// The owner answers, reason included, before the asking command gives up.
+	if owner := codexIdleStoreWait + codexIdleReadLimit; owner >= processIdleReadLimit {
+		t.Errorf("owner may take %v of the %v the asking command waits", owner, processIdleReadLimit)
+	}
+
 	// A Codex Agent is asked too, and says why a report is unknown.
 	codex := registry.Clone()
 	codex.Agents[0].Spec.Provider = aiModeCodex

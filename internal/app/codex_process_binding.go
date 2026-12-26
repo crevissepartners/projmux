@@ -348,15 +348,20 @@ func (e *codexProcessEndpoint) exchangeObservation(ctx context.Context, conn *ne
 	_ = localipc.WriteJSON(conn, result)
 }
 
-// codexIdleReadLimit bounds the reads an idle report asks the app-server,
-// inside what the asking command waits.
-const codexIdleReadLimit = 2 * time.Second
+// codexIdleStoreWait and codexIdleReadLimit bound the two waits of an idle
+// report, the message store's lock and the reads of the app-server. Together
+// they stay inside what the asking command waits, so that it hears the reason.
+const (
+	codexIdleStoreWait = 500 * time.Millisecond
+	codexIdleReadLimit = 2 * time.Second
+)
 
 // idleReport is the owner's judgment of its own provider. The host does not see
 // the message store, so the owner counts the messages still on their way.
 func (e *codexProcessEndpoint) idleReport(ctx context.Context, binding processhost.Binding) *processhost.IdleReport {
 	held := -1
-	if count, err := messagestore.NewBoundedWaitStore(filepath.Dir(filepath.Dir(e.registryPath))).Unsettled(binding.Agent, time.Now()); err == nil {
+	store := messagestore.NewBoundedWaitStore(filepath.Dir(filepath.Dir(e.registryPath))).WithLockWait(codexIdleStoreWait)
+	if count, err := store.Unsettled(binding.Agent, time.Now()); err == nil {
 		held = count
 	}
 	bounded, cancel := context.WithTimeout(ctx, codexIdleReadLimit)

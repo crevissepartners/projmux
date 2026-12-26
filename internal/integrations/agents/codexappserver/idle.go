@@ -4,9 +4,68 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 const methodThreadBackgroundTerminalsList = "thread/backgroundTerminals/list"
+
+// AllLoadedThreadIDs is ListLoadedThreadIDs for a caller that must not miss one:
+// it reads every page. An answer without a list, a cursor that repeats, and more
+// than limit threads are errors, so a partial list is never returned.
+func (c *Client) AllLoadedThreadIDs(ctx context.Context, limit int) ([]string, error) {
+	var (
+		loaded []string
+		params threadLoadedListParams
+	)
+	seen := map[string]bool{}
+	// Each page names a new cursor, so limit also bounds the pages read.
+	for range limit + 1 {
+		var result threadLoadedListResult
+		if err := c.Request(ctx, methodThreadLoadedList, params, &result); err != nil {
+			return nil, err
+		}
+		if result.Data == nil {
+			return nil, fmt.Errorf("%w: thread/loaded/list returned no list", ErrProtocol)
+		}
+		for _, id := range result.Data {
+			if strings.TrimSpace(id) == "" {
+				return nil, fmt.Errorf("%w: thread/loaded/list returned a blank thread id", ErrProtocol)
+			}
+			loaded = append(loaded, id)
+		}
+		if len(loaded) > limit {
+			break
+		}
+		if result.NextCursor == nil {
+			return loaded, nil
+		}
+		cursor := *result.NextCursor
+		if cursor == "" || seen[cursor] {
+			return nil, fmt.Errorf("%w: thread/loaded/list pagination does not advance", ErrProtocol)
+		}
+		seen[cursor], params.Cursor = true, &cursor
+	}
+	return nil, fmt.Errorf("%w: thread/loaded/list names too many threads", ErrProtocol)
+}
+
+// IdleThreadGoal is ThreadGoal for a caller that must not take a missing answer
+// for no goal: only an explicit null is none.
+func (c *Client) IdleThreadGoal(ctx context.Context, threadID string) (*ThreadGoal, error) {
+	params := struct {
+		ThreadID string `json:"threadId"`
+	}{threadID}
+	var result struct {
+		Goal json.RawMessage `json:"goal"`
+	}
+	if err := c.Request(ctx, methodThreadGoalGet, params, &result); err != nil {
+		return nil, err
+	}
+	var goal *ThreadGoal
+	if len(result.Goal) == 0 || json.Unmarshal(result.Goal, &goal) != nil || goal != nil && goal.Status == "" {
+		return nil, fmt.Errorf("%w: thread/goal/get returned no readable goal", ErrProtocol)
+	}
+	return goal, nil
+}
 
 // BackgroundTerminalCount counts the commands a loaded thread still has running
 // in the background. Only the number is read, never a command. A build without
