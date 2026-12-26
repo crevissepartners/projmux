@@ -35,7 +35,24 @@ func TestProjectProcessStopBornClaimGenerationCancellationAndRetirement(t *testi
 				reg.Panes = append(reg.Panes, p)
 			}
 			before := reg.Clone()
-			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Millisecond)
+			path := filepath.Join(t.TempDir(), "metadata", "registry.json")
+			// Prepare disk evidence outside the Stop budget, but keep Wait private
+			// until CallStop admits the binding.
+			var prepared m.Registry
+			if mode == "born" || mode == "cancel-admitted" {
+				prepared = reg.Clone()
+				writeStopWait(&prepared)
+				if err := WriteProcessRetirement(path, *reg.Panes[0].Status.Activation.Process, prepared.Panes[0].Status.LastTermination); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Success and refusals have a hang watchdog, not a scheduler/fsync speed
+			// contract. Only the modes that must time out get a short budget.
+			budget := 5 * time.Second
+			if mode == "deadline" || mode == "no-wait" || mode == "child-live" || mode == "identity-error" {
+				budget = 90 * time.Millisecond
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), budget)
 			defer cancel()
 			if mode == "cancel-before" {
 				cancel()
@@ -50,7 +67,7 @@ func TestProjectProcessStopBornClaimGenerationCancellationAndRetirement(t *testi
 				}
 				err := apply(&reg)
 				return reg.Clone(), err == nil, err
-			}, RegistryPath: filepath.Join(t.TempDir(), "registry.json"), Load: func() (m.Registry, error) {
+			}, RegistryPath: path, Load: func() (m.Registry, error) {
 				lock.Lock()
 				defer lock.Unlock()
 				if mode == "cancel-load" {
@@ -83,7 +100,11 @@ func TestProjectProcessStopBornClaimGenerationCancellationAndRetirement(t *testi
 					<-admitted.Done()
 					return admitted.Err()
 				}
-				if mode != "no-wait" {
+				switch mode {
+				case "no-wait":
+				case "born", "cancel-admitted":
+					reg = prepared.Clone()
+				default:
 					writeStopWait(&reg)
 				}
 				if mode == "replacement-after-stop" {
