@@ -195,6 +195,9 @@ func (p *Handle) writeControlLocked(ctx context.Context, frame any, first bool) 
 	var cancelled chan struct{}
 	if first {
 		p.firstInputWriting = true
+		// Every refusal that hands the pipe nothing is behind. A write that
+		// starts and fails is not proof that nothing arrived.
+		p.resumeInputBegun = true
 		p.mu.Unlock()
 		cancelled = make(chan struct{})
 		stopCancel = context.AfterFunc(ctx, func() {

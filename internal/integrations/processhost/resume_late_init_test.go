@@ -39,6 +39,14 @@ func lateInitClaudeFixture(mode string) {
 		case "resume-claude-garbled-silent":
 			fmt.Println("{no")
 			return
+		case "resume-claude-no-init":
+			// A frame the host refuses that says itself it is not an init.
+			fmt.Println(`{"type":"result","subtype":"success","session_id":"another"}`)
+			return
+		case "resume-claude-odd-init":
+			// An init the host cannot decode whole.
+			fmt.Println(`{"type":"system","subtype":"init","session_id":"session","response":"ok"}`)
+			return
 		case "resume-claude-held-output":
 			// An escaped child keeps stdout open, so the host cannot read it
 			// to its end.
@@ -76,8 +84,10 @@ func lateInitRecord() SessionRecord {
 func TestResumeClaudeInitWhileStoppingLeavesTheInputUnknown(t *testing.T) {
 	for mode, unknown := range map[string]bool{
 		"resume-claude-late-init": true, "resume-claude-silent": false,
-		// The frame that stopped the provider does not hide a later init.
-		"resume-claude-garbled": true, "resume-claude-garbled-silent": false,
+		// The frame that stopped the provider does not hide a later init, or the
+		// init that it is itself. One nobody can read could have been it.
+		"resume-claude-garbled": true, "resume-claude-garbled-silent": true,
+		"resume-claude-odd-init": true, "resume-claude-no-init": false,
 		// Output left unread could have held the init.
 		"resume-claude-held-output": true,
 	} {
@@ -97,5 +107,24 @@ func TestResumeClaudeInitWhileStoppingLeavesTheInputUnknown(t *testing.T) {
 				t.Fatalf("provider survived: %+v", s)
 			}
 		})
+	}
+}
+
+// A turn refused before anything reached the pipe leaves no doubt about the
+// input, even when the provider's output could not be read to its end.
+func TestResumeClaudeRefusedBeforeTheWriteIsNotUnknown(t *testing.T) {
+	refused := errors.New("binding is no longer current")
+	host := testHost(t, func(tx *Transactions, l *Limits) {
+		l.Grace = time.Second
+		tx.Current = func(context.Context, Binding) error { return refused }
+	})
+	dir := t.TempDir()
+	release := filepath.Join(dir, "release")
+	defer func() { _ = os.WriteFile(release, nil, 0o600) }()
+	command := fixtureCommand("escaped-stdout")
+	command.Env = append(command.Env, "PROCESSHOST_RELEASE_FILE="+release, "PROCESSHOST_LEAF_FILE="+filepath.Join(dir, "leaf"))
+	_, err := host.ResumeClaude(context.Background(), Launch{Binding: resumedBinding(), Command: command}, lateInitRecord(), "new-turn", "ordinary")
+	if !errors.Is(err, refused) || errors.Is(err, ErrResumeInputUnknown) {
+		t.Fatalf("unknown=%t: %v", errors.Is(err, ErrResumeInputUnknown), err)
 	}
 }

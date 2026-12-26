@@ -972,6 +972,12 @@ func (p *Handle) readOutput(r *os.File) {
 			}
 			if err != nil {
 				p.protocolFailure(err)
+				// The line that stopped the provider could itself be its init.
+				if dropped != nil {
+					p.markOutputIncomplete()
+				} else {
+					p.noteResumeInit(line)
+				}
 				p.drainForResumeInit(lines)
 				return
 			}
@@ -1025,15 +1031,31 @@ func (p *Handle) drainForResumeInit(lines *claudeLines) {
 		if err != nil {
 			return
 		}
-		var frame struct {
-			Type    string `json:"type"`
-			Subtype string `json:"subtype"`
+		if dropped == nil {
+			p.noteResumeInit(line)
 		}
-		if dropped == nil && json.Unmarshal(line, &frame) == nil && frame.Type == "system" && frame.Subtype == "init" {
-			p.mu.Lock()
-			p.resumeInitSeen = true
-			p.mu.Unlock()
-		}
+	}
+}
+
+// noteResumeInit judges one line that the host no longer consumes, by its type
+// and subtype alone: whatever else it carries does not decide whether Claude
+// sent init. A line that cannot say what it is leaves the output unread.
+func (p *Handle) noteResumeInit(line []byte) {
+	if !p.resumesClaudeRecord() {
+		return
+	}
+	var frame struct {
+		Type    string `json:"type"`
+		Subtype string `json:"subtype"`
+	}
+	err := json.Unmarshal(line, &frame)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case err != nil:
+		p.outputIncomplete = true
+	case frame.Type == "system" && frame.Subtype == "init":
+		p.resumeInitSeen = true
 	}
 }
 

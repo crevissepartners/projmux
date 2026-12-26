@@ -164,10 +164,6 @@ func (p *Handle) initializeResume(ctx context.Context) error {
 	b := p.launch.Binding
 	s, _ := p.Observe(b)
 	a := Authority{Binding: b, Connection: s.Connection, Session: s.Session}
-	// Set before the write: one that fails part way is not proof either.
-	p.mu.Lock()
-	p.resumeInputBegun = true
-	p.mu.Unlock()
 	if err := p.Turn(ctx, a, p.launch.resumeTurn, p.launch.resumePrompt); err != nil {
 		return err
 	}
