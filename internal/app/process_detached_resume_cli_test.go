@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/notify"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/aisessions"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
@@ -251,16 +253,75 @@ if at('hang-at-eof'):
   open(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'at-eof'),'w').close(); time.sleep(60)
 if at('crash-at-eof'): os._exit(7)
 `
+	// Everything the provider is given, over either way, goes into one file in
+	// the order it arrived.
+	entered := filepath.Join(f.root, "entered.jsonl")
+	patched = patchFixtureAll(t, patched, "def messages():\n", fmt.Sprintf("def entered(frame):\n with write_lock: open(%q,'a').write(json.dumps(frame)+'\\n')\ndef messages():\n", entered))
+	patched = patchFixtureAll(t, patched, " frame=json.loads(line)\n", " frame=json.loads(line)\n if frame['type']=='user': entered(frame)\n")
+	// A socket message is recorded as soon as it is read, before the frames
+	// that answer it.
+	patched = patchFixtureAll(t, patched, "assert f.readline()==b''\n", "assert f.readline()==b''\n  entered(m)\n")
+	// A message of a socket delivery ends as a turn of its own here: the
+	// fixture's native question and its missing result would keep the provider.
+	patched = patchFixtureAll(t, patched, "'message_echo':m});c.close()", "'message_echo':m});c.close();emit({'type':'result','subtype':'success','session_id':'process-session'});continue")
 	if err = os.WriteFile(script, []byte(patched), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+	// Shorter than the package limit of the macOS step, and early enough to
+	// print and clean up before the limit of the whole run.
+	limit := time.Now().Add(120 * time.Second)
+	if deadline, ok := t.Deadline(); ok && deadline.Add(-idleSleepWaitLimit).Before(limit) {
+		limit = deadline.Add(-idleSleepWaitLimit)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), limit)
 	defer cancel()
+	// A detached owner discards its stderr: the tagged CLI keeps the error it
+	// ends with here.
+	ownerLog := filepath.Join(f.root, "owner-errors.log")
+	// A locked store refuses at once, so that no read outlasts its wait.
+	store := messagestore.NewNonblockingStore(filepath.Dir(filepath.Dir(f.store.Path())))
+	step := "first dialogue"
+	var firstRef, sourceRef string
+	var sent []string
+	// Whatever fails, a wait or a refused send, the test says what projmux
+	// knew. Deferred after cancel, so it runs before the context ends a
+	// foreground Agent and before any cleanup stops one.
+	defer func() {
+		if !t.Failed() {
+			return
+		}
+		t.Logf("last step: %s", step)
+		raw, err := os.ReadFile(ownerLog)
+		t.Logf("owner errors (read: %v):\n%s", err, raw)
+		report, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		commands := [][]string{{"diagnostics", "log", "--tail", "100000"}}
+		for _, ref := range []string{firstRef, sourceRef} {
+			if ref != "" {
+				commands = append(commands, []string{"describe", "agent", ref})
+			}
+		}
+		for _, args := range commands {
+			out, err := exec.CommandContext(report, f.binary, args...).CombinedOutput()
+			t.Logf("%s (%v):\n%s", strings.Join(args, " "), err, out)
+		}
+		for _, ref := range sent {
+			record, found, err := store.Get(ref)
+			t.Logf("message %s (found %t, %v): %+v", ref, found, err, record.Delivery)
+		}
+	}()
+	// bounded is the limit of one wait of a shared helper.
+	bounded := func() context.Context {
+		wait, stop := context.WithTimeout(ctx, idleSleepWaitLimit)
+		t.Cleanup(stop)
+		return wait
+	}
 	args := []string{"--provider", aiModeClaude, "--profile", "none", "--model", "stub-model", "--effort", "low"}
 	first := startResumeCLIInvocation(t, ctx, f, f.args(append(args, "--", "first dialogue")...))
-	awaitDetachedInitialConversation(t, ctx, f, first.ref)
+	firstRef = first.ref
+	awaitDetachedInitialConversation(t, bounded(), f, first.ref)
 	first.shutdown(t)
-	old := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+	old := awaitProcessResumeRecord(t, bounded(), f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
 	reg, err := f.store.LoadReadOnly()
 	if err != nil {
 		t.Fatal(err)
@@ -276,29 +337,42 @@ if at('crash-at-eof'): os._exit(7)
 	if err = os.WriteFile(transcript, []byte("{}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	step = "the sender starts"
 	source := startResumeCLIInvocation(t, ctx, f, f.args(append(args, "--name", "source", "--", "source task")...))
-	awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
+	sourceRef = source.ref
+	awaitProcessResumeRecord(t, bounded(), f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
 	cleanupDetachedResume(t, f, first.ref)
 	t.Setenv("PMX_TEST_AGENT_IDLE_SLEEP", "2s")
-	// A detached owner discards its stderr: the tagged CLI keeps the error it
-	// ends with here.
-	ownerLog := filepath.Join(f.root, "owner-errors.log")
 	t.Setenv("PMX_TEST_OWNER_LOG", ownerLog)
-	t.Cleanup(func() {
-		if t.Failed() {
-			raw, err := os.ReadFile(ownerLog)
-			t.Logf("owner errors (read: %v):\n%s", err, raw)
+	// pending stops the test when the wait that is running has run out.
+	pending := func(deadline time.Time) {
+		t.Helper()
+		if ctx.Err() != nil {
+			t.Fatalf("%s: the time of the test ran out (%v)", step, ctx.Err())
 		}
-	})
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: did not happen in time", step)
+		}
+	}
+	// until waits for one named condition.
+	until := func(wait string, condition func() bool) {
+		t.Helper()
+		step = wait
+		deadline := time.Now().Add(idleSleepWaitLimit)
+		for !condition() {
+			pending(deadline)
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
 
 	claimPath := (&agentCommand{messagePaths: agentMessagePaths{registryPath: f.store.Path()}}).deferredClaimPath(old.Binding.AgentUID)
 	var owner coremetadata.ProcessIdentity
 	retired := old.Binding.Generation
-	// asleep waits for the next waiting claim, and says on failure which wait
-	// it was and what the owner last reported as keeping the provider.
+	// asleep waits for the next waiting claim.
 	asleep := func(wait string) {
 		t.Helper()
+		step = wait + ": asleep"
 		deadline := time.Now().Add(20 * time.Second)
 		for {
 			claim, err := mutationruntime.ReadDeferredClaim(claimPath)
@@ -311,23 +385,20 @@ if at('crash-at-eof'): os._exit(7)
 				retired = claim.Binding.Generation
 				return
 			}
-			if time.Now().After(deadline) || ctx.Err() != nil {
-				described, _ := exec.CommandContext(context.Background(), f.binary, "describe", "agent", first.ref).CombinedOutput()
-				log, _ := exec.CommandContext(context.Background(), f.binary, "diagnostics", "log", "--component", "agent").CombinedOutput()
-				t.Fatalf("%s: not asleep\n%s\n%s", wait, described, log)
-			}
+			pending(deadline)
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
-	store := messagestore.NewStore(filepath.Dir(filepath.Dir(f.store.Path())))
 	// wake sends one message to the sleeping Agent and waits for its delivery.
 	wake := func(ref string) {
 		t.Helper()
+		step = ref + " send"
+		sent = append(sent, ref)
 		out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", ref, "--", "wake up").CombinedOutput()
 		if err != nil || !bytes.Contains(out, []byte("target-awaiting-resume")) {
 			t.Fatalf("%s send: %v %s", ref, err, out)
 		}
-		processCLIUntil(t, ctx, func() bool {
+		until(ref+" delivered", func() bool {
 			record, found, err := store.Get(ref)
 			if err != nil || !found {
 				return false
@@ -340,7 +411,9 @@ if at('crash-at-eof'): os._exit(7)
 	}
 	sleepLog := func() []byte {
 		t.Helper()
-		out, err := exec.CommandContext(ctx, f.binary, "diagnostics", "log", "--component", "agent").CombinedOutput()
+		call, stop := context.WithTimeout(ctx, idleSleepWaitLimit)
+		defer stop()
+		out, err := exec.CommandContext(call, f.binary, "diagnostics", "log", "--component", "agent", "--tail", "100000").CombinedOutput()
 		if err != nil {
 			t.Fatalf("diagnostics: %v %s", err, out)
 		}
@@ -365,6 +438,169 @@ if at('crash-at-eof'): os._exit(7)
 	}
 	// The woken generation is watched again.
 	asleep("after cycle 3")
+	// carried is what the provider was given that holds text, in order.
+	carried := func(text string) (found []string) {
+		t.Helper()
+		raw, err := os.ReadFile(entered)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		for line := range bytes.SplitSeq(raw, []byte("\n")) {
+			var frame struct {
+				Message struct {
+					Content string `json:"content"`
+				} `json:"message"`
+			}
+			// A line still being written is read on the next round.
+			if json.Unmarshal(line, &frame) == nil && strings.Contains(frame.Message.Content, text) {
+				found = append(found, frame.Message.Content)
+			}
+		}
+		return found
+	}
+	// sameConversation checks that the latest provider resumed the conversation
+	// that went to sleep. An enabled /goal is part of that conversation.
+	sameConversation := func(after string) {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(f.root, "argv.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := bytes.Split(bytes.TrimSpace(raw), []byte("\n"))
+		var argv []string
+		if err = json.Unmarshal(lines[len(lines)-1], &argv); err != nil {
+			t.Fatal(err)
+		}
+		if at := slices.Index(argv, "--resume"); at < 0 || at+1 >= len(argv) || argv[at+1] != old.SessionID {
+			t.Fatalf("%s: the provider did not resume %s: %v", after, old.SessionID, argv)
+		}
+	}
+	// A person's input wakes a sleeping Agent and enters its conversation once.
+	const human = "human input while asleep"
+	step = "a person's input while asleep"
+	out, err := exec.CommandContext(ctx, f.binary, "agent", "turn", "start", first.ref, "--", human).CombinedOutput()
+	if err != nil || !bytes.Contains(out, []byte("runtime=process")) {
+		t.Fatalf("turn start of a sleeping Agent: %v %s", err, out)
+	}
+	until("the person's input reached the provider", func() bool { return len(carried(human)) > 0 })
+	sameConversation("after a person's input")
+	asleep("after a person's input")
+	if got := carried(human); len(got) != 1 || got[0] != human {
+		t.Fatalf("person's input: %q", got)
+	}
+	// An Agent with an asynchronous question open sleeps, and the answer wakes it.
+	wake("ask-wake")
+	step = "ask an asynchronous question"
+	out, err = exec.CommandContext(ctx, f.binary, "agent", "question", "ask", first.ref, "--questions", `[{"question":"Continue?","options":[{"label":"yes"}]}]`, "-o", "json").CombinedOutput()
+	if err != nil {
+		t.Fatalf("ask: %v %s", err, out)
+	}
+	var asked agentquestion.Record
+	if err = json.Unmarshal(out, &asked); err != nil || asked.Delivery != "async-message" {
+		t.Fatalf("ask: %s %v", out, err)
+	}
+	if claim, err := mutationruntime.ReadDeferredClaim(claimPath); err == nil && mutationruntime.DeferredClaimLive(claim) && claim.Binding.Generation != retired {
+		t.Fatal("asleep before the question was asked")
+	}
+	asleep("with a question open")
+	questions := agentquestion.NewStore(filepath.Dir(filepath.Dir(f.store.Path()))).CLIAsyncStore()
+	if record, found, err := questions.Get(asked.ID); err != nil || !found || record.State != agentquestion.StateWaiting {
+		t.Fatalf("question of a sleeping Agent: %+v %t %v", record, found, err)
+	}
+	step = "answer the question of a sleeping Agent"
+	out, err = exec.CommandContext(ctx, f.binary, "agent", "question", "answer", first.ref, asked.ID, "--index", "1=1").CombinedOutput()
+	if err != nil {
+		t.Fatalf("answer: %v %s", err, out)
+	}
+	const result = "projmux-question-result"
+	until("the answer reached the provider", func() bool { return len(carried(result)) > 0 })
+	sameConversation("after an answer")
+	asleep("after the answer")
+	var message struct {
+		Payload string `json:"payload"`
+	}
+	var answer struct {
+		QuestionID string            `json:"questionId"`
+		Status     string            `json:"status"`
+		Answers    map[string]string `json:"answers"`
+	}
+	answered := carried(result)
+	if len(answered) != 1 || json.Unmarshal([]byte(answered[0]), &message) != nil || json.Unmarshal([]byte(message.Payload), &answer) != nil ||
+		answer.QuestionID != asked.ID || answer.Status != "answered" || answer.Answers["1"] != "yes" {
+		t.Fatalf("answer of the question: %q", answered)
+	}
+	if record, found, err := questions.Get(asked.ID); err != nil || !found || record.State != agentquestion.StateAnswered {
+		t.Fatalf("answered question: %+v %t %v", record, found, err)
+	}
+	// Three messages that arrive while it sleeps enter once each, in the order
+	// they were accepted, which here is not the order of their references.
+	three := []string{"three-c", "three-b", "three-a"}
+	func() {
+		// Paused, the owner takes none of them before all three are held. Only
+		// a process this test stopped is told to go on.
+		paused := 0
+		resumeOwner := func() {
+			if paused > 0 {
+				_ = syscall.Kill(paused, syscall.SIGCONT)
+				paused = 0
+			}
+		}
+		defer resumeOwner()
+		until("the sleeping owner paused", func() bool {
+			unlock, err := lockDeferredClaim(claimPath)
+			if err != nil {
+				return false
+			}
+			defer unlock()
+			// A claim that is gone reads as empty, and PID 0 is this test's own
+			// process group.
+			claim, err := mutationruntime.ReadDeferredClaim(claimPath)
+			if err != nil || claim.Process.PID <= 0 || claim.Process != owner || claim.Binding.Generation != retired || !mutationruntime.DeferredClaimLive(claim) {
+				t.Fatalf("no sleeping owner to pause: %+v %v", claim, err)
+			}
+			if err = syscall.Kill(claim.Process.PID, syscall.SIGSTOP); err != nil {
+				t.Fatal(err)
+			}
+			paused = claim.Process.PID
+			until("the sleeping owner stopped", func() bool {
+				out, err := exec.CommandContext(ctx, "/bin/ps", "-o", "state=", "-p", fmt.Sprint(paused)).Output()
+				return err == nil && bytes.HasPrefix(bytes.TrimSpace(out), []byte("T"))
+			})
+			// An owner paused while it held the message store would stop every
+			// sender: let it go on and pause it again.
+			if _, _, err = store.Get(three[0]); err != nil {
+				resumeOwner()
+				return false
+			}
+			return true
+		})
+		for _, ref := range three {
+			step = ref + " send"
+			sent = append(sent, ref)
+			out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", ref, "--", "one of three").CombinedOutput()
+			if err != nil || !bytes.Contains(out, []byte("target-awaiting-resume")) {
+				t.Fatalf("%s send: %v %s", ref, err, out)
+			}
+		}
+	}()
+	for _, ref := range three {
+		until(ref+" delivered", func() bool {
+			record, found, err := store.Get(ref)
+			return err == nil && found && record.Delivery.State == coremessage.StateDelivered
+		})
+		until(ref+" reached the provider", func() bool { return len(carried(ref)) > 0 })
+	}
+	sameConversation("after three messages")
+	asleep("after three messages")
+	received := carried("three-")
+	if len(received) != len(three) {
+		t.Fatalf("three messages entered %d times: %q", len(received), received)
+	}
+	for i, ref := range three {
+		if !strings.Contains(received[i], ref) {
+			t.Fatalf("order of three messages, %s at %d: %q", ref, i, received)
+		}
+	}
 	// A stop that only a kill finishes still leaves a waiting claim.
 	flag("hang-at-eof", true)
 	wake("sleep-hang")
@@ -376,8 +612,8 @@ if at('crash-at-eof'): os._exit(7)
 	// A provider that dies by itself after the stop leaves none.
 	flag("crash-at-eof", true)
 	wake("sleep-crash")
-	processCLIUntil(t, ctx, func() bool { return bytes.Contains(sleepLog(), []byte("sleep.failed")) })
-	processCLIUntil(t, ctx, func() bool {
+	until("sleep.failed after a crash", func() bool { return bytes.Contains(sleepLog(), []byte("sleep.failed")) })
+	until("the owner error of a failed sleep", func() bool {
 		raw, err := os.ReadFile(ownerLog)
 		return err == nil && bytes.Contains(raw, []byte("could not go to sleep"))
 	})
@@ -406,10 +642,12 @@ if at('crash-at-eof'): os._exit(7)
 	}
 	told := wakeNotices()
 	flag("crash-at-start", true)
+	step = "start-crash send"
+	sent = append(sent, "start-crash")
 	if out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", "start-crash", "--", "wake up").CombinedOutput(); err != nil {
 		t.Fatalf("start-crash send: %v %s", err, out)
 	}
-	processCLIUntil(t, ctx, func() bool {
+	until("the failed wake ended its message", func() bool {
 		record, found, err := store.Get("start-crash")
 		if err == nil && found && record.Delivery.State == coremessage.StateDelivered {
 			t.Fatalf("a provider that died while starting took the message: %+v", record.Delivery)
@@ -433,7 +671,7 @@ if at('crash-at-eof'): os._exit(7)
 	// A relaunch without a prompt leaves its own claim, which a later
 	// relaunch does not end.
 	detachedResumeCLI(t, ctx, f, "agent", "relaunch", first.ref, "--detach")
-	processCLIUntil(t, ctx, func() bool {
+	until("the claim of a relaunch", func() bool {
 		claim, err := mutationruntime.ReadDeferredClaim(claimPath)
 		return err == nil && mutationruntime.DeferredClaimLive(claim) && claim.Process != owner
 	})
@@ -442,7 +680,7 @@ if at('crash-at-eof'): os._exit(7)
 		t.Fatalf("relaunch of a relaunched waiting Agent: %v %s", err, refused)
 	}
 	detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
-	processCLIUntil(t, ctx, func() bool {
+	until("the claim ended by a stop", func() bool {
 		claim, err := mutationruntime.ReadDeferredClaim(claimPath)
 		return err == nil && !mutationruntime.DeferredClaimLive(claim)
 	})
@@ -456,7 +694,7 @@ if at('crash-at-eof'): os._exit(7)
 		_ = os.Remove(marker)
 		flag("hang-at-eof", true)
 		trigger()
-		processCLIUntil(t, ctx, func() bool { _, err := os.Stat(marker); return err == nil })
+		until("a stop for sleep began", func() bool { _, err := os.Stat(marker); return err == nil })
 		flag("hang-at-eof", false)
 	}
 	resume := func() {
@@ -472,7 +710,7 @@ if at('crash-at-eof'): os._exit(7)
 		}
 	}
 	hanging(resume)
-	out, err := exec.CommandContext(ctx, f.binary, "agent", "turn", "interrupt", first.ref, "--via", "cli-test").CombinedOutput()
+	out, err = exec.CommandContext(ctx, f.binary, "agent", "turn", "interrupt", first.ref, "--via", "cli-test").CombinedOutput()
 	if err == nil || !bytes.Contains(out, []byte("going-to-sleep")) {
 		t.Errorf("interrupt while going to sleep: %v %s", err, out)
 	}
@@ -481,11 +719,13 @@ if at('crash-at-eof'): os._exit(7)
 		t.Errorf("question list while going to sleep: %v %s", err, out)
 	}
 	// The Agent's own notice from outside its provider waits for the claim.
+	step = "own-notice send"
+	sent = append(sent, "own-notice")
 	out, err = exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", first.ref, "--message-ref", "own-notice", "--", "watch ended").CombinedOutput()
 	if err != nil {
 		t.Fatalf("own notice while going to sleep: %v %s", err, out)
 	}
-	processCLIUntil(t, ctx, func() bool {
+	until("own-notice delivered", func() bool {
 		record, found, err := store.Get("own-notice")
 		return err == nil && found && record.Delivery.State == coremessage.StateDelivered
 	})
@@ -499,12 +739,19 @@ if at('crash-at-eof'): os._exit(7)
 	if log := sleepLog(); bytes.Count(log, []byte("sleep.failed")) != 1 {
 		t.Fatalf("sleep failures:\n%s", log)
 	}
+	// No later wake gave any of them to the provider again.
+	for text, want := range map[string]int{human: 1, result: 1, "three-": len(three)} {
+		if got := carried(text); len(got) != want {
+			t.Fatalf("%q entered %d times, want %d: %q", text, len(got), want, got)
+		}
+	}
 
 	// A sleeping Agent is deleted: the delete ends the claim and its owner.
 	// The sender is the Agent left to do it with.
-	awaitDetachedInitialConversation(t, ctx, f, source.ref)
+	step = "the sender goes to sleep"
+	awaitDetachedInitialConversation(t, bounded(), f, source.ref)
 	source.shutdown(t)
-	left := awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+	left := awaitProcessResumeRecord(t, bounded(), f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
 	if reg, err = f.store.LoadReadOnly(); err != nil {
 		t.Fatal(err)
 	}
@@ -540,6 +787,9 @@ if at('crash-at-eof'): os._exit(7)
 		t.Fatal("the sleeping Agent was not deleted")
 	}
 }
+
+// idleSleepWaitLimit bounds each wait of the idle sleep test.
+const idleSleepWaitLimit = 30 * time.Second
 
 func TestDetachedProcessResumeClaimStopWithoutChildCLI(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {
