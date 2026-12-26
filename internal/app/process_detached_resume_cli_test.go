@@ -465,10 +465,21 @@ if at('crash-at-eof'): os._exit(7)
 	claimPath = (&agentCommand{messagePaths: agentMessagePaths{registryPath: f.store.Path()}}).deferredClaimPath(left.Binding.AgentUID)
 	owner, retired = coremetadata.ProcessIdentity{}, left.Binding.Generation
 	asleep("the sender")
+	sleeping, err := mutationruntime.ReadDeferredClaim(claimPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A preview ends nothing.
 	detachedResumeCLI(t, ctx, f, "delete", "agent", source.ref, "--dry-run")
+	if claim, err := mutationruntime.ReadDeferredClaim(claimPath); err != nil || claim != sleeping || !mutationruntime.DeferredClaimLive(claim) {
+		t.Fatalf("claim after a delete preview: %+v %v, was %+v", claim, err, sleeping)
+	}
 	detachedResumeCLI(t, ctx, f, "delete", "agent", source.ref, "--yes")
-	if claim, err := mutationruntime.ReadDeferredClaim(claimPath); err == nil && mutationruntime.DeferredClaimLive(claim) {
-		t.Fatalf("claim after a delete of a sleeping Agent: %+v", claim)
+	if _, err = os.Stat(claimPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("claim remains after a delete: %v", err)
+	}
+	if !processIdentityAbsent(sleeping.Process, localipc.Process) {
+		t.Fatal("the sleeping owner outlived the delete")
 	}
 	if reg, err = f.store.LoadReadOnly(); err != nil {
 		t.Fatal(err)
