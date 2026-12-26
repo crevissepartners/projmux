@@ -40,7 +40,7 @@ type codexIdle struct {
 	// threads holds each spawned thread seen.
 	threads map[string]codexSpawned
 	// calls holds what was known when each open collab call started.
-	calls map[codexCommand]codexCall
+	calls map[codexCommand]uint64
 	// probing is set while an idle check holds provider control, so that another
 	// check does not take it for a turn.
 	probing    bool
@@ -73,16 +73,10 @@ func (s *codexIdle) setCommand(key codexCommand, open bool) {
 }
 
 // codexSpawned is one spawned thread: whether it may be working, and the
-// activity count at which it last reported work and the lack of it.
+// activity count at which a turn of it last started and it last stopped.
 type codexSpawned struct {
 	busy           bool
 	started, ended uint64
-}
-
-type codexCall struct {
-	at uint64
-	// busy names the threads that were working when the call started.
-	busy map[string]bool
 }
 
 // setThread records whether a spawned thread may be working. A finished one is
@@ -108,12 +102,20 @@ func (s *codexIdle) setThread(thread string, busy bool) {
 		s.threads = map[string]codexSpawned{}
 	}
 	state.busy = busy
-	if busy {
-		state.started = s.activity
-	} else {
+	if !busy {
 		state.ended = s.activity
 	}
 	s.threads[thread] = state
+}
+
+// startTurn records a spawned thread's turn. Only a turn counts as a start: an
+// active status may repeat for a turn already running.
+func (s *codexIdle) startTurn(thread string) {
+	s.setThread(thread, true)
+	if state, known := s.threads[thread]; known {
+		state.started = s.activity
+		s.threads[thread] = state
+	}
 }
 
 func (s *codexIdle) startCall(key codexCommand) {
@@ -121,25 +123,19 @@ func (s *codexIdle) startCall(key codexCommand) {
 		s.overflow = true
 		return
 	}
-	call := codexCall{at: s.activity, busy: map[string]bool{}}
-	for id, state := range s.threads {
-		if state.busy {
-			call.busy[id] = true
-		}
-	}
 	if s.calls == nil {
-		s.calls = map[codexCommand]codexCall{}
+		s.calls = map[codexCommand]uint64{}
 	}
-	s.calls[key] = call
+	s.calls[key] = s.activity
 }
 
 // finishedInput reports whether the input a call gave a thread is known to be
-// over: the thread was not working when the call started, and since then it was
-// seen to work and then to stop. Anything else counts as working.
+// over: a turn of the thread started after the call did, and the thread stopped
+// after that. Anything else counts as working.
 func (s *codexIdle) finishedInput(key codexCommand, thread string) bool {
-	call, seen := s.calls[key]
+	at, seen := s.calls[key]
 	state := s.threads[thread]
-	return seen && !call.busy[thread] && !state.busy && state.started > call.at && state.ended > state.started
+	return seen && !state.busy && state.started > at && state.ended > state.started
 }
 
 // observeIdleLocked reads one frame of any thread, in the order it arrived and
@@ -180,7 +176,11 @@ func (c *codexAdapter) observeIdleLocked(n codexappserver.Notification) {
 	case "turn/started", "turn/completed":
 		s.touch()
 		if foreign {
-			s.setThread(frame.ThreadID, n.Method == "turn/started")
+			if n.Method == "turn/started" {
+				s.startTurn(frame.ThreadID)
+			} else {
+				s.setThread(frame.ThreadID, false)
+			}
 		}
 	case "thread/status/changed", "thread/closed":
 		if !foreign {
@@ -346,12 +346,10 @@ func (c *CodexHandle) IdleReport(ctx context.Context, binding Binding, held int)
 		report.Reason = reason
 		return report
 	}
-	if err := a.lock(ctx); err != nil {
+	if err := a.lockProbe(ctx); err != nil {
 		return unknown(report, IdleReasonControl), nil
 	}
-	defer a.unlock()
-	a.setProbing(true)
-	defer a.setProbing(false)
+	defer a.unlockProbe()
 	commands, goalActive, failed := a.probeIdle(ctx, thread)
 	// An answer can overtake the reports sent before it. Read those first.
 	if failed == "" && a.flushNotifications(ctx) != nil {
@@ -375,10 +373,43 @@ func (c *CodexHandle) IdleReport(ctx context.Context, binding Binding, held int)
 	return report, nil
 }
 
-func (c *codexAdapter) setProbing(probing bool) {
+// codexProbeRetry is how often a check asks again for a held control.
+const codexProbeRetry = 5 * time.Millisecond
+
+// lockProbe takes provider control for an idle check. Control and the mark that
+// a check holds it change under one lock, so that no other check sees the one
+// without the other.
+func (c *codexAdapter) lockProbe(ctx context.Context) error {
+	retry := time.NewTicker(codexProbeRetry)
+	defer retry.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		c.p.mu.Lock()
+		select {
+		case c.control <- struct{}{}:
+			c.idle.probing = true
+			c.p.mu.Unlock()
+			return nil
+		default:
+		}
+		c.p.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-c.p.done:
+			return ErrClosed
+		case <-retry.C:
+		}
+	}
+}
+
+func (c *codexAdapter) unlockProbe() {
 	c.p.mu.Lock()
 	defer c.p.mu.Unlock()
-	c.idle.probing = probing
+	c.idle.probing = false
+	c.unlock()
 }
 
 // probeIdle reads the commands every loaded thread still runs, and the thread's

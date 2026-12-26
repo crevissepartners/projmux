@@ -44,6 +44,10 @@ func codexFixtureIdle(mode, method string, params, id json.RawMessage, out *json
 			reply(map[string]any{"nextCursor": nil})
 			return true
 		}
+		if variant == "twice-loaded" {
+			reply(map[string]any{"data": []string{"thread", "thread"}, "nextCursor": nil})
+			return true
+		}
 		reply(map[string]any{"data": []string{"thread", "child"}, "nextCursor": next})
 	case "thread/backgroundTerminals/list":
 		if variant == "no-terminals" {
@@ -120,6 +124,7 @@ func TestCodexIdleReportAsksTheAppServer(t *testing.T) {
 		{"no-loaded", IdleReasonThreads, blockerList(BlockerUnknown)},
 		{"more-loaded", "", blockerList(BlockerBackground)},
 		{"looping-loaded", IdleReasonThreads, blockerList(BlockerUnknown)},
+		{"twice-loaded", IdleReasonThreads, blockerList(BlockerUnknown)},
 		{"no-data", IdleReasonThreads, blockerList(BlockerUnknown)},
 		{"no-goal-field", IdleReasonGoal, blockerList(BlockerUnknown)},
 		{"late-activity", IdleReasonChanged, blockerList(BlockerBackground, BlockerUnknown)},
@@ -174,6 +179,8 @@ func TestCodexIdleReportFromNotifications(t *testing.T) {
 		{"its idle status", []codexappserver.Notification{status("active"), status("idle")}, nil},
 		{"a listed receiver not yet heard", []codexappserver.Notification{collab("spawnAgent", "child")}, blockerList(BlockerBackground)},
 		{"a running receiver whose earlier turn ends during the call", []codexappserver.Notification{childStart, calling("sendInput", "child"), childEnd, collab("sendInput", "child")}, blockerList(BlockerBackground)},
+		{"a running receiver whose new turn also ends during the call", []codexappserver.Notification{childStart, calling("sendInput", "child"), childEnd, childStart, childEnd, collab("sendInput", "child")}, nil},
+		{"an active status of the earlier turn is not a new turn", []codexappserver.Notification{childStart, calling("sendInput", "child"), status("active"), childEnd, collab("sendInput", "child")}, blockerList(BlockerBackground)},
 		{"a receiver that ended during the call", []codexappserver.Notification{calling("spawnAgent", ""), childStart, childEnd, collab("spawnAgent", "child")}, nil},
 		{"new input to a receiver that had ended", []codexappserver.Notification{childStart, childEnd, calling("sendInput", "child"), collab("sendInput", "child")}, blockerList(BlockerBackground)},
 		{"a receiver only said to be idle before it starts", []codexappserver.Notification{calling("spawnAgent", ""), status("idle"), collab("spawnAgent", "child")}, blockerList(BlockerBackground)},
@@ -210,6 +217,28 @@ func TestCodexIdleReportFromNotifications(t *testing.T) {
 				t.Fatalf("blockers %v %q, want %v", report.Blockers, report.Reason, tc.want)
 			}
 		})
+	}
+}
+
+// Checks that overlap never take one another for a turn.
+func TestCodexIdleReportOverlappingChecks(t *testing.T) {
+	c, _, _ := codexStart(t, testHost(t, nil), "codex-idle-quiet")
+	reports := make(chan IdleReport)
+	const checks, each = 8, 20
+	for range checks {
+		go func() {
+			for range each {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				report, _ := c.IdleReport(ctx, binding(), 0)
+				cancel()
+				reports <- report
+			}
+		}()
+	}
+	for range checks * each {
+		if report := <-reports; len(report.Blockers) != 0 {
+			t.Errorf("report %+v", report)
+		}
 	}
 }
 
