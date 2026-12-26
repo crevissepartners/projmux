@@ -19,6 +19,8 @@ func observeClaudeHelperRetainedForRegression(_ claudeEndpointBootstrap) {}
 
 func idleSleepAfterForRegression(after time.Duration) time.Duration { return after }
 
+func recordDetachedOwnerErrorForRegression(error) {}
+
 func readClaudeHostResponseForRegression(conn *net.UnixConn, result *claudeProcessCheckResult, _ claudeProcessProof, _ claudeProcessCheck) error {
 	return localipc.ReadJSON(conn, result)
 }

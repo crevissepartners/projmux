@@ -241,7 +241,10 @@ func testDetachedClaudeIdleSleepCycles(t *testing.T) {
 	}
 	// A file in the fixture root makes the provider, once its input has ended,
 	// outlive the stop until it is killed, or die by itself.
-	patched := patchFixtureAll(t, string(raw), "'subtype':'init',", "'subtype':'init','model':'stub-model','permissionMode':'default',") + `
+	// Another makes it die before it says anything at all.
+	patched := `import os,time
+if os.path.exists(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'crash-at-start')): time.sleep(0.5); os._exit(7)
+` + patchFixtureAll(t, string(raw), "'subtype':'init',", "'subtype':'init','model':'stub-model','permissionMode':'default',") + `
 at=lambda name: os.path.exists(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],name))
 if at('hang-at-eof'):
   import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN)
@@ -277,6 +280,16 @@ if at('crash-at-eof'): os._exit(7)
 	awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
 	cleanupDetachedResume(t, f, first.ref)
 	t.Setenv("PMX_TEST_AGENT_IDLE_SLEEP", "2s")
+	// A detached owner discards its stderr: the tagged CLI keeps the error it
+	// ends with here.
+	ownerLog := filepath.Join(f.root, "owner-errors.log")
+	t.Setenv("PMX_TEST_OWNER_LOG", ownerLog)
+	t.Cleanup(func() {
+		if t.Failed() {
+			raw, err := os.ReadFile(ownerLog)
+			t.Logf("owner errors (read: %v):\n%s", err, raw)
+		}
+	})
 	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
 
 	claimPath := (&agentCommand{messagePaths: agentMessagePaths{registryPath: f.store.Path()}}).deferredClaimPath(old.Binding.AgentUID)
@@ -364,6 +377,10 @@ if at('crash-at-eof'): os._exit(7)
 	flag("crash-at-eof", true)
 	wake("sleep-crash")
 	processCLIUntil(t, ctx, func() bool { return bytes.Contains(sleepLog(), []byte("sleep.failed")) })
+	processCLIUntil(t, ctx, func() bool {
+		raw, err := os.ReadFile(ownerLog)
+		return err == nil && bytes.Contains(raw, []byte("could not go to sleep"))
+	})
 	if claim, err := mutationruntime.ReadDeferredClaim(claimPath); err == nil && mutationruntime.DeferredClaimLive(claim) {
 		t.Fatalf("claim after a crash: %+v", claim)
 	}
@@ -372,6 +389,41 @@ if at('crash-at-eof'): os._exit(7)
 	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
 	owner, retired = coremetadata.ProcessIdentity{}, ""
 	asleep("after resume")
+	// A provider that dies while it starts a wake ends the message and tells a
+	// person; the Agent can still be resumed, sleeps and wakes again.
+	wakeNotices := func() (count int) {
+		t.Helper()
+		entries, err := notify.NewStore(filepath.Join(filepath.Dir(filepath.Dir(f.store.Path())), notify.NotifyFileName)).List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.ID, ":wake") {
+				count++
+			}
+		}
+		return count
+	}
+	told := wakeNotices()
+	flag("crash-at-start", true)
+	if out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", "start-crash", "--", "wake up").CombinedOutput(); err != nil {
+		t.Fatalf("start-crash send: %v %s", err, out)
+	}
+	processCLIUntil(t, ctx, func() bool {
+		record, found, err := store.Get("start-crash")
+		if err == nil && found && record.Delivery.State == coremessage.StateDelivered {
+			t.Fatalf("a provider that died while starting took the message: %+v", record.Delivery)
+		}
+		claim, claimErr := mutationruntime.ReadDeferredClaim(claimPath)
+		return err == nil && found && record.Delivery.State.Terminal() && wakeNotices() > told &&
+			claimErr == nil && !mutationruntime.DeferredClaimLive(claim)
+	})
+	flag("crash-at-start", false)
+	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
+	owner, retired = coremetadata.ProcessIdentity{}, ""
+	asleep("after a failed wake")
+	wake("after-failed-wake")
+	asleep("woken after a failed wake")
 	// An explicit resume or relaunch ends the claim the sleep made.
 	for _, verb := range []string{"resume", "relaunch"} {
 		detachedResumeCLI(t, ctx, f, "agent", verb, first.ref, "--detach", "--", "continue dialogue")

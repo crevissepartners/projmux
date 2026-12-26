@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"github.com/crevissepartners/projmux/internal/services/agentmessages"
 )
@@ -263,4 +265,71 @@ func TestProcessSleepClaimHoldsMessagesInAcceptanceOrder(t *testing.T) {
 	if err != nil || len(held) != 2 || held[0].Envelope.MessageRef != "before-claim" || held[1].Envelope.MessageRef != "after-claim" {
 		t.Fatalf("held = %+v, %v", held, err)
 	}
+}
+
+// A claim file this owner could not close stays live for as long as the owner,
+// so the claim of a sleep would be refused after the provider stopped. The
+// provider is left running until the file can be closed.
+func TestProcessIdleWatchKeepsAProviderWhileItsOwnClaimRemains(t *testing.T) {
+	f := newIdleSleepFixture(t)
+	f.set(5 * time.Minute)
+	f.sleeper.agents.messagePaths.registryPath = filepath.Join(t.TempDir(), "registry", "registry.json")
+	f.sleeper.agents.messageNow = time.Now
+	identity, _, err := localipc.Process(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	retired := metadataProcessBinding(f.binding)
+	retired.Generation = "earlier"
+	path := f.sleeper.agents.deferredClaimPath(f.binding.Agent)
+	// Taking the guard once creates the directory the record lives in.
+	unlock, err := lockDeferredClaim(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = writeDeferredClaim(path, deferredClaimRecord{Version: 1, Agent: f.binding.Agent, Binding: retired, Provider: "claude", Session: "session", Process: identity, Nonce: "left", Detached: true, Inflight: "first"})
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := f.sleeper.agents.messageStore
+	f.sleeper.agents.messageStore = unreadableMessageStore{f.store}
+	w := f.sleeper.watch(context.Background(), f.handle, f.binding)
+	<-f.waiting
+	f.notAsked("claim file that cannot be closed")
+
+	f.sleeper.agents.messageStore = real
+	f.handle.stop <- true
+	f.round <- f.now
+	select {
+	case <-f.handle.calls:
+	case <-time.After(10 * time.Second):
+		t.Fatal("did not sleep once the claim file could be closed")
+	}
+	if !w.join() {
+		t.Fatal("the stop was lost")
+	}
+	w.release()
+	if record, err := readDeferredClaim(path); err != nil || record.Nonce != "" {
+		t.Fatal("claim file left:", record, err)
+	}
+}
+
+// unreadableMessageStore fails the read a claim's inflight record needs.
+type unreadableMessageStore struct{ agentMessageStore }
+
+func (unreadableMessageStore) Get(string) (messagestore.Record, bool, error) {
+	return messagestore.Record{}, false, errors.New("store is broken")
+}
+
+func (s unreadableMessageStore) LockTargetDispatch(uid string, wait time.Duration) (func(), error) {
+	return s.agentMessageStore.(interface {
+		LockTargetDispatch(string, time.Duration) (func(), error)
+	}).LockTargetDispatch(uid, wait)
+}
+
+func (s unreadableMessageStore) Unsettled(uid string, now time.Time) (int, error) {
+	return s.agentMessageStore.(interface {
+		Unsettled(string, time.Time) (int, error)
+	}).Unsettled(uid, now)
 }

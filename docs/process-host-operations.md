@@ -570,6 +570,17 @@ code `sleep.asleep`, `sleep.woken` or `sleep.failed`, carrying only `agent_uid`
 and `pane_uid`, plus `disposition: forced-stop` on a `sleep.asleep` whose
 provider had to be killed.
 
+Waking takes several more steps after the provider has the first message. A
+Claude Agent is not stopped when one of them fails: a file or store step is
+retried, and messages still waiting are handed to the ordinary held-message
+release. The exception is the step that lets the owner show the provider's
+questions and approvals: without it the provider is stopped, the waiting
+messages fail and one notification is pushed. A failed takeover step is
+recorded as `sleep.handover-failed` with the step's name in `disposition`, for
+Codex too, whose takeover still stops the provider on any failed step. A failure
+while the waiting messages are then handed over, or while the release is
+started, gets no record of its own.
+
 ## Waiting to resume on a peer message
 
 An Offline Agent with a recorded resumable conversation can have one claimant,
@@ -621,11 +632,12 @@ While that exact claimant process lives, peer sends are accepted with
 do not resend. The oldest unexpired message becomes the original conversation's
 first frame, retaining its untrusted coordination envelope. The remaining held
 messages follow in acceptance order after each provider turn finishes, within
-their deadlines. A send that reached its target just before the claim stood is
-held for it in the same way instead of being pushed, whether a sleeping owner or
-you made the claim. Successful receipts become `delivered`. The first receipt
-retains the retired target generation; subsequent receipts show the resumed
-generation with the same Agent, Pane, provider and conversation incarnation.
+their deadlines; two accepted at the same instant follow in message ref order.
+A send that reached its target just before the claim stood is held for it in
+the same way instead of being pushed, whether a sleeping owner or you made the
+claim. Successful receipts become `delivered`. The first receipt retains the
+retired target generation; subsequent receipts show the resumed generation with
+the same Agent, Pane, provider and conversation incarnation.
 
 The waiting Agent's own notices wake it the same way: a send whose `--source`
 and target are both that Agent (a CI watch reporting back to it, for example),
