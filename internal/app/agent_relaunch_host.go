@@ -145,7 +145,7 @@ func (c *agentCommand) moveProcessToTmux(reg coremetadata.Registry, target corem
 	rebinder := *c.rebind
 	rebinder.settingsApplication = func(a *agentSettingsApplication) { result.SettingsApplication = a }
 	call.rebind = &rebinder
-	if err := call.rebindRetiredProcessToTmux(plan, forward, stderr); err != nil {
+	if err := call.rebindRetiredProcessToTmux(ctx, plan, forward, stderr); err != nil {
 		return fmt.Errorf("agent relaunch: tmux launch failed; previous process recipe and conversation retained; recover with: %s: %w", processRelaunchRecovery(reg, target, request), err)
 	}
 	after, err := c.loadRegistry()
@@ -165,8 +165,8 @@ func (c *agentCommand) moveProcessToTmux(reg coremetadata.Registry, target corem
 
 // Claim acquisition re-reads its candidate under this same sidecar lock.
 // Keep sidecar -> Registry order, after actual Wait and only through rebind.
-func (c *agentCommand) rebindRetiredProcessToTmux(plan agentResumePlan, stdout, stderr io.Writer) (returnErr error) {
-	woke, err := c.endSleepClaim(context.Background(), plan.agentUID)
+func (c *agentCommand) rebindRetiredProcessToTmux(ctx context.Context, plan agentResumePlan, stdout, stderr io.Writer) (returnErr error) {
+	woke, err := c.endSleepClaim(ctx, plan.agentUID, plan.retiredProcess)
 	if err != nil {
 		return err
 	}

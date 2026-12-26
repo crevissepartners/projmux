@@ -521,7 +521,7 @@ func TestClaudeHostMoveFinalFenceAfterCandidateClaim(t *testing.T) {
 	t.Cleanup(func() { _ = claim.Close() })
 	before, _ := c.loadRegistry()
 	plan := agentResumePlan{agentUID: old.Agent.Metadata.UID, retiredProcess: &old}
-	err = c.rebindRetiredProcessToTmux(plan, io.Discard, io.Discard)
+	err = c.rebindRetiredProcessToTmux(context.Background(), plan, io.Discard, io.Discard)
 	if !errors.Is(err, processhost.ErrResumeRefused) || !strings.HasPrefix(err.Error(), processResumeOwned+":") {
 		t.Fatal("final migration fence bypassed competing claim", err)
 	}
@@ -533,7 +533,7 @@ func TestClaudeHostMoveFinalFenceAfterCandidateClaim(t *testing.T) {
 	if err := claim.Close(); err != nil {
 		t.Fatal("refusal retained sidecar lock", err)
 	}
-	err = c.rebindRetiredProcessToTmux(plan, io.Discard, io.Discard)
+	err = c.rebindRetiredProcessToTmux(context.Background(), plan, io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "materialization seam is not configured") {
 		t.Fatal("closed claim did not reach rebind", err)
 	}

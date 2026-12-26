@@ -14,7 +14,7 @@ import (
 // endSleepClaim ends the claim uid sleeps behind, right before an explicit
 // resume or relaunch reserves the next generation. It reports whether it ended
 // one. A claim with a message or input still to take is left to wake itself.
-func (c *agentCommand) endSleepClaim(ctx context.Context, uid string) (bool, error) {
+func (c *agentCommand) endSleepClaim(ctx context.Context, uid string, planned *processResumeCandidate) (bool, error) {
 	path := c.messagePaths.registryPath
 	// Only a detached claim can be a sleep: without one nothing else is read.
 	if claim, err := readDeferredClaim(c.deferredClaimPath(uid)); err != nil || !claim.Detached {
@@ -37,7 +37,14 @@ func (c *agentCommand) endSleepClaim(ctx context.Context, uid string) (bool, err
 		ReadIdentity:       mutationruntime.ProcessIdentityReader(c.readProcessIdentity()),
 		ExpectedClaimNonce: record.Nonce, ExpectedClaimOwner: record.Process,
 		// Judged under the claim lock, which a sender holds to accept a message.
-		ClaimStopAdmission: func(_ coremetadata.Registry, apply func() error) error {
+		ClaimStopAdmission: func(current coremetadata.Registry, apply func() error) error {
+			// The claim read now may be a later generation's than the one the
+			// command checked: only that one is this command's to end.
+			if planned != nil {
+				if record, recipe := processPlanCurrent(current, uid, *planned); !record || !recipe {
+					return processhost.ErrStale
+				}
+			}
 			if err := c.refuseWaking(uid); err != nil {
 				return err
 			}

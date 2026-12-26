@@ -17,7 +17,7 @@ func (c *agentCommand) startDeferredRelaunch(ctx context.Context, cancel context
 	if err != nil {
 		return err
 	}
-	woke, err := c.endSleepClaim(ctx, record.Agent)
+	woke, err := c.endSleepClaim(ctx, record.Agent, &candidate)
 	if err != nil {
 		return err
 	}

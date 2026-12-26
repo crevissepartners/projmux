@@ -440,6 +440,21 @@ func TestSleepClaimIsTheRetiredHostsClaim(t *testing.T) {
 	if _, asleep := SleepClaim(path, reg, agent.Metadata.UID); !asleep {
 		t.Fatal("the retired host's claim is a sleep")
 	}
+	// The check of a finished preparation has no such exception: its proof says
+	// nobody holds the recipe, so any claim refuses it.
+	proof := ProcessResumePreparation{AgentUID: agent.Metadata.UID, PaneUID: pane.Metadata.UID, Conversation: "thread", LaunchDigest: "digest", Binding: pane.Status.ProcessSession.Binding}
+	if err := checkRelaunchPreparation(reg, path, true, &proof, agent.Metadata.UID); !errors.Is(err, processhost.ErrStale) {
+		t.Fatalf("ownerless proof over a sleeping claim = %v", err)
+	}
+	if err := os.Rename(claimPath, claimPath+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkRelaunchPreparation(reg, path, true, &proof, agent.Metadata.UID); err != nil {
+		t.Fatalf("ownerless proof with no claim = %v", err)
+	}
+	if err := os.Rename(claimPath+".aside", claimPath); err != nil {
+		t.Fatal(err)
+	}
 	// A claimant that hosted no provider of this generation is a person's.
 	activation.HostProcess.Start += "-other"
 	if err := os.RemoveAll(filepath.Join(filepath.Dir(filepath.Dir(path)), "process-retirements")); err != nil {

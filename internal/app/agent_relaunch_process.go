@@ -580,7 +580,7 @@ func (c *agentCommand) restoreProcessRelaunchSettings(previous processResumeCand
 // Reservation commits the recipe and prompt digests together with the fresh
 // generation, after revalidating the retired record and unchanged old recipe.
 func (c *agentCommand) reserveProcessRelaunch(ctx context.Context, candidate processResumeCandidate, settings agentSettingsLaunch, guidance agentGuidanceLaunch, links projectLinksLaunch, binding processhost.Binding, prepared ...*deferredLaunchRecord) (returnErr error) {
-	woke, err := c.endSleepClaim(ctx, binding.Agent)
+	woke, err := c.endSleepClaim(ctx, binding.Agent, &candidate)
 	if err != nil {
 		return err
 	}
@@ -619,9 +619,7 @@ func (c *agentCommand) reserveProcessRelaunch(ctx context.Context, candidate pro
 				return err
 			}
 		}
-		pane, _ := processResumePane(*reg, binding.Agent)
-		agent, _ := reg.Agent(binding.Agent)
-		if pane == nil || agent == nil || !processResumeRecordEqual(pane.Status.ProcessSession, &candidate.Record) || !reflect.DeepEqual(agent.Spec, candidate.Agent.Spec) || !reflect.DeepEqual(agent.Metadata.Annotations, candidate.Agent.Metadata.Annotations) {
+		if record, recipe := processPlanCurrent(*reg, binding.Agent, candidate); !record || !recipe {
 			return processhost.ErrStale
 		}
 		mutator := c.rebind.create.store.mutator()

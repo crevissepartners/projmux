@@ -242,7 +242,7 @@ func (c *agentCommand) resumeProcessAgent(ctx context.Context, request processAg
 
 func (c *agentCommand) reserveProcessResume(ctx context.Context, candidate processResumeCandidate, settings agentSettingsLaunch, binding processhost.Binding, claim *deferredProcessClaim, prepared ...*deferredLaunchRecord) (returnErr error) {
 	if claim == nil {
-		woke, err := c.endSleepClaim(ctx, binding.Agent)
+		woke, err := c.endSleepClaim(ctx, binding.Agent, &candidate)
 		if err != nil {
 			return err
 		}
@@ -292,12 +292,11 @@ func (c *agentCommand) reserveProcessResume(ctx context.Context, candidate proce
 				return err
 			}
 		}
-		pane, _ := processResumePane(*reg, binding.Agent)
-		if pane == nil || !processResumeRecordEqual(pane.Status.ProcessSession, &candidate.Record) {
+		record, recipe := processPlanCurrent(*reg, binding.Agent, candidate)
+		if !record {
 			return fmt.Errorf("%s: %w: recorded generation changed", processResumeRefused, processhost.ErrResumeRefused)
 		}
-		agent, _ := reg.Agent(binding.Agent)
-		if !reflect.DeepEqual(agent.Spec, candidate.Agent.Spec) || !reflect.DeepEqual(agent.Metadata.Annotations, candidate.Agent.Metadata.Annotations) {
+		if !recipe {
 			return fmt.Errorf("%s: %w: resume recipe changed", processResumeRefused, processhost.ErrResumeRefused)
 		}
 		mutator := c.rebind.create.store.mutator()
@@ -517,6 +516,17 @@ func processResumeSessionRecord(record coremetadata.ProcessSessionRecord) proces
 
 func processResumeRecordEqual(a, b *coremetadata.ProcessSessionRecord) bool {
 	return mutationruntime.ProcessResumeRecordEqual(a, b)
+}
+
+// processPlanCurrent reports whether the Registry still holds what a resume or
+// relaunch was planned against: the recorded generation, and the Agent's
+// settings. Ending a sleep claim and reserving the next generation both ask it.
+func processPlanCurrent(reg coremetadata.Registry, uid string, planned processResumeCandidate) (record, recipe bool) {
+	pane, _ := processResumePane(reg, uid)
+	agent, found := reg.Agent(uid)
+	record = pane != nil && processResumeRecordEqual(pane.Status.ProcessSession, &planned.Record)
+	recipe = found && reflect.DeepEqual(agent.Spec, planned.Agent.Spec) && reflect.DeepEqual(agent.Metadata.Annotations, planned.Agent.Metadata.Annotations)
+	return record, recipe
 }
 
 func (c *agentCommand) planProcessResume(candidate processResumeCandidate, opts processAgentResumeOptions) (processhost.Command, processhost.CodexConfig, agentSettingsLaunch, error) {

@@ -57,8 +57,7 @@ func checkRelaunchPreparation(reg m.Registry, registryPath string, requested boo
 	a, ok := reg.Agent(p.AgentUID)
 	pane, ambiguous := ProcessAgentPane(reg, p.AgentUID)
 	claim, claimErr := ReadDeferredClaim(DeferredClaimPath(registryPath, p.AgentUID))
-	_, asleep := SleepClaim(registryPath, reg, p.AgentUID)
-	if !ok || ambiguous || pane == nil || a.Status.Phase != m.PhaseOffline || a.Status.PaneRef != p.PaneUID || pane.Metadata.UID != p.PaneUID || pane.Metadata.OwnerUID() != p.AgentUID || pane.Status.ProcessSession == nil || pane.Status.ProcessSession.Binding != p.Binding || !pane.Status.Activation.IsZero() || claimErr != nil || claim.Agent != "" && !asleep {
+	if !ok || ambiguous || pane == nil || a.Status.Phase != m.PhaseOffline || a.Status.PaneRef != p.PaneUID || pane.Metadata.UID != p.PaneUID || pane.Metadata.OwnerUID() != p.AgentUID || pane.Status.ProcessSession == nil || pane.Status.ProcessSession.Binding != p.Binding || !pane.Status.Activation.IsZero() || claimErr != nil || claim.Agent != "" {
 		return processhost.ErrStale
 	}
 	return nil
