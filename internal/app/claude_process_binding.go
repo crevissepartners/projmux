@@ -973,6 +973,9 @@ func dialProcessClaudeHost(proof claudeProcessProof) (*net.UnixConn, error) {
 }
 
 func exchangeClaudeProcessHost(proof claudeProcessProof, request claudeProcessCheck) (claudeProcessCheckResult, error) {
+	if _, valid := claudeProcessOperation(request); !valid {
+		return claudeProcessCheckResult{}, processhost.ErrStale
+	}
 	conn, err := dialProcessClaudeHost(proof)
 	if err != nil {
 		return claudeProcessCheckResult{}, err
