@@ -60,6 +60,16 @@ Welcome inside the app to open it in a visible viewer. Set `PROJMUX_WELCOME=off`
 launching `projmux shell` to suppress legacy automatic attach popups without
 disabling the shell prompt or manual command.
 
+## Supported platforms
+
+Supported build targets are Linux and macOS on amd64 and arm64. That matrix is
+the whole contract. The release workflow builds only those four, and no CI job
+builds any other `GOOS`. `GOOS=windows` compilation is not supported or
+guaranteed, and the repository has no `_windows.go` files and no
+`//go:build windows` or `//go:build !windows` constraints. WSL is not a separate
+target: it runs the Linux build under the Linux contract, and WSL-specific
+behavior such as `PROJMUX_WSL_TOAST_ICON_DIR` stays inside that build.
+
 ## Runtime Tools
 
 Normal use needs:
@@ -114,6 +124,12 @@ reachable. A convergence or publication failure is non-zero and prints the
 exact `projmux config apply --socket <name>` recovery. Successful installs then
 reconcile the notify queue through `projmux notification reconcile`. Override
 the destination with `INSTALL_DIR=/usr/local/bin`.
+
+In a linked worktree, `go build` stamps the enclosing checkout's `vcs.revision`
+(Go only treats a `.git` directory as a repository root), so `make build` there
+stamps no revision and says why. Prove a build's provenance with the binary's
+sha256 and the merge commit, not `vcs.revision`; a worktree build without
+`vcs.revision` is expected.
 
 Update source checkouts with the repository workflow:
 

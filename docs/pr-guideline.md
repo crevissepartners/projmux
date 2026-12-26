@@ -57,6 +57,17 @@ Rules:
 If the change includes both a feat and a fix, split it into two PRs. release-please
 classifies the whole PR by its title type, not by content.
 
+## What goes in one change
+
+- Keep changes narrow. Split docs, refactor, and feature work into separate
+  branches unless they are inseparable.
+- Change behavior and restructure code in separate changes; when restructuring,
+  match existing behavior first.
+- Keep user-facing entrypoints (commands, flags, config keys) stable unless the
+  change is intentional, and record intentional behavior differences in docs and
+  the PR body.
+- Keep reviews small enough to reason about quickly.
+
 ## PR body
 
 Use this template. Keep all six sections in this order.
@@ -92,6 +103,10 @@ changes.
 - (If relevant) before/after numbers, method, environment, run ids.
   Mark each number as observed or inferred.
 ```
+
+List the commands you ran, especially the `make` targets. Call out behavior
+changes separately from refactors. Flag unverified areas instead of implying
+coverage you did not run.
 
 Per-section rules:
 
@@ -136,9 +151,10 @@ same across PRs.
 - Required status checks are the five CI job names `Format`, `Unit Tests`,
   `NPM Packages`, `Integration Tests`, and `E2E Tests`. The aggregate `Test`
   job is observed as the project-wide fan-in, but it is not ruleset-required.
-  Merge only when it is green too, on the same head. `gh pr merge --auto` waits
-  only for the required checks, so it can merge while `Test` is red; do not use
-  it to queue a merge.
+  It fans in every child, including security and Darwin jobs the ruleset does
+  not require. Merge only when it is green too, on the same head.
+  `gh pr merge --auto` waits only for the required checks, so it can merge while
+  `Test` is red; do not use it to queue a merge.
 - A required check is a job *name*. Renaming or splitting one of those five
   stops that context from ever being reported, and GitHub holds the PR at
   `expected` forever: every check green, merge blocked. Keep a thin aggregate
@@ -152,6 +168,9 @@ same across PRs.
   `merge` / `squash` / `rebase`; **default is squash** and that is what the
   team-lead session uses unless the change explicitly needs preserved history.
 - Force pushes and branch deletions on `main` are blocked.
+- Check ancestry before every first push or force-push of a branch. The
+  repository-policy range scan rejects a PR base that is not an ancestor of its
+  head, so publishing that state only produces a failed CI run.
 
 The merge commands, including branch cleanup from a linked worktree, are in
 [AGENTS.md — Commands](../AGENTS.md#commands).
