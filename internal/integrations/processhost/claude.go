@@ -134,7 +134,9 @@ func (p *Handle) admitOwnershipLocked(ctx context.Context, binding Binding) erro
 	if binding != p.launch.Binding {
 		return ErrStale
 	}
-	if p.state != "starting" && p.state != "ready" {
+	// A Stop of a provider going to sleep is still admitted, so that the owner
+	// learns of it before it publishes a claim.
+	if p.state != "starting" && p.state != "ready" && !(p.sleeping && p.state == "stopping") {
 		return ErrClosed
 	}
 	currentCtx, cancel := context.WithTimeout(ctx, p.host.limits.Startup)

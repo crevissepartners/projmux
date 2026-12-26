@@ -52,6 +52,11 @@ func TestClaudeStopIfIdleClosesAdmissionWithoutAWrite(t *testing.T) {
 	if f.p.state != "stopping" || !f.p.ownerStopped {
 		t.Fatalf("state=%s ownerStopped=%v", f.p.state, f.p.ownerStopped)
 	}
+	// A Stop arriving now is still admitted, to be remembered by the owner.
+	f.p.host.tx.Current = func(context.Context, Binding) error { return nil }
+	if err := f.p.ValidateOwnership(context.Background(), binding()); err != nil {
+		t.Fatalf("stop ownership while going to sleep = %v", err)
+	}
 	// The fixture has no stdin: any write would panic.
 	_, err := f.p.UserInput(context.Background(), f.authority(), "op", "text")
 	if !errors.Is(err, ErrClaudeGoingToSleep) || !errors.Is(err, ErrBusy) {

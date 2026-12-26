@@ -1,0 +1,58 @@
+package runtime
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	m "github.com/crevissepartners/projmux/internal/core/metadata"
+	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+)
+
+// A sleep is in progress only while the recorded Wait's owner still runs and
+// the dispatch lock is held: neither a send nor a long-lived owner alone is one.
+func TestSleepInProgressNeedsTheOwnerAndTheDispatchLock(t *testing.T) {
+	reg, _, pane := stopFixture()
+	activation := *pane.Status.Activation.Process
+	writeStopWait(&reg)
+	state := t.TempDir()
+	path := filepath.Join(state, "metadata", "registry.json")
+	if err := WriteProcessRetirement(path, activation, reg.Panes[0].Status.LastTermination); err != nil {
+		t.Fatal(err)
+	}
+	alive := func(int) (m.ProcessIdentity, int, error) { return activation.HostProcess, 1, nil }
+	gone := func(int) (m.ProcessIdentity, int, error) { return m.ProcessIdentity{}, 0, localipc.ErrProcessAbsent }
+	uid := reg.Agents[0].Metadata.UID
+	if SleepInProgress(path, reg, uid, alive) {
+		t.Fatal("a free dispatch lock is no sleep")
+	}
+	unlock, err := messagestore.NewStore(state).LockTargetDispatch(uid, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !SleepInProgress(path, reg, uid, alive) {
+		t.Fatal("owner alive behind its Wait with the lock held")
+	}
+	if SleepInProgress(path, reg, uid, gone) {
+		t.Fatal("an ended owner is no sleep")
+	}
+	running, _, _ := stopFixture()
+	if SleepInProgress(path, running, uid, alive) {
+		t.Fatal("a Running Agent is not between its stop and its claim")
+	}
+	unlock()
+
+	// A first input then names the reason and writes nothing.
+	claude := reg.Clone()
+	claude.Agents[0].Spec.Provider = "claude"
+	claude.Panes[0].Status.ProcessSession.ResumeState = m.ProcessResumable
+	_, err = JudgeDeferredFirstInput(DeferredFirstInputJudgment{Action: "start", Registry: claude, Agent: claude.Agents[0],
+		ReadClaim: func() (DeferredClaimRecord, error) { return DeferredClaimRecord{}, nil },
+		Sleeping:  func() bool { return true }})
+	if !errors.Is(err, ErrGoingToSleep) || !errors.Is(err, processhost.ErrBusy) {
+		t.Fatalf("first input while going to sleep = %v", err)
+	}
+}

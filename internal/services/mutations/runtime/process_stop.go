@@ -112,6 +112,22 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 	if err != nil {
 		return err
 	}
+	if SleepInProgress(s.RegistryPath, latest, agent.Metadata.UID, s.identityReader()) {
+		// The claim that is about to stand is what this Stop ends.
+		if latest, err = s.awaitSleep(ctx, latest, agent.Metadata.UID); err != nil {
+			return err
+		}
+		if p, ok := latest.Pane(pane.Metadata.UID); ok {
+			pane = p.Clone()
+		}
+		if a, ok := latest.Agent(agent.Metadata.UID); ok {
+			agent = a.Clone()
+		}
+		reg = latest
+		if pane.Status.ProcessSession == nil {
+			return processhost.ErrStale
+		}
+	}
 	current, ok := latest.Pane(pane.Metadata.UID)
 	target, found := latest.Agent(agent.Metadata.UID)
 	exact, ambiguous := ProcessAgentPane(latest, agent.Metadata.UID)
@@ -151,6 +167,16 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 			return err
 		}
 		if err := s.stop(ctx, reg, agent, explicit); err != nil {
+			// An owner going to sleep closes its control socket with its Wait.
+			// Once that Wait is recorded, stop what it left instead.
+			later, loadErr := s.Load()
+			if loadErr == nil {
+				p, ok := later.Pane(pane.Metadata.UID)
+				a, exists := later.Agent(agent.Metadata.UID)
+				if ok && exists && a.Status.Phase == coremetadata.PhaseOffline && p.Status.ProcessSession != nil && p.Status.ProcessSession.Binding == pane.Status.ProcessSession.Binding && SleepInProgress(s.RegistryPath, later, agent.Metadata.UID, s.identityReader()) {
+					return s.stopExact(admission, later, a.Clone(), p.Clone(), explicit)
+				}
+			}
 			return err
 		}
 	}
