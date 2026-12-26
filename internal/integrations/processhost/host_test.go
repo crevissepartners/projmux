@@ -199,7 +199,7 @@ func fixtureProvider() {
 		resumeClaudeFixture(mode)
 		return
 	}
-	if mode == "resume-claude-late-init" || mode == "resume-claude-silent" {
+	if mode == "resume-claude-late-init" || mode == "resume-claude-silent" || mode == "resume-claude-held-output" || strings.HasPrefix(mode, "resume-claude-garbled") {
 		lateInitClaudeFixture(mode)
 		return
 	}

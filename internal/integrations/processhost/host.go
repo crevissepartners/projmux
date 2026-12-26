@@ -152,7 +152,8 @@ type Handle struct {
 	joinedMessages         map[string]claudePeerReservation
 	carriedJoined          []string
 	resumeInitSeen         bool // Claude sent an init: it has the resume input.
-	resumeInputWritten     bool // The resume input reached the provider's stdin.
+	resumeInputBegun       bool // The resume input's write has started.
+	outputIncomplete       bool // Provider output was left unread.
 	unattributed           []string
 	messageReservation     string
 	messageOutcomeRecorded bool
@@ -556,6 +557,7 @@ func (p *Handle) readStatus(cmd *exec.Cmd, r, stdout, stderr *os.File, first cha
 			_ = stdout.Close()
 			_ = stderr.Close()
 			p.mu.Lock()
+			p.outputIncomplete = p.outputIncomplete || output != nil
 			p.emitLocked("stream-gap", []byte(`{"reason":"drain-timeout"}`), nil)
 			p.mu.Unlock()
 			output, diagnostic = nil, nil
@@ -970,10 +972,12 @@ func (p *Handle) readOutput(r *os.File) {
 			}
 			if err != nil {
 				p.protocolFailure(err)
+				p.drainForResumeInit(lines)
 				return
 			}
 			continue
 		}
+		p.markOutputIncomplete()
 		select {
 		case <-p.statusDone:
 			return // closing a bounded drain is reported as a gap by readStatus
@@ -1002,6 +1006,41 @@ func (p *Handle) readOutput(r *os.File) {
 	if active {
 		p.protocolFailure(errors.New("provider stdout EOF"))
 	}
+}
+
+// drainForResumeInit keeps reading a resume's output after a frame stopped the
+// provider, looking only for the init that would show it has the input.
+func (p *Handle) drainForResumeInit(lines *claudeLines) {
+	if !p.resumesClaudeRecord() {
+		return
+	}
+	for {
+		line, dropped, err := lines.next()
+		if errors.Is(err, io.EOF) {
+			return
+		}
+		if err != nil || dropped != nil {
+			p.markOutputIncomplete()
+		}
+		if err != nil {
+			return
+		}
+		var frame struct {
+			Type    string `json:"type"`
+			Subtype string `json:"subtype"`
+		}
+		if dropped == nil && json.Unmarshal(line, &frame) == nil && frame.Type == "system" && frame.Subtype == "init" {
+			p.mu.Lock()
+			p.resumeInitSeen = true
+			p.mu.Unlock()
+		}
+	}
+}
+
+func (p *Handle) markOutputIncomplete() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.outputIncomplete = true
 }
 
 func (p *Handle) protocolFailure(err error) {

@@ -126,16 +126,27 @@ type unknownResumeInput struct{ error }
 func (e unknownResumeInput) Unwrap() error        { return e.error }
 func (e unknownResumeInput) Is(target error) bool { return target == ErrResumeInputUnknown }
 
-// resumeFailure judges a failed resume once its provider has ended. Claude
+// resumesClaudeRecord says whether this launch resumes a recorded Claude
+// conversation, the only launch whose failure can leave its input unknown.
+func (p *Handle) resumesClaudeRecord() bool {
+	return p.adapter == nil && p.launch.expectedResumeSession() != ""
+}
+
+// resumeFailure judges a failed boot once its provider has ended. Claude
 // answers its first input with init before it asks the model or records the
-// input (measured on 2.1.357), so a failure without one is a refusal. The
-// provider can still send that init, and act on the input, while it is being
-// stopped, so the judgment waits for its end. An end that was not observed
-// leaves a written input unknown.
+// input (measured on 2.1.357), so a resume failure without one is a refusal.
+// The provider can still send that init, and act on the input, while it is
+// being stopped, so the judgment waits for its end. Once the input's write has
+// begun, an end that was not observed in full leaves it unknown: the Wait
+// failed, the supervisor gave no exit evidence, or output was left unread.
 func (p *Handle) resumeFailure(err, waitErr error) error {
+	if !p.resumesClaudeRecord() {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.resumeInitSeen || waitErr != nil && p.resumeInputWritten {
+	unobserved := waitErr != nil || p.state == "unknown" || p.outputIncomplete
+	if p.resumeInitSeen || unobserved && p.resumeInputBegun {
 		return unknownResumeInput{err}
 	}
 	return err
@@ -153,12 +164,13 @@ func (p *Handle) initializeResume(ctx context.Context) error {
 	b := p.launch.Binding
 	s, _ := p.Observe(b)
 	a := Authority{Binding: b, Connection: s.Connection, Session: s.Session}
+	// Set before the write: one that fails part way is not proof either.
+	p.mu.Lock()
+	p.resumeInputBegun = true
+	p.mu.Unlock()
 	if err := p.Turn(ctx, a, p.launch.resumeTurn, p.launch.resumePrompt); err != nil {
 		return err
 	}
-	p.mu.Lock()
-	p.resumeInputWritten = true
-	p.mu.Unlock()
 	bounded, cancel := context.WithTimeout(ctx, p.initLimit())
 	defer cancel()
 	ticker := time.NewTicker(time.Millisecond)

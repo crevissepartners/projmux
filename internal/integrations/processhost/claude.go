@@ -820,7 +820,7 @@ func (p *Handle) consumeFrame(raw, payload []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	// Kept even from a provider that is being stopped: it has the input.
-	if frame.Type == "system" && frame.Subtype == "init" {
+	if frame.Type == "system" && frame.Subtype == "init" && p.resumesClaudeRecord() {
 		p.resumeInitSeen = true
 	}
 	if p.state == "stopping" || p.state == "exited" || p.state == "unknown" {
