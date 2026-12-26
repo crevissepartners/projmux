@@ -548,6 +548,32 @@ func (p *Handle) IdleReport(binding Binding, held int) (IdleReport, error) {
 	durable, durableRead := durableCrons(p.launch.Command.Dir)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.idleReportLocked(held, durable, durableRead), nil
+}
+
+// StopIfIdle stops this Claude provider only if nothing has kept it busy for
+// after. The report and the closing of admission share one lock, so no input is
+// accepted in between: it is refused with ErrClaudeGoingToSleep instead. held
+// is as in IdleReport.
+func (p *Handle) StopIfIdle(binding Binding, held int, after time.Duration) (IdleReport, bool, error) {
+	if binding != p.launch.Binding || p.adapter != nil {
+		return IdleReport{}, false, ErrStale
+	}
+	durable, durableRead := durableCrons(p.launch.Command.Dir)
+	p.mu.Lock()
+	report := p.idleReportLocked(held, durable, durableRead)
+	due := !p.sleeping && len(report.Blockers) == 0 && !report.IdleSince.IsZero() && p.idle.clock().Sub(report.IdleSince) >= after
+	if due {
+		p.sleeping = true
+	}
+	p.mu.Unlock()
+	if due {
+		p.stopWithIntent(true)
+	}
+	return report, due, nil
+}
+
+func (p *Handle) idleReportLocked(held int, durable map[string]bool, durableRead bool) IdleReport {
 	s := &p.idle
 	now := s.clock()
 	busy := p.turn != "" || p.firstInputWriting
@@ -593,5 +619,5 @@ func (p *Handle) IdleReport(binding Binding, held int) (IdleReport, error) {
 		len(s.calls) > 0 || resumedUnread || !durableRead || held < 0 {
 		add(BlockerUnknown, 1)
 	}
-	return report, nil
+	return report
 }

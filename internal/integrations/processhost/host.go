@@ -194,6 +194,7 @@ type Handle struct {
 
 	messageReservationTimer *time.Timer
 	idle                    claudeIdle
+	sleeping                bool // StopIfIdle closed admission to stop an idle provider.
 
 	// changed is handed out by Changed and closed by the next Snapshot change;
 	// nil while nobody waits.

@@ -144,6 +144,8 @@ func ProcessTurnAcceptance(result ProcessTurnResponse) error {
 			advice = "a peer message handoff never reported its outcome; input waits for the turn's result or the agent's exit"
 		case "interrupt-pending":
 			advice = "the running turn is being interrupted; wait for its result"
+		case "going-to-sleep":
+			advice = "the agent is going to sleep; retry shortly and it wakes for the input"
 		case "event-limit":
 			advice = "the running turn holds its event limit; wait for its result"
 		default:

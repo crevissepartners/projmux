@@ -142,6 +142,7 @@ const (
 	processBusyHandoffExpired   = "message-handoff-expired"
 	processBusyInterruptPending = "interrupt-pending"
 	processBusyEventLimit       = "event-limit"
+	processBusyGoingToSleep     = "going-to-sleep"
 )
 
 var processBusyReasons = []struct {
@@ -156,6 +157,7 @@ var processBusyReasons = []struct {
 	{processhost.ErrClaudeMessageHandoffExpired, processBusyHandoffExpired},
 	{processhost.ErrClaudeInterruptPending, processBusyInterruptPending},
 	{processhost.ErrClaudeEventLimit, processBusyEventLimit},
+	{processhost.ErrClaudeGoingToSleep, processBusyGoingToSleep},
 }
 
 func processBusyReason(err error) string {

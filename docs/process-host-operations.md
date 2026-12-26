@@ -201,6 +201,9 @@ written and exit status 1, when:
 | `event-limit` | The running turn holds the host's event limit |
 
 Each refusal reads `process admission capacity exhausted: <reason>: <advice>`.
+Input sent while the owner is putting an idle Agent to sleep is refused the same
+way with the reason `going-to-sleep`, joined or not: nothing was written, and the
+same input wakes the Agent a moment later.
 A turn started for a peer message accepts joined input as soon as Claude
 visibly starts it, even when the handoff outcome is late or never arrives.
 
