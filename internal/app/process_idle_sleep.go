@@ -202,6 +202,8 @@ type processAsleep struct {
 	registryPath string
 	provider     string
 	recorder     *processOwnerStopRecorder
+	// forced is set when only a kill ended the stopped provider.
+	forced bool
 }
 
 // failed reports a sleep that left the Agent offline without a claim: it stays
@@ -242,7 +244,11 @@ func (a *processAsleep) sleep(ctx context.Context) (*processOwnedWait, error) {
 	if err := claim.holdUnsubmitted(); err != nil {
 		return nil, a.failed(errors.Join(err, claim.Close()))
 	}
-	a.recorder.journal.RecordAgentSleep("asleep", uid, pane)
+	outcome := "asleep"
+	if a.forced {
+		outcome = "forced"
+	}
+	a.recorder.journal.RecordAgentSleep(outcome, uid, pane)
 	a.watch.release()
 	result, err := claim.WaitPeer(ctx)
 	if err != nil {

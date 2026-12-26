@@ -78,6 +78,27 @@ func TestClaudeStopIfIdleClosesAdmissionWithoutAWrite(t *testing.T) {
 	}
 }
 
+func TestSnapshotForcedStopNeedsTheOwnersStopAndAKilledWait(t *testing.T) {
+	forced := Snapshot{ownerStopped: true, State: "exited", Exit: &Exit{Code: -1, Signal: "KILL"}}
+	if !forced.ForcedStop() {
+		t.Fatal("a killed stop was not reported")
+	}
+	for name, change := range map[string]func(*Snapshot){
+		"died by itself": func(s *Snapshot) { s.ownerStopped = false },
+		"failed":         func(s *Snapshot) { s.Failure = "protocol" },
+		"unknown end":    func(s *Snapshot) { s.State = "unknown" },
+		"no wait":        func(s *Snapshot) { s.Exit = nil },
+		"terminated":     func(s *Snapshot) { s.Exit = &Exit{Code: -1, Signal: "TERM"} },
+		"exit status":    func(s *Snapshot) { s.Exit = &Exit{Code: 7} },
+	} {
+		s := forced
+		change(&s)
+		if s.ForcedStop() {
+			t.Fatalf("%s: reported as a killed stop", name)
+		}
+	}
+}
+
 func TestClaudeStopIfIdleRefusesAnotherBinding(t *testing.T) {
 	f := newIdleFixture(t)
 	if _, stopping, err := f.p.StopIfIdle(Binding{}, 0, time.Minute); stopping || !errors.Is(err, ErrStale) {

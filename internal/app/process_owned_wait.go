@@ -252,7 +252,12 @@ func (w processOwnedWait) runGeneration(ctx context.Context, end context.CancelF
 		return nil, failed(err)
 	}
 	if exit := processWaitExit(snapshot); exit != nil {
-		return nil, failed(exit)
+		// A stop for sleep that only a kill finished still ends in a claim,
+		// which itself requires a resumable record of this generation.
+		if asleep == nil || !snapshot.ForcedStop() || !sleeper.canWake(w.binding) {
+			return nil, failed(exit)
+		}
+		asleep.forced = true
 	}
 	handedOver = asleep != nil
 	return asleep, nil

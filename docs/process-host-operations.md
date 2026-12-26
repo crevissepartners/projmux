@@ -533,13 +533,28 @@ survive a reboot.
 While the provider is being stopped, a sender waits and its message is held until
 the Agent wakes. Operator input is refused with the reason `going-to-sleep` and
 nothing is written. `agent stop` and `delete` wait for the transition and then
-stop or delete as they do for any waiting Agent. If the waiting claim cannot be
-made after the provider stopped, the Agent is left offline and resumable, one
-notification is pushed, and it is not retried.
+stop or delete as they do for any waiting Agent.
+
+A provider still running about four seconds after the stop, for example in a
+slow exit hook, is killed with its process group. The Agent still goes to sleep
+when that end is recorded as resumable and the Agent could still be woken. If the
+provider died by itself, its end is not confirmed, or the waiting claim cannot be
+made, the Agent is left offline and resumable, one notification is pushed, and it
+is not retried.
+
+As with `agent stop`, an `agent message send` from the provider's exit hook is
+refused, whoever it is addressed to: its sender is no longer eligible. Nothing is
+accepted and the command exits 1.
+
+If the owner of a sleeping Agent dies, a message held for that Agent is not
+delivered by an ordinary `agent resume`. Claim it with
+[`agent resume --wait-for-peer`](#waiting-to-resume-on-a-peer-message);
+otherwise it expires at its deadline and the sender learns that.
 
 `projmux diagnostics log --component agent` shows an `agent.sleep` record with
 code `sleep.asleep`, `sleep.woken` or `sleep.failed`, carrying only `agent_uid`
-and `pane_uid`.
+and `pane_uid`, plus `disposition: forced-stop` on a `sleep.asleep` whose
+provider had to be killed.
 
 ## Waiting to resume on a peer message
 

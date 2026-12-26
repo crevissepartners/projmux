@@ -239,10 +239,18 @@ func testDetachedClaudeIdleSleepCycles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(script, []byte(patchFixtureAll(t, string(raw), "'subtype':'init',", "'subtype':'init','model':'stub-model','permissionMode':'default',")), 0600); err != nil {
+	// A file in the fixture root makes the provider, once its input has ended,
+	// outlive the stop until it is killed, or die by itself.
+	patched := patchFixtureAll(t, string(raw), "'subtype':'init',", "'subtype':'init','model':'stub-model','permissionMode':'default',") + `
+at=lambda name: os.path.exists(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],name))
+if at('hang-at-eof'):
+  import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); time.sleep(60)
+if at('crash-at-eof'): os._exit(7)
+`
+	if err = os.WriteFile(script, []byte(patched), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
 	args := []string{"--provider", aiModeClaude, "--profile", "none", "--model", "stub-model", "--effort", "low"}
 	first := startResumeCLIInvocation(t, ctx, f, f.args(append(args, "--", "first dialogue")...))
@@ -298,12 +306,12 @@ func testDetachedClaudeIdleSleepCycles(t *testing.T) {
 		}
 	}
 	store := messagestore.NewStore(filepath.Dir(filepath.Dir(f.store.Path())))
-	for cycle := 1; cycle <= 3; cycle++ {
-		asleep(fmt.Sprintf("cycle %d", cycle))
-		ref := fmt.Sprintf("sleep-%d", cycle)
+	// wake sends one message to the sleeping Agent and waits for its delivery.
+	wake := func(ref string) {
+		t.Helper()
 		out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", ref, "--", "wake up").CombinedOutput()
 		if err != nil || !bytes.Contains(out, []byte("target-awaiting-resume")) {
-			t.Fatalf("cycle %d send: %v %s", cycle, err, out)
+			t.Fatalf("%s send: %v %s", ref, err, out)
 		}
 		processCLIUntil(t, ctx, func() bool {
 			record, found, err := store.Get(ref)
@@ -311,13 +319,58 @@ func testDetachedClaudeIdleSleepCycles(t *testing.T) {
 				return false
 			}
 			if record.Delivery.State.Terminal() && record.Delivery.State != coremessage.StateDelivered {
-				t.Fatalf("cycle %d message: %+v", cycle, record.Delivery)
+				t.Fatalf("%s message: %+v", ref, record.Delivery)
 			}
 			return record.Delivery.State == coremessage.StateDelivered
 		})
 	}
+	sleepLog := func() []byte {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, f.binary, "diagnostics", "log", "--component", "agent").CombinedOutput()
+		if err != nil {
+			t.Fatalf("diagnostics: %v %s", err, out)
+		}
+		return out
+	}
+	flag := func(name string, set bool) {
+		t.Helper()
+		path := filepath.Join(f.root, name)
+		var err error
+		if set {
+			err = os.WriteFile(path, nil, 0600)
+		} else {
+			err = os.Remove(path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for cycle := 1; cycle <= 3; cycle++ {
+		asleep(fmt.Sprintf("cycle %d", cycle))
+		wake(fmt.Sprintf("sleep-%d", cycle))
+	}
 	// The woken generation is watched again.
 	asleep("after cycle 3")
+	// A stop that only a kill finishes still leaves a waiting claim.
+	flag("hang-at-eof", true)
+	wake("sleep-hang")
+	asleep("killed after the stop")
+	flag("hang-at-eof", false)
+	if log := sleepLog(); bytes.Count(log, []byte("forced-stop")) != 1 || bytes.Contains(log, []byte("sleep.failed")) {
+		t.Fatalf("forced sleep diagnostics:\n%s", log)
+	}
+	// A provider that dies by itself after the stop leaves none.
+	flag("crash-at-eof", true)
+	wake("sleep-crash")
+	processCLIUntil(t, ctx, func() bool { return bytes.Contains(sleepLog(), []byte("sleep.failed")) })
+	if claim, err := mutationruntime.ReadDeferredClaim(claimPath); err == nil && mutationruntime.DeferredClaimLive(claim) {
+		t.Fatalf("claim after a crash: %+v", claim)
+	}
+	flag("crash-at-eof", false)
+	// A sleeping Agent is stopped like any waiting one.
+	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
+	owner, retired = coremetadata.ProcessIdentity{}, ""
+	asleep("after resume")
 	detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
 	processCLIUntil(t, ctx, func() bool {
 		claim, err := mutationruntime.ReadDeferredClaim(claimPath)

@@ -13,11 +13,15 @@ func TestRecordAgentSleepKeepsOnlyIdentityAndOutcome(t *testing.T) {
 	r.RecordAgentSleep("failed", "agent-fixture", "pane-fixture")
 	r.RecordAgentSleep("other", "agent-fixture", "pane-fixture")
 	r.RecordAgentSleep("asleep", "not an agent", "pane-fixture")
+	r.RecordAgentSleep("forced", "agent-fixture", "pane-fixture")
 	events, err := store.Read()
-	if err != nil || len(events) != 3 {
+	if err != nil || len(events) != 4 || events[3].Code != "sleep.asleep" || events[3].Disposition != "forced-stop" {
 		t.Fatalf("events = %+v, %v", events, err)
 	}
 	for i, want := range []string{"sleep.asleep success", "sleep.woken success", "sleep.failed error"} {
+		if events[i].Disposition != "" {
+			t.Fatalf("event %d marked = %+v", i, events[i])
+		}
 		got := events[i]
 		if got.Event != "agent.sleep" || got.Code+" "+got.Result != want || got.AgentUID != "agent-fixture" || got.Message != "" {
 			t.Fatalf("event %d = %+v", i, got)

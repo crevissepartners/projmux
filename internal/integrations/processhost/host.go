@@ -1093,6 +1093,13 @@ func (s Snapshot) Termination(at time.Time) (metadata.TerminationEvidence, bool)
 	return e, true
 }
 
+// ForcedStop reports an end that the owner's own Stop brought about only by
+// killing: the provider ran when asked to stop, and its actual Wait, which
+// follows the cleanup of its group, ended by KILL.
+func (s Snapshot) ForcedStop() bool {
+	return s.ownerStopped && s.Failure == "" && s.State == "exited" && s.Exit != nil && s.Exit.Signal == "KILL"
+}
+
 // adapterConfig is immutable launch identity; clones freeze caller-owned slices.
 type adapterConfig interface {
 	clone() adapterConfig
