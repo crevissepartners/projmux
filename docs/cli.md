@@ -39,7 +39,7 @@ Root parser bridges outside the route graph are censused from their parser token
 
 Every route declares one allowed-effect record over seven independent resource axes. A pipe separates conditional success outcomes; preflight refusal remains zero-effect. `domain-effect=null` means the route has no typed extension beyond this resource tuple.
 
-The machine-readable manifest contains 274 route-effect records, including hidden plumbing that the public route sections omit.
+The machine-readable manifest contains 275 route-effect records, including hidden plumbing that the public route sections omit.
 
 | Axis | Closed vocabulary |
 | --- | --- |
@@ -1614,6 +1614,7 @@ projmux config accounts list [-o json]
 projmux config accounts remove <name|uid:account-…> [-o json]
 projmux config locale [--set <value>]
 projmux config agent-host [--default <tmux|process>]
+projmux config agent-idle-sleep [--after <duration|off>]
 projmux config resources [--set <on|off>]
 projmux config ai-default-mode [--set <mode>]
 projmux config statusbar-visibility [--key <leaf> --set <on|off>]
@@ -1634,13 +1635,14 @@ Subcommands:
 | [`projmux config agent-questions`](#projmux-config-agent-questions) | Show how Claude and Codex agent questions are answered and how long they wait; --answering or --window changes them |
 | [`projmux config agent-approvals`](#projmux-config-agent-approvals) | Show how agent permission requests are answered and how long a captured one waits; --answering or --window changes them |
 | [`projmux config agent-host`](#projmux-config-agent-host) | Show the central default agent host; --default stores tmux or process |
+| [`projmux config agent-idle-sleep`](#projmux-config-agent-idle-sleep) | Show how long an idle process Agent waits before it sleeps; --after stores a duration or off |
 | [`projmux config resources`](#projmux-config-resources) | Read or change central resource sampling; returns JSON |
 | [`projmux config ai-default-mode`](#projmux-config-ai-default-mode) | Read or change the central default AI window mode; returns JSON |
 | [`projmux config statusbar-visibility`](#projmux-config-statusbar-visibility) | Read or patch central status bar visibility; returns JSON |
 | [`projmux config render`](#projmux-config-render) | Print a generated tmux config to stdout; writes nothing |
 | [`projmux config apply`](#projmux-config-apply) | Write the generated app tmux config and reload the live projmux server |
 
-Canonical spelling: `projmux config edit`, `projmux config providers`, `projmux config accounts add`, `projmux config accounts list`, `projmux config accounts remove`, `projmux config locale`, `projmux config agent-questions`, `projmux config agent-approvals`, `projmux config agent-host`, `projmux config resources`, `projmux config ai-default-mode`, `projmux config statusbar-visibility`, `projmux config render`, `projmux config apply`
+Canonical spelling: `projmux config edit`, `projmux config providers`, `projmux config accounts add`, `projmux config accounts list`, `projmux config accounts remove`, `projmux config locale`, `projmux config agent-questions`, `projmux config agent-approvals`, `projmux config agent-host`, `projmux config agent-idle-sleep`, `projmux config resources`, `projmux config ai-default-mode`, `projmux config statusbar-visibility`, `projmux config render`, `projmux config apply`
 
 ### `projmux config edit`
 
@@ -1886,6 +1888,29 @@ projmux config agent-host [--default <tmux|process>]
 ```
 
 Reads and writes agent-default-host in the central config directory. Unset or invalid stored values read as tmux. Prints `default <host>` after a read or save. Public CLI new Agents follow this value when --host is omitted; process selects detached startup. Explicit --host wins, and explicit process retains foreground ownership.
+
+### `projmux config agent-idle-sleep`
+
+Show how long an idle process Agent waits before it sleeps; --after stores a duration or off
+
+Selectorless authority: `natural-omitted` — omission resolves one predictable current resource or documented contextual read/scope; any selector replaces it.
+
+Allowed effects:
+
+- `identity=unchanged`
+- `address=unchanged`
+- `topology=unchanged`
+- `desired-state=unchanged`
+- `runtime=unchanged`
+- `focus=unchanged`
+- `cardinality=unchanged`
+- `domain-effect=null`
+
+```
+projmux config agent-idle-sleep [--after <duration|off>]
+```
+
+Reads and writes agent-idle-sleep in the central config directory. Unset reads as 30m; a stored value that cannot be read reads as off. --after takes a duration of at least 1m, such as 45m or 2h, or off. Prints `after <value>` after a read or save.
 
 ### `projmux config resources`
 
