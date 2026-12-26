@@ -253,6 +253,12 @@ if at('hang-at-eof'):
   open(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'at-eof'),'w').close(); time.sleep(60)
 if at('crash-at-eof'): os._exit(7)
 `
+	// Everything the provider is given, over either way, goes into one file in
+	// the order it arrived.
+	entered := filepath.Join(f.root, "entered.jsonl")
+	patched = patchFixtureAll(t, patched, "def messages():\n", fmt.Sprintf("def entered(frame):\n with write_lock: open(%q,'a').write(json.dumps(frame)+'\\n')\ndef messages():\n", entered))
+	patched = patchFixtureAll(t, patched, " frame=json.loads(line)\n", " frame=json.loads(line)\n if frame['type']=='user': entered(frame)\n")
+	patched = patchFixtureAll(t, patched, "emit({'type':'assistant','session_id':'process-session','message_echo':m})", "entered(m);emit({'type':'assistant','session_id':'process-session','message_echo':m})")
 	// A message of a socket delivery ends as a turn of its own here: the
 	// fixture's native question and its missing result would keep the provider.
 	patched = patchFixtureAll(t, patched, "'message_echo':m});c.close()", "'message_echo':m});c.close();emit({'type':'result','subtype':'success','session_id':'process-session'});continue")
@@ -282,7 +288,7 @@ if at('crash-at-eof'): os._exit(7)
 		if !t.Failed() {
 			return
 		}
-		t.Logf("failed at step: %s", step)
+		t.Logf("last step: %s", step)
 		raw, err := os.ReadFile(ownerLog)
 		t.Logf("owner errors (read: %v):\n%s", err, raw)
 		report, stop := context.WithTimeout(context.Background(), 10*time.Second)
@@ -384,6 +390,7 @@ if at('crash-at-eof'): os._exit(7)
 	// wake sends one message to the sleeping Agent and waits for its delivery.
 	wake := func(ref string) {
 		t.Helper()
+		step = ref + " send"
 		sent = append(sent, ref)
 		out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", ref, "--", "wake up").CombinedOutput()
 		if err != nil || !bytes.Contains(out, []byte("target-awaiting-resume")) {
@@ -429,25 +436,22 @@ if at('crash-at-eof'): os._exit(7)
 	}
 	// The woken generation is watched again.
 	asleep("after cycle 3")
-	// carried counts, and keeps in order, what the provider was given that
-	// holds text: its stdin first, then its messaging socket.
+	// carried is what the provider was given that holds text, in order.
 	carried := func(text string) (found []string) {
 		t.Helper()
-		for _, path := range []string{f.trace, filepath.Join(f.root, "messages.jsonl")} {
-			raw, err := os.ReadFile(path)
-			if err != nil && !errors.Is(err, os.ErrNotExist) {
-				t.Fatal(err)
+		raw, err := os.ReadFile(entered)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		for line := range bytes.SplitSeq(raw, []byte("\n")) {
+			var frame struct {
+				Message struct {
+					Content string `json:"content"`
+				} `json:"message"`
 			}
-			for line := range bytes.SplitSeq(raw, []byte("\n")) {
-				var frame struct {
-					Message struct {
-						Content string `json:"content"`
-					} `json:"message"`
-				}
-				// A line still being written is read on the next round.
-				if json.Unmarshal(line, &frame) == nil && strings.Contains(frame.Message.Content, text) {
-					found = append(found, frame.Message.Content)
-				}
+			// A line still being written is read on the next round.
+			if json.Unmarshal(line, &frame) == nil && strings.Contains(frame.Message.Content, text) {
+				found = append(found, frame.Message.Content)
 			}
 		}
 		return found
@@ -506,19 +510,39 @@ if at('crash-at-eof'): os._exit(7)
 	if err != nil {
 		t.Fatalf("answer: %v %s", err, out)
 	}
-	until("the answer reached the provider", func() bool { return len(carried(asked.ID)) > 0 })
+	const result = "projmux-question-result"
+	until("the answer reached the provider", func() bool { return len(carried(result)) > 0 })
 	sameConversation("after an answer")
 	asleep("after the answer")
+	var message struct {
+		Payload string `json:"payload"`
+	}
+	var answer struct {
+		QuestionID string            `json:"questionId"`
+		Status     string            `json:"status"`
+		Answers    map[string]string `json:"answers"`
+	}
+	answered := carried(result)
+	if len(answered) != 1 || json.Unmarshal([]byte(answered[0]), &message) != nil || json.Unmarshal([]byte(message.Payload), &answer) != nil ||
+		answer.QuestionID != asked.ID || answer.Status != "answered" || answer.Answers["1"] != "yes" {
+		t.Fatalf("answer of the question: %q", answered)
+	}
+	if record, found, err := questions.Get(asked.ID); err != nil || !found || record.State != agentquestion.StateAnswered {
+		t.Fatalf("answered question: %+v %t %v", record, found, err)
+	}
 	// Three messages that arrive while it sleeps enter once each, in the order
 	// they were accepted, which here is not the order of their references.
 	three := []string{"three-c", "three-b", "three-a"}
 	func() {
-		claim, err := mutationruntime.ReadDeferredClaim(claimPath)
-		if err != nil {
-			t.Fatal(err)
+		// Paused, the owner takes none of them before all three are held. Only
+		// a process this test stopped is told to go on.
+		paused := 0
+		resumeOwner := func() {
+			if paused > 0 {
+				_ = syscall.Kill(paused, syscall.SIGCONT)
+				paused = 0
+			}
 		}
-		// Paused, the owner takes none of them before all three are held.
-		resumeOwner := func() { _ = syscall.Kill(claim.Process.PID, syscall.SIGCONT) }
 		defer resumeOwner()
 		until("the sleeping owner paused", func() bool {
 			unlock, err := lockDeferredClaim(claimPath)
@@ -526,11 +550,18 @@ if at('crash-at-eof'): os._exit(7)
 				return false
 			}
 			defer unlock()
+			// A claim that is gone reads as empty, and PID 0 is this test's own
+			// process group.
+			claim, err := mutationruntime.ReadDeferredClaim(claimPath)
+			if err != nil || claim.Process.PID <= 0 || claim.Process != owner || claim.Binding.Generation != retired || !mutationruntime.DeferredClaimLive(claim) {
+				t.Fatalf("no sleeping owner to pause: %+v %v", claim, err)
+			}
 			if err = syscall.Kill(claim.Process.PID, syscall.SIGSTOP); err != nil {
 				t.Fatal(err)
 			}
+			paused = claim.Process.PID
 			until("the sleeping owner stopped", func() bool {
-				out, err := exec.CommandContext(ctx, "/bin/ps", "-o", "state=", "-p", fmt.Sprint(claim.Process.PID)).Output()
+				out, err := exec.CommandContext(ctx, "/bin/ps", "-o", "state=", "-p", fmt.Sprint(paused)).Output()
 				return err == nil && bytes.HasPrefix(bytes.TrimSpace(out), []byte("T"))
 			})
 			// An owner paused while it held the message store would stop every
@@ -559,13 +590,13 @@ if at('crash-at-eof'): os._exit(7)
 	}
 	sameConversation("after three messages")
 	asleep("after three messages")
-	entered := carried("three-")
-	if len(entered) != len(three) {
-		t.Fatalf("three messages entered %d times: %q", len(entered), entered)
+	received := carried("three-")
+	if len(received) != len(three) {
+		t.Fatalf("three messages entered %d times: %q", len(received), received)
 	}
 	for i, ref := range three {
-		if !strings.Contains(entered[i], ref) {
-			t.Fatalf("order of three messages, %s at %d: %q", ref, i, entered)
+		if !strings.Contains(received[i], ref) {
+			t.Fatalf("order of three messages, %s at %d: %q", ref, i, received)
 		}
 	}
 	// A stop that only a kill finishes still leaves a waiting claim.
@@ -609,6 +640,7 @@ if at('crash-at-eof'): os._exit(7)
 	}
 	told := wakeNotices()
 	flag("crash-at-start", true)
+	step = "start-crash send"
 	sent = append(sent, "start-crash")
 	if out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", "start-crash", "--", "wake up").CombinedOutput(); err != nil {
 		t.Fatalf("start-crash send: %v %s", err, out)
@@ -685,6 +717,7 @@ if at('crash-at-eof'): os._exit(7)
 		t.Errorf("question list while going to sleep: %v %s", err, out)
 	}
 	// The Agent's own notice from outside its provider waits for the claim.
+	step = "own-notice send"
 	sent = append(sent, "own-notice")
 	out, err = exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", first.ref, "--message-ref", "own-notice", "--", "watch ended").CombinedOutput()
 	if err != nil {
@@ -705,7 +738,7 @@ if at('crash-at-eof'): os._exit(7)
 		t.Fatalf("sleep failures:\n%s", log)
 	}
 	// No later wake gave any of them to the provider again.
-	for text, want := range map[string]int{human: 1, asked.ID: 1, "three-": len(three)} {
+	for text, want := range map[string]int{human: 1, result: 1, "three-": len(three)} {
 		if got := carried(text); len(got) != want {
 			t.Fatalf("%q entered %d times, want %d: %q", text, len(got), want, got)
 		}
