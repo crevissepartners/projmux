@@ -412,3 +412,23 @@ func TestClaudeIdleReportCarriesNoText(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+// Finished one-shots are dropped without anyone asking for a report, so they
+// never fill the tracked set and leave it unknown for good.
+func TestClaudeIdleCronPrunesWithoutAReport(t *testing.T) {
+	f := newIdleFixture(t)
+	for i := range idleTrackedMax + 40 {
+		next := f.now.Add(time.Minute)
+		call := fmt.Sprintf("call-%d", i)
+		f.call(call, "CronCreate", `{"cron":"* * * * *"}`)
+		f.answer(call, fmt.Sprintf(`{"id":"job-%d","recurring":false,"durable":false,"nextFireAt":%d}`, i, millis(next)))
+		f.result()
+		f.now = next.Add(scheduleSlack + 2*time.Second)
+	}
+	f.want("")
+	// A one-shot whose time has not come stays.
+	f.call("pending", "CronCreate", `{"cron":"* * * * *"}`)
+	f.answer("pending", fmt.Sprintf(`{"id":"pending","recurring":false,"durable":false,"nextFireAt":%d}`, millis(f.now.Add(time.Hour))))
+	f.result()
+	f.want("cron=1")
+}

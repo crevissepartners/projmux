@@ -53,6 +53,8 @@ type claudeCron struct {
 	recurring bool
 	// next is the first fire time; expires is zero for a job without a limit.
 	next, expires time.Time
+	// spent marks a job that could no longer fire when a turn opened.
+	spent bool
 }
 
 // claudeIdle is guarded by Handle.mu.
@@ -215,6 +217,27 @@ func (s *claudeIdle) observeLifecycle(raw []byte) {
 	}
 }
 
+// markSpentCrons notes, as a turn opens, the jobs the quiet time before it
+// already ruled out, so that finished one-shots do not fill the tracked set while
+// nobody asks for a report. A report still judges them as before.
+func (s *claudeIdle) markSpentCrons(now time.Time) {
+	for id, job := range s.crons {
+		if !s.pendingCron(job, now, false) {
+			job.spent = true
+			s.crons[id] = job
+		}
+	}
+}
+
+// dropSpentCrons makes room in a full tracked set.
+func (s *claudeIdle) dropSpentCrons() {
+	for id, job := range s.crons {
+		if job.spent {
+			delete(s.crons, id)
+		}
+	}
+}
+
 // pendingCron says whether a job may still fire. The CLI fires a due job as
 // soon as it is between turns, and a one-shot is never later than that. So a
 // one-shot is gone once the provider has stayed between turns, past its time,
@@ -338,6 +361,9 @@ func (s *claudeIdle) applyWakeup(result claudeScheduleResult, readable bool) {
 }
 
 func (s *claudeIdle) applyCron(result claudeScheduleResult, readable bool, at time.Time) {
+	if len(s.crons) >= idleTrackedMax {
+		s.dropSpentCrons()
+	}
 	if !readable || result.ID == nil || *result.ID == "" || result.NextFireAt == nil || *result.NextFireAt <= 0 || len(s.crons) >= idleTrackedMax {
 		s.cronUnknown = true
 		return

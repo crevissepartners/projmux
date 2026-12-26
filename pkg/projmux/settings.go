@@ -25,21 +25,21 @@ func (c *Client) GetConfig(ctx context.Context, key core.ConfigKey) (core.Config
 }
 
 // SetConfig writes the same files as config providers/locale/agent-questions/
-// agent-approvals/agent-host and the central resources, mode and visibility routes.
+// agent-approvals/agent-host/agent-idle-sleep and the central resources, mode and visibility routes.
 // Cancellation before admission writes nothing. Policy writes
 // finish once admitted; the two policy files are not a multi-file transaction.
 //
 // A rejected input is a *Refusal whose Field is the ConfigUpdate field, and
 // whose CLIInput followed by Reason is the CLI message for the same input.
 func (c *Client) SetConfig(ctx context.Context, u core.ConfigUpdate) (core.ConfigValue, error) {
-	v, err := (settings.Service{Paths: c.instructions.Paths}).Set(ctx, settings.Update{Key: string(u.Key), Provider: u.Provider, Enabled: u.Enabled, Locale: u.Locale, Answering: u.Answering, Window: u.Window, DefaultHost: u.DefaultHost, Resources: u.Resources, DefaultMode: u.DefaultMode, Visibility: u.Visibility})
+	v, err := (settings.Service{Paths: c.instructions.Paths}).Set(ctx, settings.Update{Key: string(u.Key), Provider: u.Provider, Enabled: u.Enabled, Locale: u.Locale, Answering: u.Answering, Window: u.Window, DefaultHost: u.DefaultHost, SleepAfter: u.SleepAfter, Resources: u.Resources, DefaultMode: u.DefaultMode, Visibility: u.Visibility})
 	if err != nil {
 		return core.ConfigValue{}, settingsRefusal(err, true)
 	}
 	return publicConfig(v), nil
 }
 func publicConfig(v settings.Value) core.ConfigValue {
-	out := core.ConfigValue{Key: core.ConfigKey(v.Key), Locale: v.Locale, Source: v.Source, Answering: v.Answering, Window: v.Window, DefaultHost: v.DefaultHost}
+	out := core.ConfigValue{Key: core.ConfigKey(v.Key), Locale: v.Locale, Source: v.Source, Answering: v.Answering, Window: v.Window, DefaultHost: v.DefaultHost, SleepAfter: v.SleepAfter}
 	if v.Resources != nil {
 		out.Resources = &core.ConfigToggleState{Effective: v.Resources.Effective, Saved: v.Resources.Saved, Source: v.Resources.Source, Invalid: v.Resources.Invalid}
 	}
@@ -88,6 +88,7 @@ func settingsInputMessage(message string) (field, cliInput, reason string) {
 		{"config ai-default-mode --set", "ConfigUpdate.DefaultMode"},
 		{"config statusbar-visibility --set", "ConfigUpdate.Visibility"},
 		{"config agent-host --default", "ConfigUpdate.DefaultHost"},
+		{"config agent-idle-sleep --after", "ConfigUpdate.SleepAfter"},
 		{"config providers --enable", "ConfigUpdate.Provider"},
 		{"config providers --disable", "ConfigUpdate.Provider"},
 		{"config locale --set", "ConfigUpdate.Locale"},

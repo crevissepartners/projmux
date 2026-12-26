@@ -1289,6 +1289,7 @@ var routes = []Route{
 			"projmux config accounts remove <name|uid:account-…> [-o json]",
 			"projmux config locale [--set <value>]",
 			"projmux config agent-host [--default <tmux|process>]",
+			"projmux config agent-idle-sleep [--after <duration|off>]",
 			"projmux config resources [--set <on|off>]",
 			"projmux config ai-default-mode [--set <mode>]",
 			"projmux config statusbar-visibility [--key <leaf> --set <on|off>]",
@@ -1297,7 +1298,7 @@ var routes = []Route{
 			"projmux config render standalone|app [--bin <path>]",
 			"projmux config apply [--bin <path>] [--config <path>] [--socket <name>] [--no-reload]",
 		},
-		Canonical: []string{"config edit", "config providers", "config accounts add", "config accounts list", "config accounts remove", "config locale", "config agent-questions", "config agent-approvals", "config agent-host", "config resources", "config ai-default-mode", "config statusbar-visibility", "config render", "config apply"},
+		Canonical: []string{"config edit", "config providers", "config accounts add", "config accounts list", "config accounts remove", "config locale", "config agent-questions", "config agent-approvals", "config agent-host", "config agent-idle-sleep", "config resources", "config ai-default-mode", "config statusbar-visibility", "config render", "config apply"},
 		Children: []Route{
 			{
 				Effects:    unchangedEffects(CardinalityUnchanged),
@@ -1384,6 +1385,15 @@ var routes = []Route{
 				Usage:      []string{"projmux config agent-host [--default <tmux|process>]"},
 				Notes:      []string{"Reads and writes agent-default-host in the central config directory. Unset or invalid stored values read as tmux. Prints `default <host>` after a read or save. Public CLI new Agents follow this value when --host is omitted; process selects detached startup. Explicit --host wins, and explicit process retains foreground ownership."},
 				Canonical:  []string{"config agent-host"},
+			},
+			{
+				Effects:    unchangedEffects(CardinalityUnchanged),
+				Name:       "agent-idle-sleep",
+				Invocation: InvocationNatural,
+				Summary:    "Show how long an idle process Agent waits before it sleeps; --after stores a duration or off",
+				Usage:      []string{"projmux config agent-idle-sleep [--after <duration|off>]"},
+				Notes:      []string{"Reads and writes agent-idle-sleep in the central config directory. Unset reads as 30m; a stored value that cannot be read reads as off. --after takes a duration of at least 1m, such as 45m or 2h, or off. Prints `after <value>` after a read or save."},
+				Canonical:  []string{"config agent-idle-sleep"},
 			},
 			{
 				Effects:    unchangedEffects(CardinalityUnchanged),

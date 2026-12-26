@@ -464,6 +464,8 @@ func (p *Handle) joinRefusalLocked(join bool) error {
 // visibly opened. Provider frames set turnOpen.
 func (p *Handle) beginTurnLocked(turn, origin string) {
 	p.turn, p.turnOrigin, p.turnOpen = turn, origin, false
+	// Judged against the quiet time that just ended, before touch moves it.
+	p.idle.markSpentCrons(p.idle.clock())
 	p.idle.touch()
 	p.joined, p.joinedBytes, p.unattributed = nil, 0, nil
 	p.joinedBudget, p.claudeModelMessage = nil, ""

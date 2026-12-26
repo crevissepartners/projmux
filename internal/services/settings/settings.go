@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/crevissepartners/projmux/internal/config"
 	"github.com/crevissepartners/projmux/internal/i18n"
@@ -279,6 +280,15 @@ func KnownAgentHost(value string) (config.AgentHost, error) {
 	}
 }
 
+// KnownAgentIdleSleep validates user input rather than applying stored-value fallback.
+func KnownAgentIdleSleep(value string) (time.Duration, error) {
+	after, ok := config.ParseAgentIdleSleep(value)
+	if !ok {
+		return 0, usageError(fmt.Sprintf("config agent-idle-sleep --after: invalid duration %q; want off or a duration of at least 1m such as 30m", value))
+	}
+	return after, nil
+}
+
 // Service executes central settings at captured paths.
 type Service struct {
 	Paths func() (config.Paths, error)
@@ -306,6 +316,7 @@ type Value struct {
 	Answering   string
 	Window      string
 	DefaultHost string
+	SleepAfter  string `json:",omitempty"`
 }
 type Update struct {
 	Resources   *string
@@ -318,6 +329,7 @@ type Update struct {
 	Answering   *string
 	Window      *string
 	DefaultHost *string
+	SleepAfter  *string
 }
 
 func (s Service) Get(ctx context.Context, key string) (Value, error) {
@@ -344,6 +356,8 @@ func (s Service) Get(ctx context.Context, key string) (Value, error) {
 			return Value{Key: key, Answering: string(config.AgentQuestionAnsweringClaude), Window: AgentQuestionWindowWord(config.DefaultAgentQuestionWindowSeconds)}, nil
 		case "agent-host":
 			return Value{Key: key, DefaultHost: string(config.AgentHostTmux)}, nil
+		case "agent-idle-sleep":
+			return Value{Key: key, SleepAfter: config.AgentIdleSleepWord(config.DefaultAgentIdleSleep)}, nil
 		case "agent-approvals":
 			return Value{Key: key, Answering: string(config.AgentApprovalAnsweringClaude), Window: strconv.Itoa(config.DefaultAgentApprovalWindowSeconds)}, nil
 		}
@@ -378,6 +392,9 @@ func readValue(p config.Paths, key string) (Value, error) {
 	case "agent-host":
 		v, _ := config.LoadAgentDefaultHostFile(p.AgentDefaultHostFile())
 		out.DefaultHost = string(v)
+	case "agent-idle-sleep":
+		v, _ := config.LoadAgentIdleSleepFile(p.AgentIdleSleepFile())
+		out.SleepAfter = config.AgentIdleSleepWord(v)
 	case "agent-approvals":
 		v, _ := config.LoadAgentApprovalAnsweringFile(p.AgentApprovalAnsweringFile())
 		w, _ := config.LoadAgentApprovalWindowSecondsFile(p.AgentApprovalWindowSecondsFile())
@@ -400,6 +417,7 @@ func (s Service) Set(ctx context.Context, u Update) (Value, error) {
 	var approval config.AgentApprovalAnswering
 	var host config.AgentHost
 	var seconds int
+	var after time.Duration
 	var err error
 	switch u.Key {
 	case "providers":
@@ -457,6 +475,13 @@ func (s Service) Set(ctx context.Context, u Update) (Value, error) {
 				return Value{}, err
 			}
 		}
+	case "agent-idle-sleep":
+		if u.SleepAfter != nil {
+			after, err = KnownAgentIdleSleep(*u.SleepAfter)
+			if err != nil {
+				return Value{}, err
+			}
+		}
 	case "agent-approvals":
 		if u.Answering != nil {
 			approval, err = KnownAgentApprovalAnswering(*u.Answering)
@@ -484,6 +509,13 @@ func (s Service) Set(ctx context.Context, u Update) (Value, error) {
 		}
 		if u.DefaultHost != nil {
 			err = config.SaveAgentDefaultHostFile(p.AgentDefaultHostFile(), host)
+		}
+	case "agent-idle-sleep":
+		if err := ctx.Err(); err != nil {
+			return Value{}, err
+		}
+		if u.SleepAfter != nil {
+			err = config.SaveAgentIdleSleepFile(p.AgentIdleSleepFile(), after)
 		}
 	case "locale":
 		_, err = SaveLocale(filepath.Join(p.ConfigDir, "config.toml"), u.Locale)

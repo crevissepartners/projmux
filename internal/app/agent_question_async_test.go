@@ -283,6 +283,57 @@ func TestCLIAsyncInterruptedDispatchWithAcceptedReceiptIsUnknown(t *testing.T) {
 	}
 }
 
+// An answer handed to the provider whose wake then expired must not be sent
+// again: its message deadline is the result deadline.
+func TestCLIAsyncOutboxNeverResendsAnAnswerThatExpiredAfterHandoff(t *testing.T) {
+	cmd, resources, _ := exactControlCLICommand(t)
+	now := time.Now().UTC()
+	cmd.now = func() time.Time { return now }
+	cmd.messageNow = cmd.now
+	cmd.loadRegistry = func() (metadata.Registry, error) { return resources.registry.Clone(), nil }
+	disk := messagestore.NewStore(t.TempDir())
+	cmd.messageStore = disk
+	cmd.messageRoute = &traceMessageRouteResolver{route: mustMessageRoute(t, resources.registry, "agt-alpha-codex")}
+	writes := 0
+	cmd.controlCall = func(context.Context, string, metadata.CodexEndpointRef, codexLifecycleIdentity, agentControlRequest) (agentControlResponse, error) {
+		writes++
+		return agentControlResponse{OK: true, ThreadID: "thread-1", TurnID: "turn-1"}, nil
+	}
+	st := agentquestion.NewStore(t.TempDir()).WithClock(cmd.now).CLIAsyncStore()
+	r, e := st.Create("agt-alpha-codex", json.RawMessage(`[{"question":"Which?","options":[{"label":"yes"}]}]`), time.Hour)
+	if e != nil {
+		t.Fatal(e)
+	}
+	r, e = st.Resolve(r.ID, r.AgentUID, map[string]string{"Which?": "yes"}, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	bodies, _ := r.Messages()
+	route := publicMessageRoute(mustMessageRoute(t, resources.registry, r.AgentUID))
+	envelope := message.Envelope{Version: message.Version, MessageRef: r.Parts[0].MessageRef, ConversationRef: "conversation-expired-handoff", Source: route, Target: route, Authority: message.PeerAuthority(), Payload: bodies[0], AcceptedAt: now, Deadline: r.ResultDeadline}
+	record, _, e := disk.PutAccepted(envelope, "codex-inbox")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = st.MutateResult(r.ID, func(v *agentquestion.CLIAsyncRecord) error { v.Parts[0].State = "accepted"; return nil }); e != nil {
+		t.Fatal(e)
+	}
+	now = r.ResultDeadline
+	if _, _, e = disk.Apply(envelope.MessageRef, cmd.publicMessageEvent(record, message.EventExpire, "deadline-expired", false)); e != nil {
+		t.Fatal(e)
+	}
+	for range 2 {
+		if e = cmd.dispatchQuestionOutbox(context.Background(), st); e != nil {
+			t.Fatal(e)
+		}
+		now = now.Add(time.Minute)
+	}
+	got, _, e := st.Get(r.ID)
+	if e != nil || got.Outcome != "result-expired" || got.Parts[0].MessageRef != envelope.MessageRef || got.Parts[0].Attempt != r.Parts[0].Attempt || writes != 0 {
+		t.Fatalf("expired answer: %+v writes=%d %v", got, writes, e)
+	}
+}
+
 func TestCLIAsyncDryRunDoesNotRecover(t *testing.T) {
 	f := newRelaunchFixture(t)
 	app := New()
