@@ -15,15 +15,15 @@ git status --short
 git fetch origin main
 git merge-base --is-ancestor origin/main HEAD
 
-# Local checks: only what this branch changed; CI runs the full suite
+# Local checks: a small check of what this branch changed; CI runs the tests and deadcode
 make fmt
-make fix     # skip `make fix` and `go test` when no Go file, go.mod or Makefile changed
-# go test for the changed Go packages (runs nothing when there are none)
+# go fix and compile each changed Go package, or nothing when there are none
 { git -c core.quotePath=false diff --no-renames --name-only "$(git merge-base origin/main HEAD)" -- '*.go'
   git -c core.quotePath=false ls-files --others --exclude-standard -- '*.go'; } |
   sed -e '/\/testdata\//d' -e '/^test\/sdk\//d' -e 's|[^/]*$||' -e 's|^|./|' | sort -u |
   xargs -r go list -e -f '{{if or .GoFiles .CgoFiles .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' |
-  xargs -r go test
+  xargs -r sh -c 'go fix "$@" && go test -run "^$" "$@"' _
+# go test -run '^(TestName|OtherTest)$' ./path/to/package   # only the tests this branch added or changed
 # plus the static contracts for what changed: docs/testing.md#static-contracts-by-changed-path
 
 # publish: re-run the base check right before pushing
@@ -98,9 +98,9 @@ See [docs/architecture.md](docs/architecture.md), [docs/repo-layout.md](docs/rep
 - If a target is missing for the area you are changing, add it or leave the gap explicit in docs and review notes.
 - Check ancestry before every first push or force-push. The repository-policy range scan rejects a PR base that is not an ancestor of its head, so publishing that state only produces a failed CI run.
 - If `main` advanced before publishing, rebase and restart the Local checks for the new head.
-- Formatting, automatic fixes, and tests are separate gates. Passing tests never excuses `make fmt`, or `make fix` when a Go file, `go.mod`, or `Makefile` changed.
-- Publish as soon as the Local checks pass. The full unit suite, integration, and e2e coverage come from the CI checks `Unit Tests`, `Integration Tests`, and `E2E Tests` on the same head, not from local runs.
-- If a Local check or a CI check fails, keep the merge blocked, fix the cause, and publish a new head the same way: Local checks, then new CI checks on that head.
+- Formatting, automatic fixes, and tests are separate steps. Passing tests never excuses `make fmt`, or `go fix` on the changed Go packages.
+- Publish as soon as the Local checks pass. CI judges the rest on the same head, not local runs: the changed packages' other tests, deadcode, and the full unit suite (`Unit Tests`), integration (`Integration Tests`), and e2e (`E2E Tests`).
+- If a Local check or a CI check fails, keep the merge blocked, fix the cause, and publish a new head the same way: Local checks, then new CI checks on that head. After a CI failure, reproduce only the failed test locally.
 - Any rebase invalidates earlier evidence from both Local checks and CI checks. Rerun the Local checks for the rebased head, publish it, and judge it by its own new CI checks.
 - `make install` atomically replaces `$(go env GOPATH)/bin/projmux` and runs `projmux config apply`.
 - Never run `make install` before the merge and `git pull --ff-only`. Pre-merge state has not cleared CI and may not match `main`.

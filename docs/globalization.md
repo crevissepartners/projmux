@@ -463,7 +463,9 @@ Debug/log/internal error classification:
 
 Audit operation:
 
-- Run `GOCACHE=/tmp/projmux-go-cache go test ./internal/i18n` after changing
-  i18n helpers, catalog data, migrated UI strings, or locale policy.
+- The `./internal/i18n` tests audit i18n helpers, catalog data, migrated UI
+  strings, and locale policy, and CI runs them. To reproduce a failure, run only
+  the failed test:
+  `GOCACHE=/tmp/projmux-go-cache go test -run '^TestName$' ./internal/i18n`.
 - Before pushing, run the [Local checks](../AGENTS.md#commands). CI runs the
   full unit, integration, and e2e suites on every pull request.

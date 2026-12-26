@@ -80,7 +80,7 @@ changes.
 - Out of scope (and follow-ups):
 
 ## Verification
-- [ ] Local checks: `make fmt` → `make fix` → `go test` on changed packages → related static contracts (no Go file, `go.mod`, or `Makefile` change: `make fix` and `go test` skipped)
+- [ ] Local checks: `make fmt` → on each changed Go package, `go fix`, compile, and only the new or changed tests → related static contracts (no Go file changed: the Go steps are skipped)
 - [ ] CI checks on the same head: required `Format`, `Unit Tests`, `NPM Packages`, `Integration Tests`, `E2E Tests`, and aggregate `Test` green
 - [ ] Manual steps (if relevant):
 - Globalization (check exactly one):
@@ -109,11 +109,11 @@ Per-section rules:
   [AGENTS.md](../AGENTS.md) runs them: the Local checks, then the CI checks
   on the same published head (the five required checks, which include
   `Integration Tests` and `E2E Tests`, and the aggregate `Test`), then any
-  manual steps. The Local checks cover only what the branch changed; when no
-  Go file, `go.mod`, or `Makefile` changed, skip `make fix` and `go test`. The
-  full unit suite, integration, and e2e are judged by those CI checks, not by
-  local runs. A rebase or any new head needs the Local checks and its own CI
-  checks again. For any new or changed
+  manual steps. The Local checks are a small check of what the branch changed;
+  when no Go file changed, skip the Go steps. The other tests, deadcode,
+  integration, and e2e are judged by those CI checks, not by local runs. A
+  rebase or any new head needs the Local checks and its own CI checks again.
+  For any new or changed
   user-facing text, check exactly one Globalization item. Normal UX copy needs
   a catalog key and test coverage. Commands, paths, config keys, env vars,
   provider payloads, locale enum values, product names, debug logs, and

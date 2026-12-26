@@ -302,7 +302,8 @@ for a shorter critical path; runner time and wall time must be measured separate
 The [Local checks](../AGENTS.md#commands) include the static contracts that read
 what you changed. CI runs every contract on every pull request, so this table
 only shortens the feedback loop. It lists the areas that are changed often, not
-every input; CI judges whatever it does not list.
+every input; CI judges whatever it does not list. `make test-sdk-boundary`
+builds Go code, so you may leave it to CI.
 
 | Changed area | Run |
 | --- | --- |
