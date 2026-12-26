@@ -112,6 +112,13 @@ func codexFixture(mode string) {
 				emit("turn/started", map[string]any{"threadId": id, "turn": map[string]string{"id": current}})
 			}
 			reply(map[string]any{"thread": map[string]string{"id": id}, "model": "fixture-model", "reasoningEffort": "high", "sandbox": map[string]string{"type": "readOnly"}, "approvalPolicy": "on-request"})
+			// As Codex does: the thread's goal, then a turn it runs for that goal.
+			if status, ok := strings.CutPrefix(mode, "codex-resumed-goal-"); ok {
+				current = "goal-resumed"
+				emit("thread/goal/updated", map[string]any{"threadId": id, "turnId": nil, "goal": map[string]string{"objective": "seeded", "status": status}})
+				emit("turn/started", map[string]any{"threadId": id, "turn": map[string]string{"id": current}})
+				complete()
+			}
 		case "thread/start":
 			var p struct {
 				Model    string            `json:"model"`
@@ -286,6 +293,32 @@ func codexFixture(mode string) {
 				continue
 			}
 			reply(map[string]any{})
+			// A goal mode plays a "steps:" input as the frames that follow it.
+			var steered struct {
+				Input []struct {
+					Text string `json:"text"`
+				} `json:"input"`
+			}
+			_ = json.Unmarshal(message.Params, &steered)
+			if len(steered.Input) == 0 || !strings.Contains(mode, "goals") {
+				continue
+			}
+			steps, found := strings.CutPrefix(steered.Input[0].Text, "steps:")
+			if !found {
+				continue
+			}
+			for step := range strings.FieldsSeq(steps) {
+				switch step {
+				case "start":
+					turn++
+					current = fmt.Sprintf("turn-%d", turn)
+					emit("turn/started", map[string]any{"threadId": "thread", "turn": map[string]string{"id": current}})
+				case "end":
+					complete()
+				case "goal=complete":
+					emit("thread/goal/updated", map[string]any{"threadId": "thread", "turnId": current, "goal": map[string]string{"objective": "hold", "status": "complete"}})
+				}
+			}
 		case "turn/interrupt":
 			if mode == "codex-interrupt-before-ack" {
 				complete()

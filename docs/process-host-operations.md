@@ -256,6 +256,19 @@ goal stays paused: resuming the Agent asks the model nothing, and sending
 `/goal <objective>` again turns it on. While a goal is running, a turn is almost
 always in progress, so use `agent turn deliver` or `steer` rather than `start`.
 
+Deleting the Pane does not stop a goal: `delete pane` ends the running process
+and leaves an active goal active. When the Window keeps another Pane, the Agent
+remains, and the goal can continue when it is
+[resumed](#resuming-after-the-pane-was-deleted). Deleting the last Pane of a
+headless Window also deletes the
+[Window and the Agent](registry.md#virtual-window-lifecycle). Either way, run
+`agent stop` first to stop the goal.
+
+While a goal is active, a turn that completes sends no completion notice and the
+Agent stays in progress; the turn in which the goal completes, blocks, runs out,
+is paused or is cleared sends it. An interrupted or failed turn, an approval, a
+question and an error notify as they do without a goal.
+
 Registration and pausing never fail the input, interrupt or stop that caused
 them, and the input is never sent twice. If Codex refuses the request (the goals
 feature is off, or the version has no goals) or does not answer within a few
@@ -290,6 +303,30 @@ An owner keeps running the binary it started with, so after an upgrade
 `HostRevision` tells you which Agents still run an older owner until you
 relaunch or resume them. `describe -o json` stays the stored Registry
 resource and does not carry this live row.
+
+For a running Claude Agent, `describe agent` also asks the owner what stopping
+the provider now would lose. Nothing is stopped or put to sleep by this read.
+
+| Row | Meaning |
+| --- | --- |
+| `SleepBlockers` | `none`, or `kind=count` for each blocker below. `unknown (the owner did not report)` when no owner answers, including one started by a projmux that predates this row |
+| `IdleSince` | When the last turn ended or the last background notification arrived. Absent while a turn runs or before any activity |
+
+| Blocker | What it counts |
+| --- | --- |
+| `turn` | A turn is running |
+| `request` | Unanswered permissions and questions |
+| `message` | Peer messages being handed over, or accepted and held for the Agent |
+| `background` | Background Bash, Monitor and subagent tasks |
+| `wakeup` | A `ScheduleWakeup` that has not fired |
+| `cron` | Cron jobs by ID, including those in the working directory's `.claude/scheduled_tasks.json`. A one-shot job stops counting 90 seconds after both its time and the last turn |
+| `settings` | The model or permission mode differs from what this generation started with |
+| `unknown` | Something could not be read, so it counts as busy |
+
+A resumed conversation gets its cron jobs back from the CLI, so the owner reads
+them once from the recorded transcript; the report stays `unknown` when that
+file cannot be read. A `/goal` is not counted: a live goal keeps its turn open.
+Processes that detached themselves from the provider are not visible to it.
 
 The owner answers observation with control protocol 1. Next to its process
 identities and state it reports `Protocol` (`1`), `Revision` (the same commit,
@@ -489,6 +526,25 @@ This works for Claude and Codex. Add `--detach` to return after exact child-free
 claim ownership is confirmed. Caller EOF does not release a detached claim.
 `agent stop <agent-ref>` releases it without a child or new Wait record. Once
 the first peer wakes the provider, Stop uses actual provider Wait instead.
+
+An `Offline` Agent with such a claim is asleep, not stopped. The claim must be
+live, match the Registry, name the Agent's provider, hold no selected input and
+carry no stop request. `get agents` then prints `sleeping` in the `STATUS`
+column, and `describe agent` prints it in the `Status` row. The stored phase
+stays `Offline`, and structured output is unchanged.
+
+`prune project` does not select a Project that holds such an Agent, or one that
+holds a `Pending` or `Running` process Agent, so a waking or working Agent keeps
+its Project even when the root is gone. Phase alone decides for `Pending` and
+`Running`, and the Project is listed as `kept ... agent=pending` or
+`kept ... agent=running`. A lost host leaves its Agent recorded as `Running`;
+`agent mark-offline` retires such a record, and `unregister project` removes a
+Project by name. A Project holding a claim file that cannot be read is listed as
+`kept ... claim=unreadable`. For an `Offline` Agent, a dead claimant, a stop
+request, or a claim that no longer matches protects nothing. The selection is
+judged again under lock before deleting, and a Project that became kept refuses
+the whole run with the reason. `delete` and `agent stop` on a named resource act
+as before.
 
 In foreground mode, keep stdin open: EOF, `SIGINT`, or `SIGTERM`
 before resume releases the claim and exits 0. With `</dev/null` or a cron stdin,

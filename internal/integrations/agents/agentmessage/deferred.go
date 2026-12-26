@@ -26,6 +26,25 @@ func (s *Store) DeferredFor(uid, reason string) ([]Record, error) {
 	return records, err
 }
 
+// Unsettled counts the messages for an Agent that may still be handed to it:
+// accepted or held, and not past their deadline.
+func (s *Store) Unsettled(uid string, now time.Time) (int, error) {
+	count := 0
+	err := s.withLock(func() error {
+		state, err := s.loadLocked()
+		if err != nil {
+			return err
+		}
+		for _, record := range state.Records {
+			if record.Envelope.Target.AgentUID == uid && !record.Delivery.State.Terminal() && record.Envelope.Deadline.After(now) {
+				count++
+			}
+		}
+		return nil
+	})
+	return count, err
+}
+
 // ReaddressDeferred is the sole narrow exception to immutable target routes.
 // The caller proves the retired binding and same provider conversation against
 // its claimed resume result before calling. Only unsubmitted deferred holds can

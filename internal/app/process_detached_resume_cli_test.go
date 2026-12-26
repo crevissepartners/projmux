@@ -222,7 +222,7 @@ func TestDetachedProcessResumeClaimStopWithoutChildCLI(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {
 		t.Run(provider, func(t *testing.T) {
 			f := deferredResumeCLIFixture(t, provider)
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()
 			first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", provider, "--profile", "none", "--model", "stub-model", "--effort", "low", "--", "initial"))
 			awaitDetachedInitialConversation(t, ctx, f, first.ref)
@@ -281,6 +281,23 @@ func TestDetachedProcessResumeClaimStopWithoutChildCLI(t *testing.T) {
 				if !reflect.DeepEqual(current.Status, expected) || !reflect.DeepEqual(target.Status, a.Status) {
 					t.Fatal("claim stop changed status beyond the explicit request mark")
 				}
+			}
+			// Stopping a sleeping Agent ends the sleep: a message no longer
+			// wakes it.
+			source := startResumeCLIInvocation(t, ctx, f, f.args("--provider", provider, "--profile", "none", "--model", "stub-model", "--effort", "low", "--name", "source", "--", "source"))
+			defer source.shutdown(t)
+			awaitDetachedInitialConversation(t, ctx, f, source.ref)
+			out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--", "after stop").CombinedOutput()
+			if err == nil || bytes.Contains(out, []byte("target-awaiting-resume")) {
+				t.Fatalf("a stopped Agent still takes a waking message: %v %s", err, out)
+			}
+			after, _ := f.store.LoadReadOnly()
+			current, _ := after.Pane(p.Metadata.UID)
+			if !reflect.DeepEqual(current.Status, expected) {
+				t.Fatal("a message changed a stopped Agent")
+			}
+			if _, err = os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("a message recreated the claim: %v", err)
 			}
 		})
 	}

@@ -69,6 +69,9 @@ type getCommand struct {
 	// the literals the tests build -- valid without a clock they do not care
 	// about.
 	now func() time.Time
+	// claims tells a sleeping Agent from a stopped one. A nil value reads no
+	// claim.
+	claims agentClaimLookup
 }
 
 // newResourceReadSnapshot is the default read snapshot for one registry load:
@@ -104,6 +107,7 @@ func newGetCommand() *getCommand {
 		// delegating kinds keep whatever their own handler already records.
 		currentPath:  defaultTmuxClient(),
 		activeTarget: defaultActiveTargetLookup(),
+		claims:       newAgentClaimLookup(defaultResourceStateDir),
 	}
 }
 
@@ -211,7 +215,11 @@ func (c *getCommand) runList(token string, args []string, stdout, stderr io.Writ
 	if err != nil {
 		return MapMetadataError(err)
 	}
-	return writeContextResourceListProjection(stdout, spelling, mode, kind, resolution.Matches, registry, c.clock(), snapshot.navigation)
+	matches := resolution.Matches
+	if kind == coremetadata.KindAgent && (mode == cli.OutputModeDefault || mode == cli.OutputModeWide) {
+		matches = markSleepingAgents(matches, registry, c.claims)
+	}
+	return writeContextResourceListProjection(stdout, spelling, mode, kind, matches, registry, c.clock(), snapshot.navigation)
 }
 
 // repeatedFlag collects every occurrence of a repeatable singular selector
