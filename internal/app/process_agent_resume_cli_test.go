@@ -995,7 +995,9 @@ func testDeferredClaimWakeOutlastsTheStartupLimit(t *testing.T) {
 	first.shutdown(t)
 	awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
 	source := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeClaude, "--name", "source", "--profile", "none", "--model", "stub-model", "--effort", "low", "--", "source task"))
-	awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
+	// The send below is refused until the source's registration is ready,
+	// which its recorded connection does not show.
+	deferredReady(t, ctx, f, source.ref)
 	claim := startDeferredCLIClaim(t, ctx, f, first.ref)
 
 	path := filepath.Join(f.root, "provider.py")
@@ -2170,7 +2172,8 @@ func TestDetachedClaudeRefusalCommandsRestoreDeliveryCLI(t *testing.T) {
 	first.shutdown(t)
 	awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
 	source := startResumeCLIInvocation(t, ctx, f, f.args(append(args, "--name", "source", "--", "source task")...))
-	awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
+	// A send is refused until the source's registration is ready.
+	deferredReady(t, ctx, f, source.ref)
 	cleanupDetachedResume(t, f, first.ref)
 	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
 
