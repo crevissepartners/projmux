@@ -205,7 +205,7 @@ func (d *ProcessAgentDeleter) Classify(registry coremetadata.Registry, agentUID 
 		}
 		witness, err := ReadProcessRetirement(d.RegistryPath, pane.Status.ProcessSession.Binding, pane.Status.LastTermination)
 		if err == nil {
-			if absent, readErr := d.activationRetired(witness); !absent {
+			if absent, readErr := d.activationRetired(witness); !absent && !d.asleepUnder(registry, target, witness) {
 				target.Runtime = processDeleteRuntimeOffline
 				return target, processDeleteUnconfirmedFailure(target, fmt.Errorf("expected kernel retirement of owner %+v child %+v: %w", witness.HostProcess, witness.Child, readErr))
 			}
@@ -758,6 +758,16 @@ func (d *ProcessAgentDeleter) activationRetired(a coremetadata.ProcessActivation
 		readError = processhost.ErrBusy
 	}
 	return absent, readError
+}
+
+// asleepUnder reports that the owner of a retired generation still runs only
+// because it holds the sleeping claim this classification read, with its
+// provider ended. The delete ends that claim, and with it the owner, and then
+// classifies again.
+func (d *ProcessAgentDeleter) asleepUnder(registry coremetadata.Registry, target ProcessDeleteTarget, witness coremetadata.ProcessActivation) bool {
+	claim, asleep := SleepClaim(d.RegistryPath, registry, target.Agent)
+	return asleep && claim.Nonce == target.ClaimNonce && claim.Process == witness.HostProcess &&
+		ProcessIdentityAbsent(witness.Child, d.identityReader())
 }
 
 func (d *ProcessAgentDeleter) lockDeleteClaims(ctx context.Context, targets []ProcessDeleteTarget) (func(), error) {

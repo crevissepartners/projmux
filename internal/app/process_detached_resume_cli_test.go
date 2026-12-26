@@ -447,6 +447,35 @@ if at('crash-at-eof'): os._exit(7)
 	if log := sleepLog(); bytes.Count(log, []byte("sleep.failed")) != 1 {
 		t.Fatalf("sleep failures:\n%s", log)
 	}
+
+	// A sleeping Agent is deleted: the delete ends the claim and its owner.
+	// The sender is the Agent left to do it with.
+	awaitDetachedInitialConversation(t, ctx, f, source.ref)
+	source.shutdown(t)
+	left := awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+	if reg, err = f.store.LoadReadOnly(); err != nil {
+		t.Fatal(err)
+	}
+	agent, _ = reg.Agent(left.Binding.AgentUID)
+	if err = os.WriteFile(claudeAgentTranscriptPath(*agent), []byte("{}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cleanupDetachedResume(t, f, source.ref)
+	detachedResumeCLI(t, ctx, f, "agent", "resume", source.ref, "--detach", "--", "continue dialogue")
+	claimPath = (&agentCommand{messagePaths: agentMessagePaths{registryPath: f.store.Path()}}).deferredClaimPath(left.Binding.AgentUID)
+	owner, retired = coremetadata.ProcessIdentity{}, left.Binding.Generation
+	asleep("the sender")
+	detachedResumeCLI(t, ctx, f, "delete", "agent", source.ref, "--dry-run")
+	detachedResumeCLI(t, ctx, f, "delete", "agent", source.ref, "--yes")
+	if claim, err := mutationruntime.ReadDeferredClaim(claimPath); err == nil && mutationruntime.DeferredClaimLive(claim) {
+		t.Fatalf("claim after a delete of a sleeping Agent: %+v", claim)
+	}
+	if reg, err = f.store.LoadReadOnly(); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := reg.Agent(left.Binding.AgentUID); found {
+		t.Fatal("the sleeping Agent was not deleted")
+	}
 }
 
 func TestDetachedProcessResumeClaimStopWithoutChildCLI(t *testing.T) {

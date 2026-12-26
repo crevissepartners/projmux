@@ -469,6 +469,64 @@ func TestSleepClaimIsTheRetiredHostsClaim(t *testing.T) {
 	}
 }
 
+// A sleeping Agent can be deleted: the owner that retired its provider is the
+// claimant, so it still runs. Its provider must have ended, and a claim of any
+// other process does not excuse that owner.
+func TestClassifyAdmitsTheOwnerOfASleepingClaim(t *testing.T) {
+	own, _, err := localipc.Process(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _, err := localipc.Process(os.Getppid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := own
+	ended.Start += "-ended"
+	for _, c := range []struct {
+		name     string
+		claimant m.ProcessIdentity
+		child    m.ProcessIdentity
+		admitted bool
+	}{
+		{"sleeping", own, ended, true},
+		{"provider alive", own, own, false},
+		{"another claimant", parent, ended, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			reg, agent, pane := stopFixture()
+			writeStopWait(&reg)
+			reg.Projects = []m.Project{{Metadata: m.ObjectMeta{UID: "project", Name: "project"}}}
+			reg.Windows = []m.Window{{Metadata: m.ObjectMeta{UID: "window", Name: "window", OwnerRef: &m.OwnerRef{Kind: m.KindProject, UID: "project"}}}}
+			path := filepath.Join(t.TempDir(), "metadata", "registry.json")
+			activation := *pane.Status.Activation.Process
+			activation.HostProcess, activation.Child = own, c.child
+			if err := WriteProcessRetirement(path, activation, reg.Panes[0].Status.LastTermination); err != nil {
+				t.Fatal(err)
+			}
+			claimPath := DeferredClaimPath(path, agent.Metadata.UID)
+			if err := os.MkdirAll(filepath.Dir(claimPath), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			record := DeferredClaimRecord{Version: 1, Nonce: "claim", Process: c.claimant, Detached: true, Agent: agent.Metadata.UID, Provider: "codex", Binding: pane.Status.ProcessSession.Binding, Thread: "thread"}
+			if err := WriteDeferredClaim(claimPath, record); err != nil {
+				t.Fatal(err)
+			}
+			target, err := NewProcessAgentDeleter(path).Classify(reg, agent.Metadata.UID)
+			if !c.admitted {
+				var refused *ProcessDeleteError
+				if !errors.As(err, &refused) || refused.Token != ProcessDeleteStopUnconfirmed {
+					t.Fatalf("classify = %+v, %v", target, err)
+				}
+				return
+			}
+			if err != nil || !target.Claim || target.ClaimOwner != own || target.Runtime != processDeleteRuntimeOffline {
+				t.Fatalf("classify = %+v, %v", target, err)
+			}
+		})
+	}
+}
+
 // A sleep is in progress only while the recorded Wait's owner still runs and
 // the dispatch lock is held: neither a send nor a long-lived owner alone is one.
 func TestSleepInProgressNeedsTheOwnerAndTheDispatchLock(t *testing.T) {
