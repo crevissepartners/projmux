@@ -186,6 +186,40 @@ func TestAgentRecordsMissingBrokenAndUnknownRows(t *testing.T) {
 	}
 }
 
+// The rows of the automatic writers are deletion records too. A row that names
+// nothing is returned only without an AgentUID.
+func TestAgentRecordsReturnAutomaticRemovals(t *testing.T) {
+	root := t.TempDir()
+	stateDir := func() (string, error) { return root, nil }
+	before := coremetadata.Registry{Agents: []coremetadata.Agent{{Metadata: coremetadata.ObjectMeta{UID: "agent-one", Name: "one"}}}}
+	var stderr bytes.Buffer
+	store.RecordAutomaticRemovals(stateDir, before, coremetadata.Registry{}, "project-fresh", &stderr)
+	if stderr.Len() != 0 {
+		t.Fatalf("automatic record: %s", stderr.String())
+	}
+	// Nothing provably removed, identities unreadable: an evidence row.
+	store.RecordProtectionUnavailable(stateDir, before, before, &stderr)
+
+	c := recordsClient(t, root)
+	all := readAllRecords(t, c, "").Deletions
+	if all.Skipped != 0 || len(all.Records) != 2 {
+		t.Fatalf("all %+v", all)
+	}
+	removed, evidence := all.Records[0], all.Records[1]
+	agent := []core.DeletionRecordTarget{{Kind: "Agent", UID: "agent-one", Name: "one"}}
+	if removed.Via != "automatic" || removed.Operation != "project-fresh" || removed.Actor != (core.RecordActor{}) ||
+		!reflect.DeepEqual(removed.Targets, agent) || len(removed.Affected) != 1 || removed.Affected[0].UID != "agent-one" {
+		t.Fatalf("removal %+v", removed)
+	}
+	if evidence.Via != "automatic" || evidence.Operation != "registry-recovery-restore" ||
+		evidence.Actor != (core.RecordActor{Basis: "protection-unavailable"}) || evidence.Targets != nil || evidence.Affected != nil {
+		t.Fatalf("evidence %+v", evidence)
+	}
+	if one := readAllRecords(t, c, "agent-one").Deletions; !reflect.DeepEqual(one.Records, []core.DeletionRecord{removed}) {
+		t.Fatalf("agent-one %+v", one)
+	}
+}
+
 // A row longer than the CLI journal's line bound is still one row.
 func TestAgentRecordsLongRow(t *testing.T) {
 	root := t.TempDir()

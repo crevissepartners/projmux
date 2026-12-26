@@ -8,9 +8,10 @@ type ReadRecordsRequest struct {
 	AgentUID string
 }
 
-// DeletionRecords holds the recorded explicit deletions in file order. Skipped
-// counts the lines of the whole file that were left out, whatever the request
-// selected, excluding blank lines.
+// DeletionRecords holds the deletion records in file order, both the deletions
+// that were asked for and the automatic Agent removals. Skipped counts the
+// lines of the whole file that were left out, whatever the request selected,
+// excluding blank lines.
 type DeletionRecords struct {
 	Records []DeletionRecord
 	Skipped int
@@ -36,8 +37,10 @@ type RecordActor struct {
 	AgentUID, PaneUID, Basis string
 }
 
-// DeletionRecord is one recorded explicit deletion: what was named (Targets)
-// and what the committed cascade removed (Affected).
+// DeletionRecord is one deletion record: what was named (Targets) and what was
+// removed (Affected). Via is automatic for an Agent projmux removed by itself,
+// with no actor uids. Targets and Affected are both empty on a row that only
+// says that a recovery could not read which Agents it removed.
 type DeletionRecord struct {
 	SchemaVersion               int
 	At                          time.Time

@@ -45,8 +45,9 @@ func ReadAgentLifecycleRecords(stateDir string) ([]AgentLifecycleRecord, int, er
 }
 
 // ReadTerminationReceipts reads the termination journal under stateDir. Its
-// rows carry no schema version; a line that does not decode, or that holds no
-// known field, is left out. Convergence reads the journal on its own terms.
+// rows carry no schema version; a line that does not decode, or whose known
+// fields all hold zero values, is left out. Convergence reads the journal on its
+// own terms.
 func ReadTerminationReceipts(stateDir string) ([]coremetadata.TerminationEvidence, int, error) {
 	receipts, skipped, err := readRecordLines(filepath.Join(stateDir, TerminationReceiptsFile), func(receipt coremetadata.TerminationEvidence) bool {
 		return !receipt.IsZero()

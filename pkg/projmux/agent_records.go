@@ -8,9 +8,11 @@ import (
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
-// ReadDeletionRecords reads the recorded explicit deletions from the Client's
-// captured StateDir. With an AgentUID it returns the rows that have that Agent
-// among Targets or Affected; the actor is not matched.
+// ReadDeletionRecords reads the deletion records from the Client's captured
+// StateDir: the deletions that were asked for and the rows of Agents projmux
+// removed by itself (Via automatic, no actor uids). With an AgentUID it returns
+// the rows that have that Agent among Targets or Affected; the actor is not
+// matched, and a row that names nothing is returned only without an AgentUID.
 //
 // It takes no lock, creates nothing and observes no Registry, provider or tmux
 // state. A missing file is empty. A line that does not decode or has another
@@ -49,8 +51,9 @@ func (c *Client) ReadDeletionRecords(ctx context.Context, request core.ReadRecor
 
 // ReadTerminationRecords reads the post-exit evidence journal from the Client's
 // captured StateDir, with the read behavior of ReadDeletionRecords. Rows carry
-// no schema version; a row without a known field counts toward Skipped. It
-// judges nothing: a row is evidence that was delivered, not the Agent's state.
+// no schema version; a row whose known fields all hold zero values counts toward
+// Skipped. It judges nothing: a row is evidence that was delivered, not the
+// Agent's state.
 func (c *Client) ReadTerminationRecords(ctx context.Context, request core.ReadRecordsRequest) (core.TerminationRecords, error) {
 	if err := c.admitRecordRead(ctx); err != nil {
 		return core.TerminationRecords{}, err

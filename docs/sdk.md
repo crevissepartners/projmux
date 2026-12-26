@@ -2161,18 +2161,23 @@ needs neither their paths nor their formats.
 
 | Call | Result | A row matches `AgentUID` when |
 | --- | --- | --- |
-| `Client.ReadDeletionRecords(ctx, request)` | `core.DeletionRecords`: explicit deletions | the Agent is among `Targets` or `Affected` |
+| `Client.ReadDeletionRecords(ctx, request)` | `core.DeletionRecords`: deletions that were asked for and automatic Agent removals | the Agent is among `Targets` or `Affected` |
 | `Client.ReadTerminationRecords(ctx, request)` | `core.TerminationRecords`: post-exit evidence, `core.TerminationEvidence` | `AgentUID` of the evidence is it |
 | `Client.ReadAgentLifecycleRecords(ctx, request)` | `core.AgentLifecycleRecords`: CLI stop, resume and relaunch | `Agent.UID` is it |
 
 `request` is `core.ReadRecordsRequest{AgentUID: "agent-…"}`; an empty
 `AgentUID` returns every row. The actor of a row is never matched.
 
+The deletion records also hold the rows of Agents that projmux removed by
+itself: `Via` is `automatic` and the actor has no uids. When a recovery could
+not read which Agents it removed, its row has empty `Targets` and `Affected`, so
+no `AgentUID` matches it; read with an empty `AgentUID` to see it.
+
 Rows are in file order and are not sorted, merged or deduplicated. A missing
 file is an empty result. A line that does not decode, a deletion or lifecycle
-line with another `schemaVersion`, and a termination line without a known field
-are left out and counted in `Skipped`, which covers the whole file whatever the
-request selects. Blank lines do not count. A line that another process is still
+line with another `schemaVersion`, and a termination line whose known fields all
+hold zero values are left out and counted in `Skipped`, which covers the whole
+file whatever the request selects. Blank lines do not count. A line that another process is still
 appending can count in one read and be returned by the next. String values such
 as `Basis`, `Operation`, `Via`, `Phase`, `Result`, `Source` and
 `Classification` are returned as written, including ones this version does not

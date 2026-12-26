@@ -496,10 +496,10 @@ Termination evidence transport:
   `state-dir-unavailable`, `append-failed`, or `operation-id-unavailable`.
   `--dry-run`, a refusal, a declined confirmation, and a failed commit write
   nothing.
-- Non-guarantees: automatic lifecycle teardown (exit reconciliation), internal
-  row cleanup (resume handoff, topology replay, initial shell retirement,
-  rollback, Project fresh start), and the supervisor's process-exit path write
-  no deletion record. A delete issued by a Codex Agent's command runs under the
+- Non-guarantees: automatic removals write rows only on the five paths above,
+  and only for removed Agents. Other exit reconciliation, internal row cleanup
+  (resume handoff, topology replay, initial shell retirement, other rollbacks),
+  and the supervisor's process-exit path write no deletion record. A delete issued by a Codex Agent's command runs under the
   app-server rather than below the Pane's process and records
   `not-pane-descendant`. There is no retention policy and no reader CLI.
   The public library reads the file
