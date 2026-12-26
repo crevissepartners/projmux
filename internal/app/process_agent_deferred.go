@@ -12,6 +12,12 @@ import (
 	"github.com/crevissepartners/projmux/internal/services/agentmessages"
 )
 
+// deferredClaimInitLimit is how long a waiting claim gives Claude to send init
+// when it wakes. Nobody sits in front of that wake, and a busy host or a slow
+// SessionStart hook can pass the ordinary ten seconds, which fails the message
+// and leaves the Agent without a claim. The message deadline still applies.
+const deferredClaimInitLimit = time.Minute
+
 type processResumeSynchronization struct {
 	changed   func(processhost.Snapshot) error
 	controls  func(context.Context) error

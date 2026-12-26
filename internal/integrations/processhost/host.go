@@ -90,12 +90,15 @@ func NewHost(instance string, supervisor Command, tx Transactions, limits Limits
 // Launch fixes one operation's exact command and binding. Retrying with changed
 // parameters is refused even if the earlier launch has already exited.
 type Launch struct {
-	Binding                  Binding
-	Command                  Command
-	Completion               *Completion
-	Spawned                  *SpawnCallback
-	TurnCompleted            *TurnCompletion
-	JoinConsumed             *JoinConsumption
+	Binding       Binding
+	Command       Command
+	Completion    *Completion
+	Spawned       *SpawnCallback
+	TurnCompleted *TurnCompletion
+	JoinConsumed  *JoinConsumption
+	// InitLimit bounds the wait for Claude's init on a recorded-session resume.
+	// Zero keeps Limits.Startup. Stop and cancellation still end the wait.
+	InitLimit                time.Duration
 	provider                 string
 	adapter                  adapterConfig
 	resume                   *SessionRecord
@@ -149,6 +152,8 @@ type Handle struct {
 	joinedMessages         map[string]claudePeerReservation
 	carriedJoined          []string
 	resumeInitSeen         bool // Claude sent an init: it has the resume input.
+	resumeInputBegun       bool // The resume input's write has started.
+	outputIncomplete       bool // Provider output was left unread.
 	unattributed           []string
 	messageReservation     string
 	messageOutcomeRecorded bool
@@ -323,8 +328,9 @@ func (p *Handle) boot(ctx context.Context) error {
 	if err = p.initializeProvider(ctx); err != nil {
 		p.protocolFailure(err)
 		waitCtx, cancel := context.WithTimeout(context.Background(), 5*h.limits.Grace)
-		_, _ = p.Wait(waitCtx, p.launch.Binding)
+		_, waitErr := p.Wait(waitCtx, p.launch.Binding)
 		cancel()
+		err = p.resumeFailure(err, waitErr)
 	}
 	return err
 }
@@ -551,6 +557,7 @@ func (p *Handle) readStatus(cmd *exec.Cmd, r, stdout, stderr *os.File, first cha
 			_ = stdout.Close()
 			_ = stderr.Close()
 			p.mu.Lock()
+			p.outputIncomplete = p.outputIncomplete || output != nil
 			p.emitLocked("stream-gap", []byte(`{"reason":"drain-timeout"}`), nil)
 			p.mu.Unlock()
 			output, diagnostic = nil, nil
@@ -965,10 +972,18 @@ func (p *Handle) readOutput(r *os.File) {
 			}
 			if err != nil {
 				p.protocolFailure(err)
+				// The line that stopped the provider could itself be its init.
+				if dropped != nil {
+					p.markOutputIncomplete()
+				} else {
+					p.noteResumeInit(line)
+				}
+				p.drainForResumeInit(lines)
 				return
 			}
 			continue
 		}
+		p.markOutputIncomplete()
 		select {
 		case <-p.statusDone:
 			return // closing a bounded drain is reported as a gap by readStatus
@@ -997,6 +1012,57 @@ func (p *Handle) readOutput(r *os.File) {
 	if active {
 		p.protocolFailure(errors.New("provider stdout EOF"))
 	}
+}
+
+// drainForResumeInit keeps reading a resume's output after a frame stopped the
+// provider, looking only for the init that would show it has the input.
+func (p *Handle) drainForResumeInit(lines *claudeLines) {
+	if !p.resumesClaudeRecord() {
+		return
+	}
+	for {
+		line, dropped, err := lines.next()
+		if errors.Is(err, io.EOF) {
+			return
+		}
+		if err != nil || dropped != nil {
+			p.markOutputIncomplete()
+		}
+		if err != nil {
+			return
+		}
+		if dropped == nil {
+			p.noteResumeInit(line)
+		}
+	}
+}
+
+// noteResumeInit judges one line that the host no longer consumes, by its type
+// and subtype alone: whatever else it carries does not decide whether Claude
+// sent init. A line that cannot say what it is leaves the output unread.
+func (p *Handle) noteResumeInit(line []byte) {
+	if !p.resumesClaudeRecord() {
+		return
+	}
+	var frame struct {
+		Type    string `json:"type"`
+		Subtype string `json:"subtype"`
+	}
+	err := json.Unmarshal(line, &frame)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case err != nil:
+		p.outputIncomplete = true
+	case frame.Type == "system" && frame.Subtype == "init":
+		p.resumeInitSeen = true
+	}
+}
+
+func (p *Handle) markOutputIncomplete() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.outputIncomplete = true
 }
 
 func (p *Handle) protocolFailure(err error) {

@@ -126,24 +126,48 @@ type unknownResumeInput struct{ error }
 func (e unknownResumeInput) Unwrap() error        { return e.error }
 func (e unknownResumeInput) Is(target error) bool { return target == ErrResumeInputUnknown }
 
-// initializeResume marks a failure unknown only once Claude sent an init. Claude
+// resumesClaudeRecord says whether this launch resumes a recorded Claude
+// conversation, the only launch whose failure can leave its input unknown.
+func (p *Handle) resumesClaudeRecord() bool {
+	return p.adapter == nil && p.launch.expectedResumeSession() != ""
+}
+
+// resumeFailure judges a failed boot once its provider has ended. Claude
 // answers its first input with init before it asks the model or records the
-// input (measured on 2.1.357), so a failure without one is a refusal.
-func (p *Handle) initializeResume(ctx context.Context) (err error) {
-	defer func() {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if err != nil && p.resumeInitSeen {
-			err = unknownResumeInput{err}
-		}
-	}()
+// input (measured on 2.1.357), so a resume failure without one is a refusal.
+// The provider can still send that init, and act on the input, while it is
+// being stopped, so the judgment waits for its end. Once the input's write has
+// begun, an end that was not observed in full leaves it unknown: the Wait
+// failed, the supervisor gave no exit evidence, or output was left unread.
+func (p *Handle) resumeFailure(err, waitErr error) error {
+	if !p.resumesClaudeRecord() {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	unobserved := waitErr != nil || p.state == "unknown" || p.outputIncomplete
+	if p.resumeInitSeen || unobserved && p.resumeInputBegun {
+		return unknownResumeInput{err}
+	}
+	return err
+}
+
+// initLimit is how long this launch waits for Claude's init on a resume.
+func (p *Handle) initLimit() time.Duration {
+	if p.launch.InitLimit > 0 && p.launch.expectedResumeSession() != "" {
+		return p.launch.InitLimit
+	}
+	return p.host.limits.Startup
+}
+
+func (p *Handle) initializeResume(ctx context.Context) error {
 	b := p.launch.Binding
 	s, _ := p.Observe(b)
 	a := Authority{Binding: b, Connection: s.Connection, Session: s.Session}
 	if err := p.Turn(ctx, a, p.launch.resumeTurn, p.launch.resumePrompt); err != nil {
 		return err
 	}
-	bounded, cancel := context.WithTimeout(ctx, p.host.limits.Startup)
+	bounded, cancel := context.WithTimeout(ctx, p.initLimit())
 	defer cancel()
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()

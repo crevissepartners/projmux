@@ -199,6 +199,10 @@ func fixtureProvider() {
 		resumeClaudeFixture(mode)
 		return
 	}
+	if mode == "resume-claude-late-init" || mode == "resume-claude-silent" || mode == "resume-claude-held-output" || mode == "resume-claude-odd-init" || mode == "resume-claude-no-init" || mode == "resume-claude-large-untyped" || strings.HasPrefix(mode, "resume-claude-garbled") {
+		lateInitClaudeFixture(mode)
+		return
+	}
 	switch mode {
 	case "stop-exit143":
 		terms := make(chan os.Signal, 1)
