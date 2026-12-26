@@ -240,7 +240,14 @@ func (c *agentCommand) resumeProcessAgent(ctx context.Context, request processAg
 	return result, nil
 }
 
-func (c *agentCommand) reserveProcessResume(ctx context.Context, candidate processResumeCandidate, settings agentSettingsLaunch, binding processhost.Binding, claim *deferredProcessClaim, prepared ...*deferredLaunchRecord) error {
+func (c *agentCommand) reserveProcessResume(ctx context.Context, candidate processResumeCandidate, settings agentSettingsLaunch, binding processhost.Binding, claim *deferredProcessClaim, prepared ...*deferredLaunchRecord) (returnErr error) {
+	if claim == nil {
+		woke, err := c.endSleepClaim(ctx, binding.Agent)
+		if err != nil {
+			return err
+		}
+		defer func() { returnErr = sleepEnded(woke, binding.Agent, returnErr) }()
+	}
 	unlock, lockErr := lockDeferredClaim(c.deferredClaimPath(binding.Agent))
 	if lockErr != nil {
 		return lockErr
