@@ -74,23 +74,27 @@ type deleteCommand struct {
 	// confirms the ambient Pane on this delete's own route. Either nil leaves
 	// the actor unjudged.
 	processAncestors func() ([]int, error)
-	actorRunner      tmuxCommandRunner
+	// processActorAncestors is the record's process-chain half; nil leaves it
+	// unjudged.
+	processActorAncestors func() ([]coremetadata.ProcessIdentity, error)
+	actorRunner           tmuxCommandRunner
 	// processDeleter is the process runtime Agent route; nil uses production.
 	processDeleter *processAgentDeleter
 }
 
 func newDeleteCommand() *deleteCommand {
 	return &deleteCommand{
-		store:            newResourceStore(),
-		confirm:          newConfirmer(),
-		resolveKinds:     deleteRegistryKinds,
-		activeTarget:     defaultActiveTargetLookup(),
-		windows:          newTmuxWindowDeleteRuntime(),
-		panes:            newTmuxPaneDeleteRuntime(),
-		lookupEnv:        os.Getenv,
-		newOperationID:   newCreateOperationID,
-		processAncestors: processAncestry,
-		actorRunner:      inttmux.ExecRunner{},
+		store:                 newResourceStore(),
+		confirm:               newConfirmer(),
+		resolveKinds:          deleteRegistryKinds,
+		activeTarget:          defaultActiveTargetLookup(),
+		windows:               newTmuxWindowDeleteRuntime(),
+		panes:                 newTmuxPaneDeleteRuntime(),
+		lookupEnv:             os.Getenv,
+		newOperationID:        newCreateOperationID,
+		processAncestors:      processAncestry,
+		processActorAncestors: processActorAncestry,
+		actorRunner:           inttmux.ExecRunner{},
 	}
 }
 
@@ -105,7 +109,7 @@ func (c *deleteCommand) deletionVia() deletionVia {
 // observeDeletionActor judges this delete's actor on route against the
 // pre-commit working Registry.
 func (c *deleteCommand) observeDeletionActor(route tmuxTransport, working *coremetadata.Registry) DeletionActor {
-	return observeDeletionActor(context.Background(), c.deletionVia(), c.lookupEnv, c.processAncestors, c.actorRunner, route, working)
+	return observeDeletionActor(context.Background(), c.deletionVia(), c.lookupEnv, c.processAncestors, c.processActorAncestors, c.actorRunner, route, working)
 }
 
 // deleteWholeSetFlag is the explicit whole-registry spelling of the destructive

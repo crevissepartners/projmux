@@ -13,6 +13,7 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/persona"
 	"github.com/crevissepartners/projmux/internal/core/selector"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
@@ -116,6 +117,7 @@ func (c *agentCommand) runPersona(args []string, noun string, stdout, stderr io.
 		forward = io.Discard
 	}
 	var restart *agentRestart
+	life := c.agentLifecycleOf(intmetadata.AgentLifecycleRelaunch, registry, target, stderr)
 	result, err := mutationruntime.RunAgentPersona(mutationruntime.AgentPersonaDependencies{
 		Request:  mutationruntime.AgentPersonaRequest{Action: request.action, Spelling: request.spelling, Noun: noun, Persona: request.persona, DryRun: request.dryRun, Confirm: request.yes, Socket: request.socket.socket, SocketPath: request.socket.socketPath},
 		Registry: registry, Target: target, Interaction: target.EffectiveInteraction(c.clock()).Kind,
@@ -135,6 +137,10 @@ func (c *agentCommand) runPersona(args []string, noun string, stdout, stderr io.
 			return c.setAgentPersona(request.spelling, a, want)
 		},
 		Execution: mutationruntime.AgentRestartExecution{
+			BeforeStop: func() error {
+				life.request()
+				return nil
+			},
 			ValidateTransport: func() error { _, err := resolveDeleteTarget(request.spelling, request.socket, c.lookupEnv); return err },
 			Stop:              func() error { return c.stopAgentPane(request.socket, restart.paneUID, forward, stderr) },
 			Observe: func() (mutationruntime.AgentRestartLiveness, error) {
@@ -154,6 +160,7 @@ func (c *agentCommand) runPersona(args []string, noun string, stdout, stderr io.
 			},
 		},
 	})
+	life.finish(err)
 	if err != nil {
 		return err
 	}

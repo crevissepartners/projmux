@@ -4520,7 +4520,7 @@ delete_live_agent_pane_uid="$(delete_tmux show-options -pqv -t "$delete_live_age
 # Codex app-server daemon that outlives the command that spawned it. The daemon
 # runs the real `projmux delete pane --yes` on the explicit socket as its child
 # and records its own process tree. With no ambient Pane the actor is empty
-# with an empty basis; with the live Agent Pane's own TMUX/TMUX_PANE (read from
+# with the basis no-agent-ancestor; with the live Agent Pane's own TMUX/TMUX_PANE (read from
 # that Pane's process environment) the pane chain is judged up to the process
 # step and stops at not-pane-descendant, never at the Agent. Each shape deletes
 # only a shell Pane it created.
@@ -4602,7 +4602,7 @@ DAEMON_TREE
   delete_daemon_last_evidence="$evidence/daemon.json"
 }
 # (a) No TMUX, TMUX_PANE, or private anchor anywhere in the daemon's tree.
-delete_daemon_delete no-ambient ""
+delete_daemon_delete no-ambient no-agent-ancestor
 smoke_assert_file_contains "$delete_daemon_last_evidence" '"tmuxSet":false,"tmuxPane":""'
 # (b) The Agent Pane's TMUX and TMUX_PANE, inherited without its process tree.
 delete_daemon_delete agent-pane-env not-pane-descendant \

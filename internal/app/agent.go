@@ -23,6 +23,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentapproval"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/operatorrequest"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	inttmux "github.com/crevissepartners/projmux/internal/integrations/tmux"
 	"github.com/crevissepartners/projmux/internal/services/questions"
 	intpicker "github.com/crevissepartners/projmux/internal/ui/picker"
@@ -153,7 +154,10 @@ type agentCommand struct {
 	// issues the one tmux read, for the self target judgment of a restart
 	// (invokedFromAgentPane). Nil means processAncestry and the tmux binary.
 	processAncestors func() ([]int, error)
-	selfTargetRunner tmuxCommandRunner
+	// processActorAncestors is the process-chain half of a lifecycle record's
+	// actor. Nil means processCreatorAncestry.
+	processActorAncestors func() ([]coremetadata.ProcessIdentity, error)
+	selfTargetRunner      tmuxCommandRunner
 	// claudeProjectsDir is the Claude transcript root `agent sessions
 	// backfill` scans; nil resolves ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects.
 	claudeProjectsDir func() (string, error)
@@ -352,7 +356,7 @@ func splitResumePrompt(fs *flag.FlagSet, args []string) (head, prompt []string) 
 // conversation of any kind. The one exception is an Agent whose headless Pane row
 // was deleted: the row is written back before the process resume runs, so a
 // refusal made after the arguments are judged can leave that Offline row.
-func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error {
+func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) (returnErr error) {
 	const spelling = "agent resume"
 
 	fs := flag.NewFlagSet(spelling, flag.ContinueOnError)
@@ -404,7 +408,12 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error 
 	if state == mutationruntime.DeletedProcessPaneUnproven {
 		return MapMetadataError(mutationruntime.DeletedProcessPaneRefusal(registry, agent.Metadata.UID))
 	}
+	// The records carry the Registry as it is, not the row a restore would
+	// write back.
+	life := c.agentLifecycleOf(intmetadata.AgentLifecycleResume, registry, *agent, stderr)
+	defer func() { life.finish(returnErr) }()
 	if state == mutationruntime.DeletedProcessPaneRestorable {
+		life.request()
 		// Refuse what the arguments alone decide before the row is written back.
 		if err := refuseResumeBeforeRestore(flags, projected, agent.Metadata.UID, *model, *effort, *dialogueReplyOnly, *waitForPeer, prompt); err != nil {
 			return err
@@ -416,7 +425,9 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) error 
 	if agent, ok = registry.Agent(match.UID); !ok {
 		return fmt.Errorf("%s: resolved uid %q is no longer in the registry", spelling, match.UID)
 	}
+	life.request()
 	notices := c.lifecycleNotices(fs, prompt)
+	notices.started = life.started
 	if *detach {
 		err := c.runDetachedProcessResume(*agent, flags, *model, *effort, *dialogueReplyOnly, *waitForPeer, prompt, stdout, stderr)
 		if err == nil && flags.output != "none" {

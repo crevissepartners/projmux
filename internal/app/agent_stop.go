@@ -8,6 +8,7 @@ import (
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
@@ -47,9 +48,15 @@ func (c *agentCommand) runStop(args []string, stdout, stderr io.Writer) error {
 	if pane == nil || ambiguous || pane.Status.ProcessSession == nil {
 		return usageError("agent stop requires one exact process Agent; tmux Agents are unsupported")
 	}
+	// Recorded before the Stop deadline starts: judging the caller must not
+	// spend the time the Stop has.
+	life := c.agentLifecycleOf(intmetadata.AgentLifecycleStop, reg, agent.Clone(), stderr)
+	life.request()
 	ctx, cancel := context.WithTimeout(context.Background(), processRelaunchRetirementTimeout)
 	defer cancel()
-	if err = c.stopExactProcessAgent(ctx, reg, agent.Clone(), pane.Clone()); err != nil {
+	err = c.stopExactProcessAgent(ctx, reg, agent.Clone(), pane.Clone())
+	life.finish(err)
+	if err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(stdout, "stopped agent uid:%s pane uid:%s\n", agent.Metadata.UID, pane.Metadata.UID)

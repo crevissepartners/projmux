@@ -51,6 +51,9 @@ func TestProcessRuntimeDefaultApplicationRefusals(t *testing.T) {
 	app.focus.loadRegistry = func() (coremetadata.Registry, error) { return reg, nil }
 	app.focus.runner = runner
 	app.agent.loadRegistry = app.focus.loadRegistry
+	// The Registry is this fixture's, so its lifecycle records are too.
+	stateDir := t.TempDir()
+	app.agent.store.stateDir = func() (string, error) { return stateDir, nil }
 	if err := app.focus.Run([]string{"pane", "uid:" + paneUID}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "process-focus-unsupported") {
 		t.Fatalf("focus: %v", err)
 	}

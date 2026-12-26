@@ -38,8 +38,15 @@ func unregisterCLI(t *testing.T, state string, refs []string, dry, confirm bool)
 	err := (&unregisterCommand{delete: c}).Run(args, &out, &stderr)
 	return out.String(), stderr.String(), err
 }
+
+// normalizeDeletionRows removes what differs between a CLI record and an SDK
+// record of one deletion by design. Of actor, that is only actor.basis: the CLI
+// judged its caller and found no Agent above it ("no-agent-ancestor"), and the
+// SDK judges no caller (""). actor.agentUID, actor.paneUID and every other
+// basis stay compared.
 func normalizeDeletionRows(raw string) string {
-	return regexp.MustCompile(`("(?:at|operationID|via)"\s*:\s*)"[^"]*"`).ReplaceAllString(raw, `${1}"NORMALIZED"`)
+	raw = regexp.MustCompile(`("(?:at|operationID|via)"\s*:\s*)"[^"]*"`).ReplaceAllString(raw, `${1}"NORMALIZED"`)
+	return regexp.MustCompile(`("basis"\s*:\s*)"no-agent-ancestor"`).ReplaceAllString(raw, `${1}""`)
 }
 func TestUnregisterProjectSDKCLIParity(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())

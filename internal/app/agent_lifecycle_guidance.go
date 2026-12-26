@@ -140,6 +140,9 @@ func writeAgentLifecyclePromptNotice(w io.Writer, token string) {
 type agentLifecycleNotices struct {
 	trailingPromptFlag string
 	foreground         bool
+	// started, when set, is told that the start is complete: every foreground
+	// lane writes these notices right before it goes on to own the Agent.
+	started func()
 }
 
 func (n agentLifecycleNotices) write(w io.Writer) {
@@ -174,6 +177,9 @@ func (c *agentCommand) defaultProcessForegroundNotice(eligible bool) bool {
 
 // Preserve the selected mode's display suppression, including new warnings.
 func (n agentLifecycleNotices) writeForMode(w io.Writer, mode cli.OutputMode) {
+	if n.started != nil {
+		n.started()
+	}
 	if mode != cli.OutputModeNone {
 		n.write(w)
 	}
@@ -187,6 +193,9 @@ func processResumeSettingsApplication(candidate processResumeCandidate, settings
 }
 
 func writeRelaunchLifecycleNotices(w io.Writer, request agentRelaunchRequest) {
+	if request.started != nil {
+		request.started()
+	}
 	agentLifecycleNotices{trailingPromptFlag: request.trailingPromptFlag, foreground: request.foregroundNotice && !request.detach && request.host == ""}.write(w)
 }
 
