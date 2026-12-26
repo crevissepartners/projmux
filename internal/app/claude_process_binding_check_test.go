@@ -36,7 +36,7 @@ func TestClaudeProcessHelperCheckReloadsRegistryOnlyWhenItChanged(t *testing.T) 
 		}
 		before, started := f.registryChecks.Load(), time.Now()
 		for range 20 {
-			if !checkClaudeProcessHost(proof, false) {
+			if checkClaudeProcessHost(proof, false) != nil {
 				t.Fatal("current helper check refused")
 			}
 			if _, err := lookupClaudeProcessRegistration(proof); err != nil {
@@ -98,7 +98,7 @@ func TestClaudeProcessHelperCheckRefusesTheNextCheckAfterARegistryChange(t *test
 				t.Fatal(err)
 			}
 			restoreProcessClaudeRegistry(t, f, current)
-			if !checkClaudeProcessHost(f.proof(t), false) {
+			if checkClaudeProcessHost(f.proof(t), false) != nil {
 				t.Fatal("restoring the current Registry refused the helper check")
 			}
 			restoreProcessClaudeRegistry(t, f, stale)
@@ -108,15 +108,15 @@ func TestClaudeProcessHelperCheckRefusesTheNextCheckAfterARegistryChange(t *test
 			f := newProcessClaudeFixture(t, nil)
 			proof := f.proof(t)
 			for range 5 {
-				if !checkClaudeProcessHost(proof, false) {
+				if checkClaudeProcessHost(proof, false) != nil {
 					t.Fatal("current helper check refused")
 				}
 			}
 			tc.change(t, f)
-			if checkClaudeProcessHost(proof, false) {
+			if checkClaudeProcessHost(proof, false) == nil {
 				t.Fatal("the first helper check after the Registry change was admitted")
 			}
-			if checkClaudeProcessHost(proof, false) {
+			if checkClaudeProcessHost(proof, false) == nil {
 				t.Fatal("a refused Registry evaluation was cached as current")
 			}
 		})

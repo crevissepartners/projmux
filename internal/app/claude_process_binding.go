@@ -78,6 +78,10 @@ type claudeProcessCheckResult struct {
 	Binding                processhost.Binding
 	Registration           *coremetadata.ClaudeRegistration
 	RegistrationGeneration string
+	// Unjudged marks a refusal the host answered because it could not read what
+	// judges the binding, so it says nothing about the registration. A host
+	// from before this member answers every refusal without it.
+	Unjudged bool `json:",omitempty"`
 }
 
 // The bounded exchange service belongs to one exact child lifetime. Published
@@ -379,6 +383,9 @@ func (s *claudeProcessService) check(ctx context.Context, request claudeProcessC
 		return refused
 	}
 	process, _, err := localipc.Process(snap.PID)
+	if err != nil && !errors.Is(err, localipc.ErrProcessAbsent) {
+		return claudeProcessCheckResult{Unjudged: true}
+	}
 	if err != nil || process != s.ownedProcess {
 		return refused
 	}
@@ -386,7 +393,9 @@ func (s *claudeProcessService) check(ctx context.Context, request claudeProcessC
 		if parent != process.PID || s.handle.BindClaudeHook(ctx, binding, process.PID, request.Session) != nil || s.recordActivation(process, request.Session) != nil {
 			return refused
 		}
-	} else if s.checkHook(ctx, operation, binding, process.PID, request.Session) != nil {
+	} else if err := s.checkHook(ctx, operation, binding, process.PID, request.Session); err != nil {
+		// Only these two judge the binding; anything else failed to judge it.
+		refused.Unjudged = !errors.Is(err, processhost.ErrStale) && !errors.Is(err, processhost.ErrClosed)
 		return refused
 	}
 	registrationBefore := s.registration
@@ -934,9 +943,17 @@ func (p *processClaudeProviderPoster) postReserved(content string, fence func() 
 }
 
 func dialProcessClaudeHost(proof claudeProcessProof) (*net.UnixConn, error) {
-	identity, err := localipc.InspectOwnedSocket(proof.Socket)
-	if err != nil || identity != proof.HostSocket || !proof.HostProcess.Valid() || !proof.Process.Valid() {
+	if !proof.HostProcess.Valid() || !proof.Process.Valid() {
 		return nil, processhost.ErrStale
+	}
+	// Every refusal before the request is stale to the caller, as it always
+	// was; only a proof says more.
+	identity, err := localipc.InspectOwnedSocket(proof.Socket)
+	if err := checkClaudeRegisteredSocket(proof.Socket, identity == proof.HostSocket, err, diagnostics.ClaudeRegistrationEvidenceHostSocket); err != nil {
+		if claudeRegistrationEvidence(err) == "" {
+			err = processhost.ErrStale
+		}
+		return nil, err
 	}
 	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: proof.Socket, Net: "unix"})
 	if err != nil {
@@ -944,9 +961,13 @@ func dialProcessClaudeHost(proof claudeProcessProof) (*net.UnixConn, error) {
 	}
 	_ = conn.SetDeadline(time.Now().Add(localipc.Deadline))
 	peer, _, err := settledClaudeProcessPeer(conn)
-	if err != nil || peer != proof.HostProcess {
+	if err != nil {
 		_ = conn.Close()
 		return nil, processhost.ErrStale
+	}
+	if peer != proof.HostProcess {
+		_ = conn.Close()
+		return nil, claudeRegistrationGone(diagnostics.ClaudeRegistrationEvidenceHostProcess)
 	}
 	return conn, nil
 }
@@ -970,39 +991,26 @@ func exchangeClaudeProcessHost(proof claudeProcessProof, request claudeProcessCh
 	if err = readClaudeHostResponseForRegression(conn, &result, proof, request); err != nil {
 		return result, err
 	}
-	if !result.Valid || result.Process != proof.Process || result.Binding != proof.Binding {
+	if !result.Valid && result.Unjudged {
 		return result, processhost.ErrStale
+	}
+	if !result.Valid || result.Process != proof.Process || result.Binding != proof.Binding {
+		return result, claudeRegistrationGone(diagnostics.ClaudeRegistrationEvidenceHostAnswer)
 	}
 	return result, nil
 }
 
-// A native read deadline proves neither readiness nor permanent identity loss.
-// Other errors keep their existing fail-closed retirement policy.
-type claudeProcessHostCheckOutcome uint8
-
-const (
-	claudeProcessHostRejected claudeProcessHostCheckOutcome = iota
-	claudeProcessHostCurrent
-	claudeProcessHostReadDeadlineUnknown
-)
-
-func classifyClaudeProcessHostCheck(err error) claudeProcessHostCheckOutcome {
-	if err == nil {
-		return claudeProcessHostCurrent
-	}
-	if errors.Is(err, localipc.ErrFrameReadDeadline) {
-		return claudeProcessHostReadDeadlineUnknown
-	}
-	return claudeProcessHostRejected
-}
-
-func observeClaudeProcessHost(proof claudeProcessProof, register bool) claudeProcessHostCheckOutcome {
+// checkClaudeProcessHost returns a claudeRegistrationGoneError only for a
+// proof. A check that failed any other way is a proof when the host it was for
+// is gone too: a killed host leaves its socket behind.
+func checkClaudeProcessHost(proof claudeProcessProof, register bool) error {
 	_, err := exchangeClaudeProcessHost(proof, claudeProcessCheck{Binding: proof.Binding, Session: proof.Session, Register: register})
-	return classifyClaudeProcessHostCheck(err)
-}
-
-func checkClaudeProcessHost(proof claudeProcessProof, register bool) bool {
-	return observeClaudeProcessHost(proof, register) == claudeProcessHostCurrent
+	if err != nil && claudeRegistrationEvidence(err) == "" && proof.HostProcess.Valid() {
+		if gone := checkClaudeRegisteredProcess(proof.HostProcess, diagnostics.ClaudeRegistrationEvidenceHostProcess); claudeRegistrationEvidence(gone) != "" {
+			return gone
+		}
+	}
+	return err
 }
 
 func registerClaudeProcessHelper(bootstrap claudeEndpointBootstrap, phase string) error {
@@ -1052,7 +1060,7 @@ func claudeProcessHookProof(env func(string) string, session string, parentPID i
 		return claudeProcessProof{}, false
 	}
 	proof := claudeProcessProof{Binding: binding, Socket: socket, Process: process, HostProcess: hostProcess, HostSocket: socketIdentity, Session: session}
-	if err != nil || binding.Pane != env(internalActivationPaneUIDEnv) || binding.Generation != env(internalActivationGenerationEnv) || !checkClaudeProcessHost(proof, true) {
+	if err != nil || binding.Pane != env(internalActivationPaneUIDEnv) || binding.Generation != env(internalActivationGenerationEnv) || checkClaudeProcessHost(proof, true) != nil {
 		return claudeProcessProof{}, false
 	}
 	return proof, true
@@ -1117,27 +1125,41 @@ func lookupClaudeProcessRegistration(proof claudeProcessProof) (*coremetadata.Cl
 		return nil, err
 	}
 	if result.Registration == nil || !result.Registration.Ready {
-		return nil, processhost.ErrStale
+		return nil, claudeRegistrationGone(diagnostics.ClaudeRegistrationEvidenceHostRegistration)
 	}
 	return result.Registration, nil
 }
 
 func processClaudeRouteResolver(registryPath string, proof claudeProcessProof) func(coremetadata.Registry, string) (coremetadata.AgentRouteRef, string) {
+	judge := processClaudeRouteJudge(registryPath, proof)
 	return func(reg coremetadata.Registry, agentUID string) (coremetadata.AgentRouteRef, string) {
+		route, reason, _ := judge(reg, agentUID)
+		return route, reason
+	}
+}
+
+// processClaudeRouteJudge is processClaudeRouteResolver that also returns the
+// error of a host lookup that failed, which tells a refusal that judged the
+// route from one that could not.
+func processClaudeRouteJudge(registryPath string, proof claudeProcessProof) func(coremetadata.Registry, string) (coremetadata.AgentRouteRef, string, error) {
+	return func(reg coremetadata.Registry, agentUID string) (coremetadata.AgentRouteRef, string, error) {
 		current := proof
 		if agentUID != proof.Binding.Agent {
-			return resolveClaudePeerRoute(registryPath, reg, agentUID)
+			route, reason := resolveClaudePeerRoute(registryPath, reg, agentUID)
+			return route, reason, nil
 		}
 		registration, err := lookupClaudeProcessRegistration(current)
 		if err != nil {
-			return coremetadata.AgentRouteRef{}, "process Claude authority is unavailable"
+			return coremetadata.AgentRouteRef{}, "process Claude authority is unavailable", err
 		}
 		evidence := coremetadata.ClaudeProcessRouteEvidence{HostInstance: current.Binding.Host, PaneUID: current.Binding.Pane, Generation: current.Binding.Generation, SessionID: current.Session, Process: current.Process, HostProcess: current.HostProcess, Registration: *registration}
-		return coremetadata.ResolveProcessClaudeRoute(reg, agentUID, evidence, func(e coremetadata.ClaudeProcessRouteEvidence) bool {
+		var failed error
+		route, reason := coremetadata.ResolveProcessClaudeRoute(reg, agentUID, evidence, func(e coremetadata.ClaudeProcessRouteEvidence) bool {
 			live, err := lookupClaudeProcessRegistration(current)
+			failed = err
 			return err == nil && *live == e.Registration
 		})
-
+		return route, reason, failed
 	}
 }
 

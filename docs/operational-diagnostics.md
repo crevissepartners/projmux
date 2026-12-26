@@ -261,6 +261,11 @@ loop each write one record. A record carries only:
   refusal. The helper sets them only after its producer check passed: the
   bootstrap then provably came from the live hook that made that Registry
   match, so its UIDs are the Registry-matched ones.
+- `classification`: only on `ended-not-current`, what proved the registration
+  over, one of `provider-process`, `host-process`, `lease-socket`,
+  `coordination-socket`, `messaging-socket`, `host-socket`, `host-answer`,
+  `host-registration`, or `registry-route`. A check that fails without proving
+  one of these does not end the helper and writes no record.
 
 The provider session id, the registration nonce (`registrationGeneration`),
 the messaging token and socket path, lease and coordination socket paths,
@@ -313,7 +318,7 @@ are never recorded.
 | `stale-before-ack` | helper | the registration stopped being current before the acknowledgement |
 | `ready` | helper | the acknowledgement byte was written |
 | `ended-context-done` | helper | the serving loop's context ended |
-| `ended-not-current` | helper | the serving loop found the registration no longer current |
+| `ended-not-current` | helper | a read proved to the serving loop that the registration is over |
 | `ended-accept-failed` | helper | the lease listener failed |
 
 A Claude session projmux did not launch writes nothing. The user-wide
