@@ -124,13 +124,9 @@ integration or e2e coverage when live tmux behavior changes.
 
 ## Validation Contract
 
-Changes to this surface should preserve the repository validation order:
-
-1. focused unit tests for the affected semantic helper or typed client;
-2. the other [Local checks](../AGENTS.md#commands) for what changed (`make fmt`,
-   `go fix` and compile for changed Go packages, related static contracts);
-3. the CI checks on the published head, which run the full unit, integration,
-   and e2e suites.
+Changes to this surface follow the [Local checks](../AGENTS.md#commands). Cover
+the affected semantic helper or typed client with focused unit tests. CI runs the
+full unit, integration, and e2e suites on the published head.
 
 Live tests must use isolated tmux sockets and must validate returned ids or
 queried server state rather than pane ordering, screen content, or `send-keys`

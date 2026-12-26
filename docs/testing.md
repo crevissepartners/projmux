@@ -1,7 +1,19 @@
 # Testing
 
 The local validation contract is exposed through make targets so CI, agents,
-and humans run the same entrypoints.
+and humans run the same entrypoints. Keep them stable and predictable. If a
+target is missing for the area you are changing, add it or leave the gap
+explicit in docs and review notes.
+
+## Test layers
+
+- Unit tests cover pure naming, selection, parsing, and state logic.
+- Integration tests cover tmux command orchestration, config loading, and state
+  file interactions.
+- End-to-end tests cover full session flows against real tmux behavior.
+
+When adding a feature, decide where it belongs in that stack and add or update
+the test there.
 
 ## Darwin CI
 
@@ -56,7 +68,10 @@ for a shorter critical path; runner time and wall time must be measured separate
   consumer file cannot silently skip this gate. Missing tests, any Skip (including a subtest),
   and any failure fail the target. Verbose PASS lines and a final count summary
   prove execution. The Linux `Process Host CLI Tests` job runs this target
-  behind aggregate `Test`, separately from the five required job names.
+  behind aggregate `Test`, separately from the five required job names. It is
+  not a Local check. `make test` does not run these fixtures (its projection
+  fixtures, for example, pin the guidance digest a create records), so their
+  failures show only in `Test`: read `Test` before merging.
   The runner additionally builds a CLI with the private
   `projmux_process_cli_regression` tag and supplies it through
   `PMX_TEST_CLAUDE_REGRESSION_CLI`. The detached Claude SIGTERM read-deadline
@@ -303,7 +318,9 @@ The [Local checks](../AGENTS.md#commands) include the static contracts that read
 what you changed. CI runs every contract on every pull request, so this table
 only shortens the feedback loop. It lists the areas that are changed often, not
 every input; CI judges whatever it does not list. `make test-sdk-boundary`
-builds Go code, so you may leave it to CI.
+builds Go code, so you may leave it to CI. The Local checks list the changed
+packages of the root module only; leave the tests in `test/sdk/consumer`, a
+separate module, to CI.
 
 | Changed area | Run |
 | --- | --- |
