@@ -207,3 +207,36 @@ func (c *configCommand) runAgentHost(args []string, stdout, stderr io.Writer) er
 	_, err = fmt.Fprintf(stdout, "default %s\n", result.DefaultHost)
 	return err
 }
+
+// runAgentIdleSleep reads and saves how long a process Agent stays idle before
+// its owner stops the provider.
+func (c *configCommand) runAgentIdleSleep(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("config agent-idle-sleep", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	after := fs.String("after", "", "store the idle time, or off")
+	if err := fs.Parse(args); err != nil {
+		return usageRefusal(stderr, "config agent-idle-sleep", "config agent-idle-sleep: "+err.Error())
+	}
+	if fs.NArg() != 0 {
+		return usageError("config agent-idle-sleep does not accept positional arguments: " + strings.Join(fs.Args(), " "))
+	}
+	update := settings.Update{Key: "agent-idle-sleep"}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "after" {
+			update.SleepAfter = after
+		}
+	})
+	service := c.centralPolicyService()
+	var result settings.Value
+	var err error
+	if update.SleepAfter == nil {
+		result, err = service.Get(context.Background(), update.Key)
+	} else {
+		result, err = service.Set(context.Background(), update)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "after %s\n", result.SleepAfter)
+	return err
+}

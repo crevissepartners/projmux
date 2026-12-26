@@ -12,6 +12,7 @@ const (
 	ConfigAgentQuestions      ConfigKey = "agent-questions"
 	ConfigAgentApprovals      ConfigKey = "agent-approvals"
 	ConfigAgentHost           ConfigKey = "agent-host"
+	ConfigAgentIdleSleep      ConfigKey = "agent-idle-sleep"
 )
 
 type ProviderState struct {
@@ -39,6 +40,9 @@ type ConfigValue struct {
 	Window      string
 	// DefaultHost is tmux (default) or process for ConfigAgentHost.
 	DefaultHost string
+	// SleepAfter is a duration such as "30m" (default) or "off" for
+	// ConfigAgentIdleSleep.
+	SleepAfter string `json:",omitempty"`
 }
 
 // ConfigUpdate enables/disables Provider, sets Locale, or changes supplied
@@ -59,4 +63,6 @@ type ConfigUpdate struct {
 	Window     *string
 	// DefaultHost changes ConfigAgentHost; nil preserves its saved value.
 	DefaultHost *string
+	// SleepAfter changes ConfigAgentIdleSleep; nil preserves its saved value.
+	SleepAfter *string
 }

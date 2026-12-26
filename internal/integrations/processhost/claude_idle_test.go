@@ -412,3 +412,76 @@ func TestClaudeIdleReportCarriesNoText(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+// Finished one-shots are dropped without anyone asking for a report, so they
+// never fill the tracked set and leave it unknown for good.
+func TestClaudeIdleCronPrunesWithoutAReport(t *testing.T) {
+	f := newIdleFixture(t)
+	for i := range idleTrackedMax + 40 {
+		next := f.now.Add(time.Minute)
+		call := fmt.Sprintf("call-%d", i)
+		f.call(call, "CronCreate", `{"cron":"* * * * *"}`)
+		f.answer(call, fmt.Sprintf(`{"id":"job-%d","recurring":false,"durable":false,"nextFireAt":%d}`, i, millis(next)))
+		f.result()
+		f.now = next.Add(scheduleSlack + 2*time.Second)
+	}
+	f.want("")
+	// A one-shot whose time has not come stays.
+	f.call("pending", "CronCreate", `{"cron":"* * * * *"}`)
+	f.answer("pending", fmt.Sprintf(`{"id":"pending","recurring":false,"durable":false,"nextFireAt":%d}`, millis(f.now.Add(time.Hour))))
+	f.result()
+	f.want("cron=1")
+}
+
+// A frame the provider sends between turns, before the turn it opens, must not
+// hide the quiet time that already ruled earlier one-shots out.
+func TestClaudeIdleCronPrunesBeforeAProviderFrameEndsTheQuietTime(t *testing.T) {
+	for name, frame := range map[string]string{
+		"cron fire":         `{"type":"command_lifecycle","state":"started","wakeup_source":"schedule_wakeup","session_id":"` + idleSession + `"}`,
+		"task notification": `{"type":"system","subtype":"task_notification","session_id":"` + idleSession + `"}`,
+		"background change": `{"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"` + idleSession + `"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newIdleFixture(t)
+			for i := range idleTrackedMax + 1 {
+				if i != 0 {
+					f.line(frame)
+				}
+				next := f.now.Add(5 * time.Minute)
+				call := fmt.Sprintf("call-%d", i)
+				f.call(call, "CronCreate", `{"cron":"* * * * *"}`)
+				f.answer(call, fmt.Sprintf(`{"id":"job-%d","recurring":false,"durable":false,"nextFireAt":%d}`, i, millis(next)))
+				f.result()
+				f.now = next
+			}
+			f.now = f.now.Add(time.Hour)
+			f.want("")
+		})
+	}
+}
+
+// One-shots that a resumed conversation already passed do not fill the tracked
+// set while its transcript is read.
+func TestClaudeIdleResumedDueCronsDoNotFillTheTrackedSet(t *testing.T) {
+	f := newIdleFixture(t)
+	f.p.launch.resume = &SessionRecord{Session: idleSession}
+	var transcript strings.Builder
+	line := func(i int, next time.Time) {
+		stamp := idleStart.Add(-48 * time.Hour).Format(time.RFC3339)
+		fmt.Fprintf(&transcript, `{"type":"assistant","timestamp":%q,"message":{"content":[{"type":"tool_use","id":"call-%d","name":"CronCreate","input":{}}]}}`+"\n", stamp, i)
+		fmt.Fprintf(&transcript, `{"type":"user","timestamp":%q,"message":{"content":[{"type":"tool_result","tool_use_id":"call-%d","content":"x"}]},"toolUseResult":{"id":"job-%d","recurring":false,"nextFireAt":%d}}`+"\n", stamp, i, i, millis(next))
+	}
+	for i := range idleTrackedMax + 40 {
+		line(i, idleStart.Add(-time.Hour))
+	}
+	// A one-shot whose time has not come stays.
+	line(idleTrackedMax+40, idleStart.Add(time.Hour))
+	path := filepath.Join(t.TempDir(), idleSession+".jsonl")
+	if err := os.WriteFile(path, []byte(transcript.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.p.ReadResumedSchedules(path); err != nil {
+		t.Fatal(err)
+	}
+	f.want("cron=1")
+}

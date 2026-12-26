@@ -732,6 +732,8 @@ func (c *settingsCommand) execute(value string, stdout, stderr io.Writer) error 
 	switch {
 	case strings.HasPrefix(value, settingsActionPrefixAgentHost):
 		return c.setAgentHost(strings.TrimPrefix(value, settingsActionPrefixAgentHost), stdout)
+	case strings.HasPrefix(value, settingsActionPrefixAgentIdleSleep):
+		return c.setAgentIdleSleep(strings.TrimPrefix(value, settingsActionPrefixAgentIdleSleep), stdout)
 	case strings.HasPrefix(value, settingsActionPrefixAI):
 		mode := strings.TrimPrefix(value, settingsActionPrefixAI)
 		if c.ai == nil {
@@ -860,6 +862,7 @@ func settingsMutationLabel(value string) (string, bool) {
 		label  string
 	}{
 		{settingsActionPrefixAgentHost, "Default agent host"},
+		{settingsActionPrefixAgentIdleSleep, "Idle agent sleep"},
 		{settingsActionPrefixAI, "Default launch target"},
 		{settingsActionPrefixDesktopNotifyMode, "Desktop delivery"},
 		{settingsActionPrefixHooks, "Project automation policy"},

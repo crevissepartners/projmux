@@ -53,6 +53,8 @@ type claudeCron struct {
 	recurring bool
 	// next is the first fire time; expires is zero for a job without a limit.
 	next, expires time.Time
+	// spent marks a job that could no longer fire when a turn opened.
+	spent bool
 }
 
 // claudeIdle is guarded by Handle.mu.
@@ -79,6 +81,8 @@ type claudeIdle struct {
 	// historyRead reports that a resumed conversation's own schedules were
 	// read from its transcript.
 	historyRead bool
+	// dueBefore is set only while a transcript is read; zero for a live stream.
+	dueBefore time.Time
 
 	model, mode         string
 	baseModel, baseMode string
@@ -92,7 +96,15 @@ func (s *claudeIdle) clock() time.Time {
 	return time.Now()
 }
 
-func (s *claudeIdle) touch() { s.lastActive = s.clock() }
+// touch records activity. Outside a turn it ends a quiet time, so the jobs that
+// quiet time ruled out are marked first.
+func (s *claudeIdle) touch(inTurn bool) {
+	now := s.clock()
+	if !inTurn {
+		s.markSpentCrons(now)
+	}
+	s.lastActive = now
+}
 
 type claudeScheduleResult struct {
 	ID           *string  `json:"id"`
@@ -138,7 +150,7 @@ func (p *Handle) observeIdleLocked(kind, subtype string, raw []byte) {
 	case "system":
 		p.observeIdleSystemLocked(subtype, raw)
 	case "command_lifecycle":
-		s.observeLifecycle(raw)
+		s.observeLifecycle(raw, p.idleInTurnLocked())
 	case "assistant":
 		if namesScheduleTool(raw) {
 			s.observeCalls(raw)
@@ -149,6 +161,8 @@ func (p *Handle) observeIdleLocked(kind, subtype string, raw []byte) {
 		}
 	}
 }
+
+func (p *Handle) idleInTurnLocked() bool { return p.turn != "" || p.firstInputWriting }
 
 func (p *Handle) observeIdleSystemLocked(subtype string, raw []byte) {
 	s := &p.idle
@@ -180,18 +194,18 @@ func (p *Handle) observeIdleSystemLocked(subtype string, raw []byte) {
 		var frame struct {
 			Tasks *[]json.RawMessage `json:"tasks"`
 		}
-		s.touch()
+		s.touch(p.idleInTurnLocked())
 		if json.Unmarshal(raw, &frame) != nil || frame.Tasks == nil {
 			s.backgroundUnknown = true
 			return
 		}
 		s.background, s.backgroundUnknown = len(*frame.Tasks), false
 	case "task_notification":
-		s.touch()
+		s.touch(p.idleInTurnLocked())
 	}
 }
 
-func (s *claudeIdle) observeLifecycle(raw []byte) {
+func (s *claudeIdle) observeLifecycle(raw []byte, inTurn bool) {
 	if !bytes.Contains(raw, []byte(`"wakeup_source"`)) {
 		return
 	}
@@ -207,11 +221,32 @@ func (s *claudeIdle) observeLifecycle(raw []byte) {
 	if frame.State != "started" {
 		return
 	}
-	s.touch()
+	s.touch(inTurn)
 	// A cron fire ("schedule_wakeup") names no job, so it retires none; see
 	// pendingCron.
 	if frame.Source == "loop_wakeup" && frame.ScheduledFor != nil && !s.wakeup.IsZero() && !s.wakeup.After(unixMillis(*frame.ScheduledFor)) {
 		s.wakeup = time.Time{}
+	}
+}
+
+// markSpentCrons notes, as a quiet time ends, the jobs it already ruled out, so
+// that finished one-shots do not fill the tracked set while nobody asks for a
+// report. A report still judges them as before.
+func (s *claudeIdle) markSpentCrons(now time.Time) {
+	for id, job := range s.crons {
+		if !s.pendingCron(job, now, false) {
+			job.spent = true
+			s.crons[id] = job
+		}
+	}
+}
+
+// dropSpentCrons makes room in a full tracked set.
+func (s *claudeIdle) dropSpentCrons() {
+	for id, job := range s.crons {
+		if job.spent {
+			delete(s.crons, id)
+		}
 	}
 }
 
@@ -338,6 +373,16 @@ func (s *claudeIdle) applyWakeup(result claudeScheduleResult, readable bool) {
 }
 
 func (s *claudeIdle) applyCron(result claudeScheduleResult, readable bool, at time.Time) {
+	// In a transcript, a one-shot that is already due has fired, fires as the
+	// conversation loads, or is dropped by the CLI: none leaves it pending, so
+	// it takes no room in the tracked set.
+	if readable && !result.Recurring && result.ID != nil && *result.ID != "" && result.NextFireAt != nil && *result.NextFireAt > 0 &&
+		unixMillis(*result.NextFireAt).Before(s.dueBefore) {
+		return
+	}
+	if len(s.crons) >= idleTrackedMax {
+		s.dropSpentCrons()
+	}
 	if !readable || result.ID == nil || *result.ID == "" || result.NextFireAt == nil || *result.NextFireAt <= 0 || len(s.crons) >= idleTrackedMax {
 		s.cronUnknown = true
 		return
@@ -406,7 +451,7 @@ func readScheduleHistory(path string, now time.Time) (*claudeIdle, error) {
 		return nil, err
 	}
 	defer file.Close()
-	history := &claudeIdle{}
+	history := &claudeIdle{dueBefore: now}
 	reader := bufio.NewReaderSize(file, 64<<10)
 	for {
 		line, err := reader.ReadBytes('\n')
@@ -418,13 +463,6 @@ func readScheduleHistory(path string, now time.Time) (*claudeIdle, error) {
 		}
 		if err != nil {
 			return nil, err
-		}
-	}
-	for id, job := range history.crons {
-		// A one-shot that is already due has fired, fires as the conversation
-		// loads, or is dropped by the CLI: none leaves it pending.
-		if !job.recurring && job.next.Before(now) {
-			delete(history.crons, id)
 		}
 	}
 	// ScheduleWakeup is not restored.
