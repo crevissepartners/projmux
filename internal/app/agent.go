@@ -368,6 +368,7 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) (retur
 	registered := registerResumeFlags(fs)
 	dialogueReplyOnly, model, effort := registered.dialogueReplyOnly, registered.model, registered.effort
 	waitForPeer, detach, dryRun := registered.waitForPeer, registered.detach, registered.dryRun
+	reason := registerReasonFlag(fs)
 	head, prompt := splitResumePrompt(fs, args)
 	refs, err := parseWithPositionals(fs, head)
 	if err != nil {
@@ -410,7 +411,7 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) (retur
 	}
 	// The records carry the Registry as it is, not the row a restore would
 	// write back.
-	life := c.agentLifecycleOf(intmetadata.AgentLifecycleResume, registry, *agent, stderr)
+	life := c.agentLifecycleOf(intmetadata.AgentLifecycleResume, *reason, registry, *agent, stderr)
 	defer func() { life.finish(returnErr) }()
 	if state == mutationruntime.DeletedProcessPaneRestorable {
 		life.request()

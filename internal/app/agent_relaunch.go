@@ -104,6 +104,8 @@ type agentRelaunchRequest struct {
 	// Only the public CLI records the relaunch: changing runs before the tmux
 	// lane changes anything, and started once a foreground start is complete.
 	changing, started func()
+	// reason is only for that record, so a detached owner is not handed it.
+	reason string
 }
 
 // settings is what the relaunch asks of the Agent's layers.
@@ -187,7 +189,7 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) (ret
 	}
 	var life *agentLifecycle
 	if !request.dryRun {
-		life = c.agentLifecycleOf(intmetadata.AgentLifecycleRelaunch, registry, agent.Clone(), stderr)
+		life = c.agentLifecycleOf(intmetadata.AgentLifecycleRelaunch, request.reason, registry, agent.Clone(), stderr)
 	}
 	defer func() { life.finish(returnErr) }()
 	if state == mutationruntime.DeletedProcessPaneRestorable {
@@ -476,6 +478,7 @@ func parseAgentRelaunchArgs(args []string, stderr io.Writer) (agentRelaunchReque
 	var output string
 	fs.StringVar(&output, "output", "", "result projection: json")
 	fs.StringVar(&output, "o", "", "result projection: json (alias of --output)")
+	reason := registerReasonFlag(fs)
 	for i, arg := range args {
 		if arg == "--" && processResumeHasReference(fs, args[:i]) {
 			request.prompt = slices.Clone(args[i+1:])
@@ -508,6 +511,7 @@ func parseAgentRelaunchArgs(args []string, stderr io.Writer) (agentRelaunchReque
 			request.detachSet = true
 		}
 	})
+	request.reason = *reason
 	request.json = output == "json"
 	request.agentRef = positionals[0]
 	request.flags.addPositionalRef(request.agentRef)

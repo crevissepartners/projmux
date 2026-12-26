@@ -97,8 +97,9 @@ type agentLifecycle struct {
 }
 
 // agentLifecycleOf prepares the records of operation on agent as registry has
-// it. A Registry with no state root has nowhere such a record belongs.
-func (c *agentCommand) agentLifecycleOf(operation string, registry coremetadata.Registry, agent coremetadata.Agent, stderr io.Writer) *agentLifecycle {
+// it, with the reason given for it, empty for none. A Registry with no state
+// root has nowhere such a record belongs.
+func (c *agentCommand) agentLifecycleOf(operation, reason string, registry coremetadata.Registry, agent coremetadata.Agent, stderr io.Writer) *agentLifecycle {
 	if c.store == nil || c.store.stateDir == nil {
 		return nil
 	}
@@ -108,6 +109,7 @@ func (c *agentCommand) agentLifecycleOf(operation string, registry coremetadata.
 		Via:           intmetadata.AgentLifecycleViaCLI,
 		Agent:         intmetadata.AgentLifecycleTarget{UID: agent.Metadata.UID, Name: agent.Metadata.Name},
 		Before:        agentLifecycleRun(registry, agent.Metadata.UID),
+		Reason:        reason,
 	}}
 }
 
@@ -175,10 +177,25 @@ func agentLifecycleRun(registry coremetadata.Registry, agentUID string) intmetad
 	return run
 }
 
-// observeLifecycleActor judges who ran this command. The ambient Pane lives on
-// the server $TMUX names, whatever server the target is on.
+// observeLifecycleActor judges who ran this command.
 func (c *agentCommand) observeLifecycleActor(registry *coremetadata.Registry) DeletionActor {
-	lookupEnv, ancestors, identities, runner := c.lookupEnv, c.processAncestors, c.processActorAncestors, c.selfTargetRunner
+	return lifecycleActorSources{lookupEnv: c.lookupEnv, ancestors: c.processAncestors,
+		identities: c.processActorAncestors, runner: c.selfTargetRunner}.observe(registry)
+}
+
+// lifecycleActorSources is what a command reads to judge its caller. A nil
+// field takes the production source.
+type lifecycleActorSources struct {
+	lookupEnv  func(string) string
+	ancestors  func() ([]int, error)
+	identities func() ([]coremetadata.ProcessIdentity, error)
+	runner     tmuxCommandRunner
+}
+
+// observe judges the caller. The ambient Pane lives on the server $TMUX names,
+// whatever server the target is on.
+func (s lifecycleActorSources) observe(registry *coremetadata.Registry) DeletionActor {
+	lookupEnv, ancestors, identities, runner := s.lookupEnv, s.ancestors, s.identities, s.runner
 	if lookupEnv == nil {
 		lookupEnv = os.Getenv
 	}

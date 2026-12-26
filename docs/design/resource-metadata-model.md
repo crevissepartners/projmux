@@ -438,7 +438,8 @@ Termination evidence transport:
   and absent after it (targets included), ordered by kind and then uid, each
   with action `deleted`. No explicit deletion route removes a ControlSession
   today (only a rolled-back transaction does, and that writes no record), so
-  that kind is listed for completeness of the two root kinds.
+  that kind is listed for completeness of the two root kinds. A `delete agent`
+  given `--reason` adds `"reason"` to the line; see [reasons](#reasons).
 - Automatic Agent removals also use this file: process-create rollback,
   promotion rollback, causal last-Pane Window cascade, Project Fresh replacement,
   and explicit Registry recovery restore. Each removed Agent gets one row with
@@ -497,7 +498,8 @@ Termination evidence transport:
   `--dry-run`, a refusal, a declined confirmation, and a failed commit write
   nothing.
 - Non-guarantees: automatic removals write rows only on the five paths above,
-  and only for removed Agents. Other exit reconciliation, internal row cleanup
+  and only for removed Agents, except the recovery evidence row above that names
+  none because it could not tell which Agents were removed. Other exit reconciliation, internal row cleanup
   (resume handoff, topology replay, initial shell retirement, other rollbacks),
   and the supervisor's process-exit path write no deletion record. A delete issued by a Codex Agent's command runs under the
   app-server rather than below the Pane's process and records
@@ -508,10 +510,12 @@ Termination evidence transport:
   and the restart of `agent persona`/`agent instructions` append two lines to
   `<state>/agent-lifecycle-records.jsonl`, saying which Agent asked. The line is
   `{"schemaVersion":1,"at","phase","operation","operationID","via","actor":{"agentUID","paneUID","basis"},"agent":{"uid","name"},"before":{"paneUID","generation"}}`,
-  plus `"after":{"paneUID","generation"}` and `result` on the second.
+  plus `"after":{"paneUID","generation"}` and `result` on the second, and
+  `reason` on both when there is one ([reasons](#reasons)).
   `phase` is `requested`, written before the operation changes anything, or
   `settled`; the two share `operationID`. `operation` is `stop`, `resume`, or
-  `relaunch` (a persona restart is a `relaunch`), `via` is `cli`, `result` is
+  `relaunch` (a persona restart is a `relaunch`), `via` is `cli` or, for a stop
+  projmux made by itself, `automatic`, `result` is
   `succeeded` or `failed`, and `generation` is empty for a tmux Pane. `actor`
   is the deletion record's judgment, made only in the process the command was
   typed into: a `--detach` owner records nothing. Its `display-message` is
@@ -538,8 +542,35 @@ Termination evidence transport:
   record that cannot be written changes
   nothing about the command: stderr gets one `agent lifecycle not recorded:
   <token>` line, with the deletion record's tokens. Stops and resumes asked
-  through the public library, an automatic sleep, `stop project`, and a message
-  that wakes an Agent are not recorded here.
+  through the public library (`StopProject` included), a stop made from the
+  sidebar, picker, or sessions UI, and a message that wakes an Agent are not
+  recorded here.
+- `stop project` records each headless Agent it is about to stop: a `requested`
+  and a `settled` line with `operation` `stop`, `via` `cli`, and `reason`
+  `stop-project`. The caller is judged once for the command and every line
+  carries that actor. The `requested` lines are written before the deadline the
+  stops share starts, and `result` is `succeeded` only for an Agent whose stop
+  was confirmed. An Agent that was not running has no line.
+- When an owner puts its idle headless Agent to sleep it writes one `settled`
+  line, only after the stop succeeded: `operation` `stop`, `via` `automatic`,
+  `reason` `idle-sleep`, an empty actor (uids and `basis`), and `result`
+  `succeeded`. There is no `requested` line, because nobody asked. It is written
+  after the dispatch lock is released, so a record that cannot be written
+  neither stops nor delays the sleep; an owner process has no terminal, so its
+  diagnostic line may be seen by nobody. A sleep that was considered and not
+  made writes nothing.
+- <a id="reasons"></a>Reasons: `agent stop`, `agent resume`, `agent relaunch`,
+  and `delete agent` take an optional `--reason <text>`: one line of UTF-8, 1 to
+  200 bytes after the surrounding space is trimmed, without control characters.
+  A value that breaks the rule is a usage error before anything is changed or
+  recorded, and `--dry-run` checks it and records nothing. It is recorded as
+  written in `reason`; the key is absent when none was given, and an empty
+  reason means only that. It is the caller's claim, not a fact projmux verified,
+  and nothing reads it to decide anything. **Do not put secrets in it.** `via`
+  tells a caller's words (`cli`) from what projmux recorded by itself
+  (`automatic`). The one token a `cli` line can carry that projmux chose is
+  `stop-project`, which a caller can also type. A release that predates the key
+  ignores it; `schemaVersion` stays 1.
 - The supervisor resolves its state paths from the pane's own inherited
   environment, which is the tmux **server's** environment rather than the
   environment of the CLI call that created the pane. That is the correct

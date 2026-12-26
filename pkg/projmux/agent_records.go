@@ -37,7 +37,7 @@ func (c *Client) ReadDeletionRecords(ctx context.Context, request core.ReadRecor
 		}
 		public := core.DeletionRecord{SchemaVersion: record.SchemaVersion, At: record.At,
 			Operation: record.Operation, OperationID: record.OperationID, Via: string(record.Via),
-			Actor: publicRecordActor(record.Actor)}
+			Actor: publicRecordActor(record.Actor), Reason: record.Reason}
 		for _, target := range record.Targets {
 			public.Targets = append(public.Targets, core.DeletionRecordTarget{Kind: target.Kind, UID: target.UID, Name: target.Name})
 		}
@@ -99,7 +99,7 @@ func (c *Client) ReadAgentLifecycleRecords(ctx context.Context, request core.Rea
 			Actor:  publicRecordActor(record.Actor),
 			Agent:  core.AgentLifecycleAgent{UID: record.Agent.UID, Name: record.Agent.Name},
 			Before: core.AgentLifecycleRun{PaneUID: record.Before.PaneUID, Generation: record.Before.Generation},
-			Result: record.Result}
+			Result: record.Result, Reason: record.Reason}
 		if record.After != nil {
 			public.After = &core.AgentLifecycleRun{PaneUID: record.After.PaneUID, Generation: record.After.Generation}
 		}

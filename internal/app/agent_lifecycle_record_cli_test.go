@@ -40,6 +40,7 @@ type lifecycleCLILine struct {
 		Generation string `json:"generation"`
 	} `json:"after"`
 	Result string `json:"result"`
+	Reason string `json:"reason"`
 }
 
 func readLifecycleCLILines(t *testing.T, path string) []lifecycleCLILine {
@@ -143,10 +144,11 @@ func TestAgentLifecycleActorActualCLI(t *testing.T) {
 	// 1, 5, 7: a headless Agent stops, resumes, relaunches and deletes another.
 	target := detachedTarget("target")
 	commands := [][]string{
-		{"agent", "stop", target},
+		{"agent", "stop", target, "--reason", "pause for review"},
+		// No reason: the record has none.
 		{"agent", "resume", target, "--detach", "--", "again"},
-		{"agent", "relaunch", target, "--detach", "--yes", "--effort", "high", "--", "more"},
-		{"delete", "agent", target, "--yes"},
+		{"agent", "relaunch", target, "--detach", "--yes", "--effort", "high", "--reason=pick up the effort", "--", "more"},
+		{"delete", "agent", target, "--yes", "--reason", "task finished"},
 	}
 	encoded, err := json.Marshal(commands)
 	if err != nil {
@@ -181,8 +183,8 @@ func TestAgentLifecycleActorActualCLI(t *testing.T) {
 	for _, record := range readDeletionRecords(t, filepath.Join(state, deletionRecordsFile)) {
 		if record.Operation == "delete-agent" {
 			deletions = append(deletions, record.Operation)
-			if record.Actor != (DeletionActor{AgentUID: callerUID, PaneUID: callerPane, Basis: "process-chain"}) {
-				t.Fatalf("deletion actor = %+v, want caller %s", record.Actor, callerUID)
+			if record.Actor != (DeletionActor{AgentUID: callerUID, PaneUID: callerPane, Basis: "process-chain"}) || record.Reason != "task finished" {
+				t.Fatalf("deletion actor = %+v reason = %q, want caller %s", record.Actor, record.Reason, callerUID)
 			}
 		}
 	}
@@ -196,6 +198,11 @@ func TestAgentLifecycleActorActualCLI(t *testing.T) {
 	for _, line := range lines {
 		if line.Actor.AgentUID != callerUID || line.Actor.PaneUID != callerPane || line.Actor.Basis != "process-chain" {
 			t.Fatalf("actor = %+v, want caller %s pane %s", line.Actor, callerUID, callerPane)
+		}
+	}
+	for i, want := range []string{"pause for review", "pause for review", "", "", "pick up the effort", "pick up the effort"} {
+		if lines[i].Reason != want {
+			t.Fatalf("reason of line %d = %q, want %q: %+v", i, lines[i].Reason, want, lines)
 		}
 	}
 	_, stopped := assertLifecyclePair(t, lines[0:2], "stop", target, "succeeded")

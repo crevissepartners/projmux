@@ -88,9 +88,11 @@ func TestAgentRecordsReturnWrittenValues(t *testing.T) {
 	deletion := store.NewDeletionRecord(store.DeletionOperationDeleteAgent, "op-delete", store.DeletionViaCLI, actor,
 		[]store.DeletionTarget{{Kind: "Agent", UID: "agent-one", Name: "one"}},
 		[]store.DeletionAffected{{Kind: "Pane", UID: "pane-one", Name: "p", Action: store.DeletionAffectedDeleted}})
+	deletion.Reason = "task finished"
 	var stderr bytes.Buffer
 	store.RecordDeletion(stateDir, deletion, &stderr)
 	requested := store.AgentLifecycleRecord{
+		Reason:        "pause for review",
 		SchemaVersion: store.AgentLifecycleRecordSchemaVersion, At: time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC),
 		Phase: store.AgentLifecycleRequested, Operation: store.AgentLifecycleStop, OperationID: "op-stop",
 		Via: store.AgentLifecycleViaCLI, Actor: actor,
@@ -110,8 +112,10 @@ func TestAgentRecordsReturnWrittenValues(t *testing.T) {
 		SchemaVersion: 1, At: deletion.At, Operation: "delete-agent", OperationID: "op-delete", Via: "cli", Actor: publicActor,
 		Targets:  []core.DeletionRecordTarget{{Kind: "Agent", UID: "agent-one", Name: "one"}},
 		Affected: []core.DeletionAffected{{Kind: "Pane", UID: "pane-one", Name: "p", Action: "deleted"}},
+		Reason:   "task finished",
 	}
 	wantRequested := core.AgentLifecycleRecord{
+		Reason:        "pause for review",
 		SchemaVersion: 1, At: requested.At, Phase: "requested", Operation: "stop", OperationID: "op-stop", Via: "cli", Actor: publicActor,
 		Agent:  core.AgentLifecycleAgent{UID: "agent-one", Name: "one"},
 		Before: core.AgentLifecycleRun{PaneUID: "pane-one", Generation: "gen-one"},

@@ -63,6 +63,8 @@ type DeletionRecord struct {
 	Actor         DeletionActor      `json:"actor"`
 	Targets       []DeletionTarget   `json:"targets"`
 	Affected      []DeletionAffected `json:"affected"`
+	// Reason is the caller's own words; absent when none was given.
+	Reason string `json:"reason,omitempty"`
 }
 
 // DeletionActor is the pane-chain judgment of who ran the deletion. Every key

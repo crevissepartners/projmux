@@ -217,6 +217,11 @@ func (c *deleteCommand) runKind(verb, token string, kind coremetadata.Kind, args
 	all := fs.Bool("all", false,
 		"delete every "+strings.ToLower(string(kind))+" in the registry, the only scope projmux has today; "+
 			"it is the sole way to fan out without a selector")
+	// Only `delete agent` takes a reason for its record.
+	reason := new(string)
+	if kind == coremetadata.KindAgent {
+		reason = registerReasonFlag(fs)
+	}
 	refs, err := parseWithPositionals(fs, args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -320,10 +325,10 @@ func (c *deleteCommand) runKind(verb, token string, kind coremetadata.Kind, args
 	}
 	switch judgment.Route {
 	case mutationruntime.DeleteRouteProcessVirtual:
-		return c.runVirtualDelete(spelling, plan, deleteSocketFlags{socket: *socket, socketPath: *socketPath}, *dryRun, *yes, stdout, stderr)
+		return c.runVirtualDelete(spelling, *reason, plan, deleteSocketFlags{socket: *socket, socketPath: *socketPath}, *dryRun, *yes, stdout, stderr)
 	case mutationruntime.DeleteRouteProcessAgent:
 		// Process runtime Agents have no tmux half, so their route needs no server.
-		return c.runProcessAgentDelete(spelling, plan, deleteSocketFlags{socket: *socket, socketPath: *socketPath}, *dryRun, *yes, stdout, stderr)
+		return c.runProcessAgentDelete(spelling, *reason, plan, deleteSocketFlags{socket: *socket, socketPath: *socketPath}, *dryRun, *yes, stdout, stderr)
 	}
 
 	target, livePlan, panePlan := judgment.Target, judgment.Window, judgment.Pane
@@ -359,7 +364,7 @@ func (c *deleteCommand) runKind(verb, token string, kind coremetadata.Kind, args
 	}
 
 	executor := c.deleteExecutor(kind, target)
-	executor.Warnings = stderr
+	executor.Warnings, executor.Reason = stderr, *reason
 	result, err := executor.Execute(context.Background(), spelling, plan, resolution, livePlan, panePlan)
 	if err != nil {
 		return err
