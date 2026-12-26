@@ -277,6 +277,16 @@ if at('crash-at-eof'): os._exit(7)
 	awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
 	cleanupDetachedResume(t, f, first.ref)
 	t.Setenv("PMX_TEST_AGENT_IDLE_SLEEP", "2s")
+	// A detached owner discards its stderr: the tagged CLI keeps the error it
+	// ends with here.
+	ownerLog := filepath.Join(f.root, "owner-errors.log")
+	t.Setenv("PMX_TEST_OWNER_LOG", ownerLog)
+	t.Cleanup(func() {
+		if t.Failed() {
+			raw, err := os.ReadFile(ownerLog)
+			t.Logf("owner errors (read: %v):\n%s", err, raw)
+		}
+	})
 	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
 
 	claimPath := (&agentCommand{messagePaths: agentMessagePaths{registryPath: f.store.Path()}}).deferredClaimPath(old.Binding.AgentUID)
@@ -364,6 +374,10 @@ if at('crash-at-eof'): os._exit(7)
 	flag("crash-at-eof", true)
 	wake("sleep-crash")
 	processCLIUntil(t, ctx, func() bool { return bytes.Contains(sleepLog(), []byte("sleep.failed")) })
+	processCLIUntil(t, ctx, func() bool {
+		raw, err := os.ReadFile(ownerLog)
+		return err == nil && bytes.Contains(raw, []byte("could not go to sleep"))
+	})
 	if claim, err := mutationruntime.ReadDeferredClaim(claimPath); err == nil && mutationruntime.DeferredClaimLive(claim) {
 		t.Fatalf("claim after a crash: %+v", claim)
 	}

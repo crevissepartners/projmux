@@ -117,7 +117,10 @@ func launchProcessDetached(ctx context.Context, executable string, request proce
 	return err
 }
 
-func runProcessDetachedEntry(route string, command *createCommand, resume *agentCommand) error {
+func runProcessDetachedEntry(route string, command *createCommand, resume *agentCommand) (failure error) {
+	if route == "process-agent-owner" {
+		defer func() { recordDetachedOwnerErrorForRegression(failure) }()
+	}
 	handshake := os.NewFile(3, "detach-handshake")
 	payload := os.NewFile(4, "detach-request")
 	syscall.CloseOnExec(3)

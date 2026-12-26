@@ -232,35 +232,47 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 		}
 		return result, err
 	}
+	// A failure from here on stops the woken provider, so it names its step.
+	failed := func(step string, cause error) error {
+		return result.fail(fmt.Errorf("resume handover %s: %w", step, cause))
+	}
 	// Provider init/resume proved the original conversation. Persist delivery
 	// before clearing its crash witness, so no new claimant can duplicate it.
 	if first != nil {
 		_, _, err = c.messageStore.Apply(first.Envelope.MessageRef, c.publicMessageEvent(*first, coremessage.EventDeliver, "provider-resume-first-frame", false))
 		if err != nil {
-			return result, result.fail(err)
+			return result, failed("deliver", err)
 		}
 		if err = claim.markInflight(""); err != nil {
-			return result, result.fail(err)
+			return result, failed("clear inflight", err)
 		}
 	}
 	changed, controls, attention, syncErr := result.resumeSynchronization(c.rebind.create)
 	if syncErr != nil {
-		return result, result.fail(syncErr)
+		return result, failed("synchronization", syncErr)
 	}
 	result.deferredSynchronization = &processResumeSynchronization{changed, controls, attention}
 	if err = c.settleDeferredInput(claim, true, false, result.Binding.Operation+"-resume", ""); err != nil {
-		return result, result.fail(err)
+		return result, failed("settle input", err)
 	}
 	if err = claim.drain(ctx, result); err != nil && err != ctx.Err() {
-		return result, result.fail(err)
+		return result, failed("drain", err)
 	}
 	if err = claim.Close(); err != nil {
-		return result, result.fail(err)
+		return result, failed("close claim", err)
 	}
 	return result, nil
 }
 
-func (claim *deferredProcessClaim) drain(ctx context.Context, result processAgentResumeResult) error {
+func (claim *deferredProcessClaim) drain(ctx context.Context, result processAgentResumeResult) (failure error) {
+	// The step a failure came from. The end of ctx stays as it is: the caller
+	// compares it.
+	at := "hold late"
+	defer func() {
+		if failure != nil && failure != ctx.Err() {
+			failure = fmt.Errorf("%s: %w", at, failure)
+		}
+	}()
 	c := claim.command
 	// Dispatch is taken and freed before release: the lock order.
 	if err := claim.holdLate(agentMessageReleaseLockWait); err != nil {
@@ -268,22 +280,27 @@ func (claim *deferredProcessClaim) drain(ctx context.Context, result processAgen
 	}
 	// Deferred and ordinary held release share one target queue. Hold this
 	// before listing/readdressing so neither can submit a stale held snapshot.
+	at = "release lock"
 	unlock, err := c.lockDeferredRelease(ctx, claim.record.Agent)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	at = "observe"
 	snapshot, err := result.Handle.Observe(result.Binding)
 	if err != nil {
 		return err
 	}
+	at = "record snapshot"
 	if err = result.owner.recordProcessSnapshot(snapshot); err != nil {
 		return err
 	}
+	at = "read registry"
 	registry, err := c.readMessageRegistry()
 	if err != nil {
 		return err
 	}
+	at = "session snapshot"
 	pane, _ := processResumePane(registry, claim.record.Agent)
 	if pane == nil || pane.Status.ProcessSession == nil {
 		return fmt.Errorf("resume session snapshot unavailable: %w", processhost.ErrStale)
@@ -296,10 +313,12 @@ func (claim *deferredProcessClaim) drain(ctx context.Context, result processAgen
 	if !found {
 		return processhost.ErrStale
 	}
+	at = "target route"
 	route, err := c.resolveMessageTargetRoute(registry, *target)
 	if err != nil {
 		return err
 	}
+	at = "held release"
 	old, next := deferredMessageRoute(claim.record), publicMessageRoute(route)
 	if old.AgentUID != next.AgentUID || old.PaneUID != next.PaneUID || old.Provider != next.Provider || old.Incarnation != next.Incarnation {
 		return fmt.Errorf("resume route differs from retired conversation: %w", processhost.ErrStale)
