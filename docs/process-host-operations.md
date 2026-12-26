@@ -281,6 +281,23 @@ seconds, projmux records an `agent.goal`
 objective. An owner started by an older projmux neither registers nor pauses
 goals until the Agent is relaunched.
 
+## Codex spawned agents
+
+A process Codex Agent may spawn agents of its own, which run as further threads
+of the same app-server. The Agent's turn, goal, questions, approvals and results
+are those of its own conversation only: what another thread reports does not
+change them.
+
+**An approval request of a spawned agent is refused without asking the user.**
+projmux answers a command or file change approval with `decline`, a permission
+request with no permissions, an MCP elicitation with `decline`, and any other
+request with an error, so the spawned agent continues without what it asked for.
+No answer ever grants anything. projmux tries to record each refusal as an
+`agent.subagent`
+[diagnostic](operational-diagnostics.md#headless-codex-spawned-threads), without
+holding up the conversation for it. A spawned agent inherits the approval policy of the Agent, so a policy that does
+not ask leaves it nothing to ask. Its messages to the user are not shown.
+
 ## Reading its state
 
 `projmux describe agent <agent-ref>` and `projmux describe pane` add these rows

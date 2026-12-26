@@ -91,7 +91,8 @@ func TestCodexProviderTurnFences(t *testing.T) {
 			before := p.turn
 			raw, _ := json.Marshal(map[string]any{"threadId": tc.thread, "turn": map[string]string{"id": tc.turn}})
 			err := adapter.consumeLocked(codexappserver.Notification{Method: tc.method, Params: raw})
-			if err == nil || (tc.thread == "thread" && !errors.Is(err, ErrStale)) || p.turn != before {
+			// Another thread's frame is dropped without an error.
+			if (tc.thread == "other") != (err == nil) || (tc.thread == "thread" && !errors.Is(err, ErrStale)) || p.turn != before {
 				t.Fatalf("fence: %v turn %q", err, p.turn)
 			}
 		})

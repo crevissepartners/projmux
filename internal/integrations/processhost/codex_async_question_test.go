@@ -112,7 +112,8 @@ func TestCodexAsyncMalformedIdentityCapacityAndFence(t *testing.T) {
 			c, _ := asyncTestAdapter(t, nativeAsyncFrames[0])
 			var n codexappserver.Notification
 			_ = json.Unmarshal([]byte(strings.ReplaceAll(nativeAsyncFrames[0], change.old, change.new)), &n)
-			if err := c.consumeLocked(n); err == nil || len(c.p.asyncQuestions) != 0 {
+			// Another thread's question is dropped; the rest are refused.
+			if err := c.consumeLocked(n); (err == nil) != (change.name == "thread") || len(c.p.asyncQuestions) != 0 {
 				t.Fatal(err)
 			}
 		})

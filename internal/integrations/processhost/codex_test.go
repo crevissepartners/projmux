@@ -111,6 +111,9 @@ func codexFixture(mode string) {
 				current = "goal-resumed"
 				emit("turn/started", map[string]any{"threadId": id, "turn": map[string]string{"id": current}})
 			}
+			if mode == "codex-resume-subagent" {
+				codexFixtureSubagentNoise(emit, 512)
+			}
 			reply(map[string]any{"thread": map[string]string{"id": id}, "model": "fixture-model", "reasoningEffort": "high", "sandbox": map[string]string{"type": "readOnly"}, "approvalPolicy": "on-request"})
 			// As Codex does: the thread's goal, then a turn it runs for that goal.
 			if status, ok := strings.CutPrefix(mode, "codex-resumed-goal-"); ok {
@@ -199,6 +202,9 @@ func codexFixture(mode string) {
 				}
 				emit("item/started", params)
 			}
+			if len(p.Input) > 0 && p.Input[0].Text == "sub-noise" {
+				codexFixtureSubagentNoise(emit, 512)
+			}
 			// Intentionally send the first notification before the turn/start reply.
 			emit("turn/started", map[string]any{"threadId": "thread", "turn": map[string]string{"id": current}})
 			reply(map[string]any{"turn": map[string]string{"id": current}})
@@ -222,6 +228,11 @@ func codexFixture(mode string) {
 				_ = out.Encode(map[string]any{"id": 1, "method": "item/commandExecution/requestApproval", "params": params})
 				params = map[string]any{"threadId": "thread", "turnId": current, "itemId": "question", "isBlocking": true, "questions": []any{map[string]any{"id": "q", "question": "Pick", "options": []any{map[string]string{"label": "A"}, map[string]string{"label": "B"}}}}}
 				_ = out.Encode(map[string]any{"id": "1", "method": "item/tool/requestUserInput", "params": params})
+			case "sub-events":
+				codexFixtureSubagentEvents(emit)
+			case "sub-requests":
+				responses = 0
+				codexFixtureSubagentAsks(func(frame any) { _ = out.Encode(frame) })
 			case "hold", "/goal hold", "compact-first", "compact-first-owned":
 			case "compact-hold":
 				emit("item/started", map[string]any{"threadId": "thread", "turnId": current, "item": map[string]string{"id": "compaction", "type": "contextCompaction"}, "startedAtMs": 1})
@@ -332,6 +343,13 @@ func codexFixture(mode string) {
 			reply(map[string]any{})
 			complete()
 		default:
+			if mode == "codex-subagent" && message.Method == "" {
+				responses++
+				if responses == len(codexSubagentRequests) {
+					complete()
+				}
+				continue
+			}
 			if len(message.Result) > 0 {
 				responses++
 				if responses == 2 {
@@ -768,7 +786,7 @@ func TestCodexLateNotificationFences(t *testing.T) {
 			item: `,"itemId":"question","isBlocking":true,"questions":[{"id":"q","question":"Pick","options":[{"label":"A"},{"label":"B"}]}]`},
 		{name: "late async question", method: "item/completed", want: ErrStale,
 			item: `,"item":{"type":"agentMessage","delivery":"async","id":"call_question","questions":[{"title":"Pick","options":["A","B"]}]}`},
-		{name: "foreign thread", method: "item/completed", thread: "other", wantMessage: "codex thread changed"},
+		{name: "foreign thread", method: "item/completed", thread: "other"},
 		{name: "unopened turn", method: "item/agentMessage/delta", turn: "unopened"},
 		{name: "unidentified thread", method: "item/agentMessage/delta", thread: "omit", want: ErrStale},
 		{name: "malformed identity", method: "item/agentMessage/delta", item: `,"turnId":[]`, wantMessage: "malformed Codex notification"},

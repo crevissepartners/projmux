@@ -980,6 +980,19 @@ request), `no-reply` (no usable answer, so the outcome is unknown), `no-time`
 characters). The record carries `agent_uid` and `pane_uid` and never the
 objective.
 
+## Headless Codex spawned threads
+
+`projmux diagnostics log --component agent` shows an `agent.subagent` record
+each time a process Codex Agent refused a request of a
+[spawned thread](process-host-operations.md#codex-spawned-agents) without asking
+the user. `code` is `subagent.refused.<kind>`: `command`, `file-change`,
+`permissions`, `elicitation` or `other`. The record carries `agent_uid` and
+`pane_uid` and never the command, path or question.
+
+The record is written beside the conversation, not before it goes on. It is
+omitted when the log cannot be written, when eight records are already waiting,
+or when the owner ends before a waiting record is written.
+
 ## Headless attention write recovery
 
 While owning a headless Claude or Codex provider, create, resume, and relaunch
