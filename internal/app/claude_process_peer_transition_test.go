@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
@@ -201,5 +202,30 @@ func TestDialProcessClaudeHostRefusalsSurviveOneSnapshot(t *testing.T) {
 				t.Fatalf("peer reads = %d, want at most 2", *reads)
 			}
 		})
+	}
+}
+
+// A request that mixes operations is refused before the sender connects.
+func TestClaudeProcessExchangeRefusesMixedRequestBeforeDial(t *testing.T) {
+	listener, err := localipc.Listen(filepath.Join(shortTempDomain(t), "host.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	self, _, err := localipc.Process(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := claudeProcessProof{Socket: listener.Path, HostSocket: listener.Identity(), HostProcess: self, Process: self}
+	_, err = exchangeClaudeProcessHost(proof, claudeProcessCheck{Register: true, Lookup: true})
+	if !errors.Is(err, processhost.ErrStale) || claudeRegistrationEvidence(err) != "" {
+		t.Fatalf("err = %v, want stale without evidence", err)
+	}
+	if err := listener.Unix.SetDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if conn, err := listener.Unix.AcceptUnix(); err == nil {
+		_ = conn.Close()
+		t.Fatal("the mixed request reached the host")
 	}
 }

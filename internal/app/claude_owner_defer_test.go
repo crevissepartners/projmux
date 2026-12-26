@@ -29,7 +29,7 @@ func TestClaudeProcessOwnerDefersAChangeToOtherRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The live owner and this one have both judged the Registry as it now is.
-	if !checkClaudeProcessHost(proof, false) {
+	if checkClaudeProcessHost(proof, false) != nil {
 		t.Fatal("the owner refused the current Registry")
 	}
 	owner := &claudeProcessService{handle: f.handle, binding: f.binding, registryPath: f.path}

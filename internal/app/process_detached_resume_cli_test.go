@@ -1519,7 +1519,7 @@ func logDetachedPeerPrewriteFailure(t *testing.T, f processCreateCLI, primary []
 			switch key {
 			case "at", "level", "component", "event", "result", "duration_ms", "run_id", "version", "mux_backend", "source", "code", "agent_uid", "pane_uid", "kind":
 			case "classification":
-				shape = shape && handoff
+				shape = shape && (handoff || detachedRegistrationClassified(event.Source, event.Code, event.Classification))
 			default:
 				shape = false
 			}
@@ -1567,12 +1567,11 @@ func logDetachedPeerPrewriteFailure(t *testing.T, f processCreateCLI, primary []
 			if !at.Before(result.PrimaryAt) {
 				phase = "timestamp-at-or-after-primary"
 			}
-			stage := ""
-			if handoff {
-				stage = event.Classification
-				if stage == "" {
-					stage = "absent"
-				}
+			// An ended registration names its proof here, the source's or the
+			// target's as AgentIsSource and AgentIsTarget say.
+			stage := event.Classification
+			if handoff && stage == "" {
+				stage = "absent"
 			}
 			rows = append(rows, eventEvidence{Event: event.Event, Source: event.Source, Code: event.Code, Stage: stage, Result: event.Result, At: at.UTC().Format(time.RFC3339Nano), RunSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(event.RunID))), Phase: phase, AgentIsSource: event.AgentUID == source, AgentIsTarget: event.AgentUID == target, PaneMatchesTarget: targetRegistration})
 		}

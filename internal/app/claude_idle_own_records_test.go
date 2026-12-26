@@ -219,8 +219,7 @@ func mustLoadClaudeIdleOwn(t *testing.T, path string) coremetadata.Registry {
 	return reg
 }
 
-// Every change to the helper's own records, and damage to the file, ends it at
-// the next idle check, as before.
+// Every change to the helper's own records ends it at the next idle check.
 func TestClaudeProcessHelperIdleCheckEndsOnTheNextChange(t *testing.T) {
 	t.Parallel()
 	read := func(t *testing.T, h *claudeIdleOwnHelper) []byte {
@@ -230,10 +229,6 @@ func TestClaudeProcessHelperIdleCheckEndsOnTheNextChange(t *testing.T) {
 			t.Fatal(err)
 		}
 		return data
-	}
-	write := func(t *testing.T, h *claudeIdleOwnHelper, data []byte) {
-		t.Helper()
-		replaceClaudeIdleOwnRegistry(t, h.path, data, time.Time{})
 	}
 	rewrite := func(mutate func(*claudeIdleOwnHelper, *coremetadata.Registry)) func(*testing.T, *claudeIdleOwnHelper) {
 		return func(t *testing.T, h *claudeIdleOwnHelper) {
@@ -253,31 +248,6 @@ func TestClaudeProcessHelperIdleCheckEndsOnTheNextChange(t *testing.T) {
 			pane, _ := reg.Pane(h.paneUID)
 			pane.Status.Activation.Generation += "-next"
 		}),
-		"schema version changed": func(t *testing.T, h *claudeIdleOwnHelper) {
-			var document map[string]any
-			if err := json.Unmarshal(read(t, h), &document); err != nil {
-				t.Fatal(err)
-			}
-			document["schemaVersion"] = coremetadata.SchemaVersion + 1
-			data, err := json.Marshal(document)
-			if err != nil {
-				t.Fatal(err)
-			}
-			write(t, h, data)
-		},
-		"syntax damaged": func(t *testing.T, h *claudeIdleOwnHelper) {
-			data := read(t, h)
-			changed := bytes.Replace(data, []byte(`"somebody-else"`), []byte(`somebody-else`), 1)
-			if bytes.Equal(changed, data) {
-				t.Fatal("no other record to damage")
-			}
-			write(t, h, changed)
-		},
-		"file removed": func(t *testing.T, h *claudeIdleOwnHelper) {
-			if err := os.Remove(h.path); err != nil {
-				t.Fatal(err)
-			}
-		},
 		// Only the content tells this one: the size and the modification time
 		// are those of the bytes that were current.
 		"same size and time, other content": func(t *testing.T, h *claudeIdleOwnHelper) {
@@ -321,12 +291,13 @@ func TestClaudeProcessHelperIdleCheckEndsOnTheNextChange(t *testing.T) {
 }
 
 // Another record damaged in a way that leaves the helper's own records alone is
-// still refused by the owner the helper asks first, so the helper ends as it did
-// when it decoded the whole Registry itself. The owner puts that judgment off
-// for at most claudeProcessOwnerDeferBound, whether the file is quiet after the
-// damage or keeps changing. The owner check is the product's, the owner's clock
-// is the test's, and the helper is the product's in its own process.
-func TestClaudeProcessHelperEndsWhenTheOwnerRefusesAnotherDamagedRecord(t *testing.T) {
+// still refused by the owner the helper asks first. The owner puts that judgment
+// off for at most claudeProcessOwnerDeferBound, whether the file is quiet after
+// the damage or keeps changing. A damaged Registry proves nothing about the
+// registration, so the helper stays. The owner check is the product's, the
+// owner's clock is the test's, and the helper is the product's in its own
+// process.
+func TestClaudeProcessHelperStaysWhileTheOwnerRefusesAnotherDamagedRecord(t *testing.T) {
 	// Each element is another record that carries none of the helper's UIDs. The
 	// first verb is a mark the continuing changes rewrite.
 	for name, damage := range map[string]struct {
@@ -372,7 +343,7 @@ func TestClaudeProcessHelperEndsWhenTheOwnerRefusesAnotherDamagedRecord(t *testi
 				if _, err := own.Load(); err != nil {
 					t.Fatal(err)
 				}
-				requireClaudeOwnerAnswer(t, proof, claudeProcessHostCurrent, "the undamaged Registry")
+				requireClaudeOwnerAnswer(t, proof, claudeOwnerAccepts, "the undamaged Registry")
 
 				element := damage.element
 				if strings.Contains(element, "OWN-NAME") {
@@ -402,24 +373,92 @@ func TestClaudeProcessHelperEndsWhenTheOwnerRefusesAnotherDamagedRecord(t *testi
 				if _, err := intmetadata.NewStore(f.path).LoadReadOnly(); err == nil {
 					t.Fatal("the damaged Registry passes validation")
 				}
-				requireClaudeOwnerAnswer(t, proof, claudeProcessHostCurrent, "the change just made")
+				requireClaudeOwnerAnswer(t, proof, claudeOwnerAccepts, "the change just made")
 				if continuing {
 					// The bound runs from the first change put off, not the last.
 					for step := range 9 {
 						clock.set(time.Duration(step+1) * time.Second)
 						replaceClaudeIdleOwnRegistry(t, f.path, damaged(fmt.Sprintf("step-%d", step)), time.Time{})
-						requireClaudeOwnerAnswer(t, proof, claudeProcessHostCurrent, "a change before the bound")
+						requireClaudeOwnerAnswer(t, proof, claudeOwnerAccepts, "a change before the bound")
 					}
 					replaceClaudeIdleOwnRegistry(t, f.path, damaged("last"), time.Time{})
 				}
 				clock.set(claudeProcessOwnerDeferBound - time.Nanosecond)
-				requireClaudeOwnerAnswer(t, proof, claudeProcessHostCurrent, "the last moment before the bound")
+				requireClaudeOwnerAnswer(t, proof, claudeOwnerAccepts, "the last moment before the bound")
 				clock.set(claudeProcessOwnerDeferBound)
-				requireClaudeOwnerAnswer(t, proof, claudeProcessHostRejected, "the bound")
-				requireClaudeOwnerAnswer(t, proof, claudeProcessHostRejected, "the check after a refusal")
-				awaitClaudeHelperRecord(t, journalPath, diagnostics.ClaudeRegistrationEndedNotCurrent)
+				requireClaudeOwnerAnswer(t, proof, claudeOwnerRefuses, "the bound")
+				requireClaudeOwnerAnswer(t, proof, claudeOwnerRefuses, "the check after a refusal")
+				// The owner could not judge, which is no proof: the helper stays,
+				// refuses delivery, and serves again once the Registry reads.
+				if err := checkClaudeProcessHost(proof, false); err == nil || claudeRegistrationEvidence(err) != "" {
+					t.Fatalf("the owner's refusal reads as %v", err)
+				}
+				if probeClaudeRegistrationLease(f.path, route) {
+					t.Fatal("delivery was admitted while the owner could not judge")
+				}
+				replaceClaudeIdleOwnRegistry(t, f.path, original, time.Time{})
+				if !probeClaudeRegistrationLease(f.path, route) {
+					t.Fatal("the helper did not serve again")
+				}
+				if data, err := os.ReadFile(journalPath); err != nil || bytes.Contains(data, []byte(diagnostics.ClaudeRegistrationEndedNotCurrent)) {
+					t.Fatalf("helper ended: %s (%v)", data, err)
+				}
 			})
 		}
+	}
+}
+
+// A Registry the helper cannot read proves nothing: it stays, refuses delivery,
+// and serves the same registration once the file reads again.
+func TestClaudeProcessHelperStaysWhileItsRegistryDoesNotRead(t *testing.T) {
+	t.Parallel()
+	for name, damage := range map[string]func(*testing.T, string, []byte){
+		"schema version changed": func(t *testing.T, path string, data []byte) {
+			var document map[string]any
+			if err := json.Unmarshal(data, &document); err != nil {
+				t.Fatal(err)
+			}
+			document["schemaVersion"] = coremetadata.SchemaVersion + 1
+			changed, err := json.Marshal(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			replaceClaudeIdleOwnRegistry(t, path, changed, time.Time{})
+		},
+		"syntax damaged": func(t *testing.T, path string, data []byte) {
+			changed := bytes.Replace(data, []byte(`"somebody-else"`), []byte(`somebody-else`), 1)
+			if bytes.Equal(changed, data) {
+				t.Fatal("no other record to damage")
+			}
+			replaceClaudeIdleOwnRegistry(t, path, changed, time.Time{})
+		},
+		"file removed": func(t *testing.T, path string, _ []byte) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := startClaudeIdleOwnHelper(t)
+			route, reason := processClaudeRouteResolver(h.path, h.proof)(mustLoadClaudeIdleOwn(t, h.path), h.agentUID)
+			if reason != "" {
+				t.Fatal(reason)
+			}
+			original, err := os.ReadFile(h.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			damage(t, h.path, original)
+			h.probe.awaitTicks(t, h.done, 3)
+			if probeClaudeRegistrationLease(h.path, route) {
+				t.Fatal("delivery was admitted while the Registry did not read")
+			}
+			replaceClaudeIdleOwnRegistry(t, h.path, original, time.Time{})
+			if !probeClaudeRegistrationLease(h.path, route) {
+				t.Fatal("the helper did not serve again")
+			}
+		})
 	}
 }
 

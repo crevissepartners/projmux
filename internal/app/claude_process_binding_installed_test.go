@@ -153,7 +153,7 @@ func TestInstalledProcessClaudeBinding(t *testing.T) {
 	}
 	f.wait(t, func(s processhost.Snapshot) bool { return s.Turn == "" })
 	proof := f.proof(t)
-	if !checkClaudeProcessHost(proof, false) {
+	if checkClaudeProcessHost(proof, false) != nil {
 		t.Fatal("native process registration not exact")
 	}
 	f.turn(t, "second", "offline second turn")

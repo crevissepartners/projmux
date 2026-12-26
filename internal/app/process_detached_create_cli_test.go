@@ -1103,11 +1103,11 @@ func TestClaudeHostReadDeadlineRemainsNotReadyAndStartsNoWriter(t *testing.T) {
 			}()
 			switch action {
 			case "observe":
-				if state := observeClaudeProcessHost(proof, false); state != claudeProcessHostReadDeadlineUnknown {
-					t.Fatalf("outcome=%v", state)
+				if err := checkClaudeProcessHost(proof, false); !errors.Is(err, localipc.ErrFrameReadDeadline) || claudeRegistrationEvidence(err) != "" {
+					t.Fatalf("outcome=%v", err)
 				}
 			case "ready":
-				if checkClaudeProcessHost(proof, false) {
+				if checkClaudeProcessHost(proof, false) == nil {
 					t.Fatal("unknown host reported ready")
 				}
 			case "register":
@@ -1128,26 +1128,5 @@ func TestClaudeHostReadDeadlineRemainsNotReadyAndStartsNoWriter(t *testing.T) {
 				t.Fatal("native deadline did not follow a complete original request")
 			}
 		})
-	}
-}
-
-func TestClaudeHostReadDeadlineOutcomeIsClosed(t *testing.T) {
-	for _, tc := range []struct {
-		err  error
-		want claudeProcessHostCheckOutcome
-	}{
-		{nil, claudeProcessHostCurrent},
-		{localipc.ErrFrameReadDeadline, claudeProcessHostReadDeadlineUnknown},
-		{fmt.Errorf("wrapped: %w", localipc.ErrFrameReadDeadline), claudeProcessHostReadDeadlineUnknown},
-		{os.ErrDeadlineExceeded, claudeProcessHostRejected},
-		{context.DeadlineExceeded, claudeProcessHostRejected},
-		{localipc.ErrFrameMalformed, claudeProcessHostRejected},
-		{localipc.ErrFrameTooLarge, claudeProcessHostRejected},
-		{localipc.ErrSocketReplaced, claudeProcessHostRejected},
-		{errors.New("other error"), claudeProcessHostRejected},
-	} {
-		if got := classifyClaudeProcessHostCheck(tc.err); got != tc.want {
-			t.Fatalf("error=%v got=%v want=%v", tc.err, got, tc.want)
-		}
 	}
 }

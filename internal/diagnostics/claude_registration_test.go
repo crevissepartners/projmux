@@ -242,7 +242,12 @@ func TestClaudeRegistrationRecorderWritesTheClosedShape(t *testing.T) {
 	recorder.Record(ClaudeRegistrationRecord{Source: ClaudeRegistrationSourceHelper, Reason: ClaudeRegistrationReady, Duration: 2 * time.Second,
 		AgentUID: "agent-abc234", PaneUID: "pane-xyz567"})
 	recorder.Record(ClaudeRegistrationRecord{Source: ClaudeRegistrationSourceHelper, Reason: ClaudeRegistrationEndedNotCurrent, Duration: -time.Second,
-		AgentUID: "agent-abc234", PaneUID: "%4"})
+		AgentUID: "agent-abc234", PaneUID: "%4", Evidence: ClaudeRegistrationEvidenceHostSocket})
+	// Evidence goes with ended-not-current only, and only a known name.
+	recorder.Record(ClaudeRegistrationRecord{Source: ClaudeRegistrationSourceHelper, Reason: ClaudeRegistrationEndedContextDone,
+		Evidence: ClaudeRegistrationEvidenceHostSocket})
+	recorder.Record(ClaudeRegistrationRecord{Source: ClaudeRegistrationSourceHelper, Reason: ClaudeRegistrationEndedNotCurrent,
+		Evidence: "/run/private/host.sock"})
 	// Every record outside the closed set is dropped.
 	recorder.Record(ClaudeRegistrationRecord{Source: ClaudeRegistrationSourceHook, Reason: ClaudeRegistrationReady})
 	recorder.Record(ClaudeRegistrationRecord{Source: "supervisor", Reason: ClaudeRegistrationPaneBindingMismatch})
@@ -250,19 +255,21 @@ func TestClaudeRegistrationRecorderWritesTheClosedShape(t *testing.T) {
 	recorder.Record(ClaudeRegistrationRecord{Source: ClaudeRegistrationSourceHelper})
 	recorder.Record(ClaudeRegistrationRecord{Source: ClaudeRegistrationSourceHook, Reason: ClaudeRegistrationUnmanagedSession})
 	events, err := store.Read()
-	if err != nil || len(events) != 3 {
+	if err != nil || len(events) != 5 {
 		t.Fatalf("events=%+v err=%v", events, err)
 	}
 	want := []Event{
 		{Level: "error", Result: "error", Kind: "runtime", Source: "hook", Code: "claude.registration.pane-binding-mismatch", DurationMS: 1},
 		{Level: "info", Result: "success", Source: "helper", Code: "claude.registration.ready", DurationMS: 2000, AgentUID: "agent-abc234", PaneUID: "pane-xyz567"},
-		{Level: "info", Result: "success", Source: "helper", Code: "claude.registration.ended-not-current", DurationMS: 0, AgentUID: "agent-abc234"},
+		{Level: "info", Result: "success", Source: "helper", Code: "claude.registration.ended-not-current", DurationMS: 0, AgentUID: "agent-abc234", Classification: "host-socket"},
+		{Level: "info", Result: "success", Source: "helper", Code: "claude.registration.ended-context-done"},
+		{Level: "info", Result: "success", Source: "helper", Code: "claude.registration.ended-not-current"},
 	}
 	for i, got := range events {
 		w := want[i]
 		if got.Event != claudeRegistrationEvent || got.Component != "agent" || got.RunID != "claude-registration-run" ||
 			got.Level != w.Level || got.Result != w.Result || got.Kind != w.Kind || got.Source != w.Source || got.Code != w.Code ||
-			got.DurationMS != w.DurationMS || got.AgentUID != w.AgentUID || got.PaneUID != w.PaneUID || got.Message != "" || got.Command != "" {
+			got.DurationMS != w.DurationMS || got.AgentUID != w.AgentUID || got.PaneUID != w.PaneUID || got.Classification != w.Classification || got.Message != "" || got.Command != "" {
 			t.Fatalf("record %d = %+v, want %+v", i, got, w)
 		}
 		line, err := json.Marshal(got)
@@ -273,7 +280,7 @@ func TestClaudeRegistrationRecorderWritesTheClosedShape(t *testing.T) {
 		if err := json.Unmarshal(line, &keys); err != nil {
 			t.Fatal(err)
 		}
-		allowed := []string{"at", "level", "component", "event", "result", "duration_ms", "run_id", "version", "mux_backend", "kind", "source", "code", "agent_uid", "pane_uid"}
+		allowed := []string{"at", "level", "component", "event", "result", "duration_ms", "run_id", "version", "mux_backend", "kind", "source", "code", "classification", "agent_uid", "pane_uid"}
 		for key := range keys {
 			if !slices.Contains(allowed, key) {
 				t.Fatalf("record %d carries %q outside the allowlist", i, key)
