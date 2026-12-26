@@ -27,7 +27,7 @@ type terminationJournal struct {
 	path string
 }
 
-const terminationJournalFile = "termination-receipts.jsonl"
+const terminationJournalFile = intmetadata.TerminationReceiptsFile
 
 func newTerminationJournal(homeDir func() (string, error), lookupEnv func(string) string) (terminationJournal, error) {
 	if homeDir == nil && lookupEnv == nil {

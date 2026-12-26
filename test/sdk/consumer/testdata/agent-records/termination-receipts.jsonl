@@ -1,0 +1,8 @@
+
+{"source":"supervisor","classification":"abnormal","observedAt":"2026-01-02T03:04:05Z","paneUID":"pane-one","agentUID":"agent-one","generation":"gen-one","exitCode":0,"operationID":"op-exit"}
+
+{"source":"future-source","classification":"future-classification","agentUID":"agent-two","signal":"killed"}
+
+not json
+
+{}

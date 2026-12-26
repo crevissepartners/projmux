@@ -2154,6 +2154,47 @@ error takes precedence over cancellation during that read. Cancellation
 returns a context error and no partial result. Existing `SendMessage` and
 `MessageStatus` behavior is unchanged.
 
+### Read-only deletion, termination and lifecycle records
+
+Three calls read the record files of the Client's captured `StateDir`. A caller
+needs neither their paths nor their formats.
+
+| Call | Result | A row matches `AgentUID` when |
+| --- | --- | --- |
+| `Client.ReadDeletionRecords(ctx, request)` | `core.DeletionRecords`: explicit deletions | the Agent is among `Targets` or `Affected` |
+| `Client.ReadTerminationRecords(ctx, request)` | `core.TerminationRecords`: post-exit evidence, `core.TerminationEvidence` | `AgentUID` of the evidence is it |
+| `Client.ReadAgentLifecycleRecords(ctx, request)` | `core.AgentLifecycleRecords`: CLI stop, resume and relaunch | `Agent.UID` is it |
+
+`request` is `core.ReadRecordsRequest{AgentUID: "agent-…"}`; an empty
+`AgentUID` returns every row. The actor of a row is never matched.
+
+Rows are in file order and are not sorted, merged or deduplicated. A missing
+file is an empty result. A line that does not decode, a deletion or lifecycle
+line with another `schemaVersion`, and a termination line without a known field
+are left out and counted in `Skipped`, which covers the whole file whatever the
+request selects. Blank lines do not count. A line that another process is still
+appending can count in one read and be returned by the next. String values such
+as `Basis`, `Operation`, `Via`, `Phase`, `Result`, `Source` and
+`Classification` are returned as written, including ones this version does not
+know. A file that cannot be read is an error with no partial result.
+
+The reads take no lock, create and change nothing, and observe no Registry,
+provider or tmux state. Cancellation is checked before and after each
+synchronous read and cannot interrupt it.
+
+What the rows do not say:
+
+- An empty actor does not mean that a human asked. `Actor.Basis` says what was
+  read, and the records are provenance, not authentication.
+- A `requested` lifecycle line can stay without a `settled` one, for instance
+  when the command was killed. `settled` means the start or the stop is over,
+  not that the Agent ended.
+- The three records are not joined into one event. The keys for joining them
+  are Agent and Pane uids, the generation and `OperationID`.
+
+What each command records is specified in the
+[resource metadata model](design/resource-metadata-model.md).
+
 ### Detached process Agent resume
 
 `Client.ResumeAgent(ctx, core.ResumeAgentRequest{Ref: "uid:agent-…",

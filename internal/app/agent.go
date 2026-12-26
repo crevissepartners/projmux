@@ -155,7 +155,7 @@ type agentCommand struct {
 	// (invokedFromAgentPane). Nil means processAncestry and the tmux binary.
 	processAncestors func() ([]int, error)
 	// processActorAncestors is the process-chain half of a lifecycle record's
-	// actor. Nil means processCreatorAncestry.
+	// actor. Nil means processActorAncestry.
 	processActorAncestors func() ([]coremetadata.ProcessIdentity, error)
 	selfTargetRunner      tmuxCommandRunner
 	// claudeProjectsDir is the Claude transcript root `agent sessions
