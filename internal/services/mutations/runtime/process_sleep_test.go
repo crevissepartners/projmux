@@ -114,8 +114,8 @@ func TestStopWaitsForTheWaitOfASleepingProvider(t *testing.T) {
 		CallStop: func(context.Context, m.Registry, m.Agent) error { return processhost.ErrStale },
 	}
 	err = stopper.StopExact(context.Background(), running, running.Agents[0].Clone(), running.Panes[0].Clone())
-	if err != nil || !ended {
-		t.Fatalf("stop of a provider ending for sleep = %v after %d reads", err, loads)
+	if err != nil || !ended || stopper.Termination == nil {
+		t.Fatalf("stop of a provider ending for sleep = %v after %d reads, termination %v", err, loads, stopper.Termination)
 	}
 }
 
@@ -362,8 +362,8 @@ func TestStopEndsTheClaimOfAGenerationItSawRunning(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		err = stopper.StopExact(ctx, running, running.Agents[0].Clone(), running.Panes[0].Clone())
 		cancel()
-		if err != nil || !stopper.ClaimReleased {
-			t.Fatalf("claim published after %d loads: stop = %v, released %t", loads, err, stopper.ClaimReleased)
+		if err != nil || !stopper.ClaimReleased || stopper.Termination == nil {
+			t.Fatalf("claim published after %d loads: stop = %v, released %t, termination %v", loads, err, stopper.ClaimReleased, stopper.Termination)
 		}
 	}
 }

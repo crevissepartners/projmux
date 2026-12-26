@@ -140,6 +140,11 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 	}
 	if handled, err := s.stopDetachedClaim(ctx, admission, agent, &pane); handled || err != nil {
 		s.ClaimReleased = handled && err == nil
+		if s.ClaimReleased {
+			// The judged pane, not the one given, holds the end of a
+			// generation that was seen running.
+			s.Termination = pane.Status.LastTermination.Clone()
+		}
 		if err == nil && explicit {
 			return s.recordStopRequested(ctx, pane)
 		}
