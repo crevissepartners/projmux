@@ -14,6 +14,8 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
+
+	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 )
 
 // Measured step distributions in ms (0.1ms precision) under a CPU hog of 3x
@@ -143,8 +145,17 @@ func TestClaudeProbeTimeoutIsUnansweredAndEveryOtherFailureIsStale(t *testing.T)
 		{"coordination call failed within its bound", context.Background(), claudeProbeStale},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := claudeCoordinationCallOutcome(test.ctx); got != test.want {
+			if got := claudeadapter.CoordinationCallOutcome(test.ctx, claudeCoordinationCallError{PossiblyDispatched: true}); got != test.want {
 				t.Fatalf("outcome = %d, want %d", got, test.want)
+			}
+			// A call that itself ran out of time is unanswered before the context
+			// says so, and never after its caller cancelled it.
+			timedOut := claudeProbeUnanswered
+			if errors.Is(test.ctx.Err(), context.Canceled) {
+				timedOut = claudeProbeStale
+			}
+			if got := claudeadapter.CoordinationCallOutcome(test.ctx, claudeCoordinationCallError{TimedOut: true}); got != timedOut {
+				t.Fatalf("timed-out outcome = %d, want %d", got, timedOut)
 			}
 		})
 	}
