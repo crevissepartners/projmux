@@ -982,7 +982,9 @@ func TestDeferredPeerWakeAndKilledClaimantActualCLI(t *testing.T) {
 
 // A waking claim waits longer than the ordinary init limit, and agent stop ends
 // that wait at once: the provider never sent init, so the message is refused.
-func TestDeferredClaimWakeOutlastsTheStartupLimitAndStopsAtOnceActualCLI(t *testing.T) {
+// It runs as a subtest of TestDeferredPeerWakeLatencyActualCLI so that the
+// top-level inventory, which the CI script splits into two batches, is kept.
+func testDeferredClaimWakeOutlastsTheStartupLimit(t *testing.T) {
 	f := deferredResumeCLIFixture(t, aiModeClaude)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -1246,6 +1248,7 @@ func TestDeferredSupervisorSpawnFailureActualCLI(t *testing.T) {
 }
 
 func TestDeferredPeerWakeLatencyActualCLI(t *testing.T) {
+	t.Run("late init stops at once", testDeferredClaimWakeOutlastsTheStartupLimit)
 	for _, provider := range []string{aiModeClaude, aiModeCodex} {
 		t.Run(provider, func(t *testing.T) {
 			f := deferredResumeCLIFixture(t, provider)
