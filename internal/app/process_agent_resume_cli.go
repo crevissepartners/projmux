@@ -112,7 +112,9 @@ func (r *processAgentResumeResult) resumeSynchronization(creator *createCommand)
 		}
 		previous := ""
 		if old, ok := records[r.Binding.Pane]; ok {
-			if old.Binding != r.previousBinding {
+			// An earlier try of this takeover may already have written the row.
+			retried := old.Binding == r.Binding && old.Provider == r.owner.Provider
+			if old.Binding != r.previousBinding && !retried {
 				return nil, nil, nil, processhost.ErrStale
 			}
 			previous = old.Binding.Generation

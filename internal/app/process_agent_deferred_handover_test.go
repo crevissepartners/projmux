@@ -1,0 +1,273 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
+	"github.com/crevissepartners/projmux/internal/diagnostics"
+	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+)
+
+// handoverHandle answers Observe for a woken provider that never needed a Wait.
+type handoverHandle struct{ processOwnedHandle }
+
+func (handoverHandle) Observe(processhost.Binding) (processhost.Snapshot, error) {
+	return processhost.Snapshot{State: "starting"}, nil
+}
+
+// handoverFixture is a claim whose provider init proved the conversation: its
+// first peer is the inflight first frame and a second one still waits.
+type handoverFixture struct {
+	t        *testing.T
+	c        *agentCommand
+	claim    *deferredProcessClaim
+	result   processAgentResumeResult
+	store    *messagestore.Store
+	first    messagestore.Record
+	waiting  messagestore.Record
+	released []string
+	state    string
+}
+
+func newHandoverFixture(t *testing.T) *handoverFixture {
+	t.Helper()
+	c, options := deferredClaimFixture(t)
+	claim, err := c.claimDeferredProcessAgent(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = claim.Close() })
+	f := &handoverFixture{t: t, c: c, claim: claim, store: c.messageStore.(*messagestore.Store), state: filepath.Dir(filepath.Dir(c.messagePaths.registryPath))}
+	c.messagePaths.loadRegistry = c.loadRegistry
+	c.rebind = &agentRebinder{}
+	c.messageRelease = func(uid string) error {
+		f.released = append(f.released, uid)
+		return nil
+	}
+	route := deferredMessageRoute(claim.record)
+	now := time.Now().UTC()
+	put := func(ref string, at time.Duration) messagestore.Record {
+		envelope := coremessage.Envelope{Version: coremessage.Version, MessageRef: ref, ConversationRef: ref + "-conversation", Source: route, Target: route, Authority: coremessage.PeerAuthority(), Payload: ref, AcceptedAt: now.Add(at), Deadline: now.Add(time.Hour)}
+		record, _, err := f.store.PutDeferred(envelope, "claude-coordination")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	// Both were accepted in the past: an outcome is never observed before its
+	// acceptance.
+	f.first, f.waiting = put("first-peer", -2*time.Second), put("waiting-peer", -time.Second)
+	if err = claim.markInflight(f.first.Envelope.MessageRef); err != nil {
+		t.Fatal(err)
+	}
+	binding := processSchemaBinding(claim.record.Binding)
+	_, recorder := newProcessOwnerStop(context.Background(), c.messagePaths.registryPath, binding)
+	f.result = processAgentResumeResult{Binding: binding, Handle: handoverHandle{},
+		owner:                   processAgentCreateResult{Binding: binding, Provider: claim.record.Provider, registryPath: c.messagePaths.registryPath, stopRecorder: recorder},
+		deferredSynchronization: &processResumeSynchronization{changed: func(processhost.Snapshot) error { return nil }, controls: func(context.Context) error { return nil }, attention: func() error { return nil }}}
+	// The handle answers the handover only: a stopped provider is judged by the
+	// error, so nothing waits for it.
+	return f
+}
+
+// failAt fails every attempt of one handover step.
+func (f *handoverFixture) failAt(step string, cause error) {
+	f.claim.fault = func(at string) error {
+		if at == step {
+			return cause
+		}
+		return nil
+	}
+}
+
+func (f *handoverFixture) handover() error {
+	f.t.Helper()
+	first := f.first
+	if f.claim.record.Provider != aiModeClaude {
+		f.result.Handle = nil
+	}
+	_, err := f.claim.handover(context.Background(), &first, f.result)
+	return err
+}
+
+func (f *handoverFixture) record(ref string) messagestore.Record {
+	f.t.Helper()
+	record, found, err := f.store.Get(ref)
+	if err != nil || !found {
+		f.t.Fatal("record is gone", ref, err)
+	}
+	return record
+}
+
+// steps lists the handover steps the journal recorded as failed.
+func (f *handoverFixture) steps() []string {
+	f.t.Helper()
+	events, err := diagnostics.NewStore(filepath.Join(f.state, diagnostics.LogDirName, diagnostics.LogFileName)).Read()
+	if err != nil {
+		return nil
+	}
+	var steps []string
+	for _, event := range events {
+		if event.Code == "sleep.handover-failed" {
+			steps = append(steps, event.Disposition)
+		}
+	}
+	return steps
+}
+
+// handedOver requires that the waiting peer now waits for the ordinary release
+// of the woken generation, and that the claim will not send it.
+func (f *handoverFixture) handedOver() {
+	f.t.Helper()
+	record := f.record(f.waiting.Envelope.MessageRef)
+	if record.Delivery.State != coremessage.StateHeld || record.Delivery.Reason != claudeHoldReasonTurnActive || record.HandoffObserved {
+		f.t.Fatalf("waiting peer: %+v", record.Delivery)
+	}
+	if held, err := f.claim.held(); err != nil || len(held) != 0 {
+		f.t.Fatal("the claim still holds", held, err)
+	}
+	if !slices.Equal(f.released, []string{f.claim.record.Agent}) {
+		f.t.Fatal("ordinary release was not started once:", f.released)
+	}
+}
+
+// A file or store step that keeps failing after delivery leaves the woken
+// provider running and names itself in the journal.
+func TestProcessWakeHandoverKeepsTheProviderWhenAStoreStepFails(t *testing.T) {
+	for _, step := range []string{"deliver", "clear-inflight", "settle-input", "close-claim"} {
+		t.Run(step, func(t *testing.T) {
+			f := newHandoverFixture(t)
+			// Nothing else waits, so no release is involved.
+			if _, err := f.c.terminalCoordination(f.waiting, coremessage.EventFail, processResumeRefused, false, nil); err != nil {
+				t.Fatal(err)
+			}
+			f.failAt(step, errors.New("store is busy"))
+			if err := f.handover(); err != nil {
+				t.Fatal("the provider was stopped:", err)
+			}
+			if got := f.steps(); !slices.Equal(got, []string{step}) {
+				t.Fatal("journal:", got)
+			}
+			if step == "deliver" && !f.record(f.first.Envelope.MessageRef).HandoffObserved {
+				t.Fatal("an undelivered record would expire as never handed off")
+			}
+		})
+	}
+}
+
+// A release step that fails leaves the provider running and hands what still
+// waits to the ordinary release. The record that was inflight is not sent again.
+func TestProcessWakeHandoverHandsHeldPeersToTheOrdinaryRelease(t *testing.T) {
+	for _, step := range []string{"hold-late", "release-lock", "observe", "record-snapshot", "read-registry", "session-snapshot", "target-route"} {
+		t.Run(step, func(t *testing.T) {
+			f := newHandoverFixture(t)
+			cause := errors.New("store is busy")
+			if step == "target-route" {
+				cause = errors.New("lease-peer-mismatch")
+			}
+			f.failAt(step, cause)
+			if err := f.handover(); err != nil {
+				t.Fatal("the provider was stopped:", err)
+			}
+			f.handedOver()
+			if got := f.steps(); !slices.Equal(got, []string{step}) {
+				t.Fatal("journal:", got)
+			}
+		})
+	}
+}
+
+// A release that could have written a record never hands it over again.
+func TestProcessWakeHandoverNeverHandsOverTheInflightPeer(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.claim.fault = func(at string) error {
+		if at != "target-route" {
+			return nil
+		}
+		if err := f.claim.markInflight(f.waiting.Envelope.MessageRef); err != nil {
+			t.Error(err)
+		}
+		return errors.New("release failed after a possible write")
+	}
+	if err := f.handover(); err != nil {
+		t.Fatal("the provider was stopped:", err)
+	}
+	if record := f.record(f.waiting.Envelope.MessageRef); !record.Delivery.State.Terminal() || !record.Delivery.OutcomeUnknown {
+		t.Fatalf("inflight peer: %+v", record.Delivery)
+	}
+	if len(f.released) != 0 {
+		t.Fatal("released with nothing to release")
+	}
+}
+
+// A stale generation ends what waits and leaves the Wait to judge the provider.
+func TestProcessWakeHandoverEndsHeldPeersOfAStaleGeneration(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.failAt("session-snapshot", processhost.ErrStale)
+	if err := f.handover(); err != nil {
+		t.Fatal("the provider was stopped:", err)
+	}
+	if record := f.record(f.waiting.Envelope.MessageRef); record.Delivery.State != coremessage.StateStale || record.Delivery.Reason != "stale-binding" {
+		t.Fatalf("waiting peer: %+v", record.Delivery)
+	}
+}
+
+// Without its synchronization an owner cannot show what the provider asks, so
+// it still stops the provider, and says so to the waiting sender.
+func TestProcessWakeHandoverStopsWithoutSynchronization(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.failAt("synchronization", errors.New("attention store is broken"))
+	if err := f.handover(); err == nil {
+		t.Fatal("kept a provider nobody can answer")
+	}
+	if record := f.record(f.waiting.Envelope.MessageRef); record.Delivery.State != coremessage.StateFailed || record.Delivery.Reason != processResumeRefused {
+		t.Fatalf("waiting peer: %+v", record.Delivery)
+	}
+	if got := f.steps(); !slices.Equal(got, []string{"synchronization"}) {
+		t.Fatal("journal:", got)
+	}
+}
+
+// A takeover tried again finds the attention row its earlier try wrote.
+func TestProcessWakeSynchronizationAcceptsItsOwnAttentionRow(t *testing.T) {
+	f := newHandoverFixture(t)
+	if err := newProcessAttentionStore(f.state).activate(f.result.Binding, aiModeClaude, ""); err != nil {
+		t.Fatal(err)
+	}
+	result := f.result
+	result.deferredSynchronization = nil
+	result.previousBinding = f.result.Binding
+	result.previousBinding.Generation = "earlier"
+	// The fixture's handle is no real one, so the control after the row fails.
+	_, _, _, err := result.resumeSynchronization(&createCommand{})
+	if err == nil || errors.Is(err, processhost.ErrStale) {
+		t.Fatal("its own row was taken for another generation's:", err)
+	}
+}
+
+// Codex has no ordinary release: a failed step stops its provider as before and
+// only the journal is new.
+func TestProcessWakeHandoverStopsCodexAsBefore(t *testing.T) {
+	f := newHandoverFixture(t)
+	// The claim file and the claimant agree on the provider.
+	f.claim.record.Provider = aiModeCodex
+	if err := writeDeferredClaim(f.claim.path, f.claim.record); err != nil {
+		t.Fatal(err)
+	}
+	f.failAt("settle-input", errors.New("store is busy"))
+	if err := f.handover(); err == nil {
+		t.Fatal("Codex behavior changed")
+	}
+	if record := f.record(f.waiting.Envelope.MessageRef); record.Delivery.State != coremessage.StateHeld || record.Delivery.Reason != deferredHoldReason || len(f.released) != 0 {
+		t.Fatalf("waiting peer: %+v released %v", record.Delivery, f.released)
+	}
+	if got := f.steps(); !slices.Equal(got, []string{"settle-input"}) {
+		t.Fatal("journal:", got)
+	}
+}

@@ -570,6 +570,15 @@ code `sleep.asleep`, `sleep.woken` or `sleep.failed`, carrying only `agent_uid`
 and `pane_uid`, plus `disposition: forced-stop` on a `sleep.asleep` whose
 provider had to be killed.
 
+Waking takes several more steps after the provider has the first message. A
+Claude Agent is not stopped when one of them fails: a file or store step is
+retried, and messages still waiting are handed to the ordinary held-message
+release. The exception is the step that lets the owner show the provider's
+questions and approvals: without it the provider is stopped, the waiting
+messages fail and one notification is pushed. Each failed step is recorded as
+`sleep.handover-failed` with the step's name in `disposition`, for Codex too,
+whose takeover still stops the provider on any failed step.
+
 ## Waiting to resume on a peer message
 
 An Offline Agent with a recorded resumable conversation can have one claimant,

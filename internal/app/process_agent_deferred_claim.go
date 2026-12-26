@@ -29,6 +29,15 @@ type deferredProcessClaim struct {
 	// slept marks, in memory only, a claim an idle owner put itself to sleep
 	// behind: it also holds late records of its retired route.
 	slept bool
+	// fault fails one handover step in a test; it is nil in the product.
+	fault func(step string) error
+}
+
+func (claim *deferredProcessClaim) faultAt(step string) error {
+	if claim.fault == nil {
+		return nil
+	}
+	return claim.fault(step)
 }
 
 func (c *agentCommand) deferredClaimPath(uid string) string {
@@ -169,6 +178,35 @@ func (claim *deferredProcessClaim) Close() error {
 		return err
 	}
 	return os.Remove(claim.path)
+}
+
+// closeLeftoverClaim removes a claim file this process left behind for an
+// earlier generation, when closing it failed after a wake. Such a file is live
+// for as long as its owner, so the claim of a sleep would be refused by it
+// after the provider had stopped. It reports false while the file remains.
+func (c *agentCommand) closeLeftoverClaim(binding processhost.Binding) bool {
+	path := c.deferredClaimPath(binding.Agent)
+	if path == "" {
+		return true
+	}
+	record, err := readDeferredClaim(path)
+	if err != nil {
+		return false
+	}
+	if record.Nonce == "" {
+		return true
+	}
+	identity, _, err := localipc.Process(os.Getpid())
+	if err != nil {
+		return false
+	}
+	// Another claimant's file is for claim admission to judge, and a file of
+	// this generation is the waiting claim itself.
+	if record.Process != identity || record.Binding == metadataProcessBinding(binding) {
+		return true
+	}
+	claim := &deferredProcessClaim{command: c, path: path, record: record}
+	return claim.settleInflight() == "" && claim.Close() == nil
 }
 
 // Explicit reply acceptance runs under the producer's target claim guard.
