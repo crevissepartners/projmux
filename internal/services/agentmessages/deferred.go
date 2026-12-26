@@ -117,17 +117,19 @@ func runsOutsideProvider(registry coremetadata.Registry, uid string) bool {
 }
 
 // passDispatch waits for the dispatch lock of a headless Claude target and
-// frees it at once. It reports false for any other target and when the lock
-// could not be had, which keeps the refusal the caller already has.
+// frees it at once. It reports false for any other target, for one whose lock
+// was never taken and when the lock could not be had, which keeps the refusal
+// the caller already has.
 func (s Service) passDispatch(ctx context.Context, registry coremetadata.Registry, target coremetadata.Agent) bool {
 	pane, ambiguous := runtime.ProcessAgentPane(registry, target.Metadata.UID)
 	if ambiguous || pane == nil || pane.Status.ProcessSession == nil || target.Spec.Provider != "claude" {
 		return false
 	}
 	locker, ok := s.Store.(interface {
+		HasTargetDispatch(string) bool
 		LockTargetDispatchContext(context.Context, string, time.Duration) (func(), error)
 	})
-	if !ok {
+	if !ok || !locker.HasTargetDispatch(target.Metadata.UID) {
 		return false
 	}
 	unlock, err := locker.LockTargetDispatchContext(ctx, target.Metadata.UID, 30*time.Second)

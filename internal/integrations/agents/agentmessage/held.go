@@ -77,6 +77,18 @@ func (s *Store) LockTargetDispatch(agentUID string, wait time.Duration) (func(),
 	return s.lockTarget("dispatch", agentUID, wait)
 }
 
+// HasTargetDispatch reports whether the target's dispatch lock was ever taken.
+// Without the lock file nobody holds it, and asking creates nothing.
+func (s *Store) HasTargetDispatch(agentUID string) bool {
+	_, err := os.Stat(s.targetLockPath("dispatch", agentUID))
+	return err == nil
+}
+
+func (s *Store) targetLockPath(kind, agentUID string) string {
+	digest := sha256.Sum256([]byte(agentUID))
+	return filepath.Join(filepath.Dir(s.path), fmt.Sprintf("%s-%x.flock", kind, digest[:12]))
+}
+
 // targetLocks orders holders of one per-target lock inside this process. The
 // flock orders processes but gives in-process holders no memory ordering, so a
 // holder takes this mutex first, keyed by the lock file path.
@@ -106,8 +118,7 @@ func (s *Store) lockTargetContext(ctx context.Context, kind, agentUID string, wa
 	if err := localstate.EnsurePrivateDir(dir); err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256([]byte(agentUID))
-	path := filepath.Join(dir, fmt.Sprintf("%s-%x.flock", kind, digest[:12]))
+	path := s.targetLockPath(kind, agentUID)
 	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, localstate.PrivateFileMode) // #nosec G304 -- private store sibling named by a digest.
 	if err != nil {
 		return nil, err

@@ -56,7 +56,17 @@ func newTransitionSend(t *testing.T) *transitionSend {
 		}
 		return a.Clone(), nil
 	}
-	f.service = Service{Store: store.NewStore(t.TempDir()),
+	// An owner putting an Agent to sleep holds its dispatch lock, so these
+	// Agents have one.
+	disk := store.NewStore(t.TempDir())
+	for _, uid := range []string{"agent-original", "agent-new"} {
+		unlock, err := disk.LockTargetDispatch(uid, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlock()
+	}
+	f.service = Service{Store: disk,
 		LoadRegistry:  func() (metadata.Registry, error) { return f.registry, nil },
 		ResolveSource: resolve, ResolveAgent: resolve,
 		RequireCapability:  func(string, metadata.Agent) error { return nil },
@@ -115,6 +125,24 @@ func TestOwnNoticeDuringATransitionWaitsForTheClaim(t *testing.T) {
 			t.Fatalf("sender below the provider: judged %v, err %v", f.judged, err)
 		case !hook && (err != nil || len(f.judged) != 2):
 			t.Fatalf("detached sender: judged %v, err %v", f.judged, err)
+		}
+	}
+}
+
+// A send refused for an Agent nobody ever put to sleep, to itself or from
+// another, leaves nothing behind.
+func TestRefusedSendToAnAgentNeverPutToSleepCreatesNothing(t *testing.T) {
+	for _, source := range []string{"uid:agent-source", "uid:agent-original"} {
+		dir := t.TempDir()
+		f := newTransitionSend(t)
+		f.service.Store, f.claimFrom = store.NewStore(dir), 99
+		if source == "uid:agent-original" {
+			f.sourceRoutes = 0
+		}
+		err := f.send(source, "uid:agent-original")
+		created, readErr := os.ReadDir(dir)
+		if err == nil || len(f.judged) != 1 || readErr != nil || len(created) != 0 {
+			t.Fatalf("source %s: judged %v, created %v, err %v %v", source, f.judged, created, err, readErr)
 		}
 	}
 }
