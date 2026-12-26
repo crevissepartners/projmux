@@ -1191,6 +1191,63 @@ func TestDeferredClaimUserFirstFrameGoPathActualCLI(t *testing.T) {
 	}
 }
 
+// A person's input to a waiting Codex Agent starts it once, as that person's
+// own text: a /goal input registers the goal.
+func TestDeferredCodexUserInputActualCLI(t *testing.T) {
+	for _, tc := range []struct{ name, text, objective string }{
+		{"text", "literal user input\nwith a newline", ""},
+		{"goal", "/goal keep the tests green", "keep the tests green"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := deferredResumeCLIFixture(t, aiModeCodex)
+			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+			defer cancel()
+			first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeCodex, "--profile", "none", "--model", "stub-model", "--effort", "low", "--", "first task"))
+			awaitProcessConversationConfirmed(t, ctx, f, first.ref)
+			first.shutdown(t)
+			run := startDeferredCLIClaim(t, ctx, f, first.ref)
+			out, err := exec.CommandContext(ctx, f.binary, "agent", "turn", "start", first.ref, "--", tc.text).CombinedOutput()
+			if err != nil || !bytes.Contains(out, []byte("runtime=process")) {
+				t.Fatalf("user input: %v %s", err, out)
+			}
+			run.finish(t)
+			raw, err := os.ReadFile(f.trace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			turns, wrapped := 0, bytes.Contains(raw, []byte("projmux-coordination"))
+			var objectives []string
+			for line := range bytes.SplitSeq(bytes.TrimSpace(raw), []byte("\n")) {
+				var frame struct {
+					Method string `json:"method"`
+					Params struct {
+						Objective string `json:"objective"`
+						Input     []struct {
+							Text string `json:"text"`
+						} `json:"input"`
+					} `json:"params"`
+				}
+				if err := json.Unmarshal(line, &frame); err != nil {
+					t.Fatal(err)
+				}
+				switch {
+				case frame.Method == "turn/start" && len(frame.Params.Input) == 1 && frame.Params.Input[0].Text == tc.text:
+					turns++
+				case frame.Method == "thread/goal/set":
+					objectives = append(objectives, frame.Params.Objective)
+				}
+			}
+			want := 0
+			if tc.objective != "" {
+				want = 1
+			}
+			if turns != 1 || wrapped || len(objectives) != want || want == 1 && objectives[0] != tc.objective {
+				t.Fatalf("turns=%d wrapped=%t goals=%q", turns, wrapped, objectives)
+			}
+		})
+	}
+}
+
 func TestDeferredClaimIdleCPUActualCLI(t *testing.T) {
 	f := deferredResumeCLIFixture(t, aiModeClaude)
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)

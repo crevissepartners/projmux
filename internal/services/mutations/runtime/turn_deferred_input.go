@@ -132,7 +132,7 @@ func (a DeferredUserAdmission) Accept(uid, text string, claim DeferredClaimRecor
 	if err != nil {
 		return nil, err
 	}
-	if ProcessResumeCandidateToken(registry, uid) != "" || claim.Provider != processProviderClaude || !DeferredClaimMatches(claim, registry, uid) {
+	if ProcessResumeCandidateToken(registry, uid) != "" || !TakesDeferredInput(claim.Provider) || !DeferredClaimMatches(claim, registry, uid) {
 		return nil, ErrDeferredInputTarget
 	}
 	caller, _, err := localipc.Process(os.Getpid())

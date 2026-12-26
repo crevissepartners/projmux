@@ -121,6 +121,10 @@ question channel or central answering setting says, because there is no
 provider screen to answer them on. They appear in `projmux attention list` and
 as notifications until answered.
 
+A Codex Agent that waits after `agent resume --wait-for-peer` also takes `agent
+turn start`: the text resumes its conversation once, as your own text, so a
+`/goal <objective>` input registers that goal.
+
 A Codex Agent runs one turn at a time. A turn start while another turn or
 message is still in progress is refused with `process admission capacity
 exhausted` and exit status 1; wait for the turn to finish, or interrupt it,

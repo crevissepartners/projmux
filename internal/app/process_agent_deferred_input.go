@@ -62,7 +62,7 @@ func (c *agentCommand) closeDeferredInput(claim deferredClaimRecord) error {
 // user-first semantics; it defeats an unsubmitted CLI slot without submitting
 // that slot too. An active mailbox handoff can only be consumed by its owner.
 func (c *agentCommand) admitDeferredInput(claim *deferredProcessClaim) error {
-	if claim == nil || claim.record.Provider != aiModeClaude {
+	if claim == nil || !mutationruntime.TakesDeferredInput(claim.record.Provider) {
 		return nil
 	}
 	input, err := c.readDeferredInput(claim.record.Agent)
@@ -108,7 +108,7 @@ func (c *agentCommand) settleDeferredInput(claim *deferredProcessClaim, success,
 // No new socket or daemon is involved. WaitPeer also checks this bounded slot;
 // only this method enters its inflight state while holding the claim mutex.
 func (claim *deferredProcessClaim) resumeDeferredInput(ctx context.Context) (processAgentResumeResult, bool, error) {
-	if claim.record.Provider != aiModeClaude {
+	if !mutationruntime.TakesDeferredInput(claim.record.Provider) {
 		return processAgentResumeResult{}, false, nil
 	}
 	if !claim.mu.TryLock() {

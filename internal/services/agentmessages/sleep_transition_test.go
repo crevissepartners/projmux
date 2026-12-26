@@ -217,6 +217,45 @@ func TestGivingUpOnTheDispatchLockLeavesAHeldRecord(t *testing.T) {
 	}
 }
 
+// A Codex send goes through the dispatch lock too: nothing is pushed for a
+// record the owner took over, or while the owner still holds the lock.
+func TestCodexSendDoesNotPushIntoASleepingTarget(t *testing.T) {
+	for _, mode := range []string{"held by the owner", "owner holds the lock"} {
+		t.Run(mode, func(t *testing.T) {
+			s, r := receiptFixture(t)
+			disk := s.Store.(interface {
+				HoldUnsubmitted(message.Route, string, time.Time) error
+				LockTargetDispatch(string, time.Duration) (func(), error)
+			})
+			target := metadata.Agent{Metadata: metadata.ObjectMeta{UID: r.Envelope.Target.AgentUID}}
+			target.Spec.Provider = "codex"
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if mode == "owner holds the lock" {
+				unlock, err := disk.LockTargetDispatch(target.Metadata.UID, time.Second)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unlock()
+				ctx, cancel = context.WithTimeout(context.Background(), 20*time.Millisecond)
+				defer cancel()
+			}
+			if err := disk.HoldUnsubmitted(r.Envelope.Target, "target-awaiting-resume", s.clock()); err != nil {
+				t.Fatal(err)
+			}
+			pushes := 0
+			push := func(context.Context, store.Record, metadata.Agent, metadata.AgentRouteRef, message.Envelope) (store.Record, error) {
+				pushes++
+				return r, nil
+			}
+			got, err := s.DeliverOrHold(ctx, r, target, metadata.AgentRouteRef{}, r.Envelope, push, func() error { return nil })
+			if pushes != 0 || got.Delivery.State != message.StateHeld || (err != nil && !errors.Is(err, context.DeadlineExceeded)) {
+				t.Fatalf("pushes %d, returned %+v, %v", pushes, got.Delivery, err)
+			}
+		})
+	}
+}
+
 // A send refused for an Agent nobody ever put to sleep, to itself or from
 // another, leaves nothing behind.
 func TestRefusedSendToAnAgentNeverPutToSleepCreatesNothing(t *testing.T) {
