@@ -38,6 +38,7 @@ func unregisterCLI(t *testing.T, state string, refs []string, dry, confirm bool)
 	err := (&unregisterCommand{delete: c}).Run(args, &out, &stderr)
 	return out.String(), stderr.String(), err
 }
+
 // normalizeDeletionRows removes what differs between a CLI record and an SDK
 // record of one deletion by design. Of actor, that is only actor.basis: the CLI
 // judged its caller and found no Agent above it ("no-agent-ancestor"), and the
