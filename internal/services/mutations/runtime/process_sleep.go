@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -42,13 +43,32 @@ func (d *ProcessAgentDeleter) afterSleeps(registry coremetadata.Registry, plan D
 	stopper := ProcessAgentStopper{RegistryPath: d.RegistryPath, Load: d.Load, ReadIdentity: d.ReadIdentity}
 	ctx, cancel := context.WithTimeout(context.Background(), ProcessAgentStopTimeout)
 	defer cancel()
-	for _, uid := range plan.Uids() {
+	for _, uid := range agentsUnder(registry, plan.Uids()) {
 		var err error
 		if registry, err = stopper.awaitSleep(ctx, registry, uid); err != nil {
 			return registry, err
 		}
 	}
 	return registry, nil
+}
+
+// agentsUnder lists the Agents a delete of uids reaches: one named itself, or
+// through its Pane, Window or Project.
+func agentsUnder(registry coremetadata.Registry, uids []string) []string {
+	var out []string
+	for _, agent := range registry.Agents {
+		window, pane := agent.Metadata.OwnerUID(), agent.Status.PaneRef
+		project := ""
+		if owner, ok := registry.Window(window); ok {
+			project = owner.Metadata.OwnerUID()
+		}
+		if slices.ContainsFunc(uids, func(uid string) bool {
+			return uid != "" && (uid == agent.Metadata.UID || uid == pane || uid == window || uid == project)
+		}) {
+			out = append(out, agent.Metadata.UID)
+		}
+	}
+	return out
 }
 
 // awaitSleep waits, within ctx, while the Agent is going to sleep and returns

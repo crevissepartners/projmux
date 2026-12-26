@@ -166,7 +166,12 @@ type processOwnedWait struct {
 // of the generation that wakes it.
 func (w processOwnedWait) run(ctx context.Context, end context.CancelFunc, trigger processOwnerTrigger, stderr io.Writer) error {
 	for {
-		next, err := w.runGeneration(ctx, end, trigger, stderr)
+		// Nothing of a retired generation stays referenced while asleep.
+		asleep, err := w.runGeneration(ctx, end, trigger, stderr)
+		if asleep == nil {
+			return err
+		}
+		next, err := asleep.sleep(ctx)
 		if next == nil {
 			return err
 		}
@@ -174,9 +179,9 @@ func (w processOwnedWait) run(ctx context.Context, end context.CancelFunc, trigg
 	}
 }
 
-// runGeneration owns one generation's Wait. A non-nil processOwnedWait is the
-// woken generation that follows a sleep.
-func (w processOwnedWait) runGeneration(ctx context.Context, end context.CancelFunc, trigger processOwnerTrigger, stderr io.Writer) (*processOwnedWait, error) {
+// runGeneration owns one generation's Wait. A non-nil processAsleep is a
+// generation the owner stopped to put to sleep, with the dispatch lock held.
+func (w processOwnedWait) runGeneration(ctx context.Context, end context.CancelFunc, trigger processOwnerTrigger, stderr io.Writer) (*processAsleep, error) {
 	if w.owner.stopRecorder == nil {
 		_, w.owner.stopRecorder = newProcessOwnerStop(ctx, w.owner.registryPath, w.binding)
 	}
@@ -195,10 +200,24 @@ func (w processOwnedWait) runGeneration(ctx context.Context, end context.CancelF
 		}
 		return nil
 	}), w.attention)
-	sleeping := watch != nil && watch.join()
-	if sleeping {
-		// sleep releases it sooner; every failed end releases it here.
-		defer watch.release()
+	var asleep *processAsleep
+	// failed marks an end that leaves a generation stopped for sleep without a
+	// claim; a Stop or the end of this owner is no failure to report.
+	failed := func(cause error) error { return cause }
+	handedOver := false
+	if watch != nil && watch.join() {
+		asleep = &processAsleep{sleeper: sleeper, watch: watch, binding: w.binding, registryPath: w.owner.registryPath, provider: w.owner.Provider, recorder: w.owner.stopRecorder}
+		defer func() {
+			if !handedOver {
+				watch.release()
+			}
+		}()
+		failed = func(cause error) error {
+			if ctx.Err() != nil || asleep.recorder.stopAsked() {
+				return cause
+			}
+			return asleep.failed(cause)
+		}
 	}
 	// A closed authority still closes answer records and projects termination.
 	controlErr := w.controls(context.Background())
@@ -220,12 +239,13 @@ func (w processOwnedWait) runGeneration(ctx context.Context, end context.CancelF
 			}
 		}
 		if w.fail != nil {
-			return nil, w.fail(err)
+			return nil, failed(w.fail(err))
 		}
-		return nil, err
+		return nil, failed(err)
 	}
-	if exit := processWaitExit(snapshot); exit != nil || !sleeping {
-		return nil, exit
+	if exit := processWaitExit(snapshot); exit != nil {
+		return nil, failed(exit)
 	}
-	return sleeper.sleep(ctx, w, watch)
+	handedOver = asleep != nil
+	return asleep, nil
 }

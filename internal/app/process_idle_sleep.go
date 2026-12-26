@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/config"
@@ -59,7 +60,7 @@ func (s *processIdleSleeper) setting() time.Duration {
 	if err != nil {
 		return 0
 	}
-	return after
+	return idleSleepAfterForRegression(after)
 }
 
 func processIdlePeriod(after time.Duration) time.Duration {
@@ -70,6 +71,7 @@ func processIdlePeriod(after time.Duration) time.Duration {
 }
 
 type processIdleHandle interface {
+	IdleReport(processhost.Binding, int) (processhost.IdleReport, error)
 	StopIfIdle(processhost.Binding, int, time.Duration) (processhost.IdleReport, bool, error)
 }
 
@@ -112,13 +114,18 @@ func (s *processIdleSleeper) watch(ctx context.Context, handle processIdleHandle
 // stop asks the host to stop the provider if it is idle, under the dispatch
 // lock. It keeps the lock only when the provider is stopping.
 func (s *processIdleSleeper) stop(w *processIdleWatch, handle processIdleHandle, binding processhost.Binding, after time.Duration) bool {
+	// A provider that is busy or not yet due costs no file read and no lock.
+	report, err := handle.IdleReport(binding, 0)
+	if err != nil || len(report.Blockers) > 0 || report.IdleSince.IsZero() || s.now().Sub(report.IdleSince) < after {
+		return false
+	}
 	locker, ok := s.agents.messageStore.(interface {
 		LockTargetDispatch(string, time.Duration) (func(), error)
 	})
 	store, counts := s.agents.messageStore.(interface {
 		Unsettled(string, time.Time) (int, error)
 	})
-	if !ok || !counts || !s.canWake(binding.Agent) {
+	if !ok || !counts || !s.canWake(binding) {
 		return false
 	}
 	unlock, err := locker.LockTargetDispatch(binding.Agent, processIdleDispatchWait)
@@ -137,26 +144,36 @@ func (s *processIdleSleeper) stop(w *processIdleWatch, handle processIdleHandle,
 	return true
 }
 
-// canWake looks, before the stop, at what would keep a claim from starting the
-// provider again: a provider turned off or one that cannot be resolved. An
-// Agent that could not wake is left running.
-func (s *processIdleSleeper) canWake(uid string) bool {
-	ai, ok := s.agents.ai.(*aiCommand)
-	if !ok {
-		return true
-	}
-	if ai.RequireAgentEnabled(aiModeClaude) != nil {
+// canWake looks, while the provider still runs, at what would keep a claim from
+// starting it again: a conversation that is not confirmed, a transcript that is
+// gone, or a launch that no longer resolves (provider turned off, workspace,
+// profile scope, instructions). An Agent that could not wake is left running.
+func (s *processIdleSleeper) canWake(binding processhost.Binding) bool {
+	if s.agents.loadRegistry == nil {
 		return false
 	}
 	registry, err := s.agents.loadRegistry()
 	if err != nil {
 		return false
 	}
-	agent, found := registry.Agent(uid)
-	if !found {
+	agent, found := registry.Agent(binding.Agent)
+	pane, ambiguous := processResumePane(registry, binding.Agent)
+	if !found || ambiguous || pane == nil {
 		return false
 	}
-	_, err = ai.PlanProcessClaudeCommand(agent.Spec.Workspace, processClaudeLaunchOptions{})
+	record := pane.Status.ProcessSession
+	if record == nil || record.Binding != metadataProcessBinding(binding) || record.SessionID == "" || record.ConnectionID != binding.Operation ||
+		agent.Status.SessionRef.ConversationID() != record.SessionID {
+		return false
+	}
+	info, err := os.Stat(claudeAgentTranscriptPath(*agent))
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	if _, ok := s.agents.ai.(*aiCommand); !ok {
+		return true
+	}
+	_, _, _, err = s.agents.planProcessResume(processResumeCandidate{Agent: agent.Clone(), Pane: pane.Clone(), Record: *record.Clone()}, processAgentResumeOptions{})
 	return err == nil
 }
 
@@ -175,36 +192,58 @@ func (w *processIdleWatch) release() {
 	}
 }
 
-// sleep turns the generation the watch stopped into a waiting claim and waits
-// for the next input. It returns the owned Wait of the woken generation; a nil
-// Wait with a nil error ends the owner normally.
-func (s *processIdleSleeper) sleep(ctx context.Context, stopped processOwnedWait, watch *processIdleWatch) (*processOwnedWait, error) {
-	defer watch.release()
+// processAsleep is what an owner keeps of a generation it put to sleep. It
+// holds no Handle, so the retired generation's buffers are not kept while the
+// owner waits.
+type processAsleep struct {
+	sleeper      *processIdleSleeper
+	watch        *processIdleWatch
+	binding      processhost.Binding
+	registryPath string
+	provider     string
+	recorder     *processOwnerStopRecorder
+}
+
+// failed reports a sleep that left the Agent offline without a claim: it stays
+// resumable, a person is told once and nothing is retried. An Agent deleted
+// meanwhile has nobody to tell about.
+func (a *processAsleep) failed(cause error) error {
+	uid := a.binding.Agent
+	a.recorder.journal.RecordAgentSleep("failed", uid, a.binding.Pane)
+	exists := true
+	if a.sleeper.agents.loadRegistry != nil {
+		if registry, err := a.sleeper.agents.loadRegistry(); err == nil {
+			_, exists = registry.Agent(uid)
+		}
+	}
+	if exists {
+		pushProcessSleepNotice(a.registryPath, a.binding, a.provider, ":sleep")
+	}
+	return fmt.Errorf("agent uid:%s could not go to sleep and is offline; run `projmux agent resume uid:%s`: %w", uid, uid, cause)
+}
+
+// sleep turns the stopped generation into a waiting claim and waits for the
+// next input. It returns the owned Wait of the woken generation; a nil Wait with
+// a nil error ends the owner normally.
+func (a *processAsleep) sleep(ctx context.Context) (*processOwnedWait, error) {
+	defer a.watch.release()
 	// A Stop or the end of this owner that arrived during the stop wins.
-	if ctx.Err() != nil || stopped.owner.stopRecorder.stopAsked() {
+	if ctx.Err() != nil || a.recorder.stopAsked() {
 		return nil, nil
 	}
-	uid, pane := stopped.binding.Agent, stopped.binding.Pane
-	journal := stopped.owner.stopRecorder.journal
-	// The provider is gone: a failure leaves the Agent offline and resumable,
-	// tells a person once and is never retried.
-	failed := func(cause error) error {
-		journal.RecordAgentSleep("failed", uid, pane)
-		pushProcessSleepNotice(stopped.owner.registryPath, stopped.binding, stopped.owner.Provider, ":sleep")
-		return fmt.Errorf("agent uid:%s could not go to sleep and is offline; run `projmux agent resume uid:%s`: %w", uid, uid, cause)
-	}
+	s, uid, pane := a.sleeper, a.binding.Agent, a.binding.Pane
 	claim, err := s.agents.claimDeferredProcessAgent(ctx, processAgentResumeOptions{Agent: selector.Ref{Kind: coremetadata.KindAgent, UID: uid}})
 	if err != nil {
-		return nil, failed(err)
+		return nil, a.failed(err)
 	}
 	claim.slept = true
 	// Messages accepted while the provider stopped are held, in their order,
 	// before a waiting sender can take the lock.
 	if err := claim.holdUnsubmitted(); err != nil {
-		return nil, failed(errors.Join(err, claim.Close()))
+		return nil, a.failed(errors.Join(err, claim.Close()))
 	}
-	journal.RecordAgentSleep("asleep", uid, pane)
-	watch.release()
+	a.recorder.journal.RecordAgentSleep("asleep", uid, pane)
+	a.watch.release()
 	result, err := claim.WaitPeer(ctx)
 	if err != nil {
 		closeErr := claim.Close()
@@ -213,7 +252,7 @@ func (s *processIdleSleeper) sleep(ctx context.Context, stopped processOwnedWait
 		}
 		return nil, errors.Join(err, closeErr)
 	}
-	journal.RecordAgentSleep("woken", uid, pane)
+	a.recorder.journal.RecordAgentSleep("woken", uid, pane)
 	changed, controls, attention, err := result.resumeSynchronization(s.agents.rebind.create)
 	if err != nil {
 		return nil, errors.Join(result.fail(err), claim.Close())

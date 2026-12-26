@@ -592,7 +592,9 @@ While that exact claimant process lives, peer sends are accepted with
 do not resend. The oldest unexpired message becomes the original conversation's
 first frame, retaining its untrusted coordination envelope. The remaining held
 messages follow in acceptance order after each provider turn finishes, within
-their deadlines. Successful receipts become `delivered`. The first receipt
+their deadlines. A send that reached its target just before the claim stood is
+held for it in the same way instead of being pushed, whether a sleeping owner or
+you made the claim. Successful receipts become `delivered`. The first receipt
 retains the retired target generation; subsequent receipts show the resumed
 generation with the same Agent, Pane, provider and conversation incarnation.
 

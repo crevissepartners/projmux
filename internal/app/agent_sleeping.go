@@ -80,6 +80,11 @@ func newAgentClaimLookup(stateDir func() (string, error)) agentClaimLookup {
 		if mutationruntime.DeferredClaimWaiting(record, agent.Spec.Provider, live, match) {
 			return agentClaimWaking
 		}
+		// An owner between its stop and its claim is about to be asleep: no
+		// cleanup may delete on the gap.
+		if mutationruntime.SleepInProgress(store.PathFor(state), registry, uid, mutationruntime.KernelProcessIdentity(nil)) {
+			return agentClaimSleeping
+		}
 		return agentClaimNone
 	}
 }

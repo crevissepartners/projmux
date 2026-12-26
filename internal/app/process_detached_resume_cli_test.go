@@ -216,6 +216,95 @@ func TestDetachedProcessResumeSameConversationCLI(t *testing.T) {
 			legacy.shutdown(t)
 		})
 	}
+	t.Run("claude/idle-sleep", testDetachedClaudeIdleSleepCycles)
+}
+
+// A detached Claude owner puts its idle provider to sleep, wakes it for a peer
+// message and watches the woken generation again. The idle time comes from the
+// tagged regression CLI; the product setting starts at one minute.
+func testDetachedClaudeIdleSleepCycles(t *testing.T) {
+	product := os.Getenv("PMX_TEST_CLAUDE_REGRESSION_CLI")
+	if product == "" {
+		if os.Getenv("PMX_TEST_CLI") != "" {
+			t.Fatal("missing tagged regression CLI; refusing ordinary CLI fallback")
+		}
+		t.Skip("set PMX_TEST_CLAUDE_REGRESSION_CLI to the tagged copied CLI")
+	}
+	t.Setenv("PMX_TEST_CLI", product)
+	f := deferredResumeCLIFixture(t, aiModeClaude)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	args := []string{"--provider", aiModeClaude, "--profile", "none", "--model", "stub-model", "--effort", "low"}
+	first := startResumeCLIInvocation(t, ctx, f, f.args(append(args, "--", "first dialogue")...))
+	awaitDetachedInitialConversation(t, ctx, f, first.ref)
+	first.shutdown(t)
+	old := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+	reg, err := f.store.LoadReadOnly()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _ := reg.Agent(old.Binding.AgentUID)
+	transcript := claudeAgentTranscriptPath(*agent)
+	if transcript == "" {
+		t.Fatal("confirmed conversation names no transcript")
+	}
+	if err = os.MkdirAll(filepath.Dir(transcript), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(transcript, []byte("{}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source := startResumeCLIInvocation(t, ctx, f, f.args(append(args, "--name", "source", "--", "source task")...))
+	awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
+	cleanupDetachedResume(t, f, first.ref)
+	t.Setenv("PMX_TEST_AGENT_IDLE_SLEEP", "2s")
+	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
+
+	claimPath := (&agentCommand{messagePaths: agentMessagePaths{registryPath: f.store.Path()}}).deferredClaimPath(old.Binding.AgentUID)
+	var owner coremetadata.ProcessIdentity
+	retired := old.Binding.Generation
+	asleep := func() {
+		t.Helper()
+		processCLIUntil(t, ctx, func() bool {
+			claim, err := mutationruntime.ReadDeferredClaim(claimPath)
+			if err != nil || !mutationruntime.DeferredClaimLive(claim) || claim.Binding.Generation == retired {
+				return false
+			}
+			if owner == (coremetadata.ProcessIdentity{}) {
+				owner = claim.Process
+			} else if owner != claim.Process {
+				t.Fatalf("another owner sleeps: %+v, first %+v", claim.Process, owner)
+			}
+			retired = claim.Binding.Generation
+			return true
+		})
+	}
+	store := messagestore.NewStore(filepath.Dir(filepath.Dir(f.store.Path())))
+	for cycle := 1; cycle <= 3; cycle++ {
+		asleep()
+		ref := fmt.Sprintf("sleep-%d", cycle)
+		out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", ref, "--", "wake up").CombinedOutput()
+		if err != nil || !bytes.Contains(out, []byte("target-awaiting-resume")) {
+			t.Fatalf("cycle %d send: %v %s", cycle, err, out)
+		}
+		processCLIUntil(t, ctx, func() bool {
+			record, found, err := store.Get(ref)
+			if err != nil || !found {
+				return false
+			}
+			if record.Delivery.State.Terminal() && record.Delivery.State != coremessage.StateDelivered {
+				t.Fatalf("cycle %d message: %+v", cycle, record.Delivery)
+			}
+			return record.Delivery.State == coremessage.StateDelivered
+		})
+	}
+	// The woken generation is watched again.
+	asleep()
+	detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
+	processCLIUntil(t, ctx, func() bool {
+		claim, err := mutationruntime.ReadDeferredClaim(claimPath)
+		return err == nil && !mutationruntime.DeferredClaimLive(claim)
+	})
 }
 
 func TestDetachedProcessResumeClaimStopWithoutChildCLI(t *testing.T) {

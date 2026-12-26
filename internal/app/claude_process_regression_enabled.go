@@ -4,6 +4,7 @@ package app
 
 // This gate is compiled only into the CLI fixture's additional binary. It
 // delays one already-validated response; it cannot replace an admission result.
+// It also lets a fixture shorten a configured idle sleep time.
 import (
 	"bytes"
 	"crypto/sha256"
@@ -19,6 +20,14 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 )
+
+// idleSleepAfterForRegression shortens a configured idle time; off stays off.
+func idleSleepAfterForRegression(after time.Duration) time.Duration {
+	if short, err := time.ParseDuration(os.Getenv("PMX_TEST_AGENT_IDLE_SLEEP")); err == nil && short > 0 && after > 0 {
+		return short
+	}
+	return after
+}
 
 type claudeRegressionArm struct {
 	Digest       string

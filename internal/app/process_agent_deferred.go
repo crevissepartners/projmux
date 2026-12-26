@@ -53,9 +53,6 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 		if result, handled, err := claim.resumeDeferredInput(ctx); handled || err != nil {
 			return result, err
 		}
-		if err := claim.holdLate(processIdleDispatchWait); err != nil {
-			return processAgentResumeResult{}, err
-		}
 		held, err := claim.held()
 		if err != nil {
 			return processAgentResumeResult{}, err

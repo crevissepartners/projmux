@@ -2,11 +2,17 @@ package app
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/config"
+	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
+	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"github.com/crevissepartners/projmux/internal/services/agentmessages"
 )
 
 type idleSleepCall struct {
@@ -14,36 +20,57 @@ type idleSleepCall struct {
 	after time.Duration
 }
 
-// idleSleepHandle answers each StopIfIdle from stop and reports the call.
+// idleSleepHandle reports report to each look, answers each StopIfIdle from
+// stop and reports the call. A test changes report only between rounds.
 type idleSleepHandle struct {
-	stop  chan bool
-	calls chan idleSleepCall
+	report processhost.IdleReport
+	stop   chan bool
+	calls  chan idleSleepCall
 }
 
-func (h idleSleepHandle) StopIfIdle(_ processhost.Binding, held int, after time.Duration) (processhost.IdleReport, bool, error) {
+func (h *idleSleepHandle) IdleReport(processhost.Binding, int) (processhost.IdleReport, error) {
+	return h.report, nil
+}
+
+func (h *idleSleepHandle) StopIfIdle(_ processhost.Binding, held int, after time.Duration) (processhost.IdleReport, bool, error) {
 	h.calls <- idleSleepCall{held, after}
 	return processhost.IdleReport{}, <-h.stop, nil
 }
 
+// idleSleepFixture drives one idle watch of an Agent that could wake: its
+// conversation is confirmed and its transcript is there.
 type idleSleepFixture struct {
-	t       *testing.T
-	sleeper *processIdleSleeper
-	store   agentMessageStore
-	paths   config.Paths
-	handle  idleSleepHandle
-	round   chan time.Time
-	waiting chan time.Duration
-	now     time.Time
-	step    time.Duration
+	t          *testing.T
+	sleeper    *processIdleSleeper
+	store      agentMessageStore
+	paths      config.Paths
+	handle     *idleSleepHandle
+	registry   coremetadata.Registry
+	binding    processhost.Binding
+	transcript string
+	round      chan time.Time
+	waiting    chan time.Duration
+	now        time.Time
+	step       time.Duration
 }
 
 func newIdleSleepFixture(t *testing.T) *idleSleepFixture {
 	t.Helper()
 	f := &idleSleepFixture{t: t, paths: config.Paths{ConfigDir: t.TempDir(), StateDir: t.TempDir()},
-		handle: idleSleepHandle{stop: make(chan bool, 1), calls: make(chan idleSleepCall, 1)},
-		round:  make(chan time.Time), waiting: make(chan time.Duration), now: time.Now()}
+		registry: processResumeQueryFixture(t), round: make(chan time.Time), waiting: make(chan time.Duration), now: time.Now()}
+	f.handle = &idleSleepHandle{report: processhost.IdleReport{IdleSince: f.now.Add(-time.Hour)}, stop: make(chan bool, 1), calls: make(chan idleSleepCall, 1)}
+	candidate := listResumableProcessAgents(f.registry, processResumeFilter{})[0]
+	b := candidate.Record.Binding
+	f.binding = processhost.Binding{Host: b.HostInstanceID, Project: b.ProjectUID, Window: b.WindowUID, Agent: b.AgentUID, Pane: b.PaneUID, Generation: b.Generation, Operation: b.OperationID}
+	f.transcript = filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(f.transcript, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agent, _ := f.registry.Agent(f.binding.Agent)
+	agent.Status.SessionRef = &coremetadata.AgentSessionRef{Provider: "claude", ObservedAt: f.now, Claude: &coremetadata.ClaudeSessionRef{SessionID: candidate.Record.SessionID, TranscriptPath: f.transcript}}
 	f.store = newAgentMessageStore(f.paths.StateDir)
-	agents := &agentCommand{messageStore: f.store, controlPaths: func() (config.Paths, error) { return f.paths, nil }}
+	agents := &agentCommand{messageStore: f.store, controlPaths: func() (config.Paths, error) { return f.paths, nil },
+		loadRegistry: func() (coremetadata.Registry, error) { return f.registry.Clone(), nil }}
 	f.sleeper = newProcessIdleSleeper(agents)
 	f.sleeper.now = func() time.Time { return f.now }
 	f.sleeper.wall = func() time.Time { return f.now.Round(0).Add(f.step) }
@@ -86,25 +113,34 @@ func (f *idleSleepFixture) locked(uid string) bool {
 	return false
 }
 
-func TestProcessIdleWatchFollowsTheSettingAndTheDispatchLock(t *testing.T) {
-	f := newIdleSleepFixture(t)
-	binding := processhost.Binding{Agent: "agent-idle"}
-	f.set(0)
-	w := f.sleeper.watch(context.Background(), f.handle, binding)
-	<-f.waiting
+// notAsked runs one round and requires that it neither asked the provider to
+// stop nor kept the dispatch lock.
+func (f *idleSleepFixture) notAsked(why string) {
+	f.t.Helper()
 	f.tick()
 	select {
 	case call := <-f.handle.calls:
-		t.Fatalf("asked to stop while off: %+v", call)
+		f.t.Fatalf("%s: asked to stop: %+v", why, call)
 	default:
 	}
+	if f.locked(f.binding.Agent) {
+		f.t.Fatalf("%s: kept the dispatch lock", why)
+	}
+}
+
+func TestProcessIdleWatchFollowsTheSettingAndTheDispatchLock(t *testing.T) {
+	f := newIdleSleepFixture(t)
+	f.set(0)
+	w := f.sleeper.watch(context.Background(), f.handle, f.binding)
+	<-f.waiting
+	f.notAsked("off")
 
 	// The setting is read again each round, and a sender holding the dispatch
 	// lock puts the look off.
 	f.set(5 * time.Minute)
 	unlock, err := f.store.(interface {
 		LockTargetDispatch(string, time.Duration) (func(), error)
-	}).LockTargetDispatch(binding.Agent, time.Second)
+	}).LockTargetDispatch(f.binding.Agent, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,36 +154,113 @@ func TestProcessIdleWatchFollowsTheSettingAndTheDispatchLock(t *testing.T) {
 	}
 	unlock()
 
-	// A busy provider keeps running and gives the lock back.
+	// A provider that is busy gives the lock back.
 	f.handle.stop <- false
 	f.tick()
 	if call := <-f.handle.calls; call != (idleSleepCall{0, 5 * time.Minute}) {
 		t.Fatalf("call = %+v", call)
 	}
-	if f.locked(binding.Agent) {
+	if f.locked(f.binding.Agent) {
 		t.Fatal("kept the dispatch lock of a running provider")
 	}
 
 	// A wall clock jump adds no quiet time.
 	f.step = time.Hour
-	f.tick()
-	select {
-	case call := <-f.handle.calls:
-		t.Fatalf("asked to stop after a clock jump: %+v", call)
-	default:
-	}
+	f.notAsked("clock jump")
 
 	// A stop keeps the lock until it is released, and ends the watch.
 	f.handle.stop <- true
 	f.round <- f.now
 	<-f.handle.calls
 	<-w.done
-	if !w.join() || !f.locked(binding.Agent) {
+	if !w.join() || !f.locked(f.binding.Agent) {
 		t.Fatal("a stopped provider must keep the dispatch lock")
 	}
 	w.release()
 	w.release()
-	if f.locked(binding.Agent) {
+	if f.locked(f.binding.Agent) {
 		t.Fatal("release kept the dispatch lock")
+	}
+}
+
+// A provider is not stopped while it has a reason to stay, or while nothing
+// could start it again.
+func TestProcessIdleWatchKeepsAProviderThatIsNotDueOrCouldNotWake(t *testing.T) {
+	f := newIdleSleepFixture(t)
+	f.set(5 * time.Minute)
+	w := f.sleeper.watch(context.Background(), f.handle, f.binding)
+	<-f.waiting
+
+	due := f.handle.report
+	f.handle.report = processhost.IdleReport{IdleSince: f.now.Add(-time.Minute)}
+	f.notAsked("not due")
+	f.handle.report = processhost.IdleReport{IdleSince: due.IdleSince, Blockers: make([]processhost.SleepBlocker, 1)}
+	f.notAsked("blocked")
+	f.handle.report = due
+
+	agent, _ := f.registry.Agent(f.binding.Agent)
+	confirmed := agent.Status.SessionRef
+	agent.Status.SessionRef = nil
+	f.notAsked("unconfirmed conversation")
+	other := confirmed.Clone()
+	other.Claude.SessionID = "another-session"
+	agent.Status.SessionRef = other
+	f.notAsked("another conversation")
+	agent.Status.SessionRef = confirmed
+	if err := os.Remove(f.transcript); err != nil {
+		t.Fatal(err)
+	}
+	f.notAsked("transcript gone")
+	if w.join() {
+		t.Fatal("stopped a provider that could not wake")
+	}
+}
+
+// A message accepted before the claim stood and one sent right after it are
+// held for the claim in their order. A claim a person made takes the second one
+// the same way.
+func TestProcessSleepClaimHoldsMessagesInAcceptanceOrder(t *testing.T) {
+	c, options := deferredClaimFixture(t)
+	claim, err := c.claimDeferredProcessAgent(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer claim.Close()
+	store := c.messageStore.(*messagestore.Store)
+	route := deferredMessageRoute(claim.record)
+	source := route
+	source.AgentUID, source.PaneUID = "source-agent", "source-pane"
+	now := time.Now().UTC()
+	accept := func(ref string) messagestore.Record {
+		t.Helper()
+		record, _, err := store.PutAccepted(coremessage.Envelope{Version: coremessage.Version, MessageRef: ref, ConversationRef: "sleep-order", Source: source, Target: route, Authority: coremessage.PeerAuthority(), Payload: ref, AcceptedAt: now, Deadline: now.Add(time.Minute)}, "claude-coordination")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	accept("before-claim")
+	if err := claim.holdUnsubmitted(); err != nil {
+		t.Fatal(err)
+	}
+	after := accept("after-claim")
+	registry, err := c.loadRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _ := registry.Agent(claim.record.Agent)
+	service := agentmessages.Service{Store: store, RegistryPath: c.messagePaths.registryPath, LoadRegistry: c.loadRegistry}
+	result, err := service.DeliverOrHold(context.Background(), after, *target, coremetadata.AgentRouteRef{}, after.Envelope,
+		func(context.Context, messagestore.Record, coremetadata.Agent, coremetadata.AgentRouteRef, coremessage.Envelope) (messagestore.Record, error) {
+			t.Fatal("pushed a message of a sleeping Agent")
+			return messagestore.Record{}, nil
+		},
+		func() error { t.Fatal("ordinary release started for a claim's message"); return nil })
+	if err != nil || result.Delivery.State != coremessage.StateHeld {
+		t.Fatalf("result = %+v, %v", result.Delivery, err)
+	}
+	held, err := claim.held()
+	if err != nil || len(held) != 2 || held[0].Envelope.MessageRef != "before-claim" || held[1].Envelope.MessageRef != "after-claim" {
+		t.Fatalf("held = %+v, %v", held, err)
 	}
 }

@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,6 +13,21 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
+
+// A Window or Project delete waits for the sleeping Agents it holds, although
+// its plan names only the root.
+func TestAgentsUnderReachesEveryDeleteRoot(t *testing.T) {
+	reg, agent, pane := stopFixture()
+	reg.Windows = []m.Window{{Metadata: m.ObjectMeta{UID: "window", OwnerRef: &m.OwnerRef{Kind: m.KindProject, UID: "project"}}}}
+	for _, uid := range []string{agent.Metadata.UID, pane.Metadata.UID, "window", "project"} {
+		if got := agentsUnder(reg, []string{uid}); !slices.Equal(got, []string{agent.Metadata.UID}) {
+			t.Fatalf("delete of %s reaches %v", uid, got)
+		}
+	}
+	if got := agentsUnder(reg, []string{"another-window"}); len(got) != 0 {
+		t.Fatalf("unrelated delete reaches %v", got)
+	}
+}
 
 // A sleep is in progress only while the recorded Wait's owner still runs and
 // the dispatch lock is held: neither a send nor a long-lived owner alone is one.
@@ -42,6 +59,25 @@ func TestSleepInProgressNeedsTheOwnerAndTheDispatchLock(t *testing.T) {
 	running, _, _ := stopFixture()
 	if SleepInProgress(path, running, uid, alive) {
 		t.Fatal("a Running Agent is not between its stop and its claim")
+	}
+	// A sender stalled on the dispatch lock of an Agent already asleep delays no
+	// stop or delete: its claim stands.
+	own, _, err := localipc.Process(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimPath := DeferredClaimPath(path, uid)
+	if err := os.MkdirAll(filepath.Dir(claimPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteDeferredClaim(claimPath, DeferredClaimRecord{Nonce: "claim", Process: own}); err != nil {
+		t.Fatal(err)
+	}
+	if SleepInProgress(path, reg, uid, alive) {
+		t.Fatal("a sleeping Agent with a live claim is still going to sleep")
+	}
+	if err := os.Remove(claimPath); err != nil {
+		t.Fatal(err)
 	}
 	unlock()
 
