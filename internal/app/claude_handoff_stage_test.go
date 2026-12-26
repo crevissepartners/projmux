@@ -125,6 +125,7 @@ func TestClaudeHandoffLeaseStageIsClosedAndDistinct(t *testing.T) {
 		{claudeProbeStale, "dial", diagnostics.ClaudeHandoffStageLeaseDialStale},
 		{claudeProbeUnanswered, "dial", diagnostics.ClaudeHandoffStageLeaseDialUnanswered},
 		{claudeProbeStale, "peer", diagnostics.ClaudeHandoffStageLeasePeerMismatch},
+		{claudeProbeStale, "peer-closed", diagnostics.ClaudeHandoffStageLeasePeerClosed},
 		{claudeProbeStale, "readiness", diagnostics.ClaudeHandoffStageLeaseReadinessStale},
 		{claudeProbeUnanswered, "readiness", diagnostics.ClaudeHandoffStageLeaseReadinessUnanswered},
 		{claudeProbeStale, "not-ready", diagnostics.ClaudeHandoffStageLeaseNotReady},

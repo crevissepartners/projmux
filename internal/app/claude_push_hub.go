@@ -5,6 +5,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/services/agentmessages"
 
 	"github.com/crevissepartners/projmux/internal/core/agentdelivery"
+	"github.com/crevissepartners/projmux/internal/diagnostics"
 )
 
 const claudeNativePeerJoinedReason = "provider-native-peer-joined"
@@ -103,10 +104,16 @@ func (h *claudeCoordinationHub) submitPush(envelope claudeCoordinationEnvelope, 
 			journal.RecordTargetRefusal(*envelope.BrokerEnvelope, outcome.Refused)
 		}
 	}
+	// The fence both before the reservation and before the provider write.
+	fence := func() bool {
+		if !envelope.Deadline.After(h.now()) {
+			refused(claudeProviderPostOutcome{Refused: diagnostics.ClaudeHandoffStageDeadlinePassed})
+			return false
+		}
+		return broker != nil && prove()
+	}
 	if process {
-		outcome, reserveErr := processPoster.reserve(content, func() bool {
-			return envelope.Deadline.After(h.now()) && broker != nil && prove()
-		}, true)
+		outcome, reserveErr := processPoster.reserve(content, fence, true)
 		joined = outcome.Joined
 		if reserveErr != nil {
 			if outcome.Reason == claudeHoldReasonTurnActive {
@@ -148,9 +155,7 @@ func (h *claudeCoordinationHub) submitPush(envelope claudeCoordinationEnvelope, 
 	if process {
 		post = processPoster.postReserved
 	}
-	outcome, postErr := post(content, func() bool {
-		return envelope.Deadline.After(h.now()) && prove()
-	})
+	outcome, postErr := post(content, fence)
 	refused(outcome)
 	if postErr != nil || !outcome.FullFrameWritten {
 		reason := outcome.Reason

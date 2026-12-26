@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,10 +16,17 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 )
 
+// heldLeaseConnection takes the production answer's close, so that the fixture
+// closes only after the asker has.
+type heldLeaseConnection struct{ *net.UnixConn }
+
+func (heldLeaseConnection) Close() error { return nil }
+
 // leaseHelperFixture answers on a real socket with the production readiness
-// answer, as this test process. Each value of closed is one connection the
-// helper has finished with and closed.
-func leaseHelperFixture(t *testing.T) (string, coremetadata.ProcessIdentity, <-chan struct{}) {
+// answer, as this test process. It holds each connection until the asker closes
+// it, so no lookup races the helper. With closeFirst the first connection is
+// instead closed at once, as production does, and then sent on closed.
+func leaseHelperFixture(t *testing.T, closeFirst bool) (string, coremetadata.ProcessIdentity, <-chan struct{}) {
 	t.Helper()
 	// A short root keeps the address inside Darwin's sun_path.
 	dir, err := os.MkdirTemp("/tmp", "pmx-lp-")
@@ -31,21 +39,30 @@ func leaseHelperFixture(t *testing.T) (string, coremetadata.ProcessIdentity, <-c
 	if err != nil {
 		t.Fatal(err)
 	}
-	closed, done := make(chan struct{}, 16), make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
+	closed := make(chan struct{}, 1)
+	var served sync.WaitGroup
+	served.Go(func() {
+		for first := closeFirst; ; first = false {
 			connection, err := listener.AcceptUnix()
 			if err != nil {
 				return
 			}
-			answerClaudeLeaseReadiness(connection, func() bool { return true }, time.Now)
-			closed <- struct{}{}
+			if first {
+				answerClaudeLeaseReadiness(connection, func() bool { return true }, time.Now)
+				closed <- struct{}{}
+				continue
+			}
+			answerClaudeLeaseReadiness(heldLeaseConnection{connection}, func() bool { return true }, time.Now)
+			served.Go(func() {
+				_ = connection.SetReadDeadline(time.Now().Add(5 * time.Second))
+				_, _ = io.Copy(io.Discard, connection)
+				_ = connection.Close()
+			})
 		}
-	}()
+	})
 	t.Cleanup(func() {
 		_ = listener.Close()
-		<-done
+		served.Wait()
 	})
 	self, _, err := claudeadapter.Process(os.Getpid())
 	if err != nil {
@@ -69,7 +86,7 @@ func assertLeaseReadinessByte(t *testing.T, connection net.Conn) {
 // a different process.
 func TestClaudeProcessLeaseHelperClosingFirstKeepsItsPeer(t *testing.T) {
 	t.Parallel()
-	path, self, closed := leaseHelperFixture(t)
+	path, self, closed := leaseHelperFixture(t, true)
 	var first error
 	lookups := 0
 	connection, outcome, step := claudeadapter.DialLeaseHelper(path, self, func(conn *net.UnixConn) (coremetadata.ProcessIdentity, error) {
@@ -104,7 +121,7 @@ func TestClaudeProcessLeaseHelperClosingFirstKeepsItsPeer(t *testing.T) {
 // The same ordering on every platform: the first lookup reports a closed peer.
 func TestClaudeProcessLeaseClosedPeerIsDialedAgainWithinABound(t *testing.T) {
 	t.Parallel()
-	path, self, _ := leaseHelperFixture(t)
+	path, self, _ := leaseHelperFixture(t, false)
 	lookups := 0
 	connection, outcome, step := claudeadapter.DialLeaseHelper(path, self, func(conn *net.UnixConn) (coremetadata.ProcessIdentity, error) {
 		lookups++
@@ -132,7 +149,7 @@ func TestClaudeProcessLeaseClosedPeerIsDialedAgainWithinABound(t *testing.T) {
 // Another process answering is refused at the first lookup, with no redial.
 func TestClaudeProcessLeaseOtherPeerIsRefused(t *testing.T) {
 	t.Parallel()
-	path, self, _ := leaseHelperFixture(t)
+	path, self, _ := leaseHelperFixture(t, false)
 	other := self
 	other.PID++
 	for name, lookup := range map[string]func(*net.UnixConn) (coremetadata.ProcessIdentity, error){

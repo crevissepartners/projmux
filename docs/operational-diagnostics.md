@@ -391,8 +391,9 @@ zero write into an outcome-unknown failure. The record carries only:
   `stale` means it was refused. Outside the route proof, on the target end:
   `registry-unreadable`, `handoff-store-refused`, or a check of the target
   helper's own, `target-not-current`, `reservation-refused`,
-  `provider-socket-mismatch`, `provider-dial-refused`, or
-  `provider-peer-mismatch`. Each name is the result of a check that already
+  `provider-socket-mismatch`, `provider-dial-refused`,
+  `provider-peer-mismatch`, or `deadline-passed` (the envelope expired inside a
+  fence before the write). Each name is the result of a check that already
   ran; recording it adds no probe or wait, and only a helper's own refusal
   reads the Registry once more to name its host and provider. Records written
   by older versions omit it.

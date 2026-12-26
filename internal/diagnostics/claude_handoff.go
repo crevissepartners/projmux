@@ -84,6 +84,8 @@ const (
 	ClaudeHandoffStageProviderSocketStale  ClaudeHandoffRouteStage = "provider-socket-mismatch"
 	ClaudeHandoffStageProviderDialRefused  ClaudeHandoffRouteStage = "provider-dial-refused"
 	ClaudeHandoffStageProviderPeerMismatch ClaudeHandoffRouteStage = "provider-peer-mismatch"
+	// The envelope's deadline passed inside a fence before the provider write.
+	ClaudeHandoffStageDeadlinePassed ClaudeHandoffRouteStage = "deadline-passed"
 )
 
 var (
@@ -103,7 +105,7 @@ var (
 		string(ClaudeHandoffStageRegistryUnreadable), string(ClaudeHandoffStageStoreRefused),
 		string(ClaudeHandoffStageTargetNotCurrent), string(ClaudeHandoffStageReservationRefused),
 		string(ClaudeHandoffStageProviderSocketStale), string(ClaudeHandoffStageProviderDialRefused),
-		string(ClaudeHandoffStageProviderPeerMismatch))
+		string(ClaudeHandoffStageProviderPeerMismatch), string(ClaudeHandoffStageDeadlinePassed))
 )
 
 // ClaudeHandoffRouteRecord is one refused handoff. AgentUID is the unproved
