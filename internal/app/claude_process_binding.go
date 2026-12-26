@@ -972,23 +972,7 @@ func dialProcessClaudeHost(proof claudeProcessProof) (*net.UnixConn, error) {
 	return conn, nil
 }
 
-// exchangeClaudeProcessHost returns a claudeRegistrationGoneError only for a
-// proof. An exchange that failed any other way is a proof when the host it was
-// for is gone too.
 func exchangeClaudeProcessHost(proof claudeProcessProof, request claudeProcessCheck) (claudeProcessCheckResult, error) {
-	if _, valid := claudeProcessOperation(request); !valid {
-		return claudeProcessCheckResult{}, processhost.ErrStale
-	}
-	result, err := askClaudeProcessHost(proof, request)
-	if err != nil && claudeRegistrationEvidence(err) == "" && proof.HostProcess.Valid() {
-		if gone := checkClaudeRegisteredProcess(proof.HostProcess, diagnostics.ClaudeRegistrationEvidenceHostProcess); claudeRegistrationEvidence(gone) != "" {
-			return result, gone
-		}
-	}
-	return result, err
-}
-
-func askClaudeProcessHost(proof claudeProcessProof, request claudeProcessCheck) (claudeProcessCheckResult, error) {
 	conn, err := dialProcessClaudeHost(proof)
 	if err != nil {
 		return claudeProcessCheckResult{}, err
@@ -1013,8 +997,16 @@ func askClaudeProcessHost(proof claudeProcessProof, request claudeProcessCheck) 
 	return result, nil
 }
 
+// checkClaudeProcessHost returns a claudeRegistrationGoneError only for a
+// proof. A check that failed any other way is a proof when the host it was for
+// is gone too: a killed host leaves its socket behind.
 func checkClaudeProcessHost(proof claudeProcessProof, register bool) error {
 	_, err := exchangeClaudeProcessHost(proof, claudeProcessCheck{Binding: proof.Binding, Session: proof.Session, Register: register})
+	if err != nil && claudeRegistrationEvidence(err) == "" && proof.HostProcess.Valid() {
+		if gone := checkClaudeRegisteredProcess(proof.HostProcess, diagnostics.ClaudeRegistrationEvidenceHostProcess); claudeRegistrationEvidence(gone) != "" {
+			return gone
+		}
+	}
 	return err
 }
 
