@@ -36,6 +36,42 @@ func deferredClaimMatches(record runtime.DeferredClaimRecord, registry coremetad
 	return runtime.DeferredClaimMatches(record, registry, uid)
 }
 
+// settledForSleep answers, under the dispatch lock, for a record that must not
+// be pushed: one its target's claim already took over while the sender waited,
+// or one whose target went to sleep behind a claim on the route it names. The
+// claim delivers a record it holds.
+func (s Service) settledForSleep(ctx context.Context, r messagestore.Record, uid string) (messagestore.Record, bool, error) {
+	current, found, err := s.Store.Get(r.Envelope.MessageRef)
+	if err != nil || !found {
+		return r, false, err
+	}
+	if current.Delivery.State != coremessage.StateAccepted {
+		return current, true, nil
+	}
+	path := runtime.DeferredClaimPath(s.RegistryPath, uid)
+	if path == "" || s.LoadRegistry == nil {
+		return r, false, nil
+	}
+	registry, err := s.LoadRegistry()
+	if err != nil || !deferredCandidate(registry, uid) {
+		return r, false, err
+	}
+	unlock, err := runtime.LockDeferredClaimContext(ctx, path)
+	if err != nil {
+		return r, false, err
+	}
+	defer unlock()
+	claim, err := runtime.ReadDeferredClaim(path)
+	if err != nil || claim.StopRequested || !runtime.DeferredClaimLive(claim) || !deferredClaimMatches(claim, registry, uid) || deferredMessageRoute(claim) != r.Envelope.Target {
+		return r, false, err
+	}
+	held, _, err := s.Store.Apply(r.Envelope.MessageRef, s.event(r, coremessage.EventHold, deferredHoldReason, false))
+	if err != nil {
+		return r, false, fmt.Errorf("hold message for the sleeping target: %w", err)
+	}
+	return held, true, nil
+}
+
 // handled=false preserves the original route refusal bytes and exit when no
 // eligible live claim exists. The guard excludes close and resume reservation
 // until both acceptance and hold have been committed. A zero sourceRoute asks

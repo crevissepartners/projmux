@@ -82,6 +82,46 @@ func TestDeferredReaddressIsNarrowAndAcceptanceOrdered(t *testing.T) {
 	}
 }
 
+func TestHoldUnsubmittedKeepsOrderAndExactRoute(t *testing.T) {
+	s := NewStore(t.TempDir())
+	now := time.Now().UTC()
+	var envelopes []coremessage.Envelope
+	for i := range 5 {
+		e := storeEnvelope(i)
+		e.AcceptedAt, e.Deadline = now, now.Add(time.Hour)
+		e.Target.Provider = "claude"
+		if i == 2 {
+			e.Deadline = now.Add(time.Second)
+		}
+		if i == 3 {
+			e.Target.ActivationGeneration = "another-generation"
+		}
+		envelopes = append(envelopes, e)
+		if _, _, err := s.PutAccepted(e, "claude-coordination"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := s.MarkHandoff(envelopes[4].MessageRef); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(time.Minute)
+	for range 2 {
+		if err := s.HoldUnsubmitted(envelopes[0].Target, "target-awaiting-resume", later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held, err := s.DeferredFor(envelopes[0].Target.AgentUID, "target-awaiting-resume")
+	if err != nil || len(held) != 2 || held[0].Envelope.MessageRef != envelopes[0].MessageRef || held[1].Envelope.MessageRef != envelopes[1].MessageRef {
+		t.Fatalf("held = %+v, %v", held, err)
+	}
+	for i, want := range map[int]coremessage.State{2: coremessage.StateExpired, 3: coremessage.StateAccepted, 4: coremessage.StateAccepted} {
+		record, found, err := s.Get(envelopes[i].MessageRef)
+		if err != nil || !found || record.Delivery.State != want {
+			t.Fatalf("record %d = %v, %v", i, record.Delivery.State, err)
+		}
+	}
+}
+
 func TestUnsettledCountsLiveUndelivered(t *testing.T) {
 	s := NewStore(t.TempDir())
 	now := time.Now().UTC()

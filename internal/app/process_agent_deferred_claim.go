@@ -26,6 +26,9 @@ type deferredProcessClaim struct {
 	options        processAgentResumeOptions
 	record         deferredClaimRecord
 	path           string
+	// slept marks, in memory only, a claim an idle owner put itself to sleep
+	// behind: it also holds late records of its retired route.
+	slept bool
 }
 
 func (c *agentCommand) deferredClaimPath(uid string) string {

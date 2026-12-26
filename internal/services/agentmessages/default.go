@@ -181,6 +181,9 @@ func (s Service) DeliverOrHold(ctx context.Context, r store.Record, a metadata.A
 			return failed, nil
 		}
 		defer unlock()
+		if held, settled, err := s.settledForSleep(ctx, r, a.Metadata.UID); settled || err != nil {
+			return held, err
+		}
 	}
 	blocked := a.EffectiveInteraction(s.clock()).Kind
 	waiting := blocked == metadata.InteractionApprovalRequired || blocked == metadata.InteractionInputRequired

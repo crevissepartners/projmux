@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/config"
+	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
+	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
@@ -163,6 +165,12 @@ func (s *processIdleSleeper) sleep(ctx context.Context, stopped processOwnedWait
 	if err != nil {
 		return nil, fmt.Errorf("agent uid:%s could not go to sleep and is offline; run `projmux agent resume uid:%s`: %w", uid, uid, err)
 	}
+	claim.slept = true
+	// Messages accepted while the provider stopped are held, in their order,
+	// before a waiting sender can take the lock.
+	if err := claim.holdUnsubmitted(); err != nil {
+		return nil, errors.Join(err, claim.Close())
+	}
 	watch.release()
 	result, err := claim.WaitPeer(ctx)
 	if err != nil {
@@ -178,6 +186,42 @@ func (s *processIdleSleeper) sleep(ctx context.Context, stopped processOwnedWait
 	}
 	next := result.ownedWait(changed, controls, attention)
 	return &next, claim.Close()
+}
+
+// holdUnsubmitted holds what was accepted for the retired route of this claim.
+// The caller holds the target's dispatch lock.
+func (claim *deferredProcessClaim) holdUnsubmitted() error {
+	store, ok := claim.command.messageStore.(interface {
+		HoldUnsubmitted(coremessage.Route, string, time.Time) error
+	})
+	if !ok {
+		return errors.New("process-host-unavailable: deferred message store unavailable")
+	}
+	return store.HoldUnsubmitted(deferredMessageRoute(claim.record), deferredHoldReason, claim.command.messageClock())
+}
+
+// holdLate does what holdUnsubmitted does for a record accepted after the
+// sleep began, for a claim that a sleep made. A sender holding the dispatch
+// lock longer than wait is left to judge its own record.
+func (claim *deferredProcessClaim) holdLate(wait time.Duration) error {
+	if !claim.slept {
+		return nil
+	}
+	locker, ok := claim.command.messageStore.(interface {
+		LockTargetDispatch(string, time.Duration) (func(), error)
+	})
+	if !ok {
+		return errors.New("process-host-unavailable: deferred message store unavailable")
+	}
+	unlock, err := locker.LockTargetDispatch(claim.record.Agent, wait)
+	if errors.Is(err, messagestore.ErrBusy) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return claim.holdUnsubmitted()
 }
 
 // startWatch watches the generations that may sleep: headless Claude only.
