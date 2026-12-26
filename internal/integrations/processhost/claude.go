@@ -819,6 +819,10 @@ func (p *Handle) consumeFrame(raw, payload []byte) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// Kept even from a provider that is being stopped: it has the input.
+	if frame.Type == "system" && frame.Subtype == "init" {
+		p.resumeInitSeen = true
+	}
 	if p.state == "stopping" || p.state == "exited" || p.state == "unknown" {
 		return nil
 	}
@@ -833,7 +837,6 @@ func (p *Handle) consumeFrame(raw, payload []byte) error {
 			p.emitLocked("provider-event", payload, nil)
 			return nil
 		}
-		p.resumeInitSeen = true
 		// After binding, a later init on the same session with no admitted turn
 		// is Claude opening a turn itself. Before binding only an owned first
 		// input may produce init.
@@ -957,7 +960,7 @@ func (p *Handle) consumeFrame(raw, payload []byte) error {
 }
 
 func (p *Handle) awaitInitialization() {
-	timer := time.NewTimer(p.host.limits.Startup)
+	timer := time.NewTimer(p.initLimit())
 	defer timer.Stop()
 	select {
 	case <-p.done:

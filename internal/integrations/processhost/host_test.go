@@ -199,6 +199,10 @@ func fixtureProvider() {
 		resumeClaudeFixture(mode)
 		return
 	}
+	if mode == "resume-claude-late-init" || mode == "resume-claude-silent" {
+		lateInitClaudeFixture(mode)
+		return
+	}
 	switch mode {
 	case "stop-exit143":
 		terms := make(chan os.Signal, 1)

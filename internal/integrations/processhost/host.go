@@ -90,12 +90,15 @@ func NewHost(instance string, supervisor Command, tx Transactions, limits Limits
 // Launch fixes one operation's exact command and binding. Retrying with changed
 // parameters is refused even if the earlier launch has already exited.
 type Launch struct {
-	Binding                  Binding
-	Command                  Command
-	Completion               *Completion
-	Spawned                  *SpawnCallback
-	TurnCompleted            *TurnCompletion
-	JoinConsumed             *JoinConsumption
+	Binding       Binding
+	Command       Command
+	Completion    *Completion
+	Spawned       *SpawnCallback
+	TurnCompleted *TurnCompletion
+	JoinConsumed  *JoinConsumption
+	// InitLimit bounds the wait for Claude's init on a recorded-session resume.
+	// Zero keeps Limits.Startup. Stop and cancellation still end the wait.
+	InitLimit                time.Duration
 	provider                 string
 	adapter                  adapterConfig
 	resume                   *SessionRecord
@@ -149,6 +152,7 @@ type Handle struct {
 	joinedMessages         map[string]claudePeerReservation
 	carriedJoined          []string
 	resumeInitSeen         bool // Claude sent an init: it has the resume input.
+	resumeInputWritten     bool // The resume input reached the provider's stdin.
 	unattributed           []string
 	messageReservation     string
 	messageOutcomeRecorded bool
@@ -323,8 +327,9 @@ func (p *Handle) boot(ctx context.Context) error {
 	if err = p.initializeProvider(ctx); err != nil {
 		p.protocolFailure(err)
 		waitCtx, cancel := context.WithTimeout(context.Background(), 5*h.limits.Grace)
-		_, _ = p.Wait(waitCtx, p.launch.Binding)
+		_, waitErr := p.Wait(waitCtx, p.launch.Binding)
 		cancel()
+		err = p.resumeFailure(err, waitErr)
 	}
 	return err
 }

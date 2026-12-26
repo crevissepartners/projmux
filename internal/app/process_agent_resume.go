@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
@@ -52,6 +53,8 @@ type processAgentResumeResult struct {
 	reservedSettings        *agentSettingsLaunch
 	settingsReady           bool
 	deferredSynchronization *processResumeSynchronization
+	// initLimit lengthens the wait for Claude's init; zero keeps the host's.
+	initLimit time.Duration
 	// inputHandedOff means the provider may have the first frame, so a failure
 	// after it is not a refusal.
 	inputHandedOff bool
@@ -187,6 +190,9 @@ func (c *agentCommand) resumeProcessAgent(ctx context.Context, request processAg
 		removeHostLostLease(path, *candidate.HostLost)
 	}
 	result = c.processResumeResult(candidate, b, path)
+	if request.options.claim != nil {
+		result.initLimit = deferredClaimInitLimit
+	}
 	if deferredLaunch == nil {
 		result.previousAnnotations = maps.Clone(candidate.Agent.Metadata.Annotations)
 		result.reservedSettings = &settingsPlan
@@ -348,6 +354,7 @@ func (r *processAgentResumeResult) startProcessResume(ctx context.Context, creat
 }
 
 func (r *processAgentResumeResult) startClaudeResume(ctx context.Context, host *processhost.Host, launch processhost.Launch, old processhost.SessionRecord, frame processResumeFirstFrame) error {
+	launch.InitLimit = r.initLimit
 	handle, err := startProcessClaude(ctx, host, launch, r.owner.registryPath, &processClaudeResumeLaunch{Record: old, Turn: r.Binding.Operation + "-resume", Prompt: frame.Text})
 	if handle != nil {
 		r.Handle = handle

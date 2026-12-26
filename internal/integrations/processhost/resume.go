@@ -126,24 +126,40 @@ type unknownResumeInput struct{ error }
 func (e unknownResumeInput) Unwrap() error        { return e.error }
 func (e unknownResumeInput) Is(target error) bool { return target == ErrResumeInputUnknown }
 
-// initializeResume marks a failure unknown only once Claude sent an init. Claude
+// resumeFailure judges a failed resume once its provider has ended. Claude
 // answers its first input with init before it asks the model or records the
-// input (measured on 2.1.357), so a failure without one is a refusal.
-func (p *Handle) initializeResume(ctx context.Context) (err error) {
-	defer func() {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		if err != nil && p.resumeInitSeen {
-			err = unknownResumeInput{err}
-		}
-	}()
+// input (measured on 2.1.357), so a failure without one is a refusal. The
+// provider can still send that init, and act on the input, while it is being
+// stopped, so the judgment waits for its end. An end that was not observed
+// leaves a written input unknown.
+func (p *Handle) resumeFailure(err, waitErr error) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.resumeInitSeen || waitErr != nil && p.resumeInputWritten {
+		return unknownResumeInput{err}
+	}
+	return err
+}
+
+// initLimit is how long this launch waits for Claude's init on a resume.
+func (p *Handle) initLimit() time.Duration {
+	if p.launch.InitLimit > 0 && p.launch.expectedResumeSession() != "" {
+		return p.launch.InitLimit
+	}
+	return p.host.limits.Startup
+}
+
+func (p *Handle) initializeResume(ctx context.Context) error {
 	b := p.launch.Binding
 	s, _ := p.Observe(b)
 	a := Authority{Binding: b, Connection: s.Connection, Session: s.Session}
 	if err := p.Turn(ctx, a, p.launch.resumeTurn, p.launch.resumePrompt); err != nil {
 		return err
 	}
-	bounded, cancel := context.WithTimeout(ctx, p.host.limits.Startup)
+	p.mu.Lock()
+	p.resumeInputWritten = true
+	p.mu.Unlock()
+	bounded, cancel := context.WithTimeout(ctx, p.initLimit())
 	defer cancel()
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()

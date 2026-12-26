@@ -80,6 +80,7 @@ These rules are public CLI contract for process-hosted Agents.
 - `agent stop <exact-ref>` supports process Agents only, waits for actual provider Wait and owner retirement, and preserves Agent, Pane, and conversation.
 - `agent resume --detach` preserves Agent, Pane, and conversation with a fresh independent owner generation; Claude requires a prompt and Codex can reattach promptlessly.
 - `--wait-for-peer --detach` returns after an exact child-free claim handshake; first peer input starts the preserved conversation, and `agent stop` releases the claim without fake Wait before birth or waits for actual Wait after birth.
+- A waiting claim gives Claude up to 60 seconds, and no longer than the message deadline, to start when it wakes; an ordinary resume and a create keep 10 seconds. `agent stop` ends the wait at once. When a failed wake's provider sent its init at any point before it ended, the message is recorded as `provider-handoff-outcome-unknown` rather than refused, because the provider may have the input.
 - Reboot, logout, and whole service/cgroup or PID namespace termination survival are outside this contract.
 - Owners may reparent to the nearest subreaper; detachment does not escape cgroups or PID namespaces, including temporary Codex sandbox native tool namespaces.
 - Direct `create window --detach` and tmux stop/detached resume are unsupported.
