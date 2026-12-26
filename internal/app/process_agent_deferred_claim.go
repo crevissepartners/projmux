@@ -105,7 +105,7 @@ func (c *agentCommand) claimDeferredProcessAgentWithRefusal(ctx context.Context,
 		return nil, err
 	}
 	if deferredClaimLive(old) {
-		return nil, deferredClaimOwned()
+		return nil, fmt.Errorf("%w; it is already waiting for a message, so there is nothing to do", deferredClaimOwned())
 	}
 	if explicit {
 		current, e := c.readDeferredLaunch(candidate.Agent.Metadata.UID)

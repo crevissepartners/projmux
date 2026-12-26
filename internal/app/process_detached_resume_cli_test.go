@@ -378,6 +378,17 @@ if at('crash-at-eof'): os._exit(7)
 		owner, retired = coremetadata.ProcessIdentity{}, ""
 		asleep("after " + verb + " of a sleeping Agent")
 	}
+	// A relaunch without a prompt leaves its own claim, which a later
+	// relaunch does not end.
+	detachedResumeCLI(t, ctx, f, "agent", "relaunch", first.ref, "--detach")
+	processCLIUntil(t, ctx, func() bool {
+		claim, err := mutationruntime.ReadDeferredClaim(claimPath)
+		return err == nil && mutationruntime.DeferredClaimLive(claim) && claim.Process != owner
+	})
+	refused, err := exec.CommandContext(ctx, f.binary, "agent", "relaunch", first.ref, "--detach", "--", "again").CombinedOutput()
+	if err == nil || !bytes.Contains(refused, []byte("agent stop")) {
+		t.Fatalf("relaunch of a relaunched waiting Agent: %v %s", err, refused)
+	}
 	detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
 	processCLIUntil(t, ctx, func() bool {
 		claim, err := mutationruntime.ReadDeferredClaim(claimPath)
