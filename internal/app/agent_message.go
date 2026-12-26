@@ -108,6 +108,15 @@ func claudeRouteRefusalPrefix(role string, err error) string {
 	return role + " Agent is not eligible"
 }
 
+// probeRefusal is claudeProbeRefusal with a stale outcome marked for the send
+// that may say what to do about it.
+func probeRefusal(outcome claudeProbeOutcome, probe string) error {
+	if outcome == claudeProbeStale {
+		return agentmessages.StaleClaudeRoute(claudeProbeRefusal(outcome, probe))
+	}
+	return claudeProbeRefusal(outcome, probe)
+}
+
 func (r liveAgentMessageRouteResolver) Resolve(registry coremetadata.Registry, agent coremetadata.Agent) (coremetadata.AgentRouteRef, error) {
 	if processAgentAnswers(registry, agent) && agent.Spec.Provider == aiModeCodex {
 		ctx, cancel := context.WithTimeout(context.Background(), localipc.Deadline)
@@ -118,7 +127,7 @@ func (r liveAgentMessageRouteResolver) Resolve(registry coremetadata.Registry, a
 	if agent.Spec.Provider == aiModeClaude && processAgentAnswers(registry, agent) {
 		proof, ok := discoverProcessClaudeProof(r.registryPath, registry, agent.Metadata.UID)
 		if !ok {
-			return coremetadata.AgentRouteRef{}, errors.New("process Claude authority is unavailable")
+			return coremetadata.AgentRouteRef{}, agentmessages.StaleClaudeRoute(errors.New("process Claude authority is unavailable"))
 		}
 		resolve = processClaudeRouteResolver(r.registryPath, proof)
 	}
@@ -136,11 +145,11 @@ func (r liveAgentMessageRouteResolver) Resolve(registry coremetadata.Registry, a
 			}
 			return coremetadata.AgentRouteRef{}, errors.New(explainCodexRouteReason(lookup, agent, reason))
 		}
-		return coremetadata.AgentRouteRef{}, errors.New(explainClaudeRouteReason(registry, agent, reason))
+		return coremetadata.AgentRouteRef{}, agentmessages.StaleClaudeRoute(errors.New(explainClaudeRouteReason(registry, agent, reason)))
 	}
 	if route.Authority().Provider() == string(aiprovider.Claude) {
 		if outcome := r.registrationReady(route); outcome != claudeProbeReady {
-			return coremetadata.AgentRouteRef{}, claudeProbeRefusal(outcome, "registration lease probe")
+			return coremetadata.AgentRouteRef{}, probeRefusal(outcome, "registration lease probe")
 		}
 	}
 	return route, nil
@@ -153,7 +162,7 @@ func (r liveAgentMessageRouteResolver) ResolveTarget(registry coremetadata.Regis
 	}
 	if route.Authority().Provider() == string(aiprovider.Claude) {
 		if outcome := r.coordinationEligible(route); outcome != claudeProbeReady {
-			return coremetadata.AgentRouteRef{}, claudeProbeRefusal(outcome, "coordination eligibility probe")
+			return coremetadata.AgentRouteRef{}, probeRefusal(outcome, "coordination eligibility probe")
 		}
 	}
 	return route, nil

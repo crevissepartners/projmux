@@ -13,12 +13,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/config"
+	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
@@ -2151,4 +2153,125 @@ func TestProcessCodexResumeGoalFirstFramesActualCLI(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The commands a refused send names, run exactly as written, deliver again. The
+// helper is lost both ways: killed, and ended on its own proof.
+func TestDetachedClaudeRefusalCommandsRestoreDeliveryCLI(t *testing.T) {
+	if os.Getenv("PMX_TEST_CLI") == "" {
+		t.Skip("set PMX_TEST_CLI to a copied product binary")
+	}
+	f := deferredResumeCLIFixture(t, aiModeClaude)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	args := []string{"--provider", aiModeClaude, "--profile", "none", "--model", "stub-model", "--effort", "low"}
+	first := startResumeCLIInvocation(t, ctx, f, f.args(append(args, "--", "first dialogue")...))
+	awaitDetachedInitialConversation(t, ctx, f, first.ref)
+	first.shutdown(t)
+	awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+	source := startResumeCLIInvocation(t, ctx, f, f.args(append(args, "--name", "source", "--", "source task")...))
+	awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
+	cleanupDetachedResume(t, f, first.ref)
+	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
+
+	uid := strings.TrimPrefix(first.ref, "uid:")
+	// registered waits for a registration other than previous and returns it.
+	registered := func(previous string) (claudeProcessProof, coremetadata.ClaudeAuthorityRef) {
+		t.Helper()
+		var proof claudeProcessProof
+		var authority coremetadata.ClaudeAuthorityRef
+		processCLIUntil(t, ctx, func() bool {
+			reg, err := f.store.LoadReadOnly()
+			if err != nil {
+				return false
+			}
+			found, ok := discoverProcessClaudeProof(f.store.Path(), reg, uid)
+			if !ok {
+				return false
+			}
+			registration, err := lookupClaudeProcessRegistration(found)
+			if err != nil || registration.Authority.RegistrationGeneration == previous {
+				return false
+			}
+			proof, authority = found, registration.Authority
+			return true
+		})
+		return proof, authority
+	}
+	store := messagestore.NewStore(filepath.Dir(filepath.Dir(f.store.Path())))
+	send := func(ref string) ([]byte, error) {
+		return exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", ref, "--", "hello").CombinedOutput()
+	}
+	delivers := func(ref string) {
+		t.Helper()
+		if out, err := send(ref); err != nil {
+			t.Fatalf("%s send: %v %s", ref, err, out)
+		}
+		processCLIUntil(t, ctx, func() bool {
+			record, found, err := store.Get(ref)
+			return err == nil && found && record.Delivery.State == coremessage.StateDelivered
+		})
+	}
+	previous := ""
+	command := regexp.MustCompile("`projmux ([^`]+)`")
+	for _, way := range []string{"killed", "ended"} {
+		proof, authority := registered(previous)
+		delivers("before-" + way)
+		reg, err := f.store.LoadReadOnly()
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent, _ := reg.Agent(uid)
+		pane, _ := reg.Pane(agent.Status.PaneRef)
+		lease := claudeadapter.LeaseSocket(f.store.Path(), pane.Metadata.UID, proof.Binding.Generation, authority.RegistrationGeneration)
+		refusal := recoveryStaleRefusal
+		if way == "killed" {
+			killRecoveryHelper(t, authority.LeaseProcess)
+		} else {
+			refusal = recoveryAuthorityRefusal
+			if err := os.Remove(lease); err != nil {
+				t.Fatal(err)
+			}
+			processCLIUntil(t, ctx, func() bool {
+				_, err := lookupClaudeProcessRegistration(proof)
+				return claudeRegistrationEvidence(err) != ""
+			})
+		}
+		out, err := send("refused-" + way)
+		if err == nil || !bytes.Contains(out, []byte(refusal+recoveryCommands(uid))) {
+			t.Fatalf("%s refusal: %v %s", way, err, out)
+		}
+		named := command.FindAllStringSubmatch(string(out), -1)
+		if len(named) != 2 {
+			t.Fatalf("%s commands: %q", way, named)
+		}
+		for _, match := range named {
+			words := strings.Fields(match[1])
+			for i := range words {
+				if words[i] == "<prompt>" {
+					words[i] = "continue dialogue"
+				}
+			}
+			detachedResumeCLI(t, ctx, f, words...)
+		}
+		_, next := registered(authority.RegistrationGeneration)
+		if next.LeaseProcess == authority.LeaseProcess {
+			t.Fatalf("%s: the old helper serves again", way)
+		}
+		if current, _, err := localipc.Process(authority.LeaseProcess.PID); err == nil && current == authority.LeaseProcess {
+			processCLIUntil(t, ctx, func() bool {
+				current, _, err := localipc.Process(authority.LeaseProcess.PID)
+				return err != nil || current != authority.LeaseProcess
+			})
+		}
+		if _, err := os.Lstat(lease); way == "ended" && !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s: the old lease came back: %v", way, err)
+		}
+		delivers("after-" + way)
+		// A killed helper leaves its own entries behind.
+		_ = os.Remove(lease)
+		_ = os.Remove(lease + ".json")
+		previous = authority.RegistrationGeneration
+	}
+	detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
 }
