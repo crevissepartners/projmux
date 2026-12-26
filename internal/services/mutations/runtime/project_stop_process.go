@@ -48,6 +48,16 @@ type ProjectProcessStopFailure struct {
 func (e *ProjectProcessStopFailure) Error() string { return e.message }
 func (e *ProjectProcessStopFailure) Unwrap() error { return e.Cause }
 
+type projectStopTargetsKey struct{}
+
+// ObserveProjectStopTargets makes a Stop run under the returned context call
+// observe once with the Agents it is about to stop and the Registry it read
+// them from, after every refusal and before its deadline starts. It is for the
+// caller's records; observe changes nothing about the stop.
+func ObserveProjectStopTargets(ctx context.Context, observe func(metadata.Registry, []ProjectProcessStopTarget)) context.Context {
+	return context.WithValue(ctx, projectStopTargetsKey{}, observe)
+}
+
 type ProjectProcessStopExecutor struct {
 	Update       func(context.Context, func(*metadata.Registry) error) (metadata.Registry, bool, error)
 	RegistryPath string
@@ -84,6 +94,9 @@ func (s ProjectProcessStopExecutor) Stop(ctx context.Context, projectUID string)
 	timeout := s.Timeout
 	if timeout <= 0 {
 		timeout = ProcessAgentStopTimeout
+	}
+	if observe, ok := ctx.Value(projectStopTargetsKey{}).(func(metadata.Registry, []ProjectProcessStopTarget)); ok {
+		observe(reg, targets)
 	}
 	deadline := time.Now().Add(timeout)
 	if callerDeadline, ok := ctx.Deadline(); ok && callerDeadline.Before(deadline) {

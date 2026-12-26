@@ -121,11 +121,11 @@ Allowed effects:
 projmux agent status [get [<agent-ref>] | set <unknown|idle|in_progress|approval_required|input_required|response_complete> [<agent-ref>]] [--agent <ref>]
 projmux agent topic get|clear [<agent-ref>] [--agent <ref>]
 projmux agent topic set <text> [<agent-ref>] [--agent <ref>]
-projmux agent stop <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]...
+projmux agent stop <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--reason <text>]
 projmux agent mark-offline <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o <mode>]
-projmux agent resume <ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--model <model>] [--effort <level>] [--dialogue-reply-only] [--wait-for-peer] [--detach] [-o <mode>] [-- <prompt>]
+projmux agent resume <ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--model <model>] [--effort <level>] [--dialogue-reply-only] [--wait-for-peer] [--detach] [-o <mode>] [--reason <text>] [-- <prompt>]
 projmux agent resume <ref> --dry-run [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]
-projmux agent relaunch <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--profile <name>|none] [--instructions <name>|none] [--model <model>] [--effort <level>] [--reset <item>[,...]|all] [--host tmux|process] [--detach] [--yes] [--dry-run] [--socket <name> | --socket-path <absolute>] [-o json] [-- <prompt>]
+projmux agent relaunch <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--profile <name>|none] [--instructions <name>|none] [--model <model>] [--effort <level>] [--reset <item>[,...]|all] [--host tmux|process] [--detach] [--yes] [--dry-run] [--socket <name> | --socket-path <absolute>] [-o json] [--reason <text>] [-- <prompt>]
 projmux agent turn start|steer <agent-ref> -- <text>
 projmux agent turn deliver <agent-ref> -- <text>
 projmux agent turn interrupt <agent-ref> [--via <client>]
@@ -471,10 +471,12 @@ Allowed effects:
 - `domain-effect=null`
 
 ```
-projmux agent stop <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]...
+projmux agent stop <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--reason <text>]
 ```
 
 Process Agents only; tmux targets are refused before a control write. A detached deferred claim is released by exact claimant identity before child birth, without creating Wait evidence. After birth, success requires the exact generation's durable provider Wait and kernel retirement of its owner and provider. A target already stopped with that evidence is a no-op. Unknown or stale owners never become successful stops. Resume uses the preserved conversation.
+
+`--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before the command changes or records anything, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it.
 
 ### `projmux agent mark-offline`
 
@@ -523,7 +525,7 @@ Allowed effects:
 - `domain-effect=null`
 
 ```
-projmux agent resume <ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--model <model>] [--effort <level>] [--dialogue-reply-only] [--wait-for-peer] [--detach] [-o <mode>] [-- <prompt>]
+projmux agent resume <ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--model <model>] [--effort <level>] [--dialogue-reply-only] [--wait-for-peer] [--detach] [-o <mode>] [--reason <text>] [-- <prompt>]
 projmux agent resume <ref> --dry-run [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]
 ```
 
@@ -577,6 +579,8 @@ Model and effort are recorded with their launch source. In tmux, an explicit mod
 
 The new Pane carries the name of the Agent's old Pane row; when delete pane left no such row, it is named <agent-name>-pane as create agent names it. A name that cannot be used leaves the automatic one, and a held name is disclosed in one stderr line.
 
+`--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before the command changes or records anything, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it.
+
 Output modes (`-o`): `uid`, `name`, `ref`, `metadata`, `json`, `pane-id`, `none`, `receipt`
 
 ### `projmux agent relaunch`
@@ -597,7 +601,7 @@ Allowed effects:
 - `domain-effect=null`
 
 ```
-projmux agent relaunch <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--profile <name>|none] [--instructions <name>|none] [--model <model>] [--effort <level>] [--reset <item>[,...]|all] [--host tmux|process] [--detach] [--yes] [--dry-run] [--socket <name> | --socket-path <absolute>] [-o json] [-- <prompt>]
+projmux agent relaunch <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--profile <name>|none] [--instructions <name>|none] [--model <model>] [--effort <level>] [--reset <item>[,...]|all] [--host tmux|process] [--detach] [--yes] [--dry-run] [--socket <name> | --socket-path <absolute>] [-o json] [--reason <text>] [-- <prompt>]
 ```
 
 Explicitly restart the same conversation with the resolved profile, overrides or resets. Settings support depends on host and provider; Codex refreshes its managed base while preserving historical developer messages.
@@ -625,6 +629,8 @@ Claude and Codex execution host changes use --host tmux|process; omitted keeps t
 Recorded process resume recipe changes refuse before launch with safe recorded-to-current details. Use the exact UID command in the refusal: projmux agent relaunch uid:<agent> --detach (Claude adds -- <prompt>). Explicit relaunch preserves Agent UID, Pane UID, and the recorded conversation; relaunch-no-conversation remains the resume refusal token and does not mean conversation loss.
 
 Process Claude and Codex relaunch preserve the Agent UID, Pane UID, and recorded conversation. It stops the old owned child, waits for its durable supervisor Wait and host retirement, then starts a fresh generation, foreground-owned unless --detach is selected. If the recorded owner and child kernel identities are both absent, explicit same-host relaunch skips Stop and rechecks their absence with the exact record when reserving a fresh generation. Missing endpoints alone grant no recovery. Lost-host Claude execution requires a nonempty -- <prompt>; an omitted or blank prompt is refused before effects with an exact detached relaunch command. Dry-run accepts an omitted or blank prompt without effects and reports the execution requirement and exact command; JSON adds promptRequired and relaunchCommand only for this preview. Existing promptless claims for live or normally retired Claude hosts are unchanged. The lost generation retains unknown termination evidence, without an invented Wait or exit status. Without --detach, on the same process host, an omitted or whitespace-only Claude prompt stops the old provider and waits with foreground=claimed and no child, even when settings are unchanged. It durably freezes the new launch configuration until the first peer message or user agent turn start; the peer retains its coordination envelope and user text is raw. EOF before input releases the claim with exit 0 and preserves the configuration; SIGKILL permits exact reclaim via agent resume --wait-for-peer. A changed snapshot or conflicting resume override is refused. Other output modes put the claim on stderr. Codex can reattach without a prompt; dry-run requires no prompt. A prompt explicitly restarts a Running Agent even with unchanged settings; use agent turn start to keep the current provider. In foreground mode keep stdin open: EOF, INT, or TERM stops the new owned provider. A process self-target or reply-only launch is refused before Stop. Codex resumes through a new dedicated app server after the old writer has an exact Wait; no settings probe is sent to the old writer. The existing resume barrier checks the new writer and uses thread/settings/update followed by another thread/resume when requested settings differ. An active-writer (-32600) refusal retains the recorded conversation and previous settings and prints an exact recovery command.
+
+`--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before the command changes or records anything, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it.
 
 Output modes (`-o`): `json`
 
@@ -2374,7 +2380,7 @@ Allowed effects:
 projmux delete project [<ref>] [--project <ref> | -p <ref>] [--selector key=value]... [--all] [--socket <name> | --socket-path <absolute>] [--dry-run] [--yes]
 projmux delete window [<ref>...] [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--all] [--socket <name> | --socket-path <absolute>] [--dry-run] [--yes]
 projmux delete pane [<ref>...] [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--pane <ref>]... [--selector key=value]... [--all] [--socket <name> | --socket-path <absolute>] [--dry-run] [--yes]
-projmux delete agent [<ref>...] [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--all] [--socket <name> | --socket-path <absolute>] [--dry-run] [--yes]
+projmux delete agent [<ref>...] [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--all] [--socket <name> | --socket-path <absolute>] [--dry-run] [--yes] [--reason <text>]
 projmux delete notification <id> | --all
 ```
 
@@ -2481,10 +2487,12 @@ Allowed effects:
 - `domain-effect=null`
 
 ```
-projmux delete agent [<ref>...] [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--all] [--socket <name> | --socket-path <absolute>] [--dry-run] [--yes]
+projmux delete agent [<ref>...] [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--all] [--socket <name> | --socket-path <absolute>] [--dry-run] [--yes] [--reason <text>]
 ```
 
 Aliases: `agents`
+
+`--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before the command changes or records anything, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it.
 
 ### `projmux delete notification`
 

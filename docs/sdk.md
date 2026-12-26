@@ -2163,7 +2163,7 @@ needs neither their paths nor their formats.
 | --- | --- | --- |
 | `Client.ReadDeletionRecords(ctx, request)` | `core.DeletionRecords`: deletions that were asked for and automatic Agent removals | the Agent is among `Targets` or `Affected` |
 | `Client.ReadTerminationRecords(ctx, request)` | `core.TerminationRecords`: post-exit evidence, `core.TerminationEvidence` | `AgentUID` of the evidence is it |
-| `Client.ReadAgentLifecycleRecords(ctx, request)` | `core.AgentLifecycleRecords`: CLI stop, resume and relaunch | `Agent.UID` is it |
+| `Client.ReadAgentLifecycleRecords(ctx, request)` | `core.AgentLifecycleRecords`: CLI stop, resume and relaunch, `stop project`, and idle sleep | `Agent.UID` is it |
 
 `request` is `core.ReadRecordsRequest{AgentUID: "agent-…"}`; an empty
 `AgentUID` returns every row. The actor of a row is never matched.
@@ -2187,8 +2187,16 @@ The reads take no lock, create and change nothing, and observe no Registry,
 provider or tmux state. Cancellation is checked before and after each
 synchronous read and cannot interrupt it.
 
+`Reason` on a deletion or lifecycle row is what the caller wrote with
+`--reason`, or the token projmux records for what it stops itself:
+`idle-sleep` on a row with `Via` `automatic`, and `stop-project` on the stops of
+`stop project`. A row written without a reason, or by a release that predates
+it, has an empty `Reason`. Termination rows have none.
+
 What the rows do not say:
 
+- A `Reason` is the caller's claim as written, not something projmux verified,
+  and an empty one means only that none was given.
 - An empty actor does not mean that a human asked. `Actor.Basis` says what was
   read, and the records are provenance, not authentication.
 - A `requested` lifecycle line can stay without a `settled` one, for instance

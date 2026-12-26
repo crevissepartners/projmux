@@ -52,6 +52,11 @@ type projectLifecycleCommand struct {
 	// lookupEnv answers the inside-tmux question `open project` needs and the
 	// attached-client question `stop project` reports.
 	lookupEnv func(string) string
+	// stderr is where a `stop project` lifecycle record that cannot be written
+	// is reported.
+	stderr io.Writer
+	// actorSources judges who ran `stop project`; zero is production.
+	actorSources lifecycleActorSources
 }
 
 func newProjectLifecycleCommand(verb projectLifecycleVerb, switcher *switchCommand) *projectLifecycleCommand {
@@ -95,6 +100,7 @@ func (c *projectLifecycleCommand) runProject(args []string, stdout, stderr io.Wr
 	fs := flag.NewFlagSet(spelling, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	setRouteUsage(fs)
+	c.stderr = stderr
 	output := fs.String("o", "", "Output projection")
 	fs.StringVar(output, "output", "", "Output projection")
 	refs, err := parseWithPositionals(fs, args)
@@ -228,13 +234,19 @@ func (c *projectLifecycleCommand) execute(
 		var stopped []cli.ReceiptResource
 		var tmuxStopped bool
 		var err error
+		inner := c.switcher.stopProcessAgents
+		stopper := inner
+		if stopper == nil {
+			stopper = stopProjectProcessAgents
+		}
+		stopper = c.recordingProjectStop(stopper, c.stderr)
 		if live {
+			// The live path reaches the same executor through the switcher,
+			// which the sidebar and picker share and do not record.
+			c.switcher.stopProcessAgents = stopper
+			defer func() { c.switcher.stopProcessAgents = inner }()
 			stopped, tmuxStopped, err = c.switcher.stopManagedProjectSessionResult(ctx, switchRegistryUIDPrefix+project.Metadata.UID, sessionName, "", "", route)
 		} else {
-			stopper := c.switcher.stopProcessAgents
-			if stopper == nil {
-				stopper = stopProjectProcessAgents
-			}
 			stopped, err = stopper(ctx, c.store, project.Metadata.UID)
 		}
 		if err != nil && !tmuxStopped && len(stopped) == 0 {

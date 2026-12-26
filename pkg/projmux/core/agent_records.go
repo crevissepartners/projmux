@@ -48,6 +48,8 @@ type DeletionRecord struct {
 	Actor                       RecordActor
 	Targets                     []DeletionRecordTarget
 	Affected                    []DeletionAffected
+	// Reason is the caller's own words, unverified; empty when none was given.
+	Reason string
 }
 
 // DeletionRecordTarget is one resource a recorded deletion named.
@@ -67,6 +69,10 @@ type AgentLifecycleRecord struct {
 	Before                             AgentLifecycleRun
 	After                              *AgentLifecycleRun
 	Result                             string
+	// Reason is the caller's own words, unverified, empty when none was given.
+	// projmux writes idle-sleep on a stop it made by itself (Via automatic) and
+	// stop-project on the stops of `stop project`.
+	Reason string
 }
 
 // AgentLifecycleAgent is the Agent an operation acted on.

@@ -349,6 +349,10 @@ func TestResumeDryRunRequestedReadsArgvAsResumeDoes(t *testing.T) {
 		{[]string{"agent", "resume", "name", "--unknown", "-dry-run"}, true},
 		{[]string{"agent", "resume", "name", "--dry-run=false", "--dry-run"}, true},
 		{[]string{"agent", "resume", "name"}, false},
+		// A reason is a resume flag like any other.
+		{[]string{"agent", "resume", "name", "--reason", "why"}, false},
+		{[]string{"agent", "resume", "name", "--reason=why", "--dry-run"}, true},
+		{[]string{"agent", "resume", "name", "--reason", "--dry-run"}, false},
 		{[]string{"agent", "resume", "name", "--dry-run=false"}, false},
 		{[]string{"agent", "resume", "name", "--", "--dry-run"}, false},
 		{[]string{"agent", "resume", "name", "--dry-run", "--dry-run=false"}, false},

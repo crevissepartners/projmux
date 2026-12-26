@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
@@ -78,9 +80,11 @@ type processIdleHandle interface {
 // processIdleWatch is the idle watch of one owned generation.
 type processIdleWatch struct {
 	quit, done chan struct{}
-	// stopped and unlock are written by the watch goroutine and read after done.
-	stopped bool
-	unlock  func()
+	// stopped, stoppedAt, and unlock are written by the watch goroutine and read
+	// after done.
+	stopped   bool
+	stoppedAt time.Time
+	unlock    func()
 }
 
 // watch looks at the generation until it stops it or join ends the watch.
@@ -140,7 +144,7 @@ func (s *processIdleSleeper) stop(w *processIdleWatch, handle processIdleHandle,
 		unlock()
 		return false
 	}
-	w.stopped, w.unlock = true, unlock
+	w.stopped, w.stoppedAt, w.unlock = true, s.wall().UTC(), unlock
 	return true
 }
 
@@ -204,6 +208,56 @@ type processAsleep struct {
 	recorder     *processOwnerStopRecorder
 	// forced is set when only a kill ended the stopped provider.
 	forced bool
+	// stderr takes the line of a stop record that cannot be written.
+	stderr io.Writer
+	// waitRecorded is set when the end of the stopped provider is in the
+	// Registry. Without it the stop is not known to have succeeded.
+	waitRecorded bool
+	recorded     bool
+}
+
+// release frees the dispatch lock the stop kept and only then records the stop,
+// so no sender waits for the record. It may be called again; the stop is
+// recorded once.
+func (a *processAsleep) release() {
+	a.watch.release()
+	if a.recorded || !a.waitRecorded {
+		return
+	}
+	a.recorded = true
+	a.recordStop()
+}
+
+// recordStop writes the one `settled` line of a stop projmux made by itself:
+// no one asked, so there is no `requested` line and no actor.
+func (a *processAsleep) recordStop() {
+	agents := a.sleeper.agents
+	if agents == nil || agents.store == nil || agents.store.stateDir == nil {
+		return
+	}
+	run := intmetadata.AgentLifecycleRun{PaneUID: a.binding.Pane, Generation: a.binding.Generation}
+	record := intmetadata.AgentLifecycleRecord{
+		SchemaVersion: intmetadata.AgentLifecycleRecordSchemaVersion,
+		At:            a.watch.stoppedAt,
+		Phase:         intmetadata.AgentLifecycleSettled,
+		Operation:     intmetadata.AgentLifecycleStop,
+		Via:           intmetadata.AgentLifecycleViaAutomatic,
+		Agent:         intmetadata.AgentLifecycleTarget{UID: a.binding.Agent},
+		Before:        run,
+		After:         &run,
+		Result:        intmetadata.AgentLifecycleSucceeded,
+		Reason:        lifecycleReasonIdleSleep,
+	}
+	// A missing operation id is reported by the writer.
+	record.OperationID, _ = newCreateOperationID()
+	if agents.loadRegistry != nil {
+		if registry, err := agents.loadRegistry(); err == nil {
+			if agent, ok := registry.Agent(a.binding.Agent); ok {
+				record.Agent.Name = agent.Metadata.Name
+			}
+		}
+	}
+	intmetadata.RecordAgentLifecycle(agents.store.stateDir, record, a.stderr)
 }
 
 // failed reports a sleep that left the Agent offline without a claim: it stays
@@ -228,7 +282,7 @@ func (a *processAsleep) failed(cause error) error {
 // next input. It returns the owned Wait of the woken generation; a nil Wait with
 // a nil error ends the owner normally.
 func (a *processAsleep) sleep(ctx context.Context) (*processOwnedWait, error) {
-	defer a.watch.release()
+	defer a.release()
 	// A Stop or the end of this owner that arrived during the stop wins.
 	if ctx.Err() != nil || a.recorder.stopAsked() {
 		return nil, nil
@@ -249,7 +303,7 @@ func (a *processAsleep) sleep(ctx context.Context) (*processOwnedWait, error) {
 		outcome = "forced"
 	}
 	a.recorder.journal.RecordAgentSleep(outcome, uid, pane)
-	a.watch.release()
+	a.release()
 	result, err := claim.WaitPeer(ctx)
 	if err != nil {
 		closeErr := claim.Close()

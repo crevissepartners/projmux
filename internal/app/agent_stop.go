@@ -21,6 +21,7 @@ func (c *agentCommand) runStop(args []string, stdout, stderr io.Writer) error {
 	setRouteUsage(fs)
 	flags := resourceQueryFlags{kind: coremetadata.KindAgent}
 	flags.register(fs)
+	reason := registerReasonFlag(fs)
 	refs, err := parseWithPositionals(fs, args)
 	if err != nil {
 		return flagParseError(err)
@@ -50,7 +51,7 @@ func (c *agentCommand) runStop(args []string, stdout, stderr io.Writer) error {
 	}
 	// Recorded before the Stop deadline starts: judging the caller must not
 	// spend the time the Stop has.
-	life := c.agentLifecycleOf(intmetadata.AgentLifecycleStop, reg, agent.Clone(), stderr)
+	life := c.agentLifecycleOf(intmetadata.AgentLifecycleStop, *reason, reg, agent.Clone(), stderr)
 	life.request()
 	ctx, cancel := context.WithTimeout(context.Background(), processRelaunchRetirementTimeout)
 	defer cancel()

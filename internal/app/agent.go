@@ -290,6 +290,7 @@ type resumeFlags struct {
 	dryRun            *bool
 	model             *string
 	effort            *string
+	reason            *string
 }
 
 // registerResumeFlags and splitResumePrompt are how `agent resume` argv is read,
@@ -304,6 +305,7 @@ func registerResumeFlags(fs *flag.FlagSet) resumeFlags {
 	r.waitForPeer = fs.Bool("wait-for-peer", false, "process only: claim and wait for a peer first frame")
 	r.detach = fs.Bool("detach", false, "process only: resume under an independent owner")
 	r.dryRun = fs.Bool("dry-run", false, "process only: report whether this resume would be admitted, without changing anything")
+	r.reason = registerReasonFlag(fs)
 	return r
 }
 
@@ -368,6 +370,7 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) (retur
 	registered := registerResumeFlags(fs)
 	dialogueReplyOnly, model, effort := registered.dialogueReplyOnly, registered.model, registered.effort
 	waitForPeer, detach, dryRun := registered.waitForPeer, registered.detach, registered.dryRun
+	reason := registered.reason
 	head, prompt := splitResumePrompt(fs, args)
 	refs, err := parseWithPositionals(fs, head)
 	if err != nil {
@@ -410,7 +413,7 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) (retur
 	}
 	// The records carry the Registry as it is, not the row a restore would
 	// write back.
-	life := c.agentLifecycleOf(intmetadata.AgentLifecycleResume, registry, *agent, stderr)
+	life := c.agentLifecycleOf(intmetadata.AgentLifecycleResume, *reason, registry, *agent, stderr)
 	defer func() { life.finish(returnErr) }()
 	if state == mutationruntime.DeletedProcessPaneRestorable {
 		life.request()

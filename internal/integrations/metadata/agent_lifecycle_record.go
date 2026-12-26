@@ -31,6 +31,8 @@ const (
 	AgentLifecycleRelaunch = "relaunch"
 
 	AgentLifecycleViaCLI = "cli"
+	// AgentLifecycleViaAutomatic is projmux acting by itself; no one asked.
+	AgentLifecycleViaAutomatic = "automatic"
 
 	AgentLifecycleSucceeded = "succeeded"
 	AgentLifecycleFailed    = "failed"
@@ -41,7 +43,7 @@ const (
 const AgentLifecycleNotRecordedDiagnosticFmt = "agent lifecycle not recorded: %s\n"
 
 // AgentLifecycleRecord is one line of agent-lifecycle-records.jsonl. The two
-// lines of one operation share OperationID, Actor, Agent, and Before.
+// lines of one operation share OperationID, Actor, Agent, Before, and Reason.
 type AgentLifecycleRecord struct {
 	SchemaVersion int                  `json:"schemaVersion"`
 	At            time.Time            `json:"at"`
@@ -52,6 +54,9 @@ type AgentLifecycleRecord struct {
 	Actor         DeletionActor        `json:"actor"`
 	Agent         AgentLifecycleTarget `json:"agent"`
 	Before        AgentLifecycleRun    `json:"before"`
+	// Reason is the caller's own words, or the token projmux records for what
+	// it stops itself; absent when none was given.
+	Reason string `json:"reason,omitempty"`
 	// After and Result are on the settled line only.
 	After  *AgentLifecycleRun `json:"after,omitempty"`
 	Result string             `json:"result,omitempty"`

@@ -45,9 +45,11 @@ type DeleteExecutor struct {
 	NewOperationID func() (string, error)
 	Actor          func(*coremetadata.Registry) mutations.DeletionActor
 	Via            mutations.DeletionVia
-	Warnings       io.Writer
-	MapError       func(error) error
-	Allow          func(coremetadata.Registry, DeletePlan) error
+	// Reason is the caller's own words for the record; empty records none.
+	Reason   string
+	Warnings io.Writer
+	MapError func(error) error
+	Allow    func(coremetadata.Registry, DeletePlan) error
 	// Process stops the running process Agents a Window plan removes through
 	// their owner hosts before anything is killed or deleted. Nil keeps a
 	// Window delete free of process provider handling.
@@ -283,8 +285,10 @@ func (c *DeleteExecutor) Execute(ctx context.Context, spelling string, plan Dele
 	}
 	// The record follows the durable commit and precedes the result and any
 	// queued self-kill, which can end this process.
-	mutations.RecordDeletion(c.StateDir, mutations.NewDeletionRecord(ChildDeletionOperation(kind), operationID, c.Via, actor,
-		mutations.DeletionTargetsOf(mutations.DeletePlan(plan)), affected), c.Warnings)
+	record := mutations.NewDeletionRecord(ChildDeletionOperation(kind), operationID, c.Via, actor,
+		mutations.DeletionTargetsOf(mutations.DeletePlan(plan)), affected)
+	record.Reason = c.Reason
+	mutations.RecordDeletion(c.StateDir, record, c.Warnings)
 
 	out.Affected = affected
 	if hold != nil {

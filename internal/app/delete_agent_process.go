@@ -79,6 +79,7 @@ type processAgentDeleteRequest struct {
 	actor       func(*coremetadata.Registry) DeletionActor
 	operationID func() (string, error)
 	stderr      io.Writer
+	reason      string
 }
 
 // processAgentDeleteResult reports one committed (or previewed) delete.
@@ -238,9 +239,11 @@ func (d *processAgentDeleter) execute(ctx context.Context, p deletePlan, targets
 	}
 	return out, err
 }
-func (d *processAgentDeleter) record(outcome processDeleteOutcome, plan deletePlan, operationID string, stderr io.Writer) {
-	recordDeletion(d.store, newDeletionRecord(childDeletionOperation(plan.Kind), operationID, d.via, outcome.Actor,
-		deletionTargetsOf(plan), outcome.Affected), stderr)
+func (d *processAgentDeleter) record(outcome processDeleteOutcome, plan deletePlan, operationID, reason string, stderr io.Writer) {
+	record := newDeletionRecord(childDeletionOperation(plan.Kind), operationID, d.via, outcome.Actor,
+		deletionTargetsOf(plan), outcome.Affected)
+	record.Reason = reason
+	recordDeletion(d.store, record, stderr)
 	for _, notice := range outcome.Notices {
 		_, _ = fmt.Fprintln(stderr, notice)
 	}
@@ -301,7 +304,7 @@ func (d *processAgentDeleter) deleteOne(ctx context.Context, req processAgentDel
 	if err != nil {
 		return processAgentDeleteResult{}, err
 	}
-	d.record(outcome, plan, operationID, req.stderr)
+	d.record(outcome, plan, operationID, req.reason, req.stderr)
 	return processDeleteResult(outcome.Targets[0], false), nil
 }
 
@@ -327,7 +330,7 @@ func validateDeleteSocketFlags(spelling string, flags deleteSocketFlags) error {
 // Agents. It performs no tmux call and runs through deleteProcessAgent, one
 // exact Agent per invocation: each running Agent is stopped by its own owner,
 // which no single transaction can make atomic across several owners.
-func (c *deleteCommand) runProcessAgentDelete(spelling string, plan deletePlan, flags deleteSocketFlags, dryRun, yes bool, stdout, stderr io.Writer) error {
+func (c *deleteCommand) runProcessAgentDelete(spelling, reason string, plan deletePlan, flags deleteSocketFlags, dryRun, yes bool, stdout, stderr io.Writer) error {
 	if err := validateDeleteSocketFlags(spelling, flags); err != nil {
 		return err
 	}
@@ -365,7 +368,7 @@ func (c *deleteCommand) runProcessAgentDelete(spelling string, plan deletePlan, 
 	req.actor = func(working *coremetadata.Registry) DeletionActor {
 		return c.observeDeletionActor(tmuxTransport{}, working)
 	}
-	req.operationID, req.stderr = c.mintOperationID, stderr
+	req.operationID, req.stderr, req.reason = c.mintOperationID, stderr, reason
 	result, err := deleteProcessAgent(context.Background(), req)
 	if err != nil {
 		return err
@@ -433,7 +436,7 @@ func isVirtualDeletePlan(reg coremetadata.Registry, plan deletePlan) bool {
 	return mutationruntime.ClassifyDeleteRoute(reg, plan) == mutationruntime.DeleteRouteProcessVirtual
 }
 
-func (c *deleteCommand) runVirtualDelete(spelling string, plan deletePlan, flags deleteSocketFlags, dryRun, yes bool, stdout, stderr io.Writer) error {
+func (c *deleteCommand) runVirtualDelete(spelling, reason string, plan deletePlan, flags deleteSocketFlags, dryRun, yes bool, stdout, stderr io.Writer) error {
 	if err := validateDeleteSocketFlags(spelling, flags); err != nil {
 		return err
 	}
@@ -475,7 +478,7 @@ func (c *deleteCommand) runVirtualDelete(spelling string, plan deletePlan, flags
 	if err != nil {
 		return err
 	}
-	d.record(outcome, plan, op, stderr)
+	d.record(outcome, plan, op, reason, stderr)
 	if err := writeVirtualDeletePlan(stdout, spelling, plan, outcome.Targets, false); err != nil {
 		return err
 	}
