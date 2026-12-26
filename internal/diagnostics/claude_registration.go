@@ -232,6 +232,35 @@ type ClaudeRegistrationRecord struct {
 	Duration time.Duration
 	AgentUID string
 	PaneUID  string
+	// Evidence is what proved an ended-not-current registration not current. It
+	// is recorded with that reason only.
+	Evidence ClaudeRegistrationEvidence
+}
+
+// ClaudeRegistrationEvidence is the closed, content-free name of the read that
+// ended a Ready helper, carried in the `classification` field.
+type ClaudeRegistrationEvidence string
+
+const (
+	ClaudeRegistrationEvidenceProviderProcess    ClaudeRegistrationEvidence = "provider-process"
+	ClaudeRegistrationEvidenceHostProcess        ClaudeRegistrationEvidence = "host-process"
+	ClaudeRegistrationEvidenceLeaseSocket        ClaudeRegistrationEvidence = "lease-socket"
+	ClaudeRegistrationEvidenceCoordinationSocket ClaudeRegistrationEvidence = "coordination-socket"
+	ClaudeRegistrationEvidenceMessagingSocket    ClaudeRegistrationEvidence = "messaging-socket"
+	ClaudeRegistrationEvidenceHostSocket         ClaudeRegistrationEvidence = "host-socket"
+	ClaudeRegistrationEvidenceHostAnswer         ClaudeRegistrationEvidence = "host-answer"
+	ClaudeRegistrationEvidenceHostRegistration   ClaudeRegistrationEvidence = "host-registration"
+	ClaudeRegistrationEvidenceRegistryRoute      ClaudeRegistrationEvidence = "registry-route"
+)
+
+func (e ClaudeRegistrationEvidence) known() bool {
+	switch e {
+	case ClaudeRegistrationEvidenceProviderProcess, ClaudeRegistrationEvidenceHostProcess, ClaudeRegistrationEvidenceLeaseSocket,
+		ClaudeRegistrationEvidenceCoordinationSocket, ClaudeRegistrationEvidenceMessagingSocket, ClaudeRegistrationEvidenceHostSocket,
+		ClaudeRegistrationEvidenceHostAnswer, ClaudeRegistrationEvidenceHostRegistration, ClaudeRegistrationEvidenceRegistryRoute:
+		return true
+	}
+	return false
 }
 
 // ClaudeRegistrationRecorder appends `agent.claude.registration` records under
@@ -272,6 +301,10 @@ func (r *ClaudeRegistrationRecorder) Record(record ClaudeRegistrationRecord) {
 	if spec.stage == claudeRegistrationRefused {
 		event.Level, event.Result, event.Kind = "error", "error", "runtime"
 	}
+	// An unknown name is left out rather than dropping the record.
+	if record.Reason == ClaudeRegistrationEndedNotCurrent && record.Evidence.known() {
+		event.Classification = string(record.Evidence)
+	}
 	if validTeardownUID(record.AgentUID, "agent-") {
 		event.AgentUID = record.AgentUID
 	}
@@ -289,7 +322,7 @@ func (r *ClaudeRegistrationRecorder) Record(record ClaudeRegistrationRecord) {
 // validateClaudeRegistrationEvent admits exactly the shape Record writes.
 func validateClaudeRegistrationEvent(event Event) error {
 	if event.Component != "agent" || event.Message != "" || event.Command != "" || event.Subcommand != "" || event.Operation != "" ||
-		event.LockHeldMS != nil || event.WaitMS != nil || event.hasCreatePhaseFields() || event.Decision != "" || event.Classification != "" ||
+		event.LockHeldMS != nil || event.WaitMS != nil || event.hasCreatePhaseFields() || event.Decision != "" ||
 		event.WindowUID != "" || event.hasCounts() || event.hasNotifyFocusFields() || event.hasAIFields() || event.hasResourceFields() {
 		return fmt.Errorf("invalid claude registration shape")
 	}
@@ -310,6 +343,9 @@ func validateClaudeRegistrationEvent(event Event) error {
 		}
 	} else if event.Level != "info" || event.Result != "success" || event.Kind != "" {
 		return fmt.Errorf("invalid claude registration success shape")
+	}
+	if event.Classification != "" && (ClaudeRegistrationReason(reason) != ClaudeRegistrationEndedNotCurrent || !ClaudeRegistrationEvidence(event.Classification).known()) {
+		return fmt.Errorf("invalid claude registration evidence")
 	}
 	if event.AgentUID != "" && !validTeardownUID(event.AgentUID, "agent-") {
 		return fmt.Errorf("invalid claude registration Agent uid")

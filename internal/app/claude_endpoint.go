@@ -238,7 +238,7 @@ func claudeEndpointRegistrationHook(args []string, env func(string) string, stdi
 // and the start refusal otherwise. A start error without a reason is counted
 // as a failed start.
 func registerClaudeEndpoint(bootstrap claudeEndpointBootstrap, start func(claudeEndpointBootstrap) error) diagnostics.ClaudeRegistrationReason {
-	if bootstrap.ProcessProof != nil && !checkClaudeProcessHost(*bootstrap.ProcessProof, false) {
+	if bootstrap.ProcessProof != nil && checkClaudeProcessHost(*bootstrap.ProcessProof, false) != nil {
 		return diagnostics.ClaudeRegistrationProviderProcessMismatch
 	}
 	err := start(bootstrap)
@@ -477,14 +477,16 @@ func claudeHelperCredentialEnvironmentPresent(lookup func(string) (string, bool)
 // closed, so the hook's EOF never waits on the journal.
 func runClaudeEndpointHelper(args []string, recorder *diagnostics.ClaudeRegistrationRecorder) error {
 	parentPID := os.Getppid()
+	var evidence diagnostics.ClaudeRegistrationEvidence
 	return recordClaudeEndpointHelper(recorder, claudeEndpointHelperInput{
-		args: args, lookupEnv: os.LookupEnv, stdin: os.Stdin,
+		args: args, lookupEnv: os.LookupEnv, stdin: os.Stdin, evidence: &evidence,
 		openAck:  func() (*os.File, diagnostics.ClaudeRegistrationReason) { return openClaudeEndpointAck(3) },
 		producer: func(bootstrap claudeEndpointBootstrap) bool { return claudeHelperProducerMatches(bootstrap, parentPID) },
 		serve: func(bootstrap claudeEndpointBootstrap, ack io.Writer, admitted func()) diagnostics.ClaudeRegistrationReason {
 			return serveClaudeRegistration(context.Background(), bootstrap, ack, claudeEndpointIdleOptions{
 				stat: (*intmetadata.Store).RegistryFileIdentity, now: time.Now, floor: claudeEndpointIdleRegistryFloor, admitted: admitted,
-				handoffRoute: recorder.RecordHandoffRoute})
+				handoffRoute: recorder.RecordHandoffRoute,
+				ended:        func(proved diagnostics.ClaudeRegistrationEvidence) { evidence = proved }})
 		},
 	})
 }
@@ -508,8 +510,12 @@ func openClaudeEndpointAck(fd uintptr) (*os.File, diagnostics.ClaudeRegistration
 func recordClaudeEndpointHelper(recorder *diagnostics.ClaudeRegistrationRecorder, in claudeEndpointHelperInput) error {
 	started := time.Now()
 	record := func(subject claudeRegistrationSubject, reason diagnostics.ClaudeRegistrationReason) {
-		recorder.Record(diagnostics.ClaudeRegistrationRecord{Source: diagnostics.ClaudeRegistrationSourceHelper, Reason: reason,
-			Duration: time.Since(started), AgentUID: subject.AgentUID, PaneUID: subject.PaneUID})
+		out := diagnostics.ClaudeRegistrationRecord{Source: diagnostics.ClaudeRegistrationSourceHelper, Reason: reason,
+			Duration: time.Since(started), AgentUID: subject.AgentUID, PaneUID: subject.PaneUID}
+		if in.evidence != nil && reason == diagnostics.ClaudeRegistrationEndedNotCurrent {
+			out.Evidence = *in.evidence
+		}
+		recorder.Record(out)
 	}
 	subject, reason := claudeEndpointHelper(in, func(subject claudeRegistrationSubject) { record(subject, diagnostics.ClaudeRegistrationReady) })
 	record(subject, reason)
@@ -525,6 +531,9 @@ type claudeEndpointHelperInput struct {
 	openAck   func() (*os.File, diagnostics.ClaudeRegistrationReason)
 	producer  func(claudeEndpointBootstrap) bool
 	serve     func(bootstrap claudeEndpointBootstrap, ack io.Writer, admitted func()) diagnostics.ClaudeRegistrationReason
+	// evidence, when set, holds what serve proved once it returns
+	// ended-not-current.
+	evidence *diagnostics.ClaudeRegistrationEvidence
 }
 
 // claudeEndpointHelper returns the reason the helper stopped. It closes the
@@ -645,6 +654,9 @@ type claudeEndpointIdleOptions struct {
 	// handoffRoute, when set, journals a push refused because one end of its
 	// route could not be proved again.
 	handoffRoute func(diagnostics.ClaudeHandoffRouteRecord)
+	// ended, when set, receives what proved a Ready registration not current,
+	// just before the helper stops for it.
+	ended func(diagnostics.ClaudeRegistrationEvidence)
 }
 
 // claudeEndpointIdleRegistryGate decides whether one idle tick reloads the
@@ -704,7 +716,7 @@ func claudeRegistrationRoute(bootstrap claudeEndpointBootstrap) (func(coremetada
 	if bootstrap.ProcessProof == nil {
 		return tmuxClaudeRouteResolver(bootstrap.RegistryPath, bootstrap.AgentUID), claudeRegistrationProceed
 	}
-	if !checkClaudeProcessHost(*bootstrap.ProcessProof, false) {
+	if checkClaudeProcessHost(*bootstrap.ProcessProof, false) != nil {
 		return nil, diagnostics.ClaudeRegistrationProviderProcessMismatch
 	}
 	return processClaudeRouteResolver(bootstrap.RegistryPath, *bootstrap.ProcessProof), claudeRegistrationProceed
@@ -815,45 +827,72 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 	if routeReason != "" || !coordinationTarget.Matches(expectedRoute) {
 		return diagnostics.ClaudeRegistrationRouteMismatch
 	}
-	identityState := func() claudeProcessHostCheckOutcome {
+	// identityState runs every check even after one failed, so a proof is never
+	// hidden behind a check that could not answer. The local ones go first: they
+	// are proofs without asking the host.
+	identityState := func() error {
+		checks := []func() error{
+			func() error {
+				return checkClaudeRegisteredProcess(bootstrap.Registration.Authority.Process, diagnostics.ClaudeRegistrationEvidenceProviderProcess)
+			},
+			func() error {
+				observed, err := claudeadapter.InspectSocket(leasePath)
+				return checkClaudeRegisteredSocket(leasePath, observed == leaseIdentity, err, diagnostics.ClaudeRegistrationEvidenceLeaseSocket)
+			},
+			func() error {
+				observed, err := localipc.InspectOwnedSocket(coordinationListener.Path)
+				return checkClaudeRegisteredSocket(coordinationListener.Path, observed == coordinationIdentity, err, diagnostics.ClaudeRegistrationEvidenceCoordinationSocket)
+			},
+			func() error {
+				observed, err := claudeadapter.InspectSocket(bootstrap.Socket)
+				return checkClaudeRegisteredSocket(bootstrap.Socket, observed == socketIdentity, err, diagnostics.ClaudeRegistrationEvidenceMessagingSocket)
+			},
+		}
 		if bootstrap.ProcessProof != nil {
-			if state := observeClaudeProcessHost(*bootstrap.ProcessProof, false); state != claudeProcessHostCurrent {
-				return state
+			checks = append(checks, func() error { return checkClaudeProcessHost(*bootstrap.ProcessProof, false) })
+		}
+		var unknown error
+		for _, check := range checks {
+			err := check()
+			if claudeRegistrationEvidence(err) != "" {
+				return err
+			}
+			if unknown == nil {
+				unknown = err
 			}
 		}
-		if observed, err := claudeadapter.InspectSocket(leasePath); err != nil || observed != leaseIdentity {
-			return claudeProcessHostRejected
-		}
-		if observed, err := localipc.InspectOwnedSocket(coordinationListener.Path); err != nil || observed != coordinationIdentity {
-			return claudeProcessHostRejected
-		}
-		actual, _, err := claudeadapter.Process(bootstrap.Registration.Authority.Process.PID)
-		if err != nil || actual != bootstrap.Registration.Authority.Process {
-			return claudeProcessHostRejected
-		}
-		observed, err := claudeadapter.InspectSocket(bootstrap.Socket)
-		if err != nil || observed != socketIdentity {
-			return claudeProcessHostRejected
-		}
-		return claudeProcessHostCurrent
+		return unknown
 	}
-	identityCurrent := func() bool { return identityState() == claudeProcessHostCurrent }
+	// A process route asks the host, so its judgment can fail without judging.
+	judgeRoute := func(reg coremetadata.Registry, agentUID string) (coremetadata.AgentRouteRef, string, error) {
+		route, reason := resolveRoute(reg, agentUID)
+		return route, reason, nil
+	}
+	if proof := bootstrap.ProcessProof; proof != nil {
+		judgeRoute = processClaudeRouteJudge(bootstrap.RegistryPath, *proof)
+	}
 	// Delivery and idle checks judge what they have just read, and decode it
 	// only when those bytes changed.
-	registryJudged := func(read func() (coremetadata.Registry, error)) func() bool {
-		return func() bool {
+	registryJudged := func(read func() (coremetadata.Registry, error)) func() error {
+		return func() error {
 			reg, err := read()
 			if err != nil {
-				return false
+				return err
 			}
-			route, reason := resolveRoute(reg, bootstrap.AgentUID)
+			route, reason, err := judgeRoute(reg, bootstrap.AgentUID)
+			if err != nil {
+				return err
+			}
 			authority, ok := route.Authority().(coremetadata.ClaudeAuthorityRef)
-			return reason == "" && ok && route.Same(expectedRoute) && route.PaneUID == bootstrap.PaneUID && route.Generation == bootstrap.Generation && authority == bootstrap.Registration.Authority
+			if reason == "" && ok && route.Same(expectedRoute) && route.PaneUID == bootstrap.PaneUID && route.Generation == bootstrap.Generation && authority == bootstrap.Registration.Authority {
+				return nil
+			}
+			return claudeRegistrationGone(diagnostics.ClaudeRegistrationEvidenceRegistryRoute)
 		}
 	}
 	registryCurrent := registryJudged(store.LoadDegradedReadOnlyReused)
 	current := func() bool {
-		return identityCurrent() && registryCurrent()
+		return identityState() == nil && registryCurrent() == nil
 	}
 	// A process host helper's idle check judges only its own four records, and
 	// its identity part has already asked the owner, which judges the whole
@@ -911,15 +950,21 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 		}
 		// Only this post-Ready idle evaluation may retain an unknown helper.
 		// Readiness and delivery continue to use the strict current closure.
-		state := claudeProcessHostRejected
+		var verdict error
 		if !idleRegistry.current(func() bool {
-			state = identityState()
-			return state == claudeProcessHostCurrent
-		}, idleRegistryCurrent) {
-			if state != claudeProcessHostReadDeadlineUnknown {
+			verdict = identityState()
+			return verdict == nil
+		}, func() bool {
+			verdict = idleRegistryCurrent()
+			return verdict == nil
+		}) {
+			if evidence := claudeRegistrationEvidence(verdict); evidence != "" {
+				if idle.ended != nil {
+					idle.ended(evidence)
+				}
 				return diagnostics.ClaudeRegistrationEndedNotCurrent
 			}
-			// No successful Registry check is cached and no RPC is retried.
+			// No successful Registry check is cached, and the next tick asks again.
 			observeClaudeHelperRetainedForRegression(bootstrap)
 		}
 		_ = listener.SetDeadline(time.Now().Add(claudeEndpointPollInterval))
@@ -928,10 +973,23 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 			if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
 				continue
 			}
+			if claudeAcceptRanShort(err) {
+				time.Sleep(claudeEndpointPollInterval)
+				continue
+			}
 			return diagnostics.ClaudeRegistrationEndedAcceptFailed
 		}
 		answerClaudeLeaseReadiness(connection, current, time.Now)
 	}
+}
+
+// claudeAcceptRanShort reports an accept that failed for want of a descriptor
+// or memory. Linux takes the descriptor before it looks for a connection, so a
+// helper at its limit sees this with nothing pending. It says nothing about the
+// listener or the registration.
+func claudeAcceptRanShort(err error) bool {
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) ||
+		errors.Is(err, syscall.ENOBUFS) || errors.Is(err, syscall.ENOMEM)
 }
 
 // admitClaudeRegistration is the helper's one claim-and-record transaction.

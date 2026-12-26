@@ -592,7 +592,7 @@ func TestClaudeProcessRegistrationRejectsSelfAssertionStaleHostAndBirth(t *testi
 	} {
 		wrong := proof
 		change(&wrong)
-		if checkClaudeProcessHost(wrong, false) {
+		if checkClaudeProcessHost(wrong, false) == nil {
 			t.Fatalf("self assertion accepted: %+v", wrong)
 		}
 		called := false
@@ -601,7 +601,7 @@ func TestClaudeProcessRegistrationRejectsSelfAssertionStaleHostAndBirth(t *testi
 			t.Fatal("stale registration reached endpoint writer")
 		}
 	}
-	if checkClaudeProcessHost(proof, true) {
+	if checkClaudeProcessHost(proof, true) == nil {
 		t.Fatal("unrelated peer registered by claiming owned parent PID")
 	}
 	reg, _ := f.store.LoadDegradedReadOnly()

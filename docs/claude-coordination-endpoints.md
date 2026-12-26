@@ -57,9 +57,14 @@ authenticates its kernel peer PID and birth. Linux birth identity includes boot
 ID and start ticks; Darwin uses kernel process start time. The private socket
 path fits both supported Unix socket limits and does not depend on TMPDIR.
 
-The helper invalidates on provider exit, socket replacement, or loss of exact
-Registry authority. The supervisor independently detects helper death while
-the provider remains alive, clears only that exact lease, and removes orphaned
+After Ready the helper ends only when a read proves its registration is over:
+the provider or process host exited or another process now holds its PID, one of
+its sockets is gone or was replaced, or the Registry or the process host answers
+with another registration. A check that could not be made or judged (a late or
+broken host answer, a Registry that did not read, a failed inspection) proves
+nothing: the helper stays, refuses delivery while the check fails, and serves the
+same registration again once it passes. The supervisor independently detects
+helper death while the provider remains alive, clears only that exact lease, and removes orphaned
 helper files. Provider exit keeps the existing lock-free termination journal
 boundary; it never waits for the cleanup watcher's Registry transaction.
 Provider sockets are never removed by Projmux. Generation replacement and

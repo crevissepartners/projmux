@@ -39,9 +39,12 @@ func (c *claudeOwnerTestClock) context() context.Context {
 	return context.WithValue(context.Background(), claudeProcessOwnerClockKey{}, c.now)
 }
 
+// The two answers an owner can give one check.
+const claudeOwnerAccepts, claudeOwnerRefuses = true, false
+
 // requireClaudeOwnerAnswer asks the live owner once and reads the answer it
 // sent. A failed exchange is neither answer.
-func requireClaudeOwnerAnswer(t *testing.T, proof claudeProcessProof, want claudeProcessHostCheckOutcome, about string) {
+func requireClaudeOwnerAnswer(t *testing.T, proof claudeProcessProof, want bool, about string) {
 	t.Helper()
 	conn, err := dialProcessClaudeHost(proof)
 	if err != nil {
@@ -54,7 +57,7 @@ func requireClaudeOwnerAnswer(t *testing.T, proof claudeProcessProof, want claud
 		t.Fatalf("exchange with the owner about %s: %v", about, err)
 	}
 	current := result.Valid && result.Process == proof.Process && result.Binding == proof.Binding
-	if want == claudeProcessHostCurrent && !current || want == claudeProcessHostRejected && result.Valid {
+	if want == claudeOwnerAccepts && !current || want == claudeOwnerRefuses && result.Valid {
 		t.Fatalf("owner answer about %s: %+v", about, result)
 	}
 }
@@ -203,10 +206,10 @@ func TestClaudeProcessInputRefusesWhileTheOwnerDefers(t *testing.T) {
 	}
 	coordTarget, _ := claudeadapter.TargetForRoute(targetRoute)
 	request := claudeCoordinationRequest{Version: claudeCoordinationVersion, Operation: "submit", Target: coordTarget, Envelope: &envelope}
-	requireClaudeOwnerAnswer(t, targetProof, claudeProcessHostCurrent, "the current Registry")
+	requireClaudeOwnerAnswer(t, targetProof, claudeOwnerAccepts, "the current Registry")
 
 	takeOwnProjectName(t, target)
-	requireClaudeOwnerAnswer(t, targetProof, claudeProcessHostCurrent, "the change just made")
+	requireClaudeOwnerAnswer(t, targetProof, claudeOwnerAccepts, "the change just made")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	response, err := requestClaudeCoordination(ctx, source.path, targetRoute, request)
@@ -214,7 +217,7 @@ func TestClaudeProcessInputRefusesWhileTheOwnerDefers(t *testing.T) {
 	if err == nil && response.Delivery.State == agentdelivery.StateDelivered {
 		t.Fatalf("a damaged Registry delivered: %+v", response)
 	}
-	requireClaudeOwnerAnswer(t, targetProof, claudeProcessHostRejected, "the Registry input refused")
+	requireClaudeOwnerAnswer(t, targetProof, claudeOwnerRefuses, "the Registry input refused")
 	snapshot, err := target.handle.Observe(target.binding)
 	if err != nil || snapshot.Turn != "" || snapshot.MessageReservation != "" {
 		t.Fatalf("the refused input reached the provider: %+v %v", snapshot, err)
