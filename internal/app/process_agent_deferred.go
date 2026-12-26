@@ -223,9 +223,11 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 			} else if expired {
 				kind, reason = coremessage.EventExpire, "deadline-expired"
 			}
-			_, applyErr := c.terminalCoordination(*first, kind, reason, unknown, nil)
+			ended, applyErr := c.terminalCoordination(*first, kind, reason, unknown, nil)
 			err = errors.Join(err, applyErr)
-			if applyErr == nil {
+			// An outcome the store ignored leaves the frame inflight: unsettled,
+			// so it is not sent again.
+			if applyErr == nil && ended.Delivery.State.Terminal() {
 				err = errors.Join(err, claim.markInflight(""))
 			}
 			claim.pushWakeFailureNotice()

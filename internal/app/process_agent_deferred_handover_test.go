@@ -340,6 +340,53 @@ func TestProcessWakeHandoverNeverHandsOverAFrameItsStoreDidNotEnd(t *testing.T) 
 	}
 }
 
+// A failed resume clears the inflight record only once the store ended it: a
+// written frame whose outcome a stepped-back clock made the store ignore stays
+// inflight, so it is not sent again. A refusal that ends it clears it as before.
+func TestProcessResumeFailureKeepsAnUnendedFrameInflight(t *testing.T) {
+	for _, written := range []bool{true, false} {
+		t.Run(map[bool]string{true: "written, clock stepped back", false: "refused"}[written], func(t *testing.T) {
+			c, options := deferredClaimFixture(t)
+			claim, err := c.claimDeferredProcessAgent(context.Background(), options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = claim.Close() })
+			store := c.messageStore.(*messagestore.Store)
+			route := deferredMessageRoute(claim.record)
+			now := time.Now().UTC()
+			record, _, err := store.PutDeferred(coremessage.Envelope{Version: coremessage.Version, MessageRef: "unended-peer", ConversationRef: "unended-conversation", Source: route, Target: route, Authority: coremessage.PeerAuthority(), Payload: "peer", AcceptedAt: now, Deadline: now.Add(time.Hour)}, "claude-coordination")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if written {
+				if _, _, err = store.MarkHandoff(record.Envelope.MessageRef); err != nil {
+					t.Fatal(err)
+				}
+				c.messageNow = func() time.Time { return now.Add(-time.Second) }
+				want = record.Envelope.MessageRef
+			}
+			text, err := deferredPeerText(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The fixture has no provider to start, so the resume fails.
+			if _, err = claim.Resume(context.Background(), processResumeFirstFrame{Kind: "peer", Text: text}); err == nil {
+				t.Fatal("resume without a provider succeeded")
+			}
+			current, err := readDeferredClaim(claim.path)
+			if err != nil || current.Inflight != want {
+				t.Fatalf("inflight %q, want %q: %v", current.Inflight, want, err)
+			}
+			got, _, err := store.Get(record.Envelope.MessageRef)
+			if err != nil || got.Delivery.State.Terminal() == written {
+				t.Fatalf("delivery = %+v %v", got.Delivery, err)
+			}
+		})
+	}
+}
+
 // untouched requires that the waiting peer was neither ended nor handed over.
 func (f *handoverFixture) untouched() {
 	f.t.Helper()
