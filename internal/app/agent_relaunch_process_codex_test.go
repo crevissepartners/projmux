@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -139,18 +142,97 @@ func TestProcessCodexRelaunchPermissionsKeptActualCLI(t *testing.T) {
 	defer cancel()
 	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeCodex, "--profile", "guard", "--", "first task"))
 	awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ThreadID != "" && r.TurnID == "" })
-	before, _ := f.store.LoadReadOnly()
-	wireBefore, _ := os.ReadFile(f.trace)
+	before, errBefore := f.store.LoadReadOnly()
+	wireBefore, errWireBefore := os.ReadFile(f.trace)
+	if errBefore != nil || errWireBefore != nil {
+		t.Fatalf("read before the relaunch: Registry %v; provider wire %v", errBefore, errWireBefore)
+	}
 	out, err := exec.CommandContext(ctx, f.binary, "agent", "relaunch", first.ref, "--profile", "none", "--yes").CombinedOutput()
 	if err == nil || !bytes.Contains(out, []byte(relaunchReasonCodexPermissionsKept)) {
 		t.Fatalf("permissions kept refusal: %v %s", err, out)
 	}
-	after, _ := f.store.LoadReadOnly()
-	wire, _ := os.ReadFile(f.trace)
+	after, errAfter := f.store.LoadReadOnly()
+	wire, errWire := os.ReadFile(f.trace)
+	if errAfter != nil || errWire != nil {
+		t.Fatalf("read after the relaunch: Registry %v; provider wire %v", errAfter, errWire)
+	}
 	if !reflect.DeepEqual(before, after) || !bytes.Equal(wireBefore, wire) {
-		t.Fatal("permissions refusal wrote Registry/provider")
+		t.Fatalf("permissions refusal wrote Registry/provider: Registry changes %s; provider wire %d -> %d bytes, added methods %v",
+			registryChanges(t, before, after), len(wireBefore), len(wire), addedWireMethods(wireBefore, wire))
 	}
 	first.shutdown(t)
+}
+
+// registryChanges names each stored field that differs with its value before
+// and after. A field whose path reads like a credential keeps its value unsaid.
+func registryChanges(t *testing.T, before, after coremetadata.Registry) []string {
+	t.Helper()
+	flatten := func(registry coremetadata.Registry) map[string]string {
+		raw, err := json.Marshal(registry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tree any
+		if err = json.Unmarshal(raw, &tree); err != nil {
+			t.Fatal(err)
+		}
+		fields := map[string]string{}
+		var walk func(string, any)
+		walk = func(path string, value any) {
+			switch value := value.(type) {
+			case map[string]any:
+				for key, child := range value {
+					walk(path+"."+key, child)
+				}
+			case []any:
+				for i, child := range value {
+					walk(fmt.Sprintf("%s[%d]", path, i), child)
+				}
+			default:
+				fields[path] = fmt.Sprint(value)
+			}
+		}
+		walk("", tree)
+		return fields
+	}
+	old, current := flatten(before), flatten(after)
+	paths := slices.Sorted(maps.Keys(old))
+	for path := range current {
+		if _, known := old[path]; !known {
+			paths = append(paths, path)
+		}
+	}
+	slices.Sort(paths)
+	var changes []string
+	for _, path := range paths {
+		was, had := old[path]
+		is, has := current[path]
+		if had == has && was == is {
+			continue
+		}
+		lower := strings.ToLower(path)
+		if strings.Contains(lower, "token") || strings.Contains(lower, "secret") || strings.Contains(lower, "credential") || strings.Contains(lower, "env") {
+			was, is = "<unsaid>", "<unsaid>"
+		}
+		changes = append(changes, fmt.Sprintf("%s: %q(%t) -> %q(%t)", path, was, had, is, has))
+	}
+	return changes
+}
+
+// addedWireMethods names the requests the provider received after before.
+func addedWireMethods(before, after []byte) []string {
+	added, found := bytes.CutPrefix(after, before)
+	if !found {
+		return []string{"<wire rewritten>"}
+	}
+	var methods []string
+	for line := range bytes.SplitSeq(added, []byte("\n")) {
+		var frame struct{ Method string }
+		if json.Unmarshal(line, &frame) == nil && frame.Method != "" {
+			methods = append(methods, frame.Method)
+		}
+	}
+	return methods
 }
 
 func TestProcessCodexRelaunchUnretiredWriterActualCLI(t *testing.T) {
