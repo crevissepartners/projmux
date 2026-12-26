@@ -83,7 +83,7 @@ See [architecture](docs/architecture.md), [repo layout](docs/repo-layout.md), [t
 - Report blockers early, especially file overlap. At handoff, state the branch, worktree path, changed files, and risks.
 
 ## PR
-- Squash merge. The title becomes the commit subject release-please parses: write a Conventional Commit.
+- Squash by default. The title becomes the commit subject release-please parses: write a Conventional Commit.
 - Body: the six sections of [docs/pr-guideline.md](docs/pr-guideline.md). Before you start, read [what goes in one change](docs/pr-guideline.md#what-goes-in-one-change).
 - `main` is protected (ruleset `main-protect`): no direct push, even for admins. Every change ships through a PR.
 - Merge only with the five required checks and `Test` green, though the ruleset does not require `Test`.
