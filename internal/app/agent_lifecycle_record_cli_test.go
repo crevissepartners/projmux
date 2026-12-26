@@ -52,7 +52,7 @@ func readLifecycleCLILines(t *testing.T, path string) []lifecycleCLILine {
 		t.Fatal(err)
 	}
 	var lines []lifecycleCLILine
-	for _, text := range strings.Split(string(raw), "\n") {
+	for text := range strings.SplitSeq(string(raw), "\n") {
 		if text == "" {
 			continue
 		}
