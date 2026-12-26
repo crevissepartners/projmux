@@ -946,8 +946,13 @@ func dialProcessClaudeHost(proof claudeProcessProof) (*net.UnixConn, error) {
 	if !proof.HostProcess.Valid() || !proof.Process.Valid() {
 		return nil, processhost.ErrStale
 	}
+	// Every refusal before the request is stale to the caller, as it always
+	// was; only a proof says more.
 	identity, err := localipc.InspectOwnedSocket(proof.Socket)
 	if err := checkClaudeRegisteredSocket(proof.Socket, identity == proof.HostSocket, err, diagnostics.ClaudeRegistrationEvidenceHostSocket); err != nil {
+		if claudeRegistrationEvidence(err) == "" {
+			err = processhost.ErrStale
+		}
 		return nil, err
 	}
 	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: proof.Socket, Net: "unix"})
@@ -956,12 +961,13 @@ func dialProcessClaudeHost(proof claudeProcessProof) (*net.UnixConn, error) {
 	}
 	_ = conn.SetDeadline(time.Now().Add(localipc.Deadline))
 	peer, _, err := settledClaudeProcessPeer(conn)
-	if err == nil && peer != proof.HostProcess {
-		err = claudeRegistrationGone(diagnostics.ClaudeRegistrationEvidenceHostProcess)
-	}
 	if err != nil {
 		_ = conn.Close()
-		return nil, err
+		return nil, processhost.ErrStale
+	}
+	if peer != proof.HostProcess {
+		_ = conn.Close()
+		return nil, claudeRegistrationGone(diagnostics.ClaudeRegistrationEvidenceHostProcess)
 	}
 	return conn, nil
 }
