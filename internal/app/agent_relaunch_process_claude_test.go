@@ -64,6 +64,9 @@ func TestProcessClaudeRelaunchEarlyRefusals(t *testing.T) {
 			}
 			before := reg.Clone()
 			app.agent.loadRegistry = func() (coremetadata.Registry, error) { return reg, nil }
+			// The Registry is this fixture's, so its lifecycle records are too.
+			stateDir := t.TempDir()
+			app.agent.store.stateDir = func() (string, error) { return stateDir, nil }
 			var stdout, stderr bytes.Buffer
 			err := app.agent.runRelaunch(append([]string{"uid:" + agent.Metadata.UID}, tc.flags...), &stdout, &stderr)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || stdout.Len() != 0 || !reflect.DeepEqual(reg, before) {
