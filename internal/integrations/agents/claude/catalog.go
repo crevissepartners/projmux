@@ -177,7 +177,7 @@ func CallCoordination[O, E, Q, I, B, T, R, D, RD any](ctx context.Context, regis
 	dialer := net.Dialer{Timeout: localipc.DialTimeout}
 	connection, err := dialer.DialContext(ctx, "unix", path)
 	if err != nil {
-		return CoordinationResponse[T, Q, R, D, RD]{}, CoordinationCallError{}
+		return CoordinationResponse[T, Q, R, D, RD]{}, CoordinationCallError{TimedOut: coordinationTimedOut(err)}
 	}
 	defer connection.Close()
 	stopCancellation := context.AfterFunc(ctx, func() { _ = connection.Close() })
@@ -194,12 +194,12 @@ func CallCoordination[O, E, Q, I, B, T, R, D, RD any](ctx context.Context, regis
 		_ = connection.SetDeadline(deadline)
 	}
 	if err := localipc.WriteJSON(connection, request); err != nil {
-		return CoordinationResponse[T, Q, R, D, RD]{}, CoordinationCallError{PossiblyDispatched: true}
+		return CoordinationResponse[T, Q, R, D, RD]{}, CoordinationCallError{PossiblyDispatched: true, TimedOut: coordinationTimedOut(err)}
 	}
 	_ = unixConnection.CloseWrite()
 	var response CoordinationResponse[T, Q, R, D, RD]
 	if err := localipc.ReadJSON(connection, &response); err != nil || response.Version != CoordinationVersion {
-		return CoordinationResponse[T, Q, R, D, RD]{}, CoordinationCallError{PossiblyDispatched: true}
+		return CoordinationResponse[T, Q, R, D, RD]{}, CoordinationCallError{PossiblyDispatched: true, TimedOut: coordinationTimedOut(err)}
 	}
 	return response, nil
 }
@@ -302,7 +302,7 @@ func ClassifyRegistrationLeaseStep(registryPath string, route coremetadata.Agent
 		Version: CoordinationVersion, Operation: "probe", Target: target,
 	})
 	if err != nil {
-		return claudeCoordinationCallOutcome(ctx), LeaseStepCoordination
+		return CoordinationCallOutcome(ctx, err), LeaseStepCoordination
 	}
 	if response.Kind != "ready" {
 		return ProbeStale, LeaseStepCoordinationNotReady
@@ -310,13 +310,24 @@ func ClassifyRegistrationLeaseStep(registryPath string, route coremetadata.Agent
 	return ProbeReady, LeaseStepNone
 }
 
-// claudeCoordinationCallOutcome classifies a failed coordination call by its own
-// bound: CallCoordination arms the connection with the context deadline.
-func claudeCoordinationCallOutcome(ctx context.Context) ProbeOutcome {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+// CoordinationCallOutcome classifies a failed CallCoordination: only a bound
+// that ran out is unanswered. The connection carries the context deadline, so
+// its read can report the timeout before ctx.Err does; the error says so
+// itself. A caller's own cancel stays stale.
+func CoordinationCallOutcome(ctx context.Context, err error) ProbeOutcome {
+	var call CoordinationCallError
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		return ProbeStale
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.As(err, &call) && call.TimedOut:
 		return ProbeUnanswered
 	}
 	return ProbeStale
+}
+
+// coordinationTimedOut reports that a dial, write or read ran out of time.
+func coordinationTimedOut(err error) bool {
+	return errors.Is(err, localipc.ErrFrameReadDeadline) || claudeProbeWaitOutcome(err) == ProbeUnanswered
 }
 
 func ClassifyCoordinationEligibility(registryPath string, route coremetadata.AgentRouteRef) ProbeOutcome {
@@ -333,7 +344,7 @@ func ClassifyCoordinationEligibility(registryPath string, route coremetadata.Age
 		Version: CoordinationVersion, Operation: "eligibility", Target: target,
 	})
 	if err != nil {
-		return claudeCoordinationCallOutcome(ctx)
+		return CoordinationCallOutcome(ctx, err)
 	}
 	if response.Kind == "stale" {
 		return ProbeStale
@@ -345,7 +356,11 @@ func ClassifyCoordinationEligibility(registryPath string, route coremetadata.Age
 	return ProbeUnqualified
 }
 
-type CoordinationCallError struct{ PossiblyDispatched bool }
+type CoordinationCallError struct {
+	PossiblyDispatched bool
+	// TimedOut reports that the dial, the write or the read ran out of time.
+	TimedOut bool
+}
 
 func (CoordinationCallError) Error() string { return "claude coordination call failed" }
 func (t CoordinationTarget) Matches(route coremetadata.AgentRouteRef) bool {

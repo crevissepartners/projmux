@@ -336,9 +336,10 @@ func TestClaudeProcessHelperStaysWhileTheOwnerRefusesAnotherDamagedRecord(t *tes
 					t.Fatal(err)
 				}
 				route, reason := processClaudeRouteResolver(f.path, proof)(reg, f.binding.Agent)
-				if reason != "" || !probeClaudeRegistrationLease(f.path, route) {
+				if reason != "" {
 					t.Fatalf("helper is not serving: %s", reason)
 				}
+				requireClaudeLeaseServes(t, f.path, route, "helper is not serving")
 				own := f.store.OwnRecords(intmetadata.OwnRecordUIDs{Project: f.binding.Project, Window: f.binding.Window, Pane: f.binding.Pane, Agent: f.binding.Agent})
 				if _, err := own.Load(); err != nil {
 					t.Fatal(err)
@@ -397,9 +398,7 @@ func TestClaudeProcessHelperStaysWhileTheOwnerRefusesAnotherDamagedRecord(t *tes
 					t.Fatal("delivery was admitted while the owner could not judge")
 				}
 				replaceClaudeIdleOwnRegistry(t, f.path, original, time.Time{})
-				if !probeClaudeRegistrationLease(f.path, route) {
-					t.Fatal("the helper did not serve again")
-				}
+				requireClaudeLeaseServes(t, f.path, route, "the helper did not serve again")
 				if data, err := os.ReadFile(journalPath); err != nil || bytes.Contains(data, []byte(diagnostics.ClaudeRegistrationEndedNotCurrent)) {
 					t.Fatalf("helper ended: %s (%v)", data, err)
 				}
@@ -455,10 +454,23 @@ func TestClaudeProcessHelperStaysWhileItsRegistryDoesNotRead(t *testing.T) {
 				t.Fatal("delivery was admitted while the Registry did not read")
 			}
 			replaceClaudeIdleOwnRegistry(t, h.path, original, time.Time{})
-			if !probeClaudeRegistrationLease(h.path, route) {
-				t.Fatal("the helper did not serve again")
-			}
+			requireClaudeLeaseServes(t, h.path, route, "the helper did not serve again")
 		})
+	}
+}
+
+// requireClaudeLeaseServes waits out a helper that is only slow to answer the
+// probe's short bounds. A stale answer fails at once.
+func requireClaudeLeaseServes(t *testing.T, registryPath string, route coremetadata.AgentRouteRef, failure string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		outcome, step := classifyClaudeRegistrationLeaseStep(registryPath, route)
+		if outcome == claudeProbeReady {
+			return
+		}
+		if outcome != claudeProbeUnanswered || time.Now().After(deadline) {
+			t.Fatalf("%s: outcome %d at step %q", failure, outcome, step)
+		}
 	}
 }
 

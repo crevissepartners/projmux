@@ -1129,15 +1129,6 @@ func classifyClaudeRegistrationLeaseStep(registryPath string, route coremetadata
 	return claudeadapter.ClassifyRegistrationLeaseStep(registryPath, route)
 }
 
-// claudeCoordinationCallOutcome classifies a failed coordination call by its own
-// bound: claudeadapter.CallCoordination arms the connection with the context deadline.
-func claudeCoordinationCallOutcome(ctx context.Context) claudeProbeOutcome {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return claudeProbeUnanswered
-	}
-	return claudeProbeStale
-}
-
 func probeClaudeCoordinationEligibility(registryPath string, route coremetadata.AgentRouteRef) bool {
 	return classifyClaudeCoordinationEligibility(registryPath, route) == claudeProbeReady
 }
