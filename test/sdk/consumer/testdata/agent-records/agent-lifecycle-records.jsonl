@@ -1,0 +1,10 @@
+
+{"schemaVersion":1,"at":"2026-01-02T03:04:05Z","phase":"requested","operation":"relaunch","operationID":"op-life","via":"cli","actor":{"agentUID":"agent-actor","paneUID":"pane-actor","basis":"pane-chain"},"agent":{"uid":"agent-one","name":"one"},"before":{"paneUID":"pane-one","generation":"gen-one"}}
+
+{"schemaVersion":1,"at":"2026-01-02T03:04:06Z","phase":"settled","operation":"relaunch","operationID":"op-life","via":"cli","actor":{"agentUID":"agent-actor","paneUID":"pane-actor","basis":"pane-chain"},"agent":{"uid":"agent-one","name":"one"},"before":{"paneUID":"pane-one","generation":"gen-one"},"after":{"paneUID":"pane-one","generation":"gen-two"},"result":"succeeded"}
+
+{"schemaVersion":1,"at":"2026-01-02T03:05:05Z","phase":"future-phase","operation":"future-operation","operationID":"op-other","via":"future-via","actor":{"agentUID":"","paneUID":"","basis":"future-basis"},"agent":{"uid":"agent-two","name":"two"},"before":{"paneUID":"","generation":""},"result":"future-result"}
+
+{"schemaVersion":2,"phase":"requested"}
+
+[1]

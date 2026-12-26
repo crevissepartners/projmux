@@ -496,12 +496,14 @@ Termination evidence transport:
   `state-dir-unavailable`, `append-failed`, or `operation-id-unavailable`.
   `--dry-run`, a refusal, a declined confirmation, and a failed commit write
   nothing.
-- Non-guarantees: automatic lifecycle teardown (exit reconciliation), internal
-  row cleanup (resume handoff, topology replay, initial shell retirement,
-  rollback, Project fresh start), and the supervisor's process-exit path write
-  no deletion record. A delete issued by a Codex Agent's command runs under the
+- Non-guarantees: automatic removals write rows only on the five paths above,
+  and only for removed Agents. Other exit reconciliation, internal row cleanup
+  (resume handoff, topology replay, initial shell retirement, other rollbacks),
+  and the supervisor's process-exit path write no deletion record. A delete issued by a Codex Agent's command runs under the
   app-server rather than below the Pane's process and records
   `not-pane-descendant`. There is no retention policy and no reader CLI.
+  The public library reads the file
+  ([SDK](../sdk.md#read-only-deletion-termination-and-lifecycle-records)).
 - Agent lifecycle records: a CLI `agent stop`, `agent resume`, `agent relaunch`,
   and the restart of `agent persona`/`agent instructions` append two lines to
   `<state>/agent-lifecycle-records.jsonl`, saying which Agent asked. The line is
@@ -527,8 +529,13 @@ Termination evidence transport:
   resume, and a relaunch that leaves tmux or runs a process Agent, record once
   the target is resolved: a later refusal, a declined confirmation, or an
   `unchanged` foreground process relaunch is a `requested` and a `settled` line.
+  One refusal after the target is resolved records nothing: a headless Agent
+  whose Pane was deleted without provable retirement evidence is refused to
+  `agent resume`, and to `agent relaunch` without `--host`, before any line.
 - The file is appended the way the deletion record is and is never truncated,
-  rotated, or read back by projmux. A record that cannot be written changes
+  rotated, or read back by projmux; the public library reads it
+  ([SDK](../sdk.md#read-only-deletion-termination-and-lifecycle-records)). A
+  record that cannot be written changes
   nothing about the command: stderr gets one `agent lifecycle not recorded:
   <token>` line, with the deletion record's tokens. Stops and resumes asked
   through the public library, an automatic sleep, `stop project`, and a message
