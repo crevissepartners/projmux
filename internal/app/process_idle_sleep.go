@@ -117,7 +117,7 @@ func (s *processIdleSleeper) stop(w *processIdleWatch, handle processIdleHandle,
 	store, counts := s.agents.messageStore.(interface {
 		Unsettled(string, time.Time) (int, error)
 	})
-	if !ok || !counts {
+	if !ok || !counts || !s.canWake(binding.Agent) {
 		return false
 	}
 	unlock, err := locker.LockTargetDispatch(binding.Agent, processIdleDispatchWait)
@@ -134,6 +134,29 @@ func (s *processIdleSleeper) stop(w *processIdleWatch, handle processIdleHandle,
 	}
 	w.stopped, w.unlock = true, unlock
 	return true
+}
+
+// canWake looks, before the stop, at what would keep a claim from starting the
+// provider again: a provider turned off or one that cannot be resolved. An
+// Agent that could not wake is left running.
+func (s *processIdleSleeper) canWake(uid string) bool {
+	ai, ok := s.agents.ai.(*aiCommand)
+	if !ok {
+		return true
+	}
+	if ai.RequireAgentEnabled(aiModeClaude) != nil {
+		return false
+	}
+	registry, err := s.agents.loadRegistry()
+	if err != nil {
+		return false
+	}
+	agent, found := registry.Agent(uid)
+	if !found {
+		return false
+	}
+	_, err = ai.PlanProcessClaudeCommand(agent.Spec.Workspace, processClaudeLaunchOptions{})
+	return err == nil
 }
 
 // join ends the watch and reports whether it stopped the provider.
