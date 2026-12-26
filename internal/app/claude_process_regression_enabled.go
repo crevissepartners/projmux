@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -27,6 +28,21 @@ func idleSleepAfterForRegression(after time.Duration) time.Duration {
 		return short
 	}
 	return after
+}
+
+// recordDetachedOwnerErrorForRegression keeps the error a detached owner ends
+// with. Its stderr is discarded, so a fixture could not see it otherwise.
+func recordDetachedOwnerErrorForRegression(cause error) {
+	path := os.Getenv("PMX_TEST_OWNER_LOG")
+	if cause == nil || !filepath.IsAbs(path) {
+		return
+	}
+	file, err := os.OpenFile(filepath.Clean(path), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600) // #nosec G304,G703 -- fixture path, regression build only.
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	_, _ = fmt.Fprintf(file, "%s pid=%d %v\n", time.Now().UTC().Format(time.RFC3339Nano), os.Getpid(), cause)
 }
 
 type claudeRegressionArm struct {
