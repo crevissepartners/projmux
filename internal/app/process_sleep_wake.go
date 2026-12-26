@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
-	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
@@ -52,13 +52,15 @@ func (c *agentCommand) endSleepClaim(ctx context.Context, uid string) (bool, err
 // refuseWaking refuses while uid's claim has something to wake it for: ending
 // it would leave that message or input behind. The caller holds the claim lock.
 func (c *agentCommand) refuseWaking(uid string) error {
+	// Accepted records count too: the sleeping owner publishes its claim before
+	// it holds what was accepted while the provider stopped.
 	store, ok := c.messageStore.(interface {
-		DeferredFor(string, string) ([]messagestore.Record, error)
+		Unsettled(string, time.Time) (int, error)
 	})
 	if !ok {
 		return errors.New("process-host-unavailable: deferred message store unavailable")
 	}
-	held, err := store.DeferredFor(uid, deferredHoldReason)
+	pending, err := store.Unsettled(uid, c.messageClock())
 	if err != nil {
 		return err
 	}
@@ -70,7 +72,7 @@ func (c *agentCommand) refuseWaking(uid string) error {
 	if err != nil {
 		return err
 	}
-	if len(held) > 0 || claim.Inflight != "" || input != nil && input.Phase != "settled" {
+	if pending > 0 || claim.Inflight != "" || input != nil && input.Phase != "settled" {
 		return fmt.Errorf("%w: agent uid:%s is waking for a message; retry shortly", processhost.ErrBusy, uid)
 	}
 	return nil
