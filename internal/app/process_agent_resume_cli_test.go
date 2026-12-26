@@ -1007,12 +1007,16 @@ func testDeferredClaimWakeOutlastsTheStartupLimit(t *testing.T) {
 	if out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", "late-init-stop", "--ttl", "5m", "--", "deferred task").CombinedOutput(); err != nil {
 		t.Fatalf("send: %v %s", err, out)
 	}
-	ended := make(chan error, 1)
-	go func() { ended <- claim.cmd.Wait() }()
+	// One Wait for the claimant: from here on this goroutine owns it, and a
+	// failing test ends the process and joins it instead of waiting again.
+	ended := make(chan struct{})
+	var waitErr error
+	claim.done = true
+	go func() { defer close(ended); waitErr = claim.cmd.Wait() }()
+	t.Cleanup(func() { _ = claim.cmd.Process.Kill(); <-ended })
 	select {
-	case err := <-ended:
-		claim.done = true
-		t.Fatalf("wake ended at the startup limit: %v %s", err, claim.stderr.String())
+	case <-ended:
+		t.Fatalf("wake ended at the startup limit: %v %s", waitErr, claim.stderr.String())
 	case <-time.After(processhost.DefaultLimits().Startup + 3*time.Second):
 	}
 
@@ -1022,7 +1026,6 @@ func testDeferredClaimWakeOutlastsTheStartupLimit(t *testing.T) {
 	}
 	select {
 	case <-ended:
-		claim.done = true
 	case <-time.After(10 * time.Second):
 		t.Fatal("the waking claim outlived Stop")
 	}

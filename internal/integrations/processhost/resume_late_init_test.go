@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -56,6 +57,9 @@ func lateInitClaudeFixture(mode string) {
 			if err := leaf.Start(); err != nil {
 				panic(err)
 			}
+			if err := os.WriteFile(os.Getenv("PROCESSHOST_LEAF_FILE"), []byte(strconv.Itoa(leaf.Process.Pid)), 0o600); err != nil {
+				panic(err)
+			}
 			return
 		case "resume-claude-garbled":
 			// The unreadable frame stops the provider before its init.
@@ -78,6 +82,39 @@ func lateInitRecord() SessionRecord {
 	return SessionRecord{Provider: "claude", Binding: binding(), Connection: "old", Session: "session"}
 }
 
+// escapedLeafEnv names the files through which a fixture's escaped child is
+// released. The child is gone before the test's temporary directory is, so that
+// it cannot miss its release.
+func escapedLeafEnv(t *testing.T) []string {
+	t.Helper()
+	if err := prepareReaper(); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	release, leafFile := filepath.Join(dir, "release"), filepath.Join(dir, "leaf")
+	t.Cleanup(func() {
+		_ = os.WriteFile(release, nil, 0o600)
+		raw, err := os.ReadFile(leafFile)
+		if errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		leaf, convErr := strconv.Atoi(string(raw))
+		if err != nil || convErr != nil {
+			t.Error("fixture leaf unreadable", err, convErr)
+			return
+		}
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			var status syscall.WaitStatus
+			_, _ = syscall.Wait4(leaf, &status, syscall.WNOHANG, nil)
+			if syscall.Kill(leaf, 0) == syscall.ESRCH {
+				return
+			}
+		}
+		t.Error("fixture leaf did not exit after release")
+	})
+	return []string{"PROCESSHOST_RELEASE_FILE=" + release, "PROCESSHOST_LEAF_FILE=" + leafFile}
+}
+
 // An init that arrives after the limit, while the provider is being stopped,
 // means Claude has the input: the failure is unknown, not a refusal. A provider
 // that ends without one refused it.
@@ -93,9 +130,7 @@ func TestResumeClaudeInitWhileStoppingLeavesTheInputUnknown(t *testing.T) {
 	} {
 		t.Run(mode, func(t *testing.T) {
 			command := fixtureCommand(mode)
-			release := filepath.Join(t.TempDir(), "release")
-			command.Env = append(command.Env, "PROCESSHOST_RELEASE_FILE="+release)
-			defer func() { _ = os.WriteFile(release, nil, 0o600) }()
+			command.Env = append(command.Env, escapedLeafEnv(t)...)
 			p, err := lateInitHost(t).ResumeClaude(context.Background(), Launch{Binding: resumedBinding(), Command: command}, lateInitRecord(), "new-turn", "ordinary")
 			if !errors.Is(err, ErrResumeRefused) || errors.Is(err, ErrResumeInputUnknown) != unknown {
 				t.Fatalf("unknown=%t: %v", errors.Is(err, ErrResumeInputUnknown), err)
@@ -118,11 +153,8 @@ func TestResumeClaudeRefusedBeforeTheWriteIsNotUnknown(t *testing.T) {
 		l.Grace = time.Second
 		tx.Current = func(context.Context, Binding) error { return refused }
 	})
-	dir := t.TempDir()
-	release := filepath.Join(dir, "release")
-	defer func() { _ = os.WriteFile(release, nil, 0o600) }()
 	command := fixtureCommand("escaped-stdout")
-	command.Env = append(command.Env, "PROCESSHOST_RELEASE_FILE="+release, "PROCESSHOST_LEAF_FILE="+filepath.Join(dir, "leaf"))
+	command.Env = append(command.Env, escapedLeafEnv(t)...)
 	_, err := host.ResumeClaude(context.Background(), Launch{Binding: resumedBinding(), Command: command}, lateInitRecord(), "new-turn", "ordinary")
 	if !errors.Is(err, refused) || errors.Is(err, ErrResumeInputUnknown) {
 		t.Fatalf("unknown=%t: %v", errors.Is(err, ErrResumeInputUnknown), err)
