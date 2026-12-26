@@ -546,7 +546,8 @@ and before the claim stands, one of these waits for the claim first. While a
 message or input is waking the Agent they are refused as busy. A failure after
 the claim ended leaves the Agent offline and names the command to run; no
 message wakes it until then. A claim made by `agent resume --wait-for-peer` is
-not ended this way: run `agent stop` first.
+not ended this way: run `agent stop` first. A Claude `agent relaunch` without a
+prompt leaves a waiting claim of that kind, as it does for a running Agent.
 
 A provider still running about four seconds after the stop, for example in a
 slow exit hook, is killed with its process group. The Agent still goes to sleep

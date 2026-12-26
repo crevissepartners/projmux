@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,6 +84,11 @@ func TestEndSleepClaimLeavesAClaimThatHasAMessage(t *testing.T) {
 	woke, err := command.endSleepClaim(context.Background(), "agent")
 	if woke || !errors.Is(err, processhost.ErrBusy) {
 		t.Fatalf("end of a claim with a held message = %v, %v", woke, err)
+	}
+	// Moving the Agent to tmux ends the claim the same way, so it waits too.
+	err = command.rebindRetiredProcessToTmux(agentResumePlan{agentUID: "agent"}, io.Discard, io.Discard)
+	if !errors.Is(err, processhost.ErrBusy) {
+		t.Fatalf("move to tmux of a waking Agent = %v", err)
 	}
 	if kept, readErr := readDeferredClaim(claimPath); readErr != nil || kept != record {
 		t.Fatalf("claim = %+v, %v", kept, readErr)
