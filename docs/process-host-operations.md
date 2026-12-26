@@ -399,6 +399,31 @@ running as the same user can stop a process Agent, for example with
 `kill -TERM <HostPID>`, just as any such program can kill a tmux Pane. Run
 untrusted programs under a different user if they must not stop your Agents.
 
+## When a Claude registration helper has ended
+
+A process Claude Agent sends and receives messages through a registration helper
+that its `SessionStart` hook starts. If the helper ends while the provider keeps
+running, `agent message send` refuses that Agent, as sender or as target, and so
+does an SDK send. Nothing registers the helper again until the session starts
+anew, so the refusal says how to get there:
+
+- Only when the helper is proved to have ended, the refusal says to retry the
+  send shortly and, if it is refused the same way, to run `projmux agent stop
+  uid:<agent>` and then `projmux agent resume uid:<agent> --detach -- <prompt>`.
+  Stopping ends the session and loses the turn it is running. Run both from
+  outside that Agent's own session, because the stop ends it.
+- When the provider may still be running and nothing proves the helper gone, for
+  example when the owner did not answer, the helper has not registered yet, or
+  the Agent is going to sleep, the refusal says only to retry the send shortly.
+  Do not stop the Agent on that.
+- When the provider or its owner is gone, or the Agent is stopped or asleep, the
+  refusal names no next action.
+
+The words follow the existing refusal, whose leading text, exit code, and
+receipt fields are unchanged. An operator request that was approved and then
+refused keeps the same text in its `failure` field. tmux-hosted Claude Agents and
+Codex Agents are refused as before.
+
 ## Message handoff expiry
 
 When another Agent sends a message to a process Claude Agent, the owner reserves

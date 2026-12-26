@@ -32,14 +32,21 @@ func resolveLiveRoute(ctx context.Context, path string, reg metadata.Registry, a
 		route, reason = metadata.ResolveAgentRoute(reg, a.Metadata.UID)
 	}
 	if reason != "" {
-		return metadata.AgentRouteRef{}, errors.New(reason)
+		return metadata.AgentRouteRef{}, ExplainClaudeRefusal(ctx, path, reg, a, errors.New(reason))
 	}
 	if route.Authority().Provider() == "claude" {
-		if err := probeError(claude.ClassifyRegistrationLease(path, route), "registration lease probe"); err != nil {
+		refused := func(outcome claude.ProbeOutcome, probe string) error {
+			err := probeError(outcome, probe)
+			if outcome == claude.ProbeStale {
+				return ExplainClaudeRefusal(ctx, path, reg, a, err)
+			}
+			return err
+		}
+		if err := refused(claude.ClassifyRegistrationLease(path, route), "registration lease probe"); err != nil {
 			return metadata.AgentRouteRef{}, err
 		}
 		if target {
-			if err := probeError(claude.ClassifyCoordinationEligibility(path, route), "coordination eligibility probe"); err != nil {
+			if err := refused(claude.ClassifyCoordinationEligibility(path, route), "coordination eligibility probe"); err != nil {
 				return metadata.AgentRouteRef{}, err
 			}
 		}
@@ -142,6 +149,8 @@ type claudeLookupResult struct {
 	Valid        bool
 	Binding      processhost.Binding
 	Registration *metadata.ClaudeRegistration
+	// RegistrationGeneration outlives a cleared Registration.
+	RegistrationGeneration string
 }
 
 func resolveProcessClaude(ctx context.Context, path string, reg metadata.Registry, a metadata.Agent) (metadata.AgentRouteRef, string) {
