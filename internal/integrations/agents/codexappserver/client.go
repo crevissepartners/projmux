@@ -602,6 +602,20 @@ func (c *Client) RespondServerRequest(ctx context.Context, rawID json.RawMessage
 	return c.writeJSONContext(ctx, wireServerResponse{ID: append(json.RawMessage(nil), rawID...), Result: result})
 }
 
+// RefuseServerRequest writes one JSON-RPC error for a server request, under the
+// same response-once rule as RespondServerRequest. It grants nothing.
+func (c *Client) RefuseServerRequest(ctx context.Context, rawID json.RawMessage, message string) error {
+	key, err := serverRequestResponseKey(rawID)
+	if err != nil {
+		return err
+	}
+	if err := c.claimServerRequestResponse(key); err != nil {
+		return err
+	}
+	// -32600 is JSON-RPC's invalid request.
+	return c.writeJSONContext(ctx, wireServerRefusal{ID: append(json.RawMessage(nil), rawID...), Error: wireError{Code: -32600, Message: message}})
+}
+
 // serverRequestResponseKey returns the connection-scoped response-once key for
 // one raw server request id. The key keeps the wire kind so a string id and a
 // numeric id that normalize to the same text remain two distinct requests.

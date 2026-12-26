@@ -38,6 +38,9 @@ type CodexConfig struct {
 	// GoalNotice hears, without any input text, that a goal was left as it was.
 	// It is called while provider control is held and must not call back.
 	GoalNotice func(GoalOperation, GoalCause)
+	// SubagentRefused hears, without any request content, that a spawned
+	// thread's request was refused. It must not call back.
+	SubagentRefused func(SubagentRequest)
 }
 
 // CodexHandle exposes typed control for only the owned connection. It does not
@@ -741,6 +744,18 @@ func (c *codexAdapter) consume(n codexappserver.Notification) error {
 	if p.state != "ready" && !(p.state == "starting" && c.awaitingReply) {
 		return nil
 	}
+	// A spawned thread is settled here, ahead of the bounded reply queue: what
+	// it sends must not fill the queue of the conversation.
+	if c.foreignThreadLocked(n) {
+		if err := c.refuseForeignLocked(n); err != nil {
+			return err
+		}
+		// The goal reply this frame carried still holds its place in wire order.
+		if n.Reply == nil {
+			return nil
+		}
+		n = codexappserver.Notification{Reply: n.Reply}
+	}
 	if c.awaitingReply {
 		if len(c.replyQueue) >= p.host.limits.Events {
 			return ErrBusy
@@ -757,6 +772,13 @@ func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 	// A goal reply carried by n preceded it on the wire.
 	if n.Reply != nil {
 		c.applyGoalReplyLocked(*n.Reply)
+		if n.Method == "" {
+			return nil
+		}
+	}
+	// Frames read before the owned thread was known reach here unsorted.
+	if c.foreignThreadLocked(n) {
+		return c.refuseForeignLocked(n)
 	}
 	var identity struct {
 		ThreadID   string          `json:"threadId"`
@@ -770,9 +792,6 @@ func (c *codexAdapter) consumeLocked(n codexappserver.Notification) error {
 	}
 	if json.Unmarshal(n.Params, &identity) != nil {
 		return errors.New("malformed Codex notification")
-	}
-	if identity.ThreadID != "" && identity.ThreadID != p.session {
-		return errors.New("codex thread changed")
 	}
 	if identity.Turn.ID != "" {
 		identity.TurnID = identity.Turn.ID
