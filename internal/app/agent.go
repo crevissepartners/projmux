@@ -408,14 +408,16 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) (retur
 	if state == mutationruntime.DeletedProcessPaneUnproven {
 		return MapMetadataError(mutationruntime.DeletedProcessPaneRefusal(registry, agent.Metadata.UID))
 	}
-	life := c.agentLifecycleOf(intmetadata.AgentLifecycleResume, projected, *agent, stderr)
+	// The records carry the Registry as it is, not the row a restore would
+	// write back.
+	life := c.agentLifecycleOf(intmetadata.AgentLifecycleResume, registry, *agent, stderr)
 	defer func() { life.finish(returnErr) }()
 	if state == mutationruntime.DeletedProcessPaneRestorable {
+		life.request()
 		// Refuse what the arguments alone decide before the row is written back.
 		if err := refuseResumeBeforeRestore(flags, projected, agent.Metadata.UID, *model, *effort, *dialogueReplyOnly, *waitForPeer, prompt); err != nil {
 			return err
 		}
-		life.request()
 		if registry, err = c.commitDeletedProcessPane(agent.Metadata.UID); err != nil {
 			return err
 		}

@@ -279,3 +279,40 @@ func TestAgentLifecycleActorActualCLI(t *testing.T) {
 		t.Fatalf("stdout = %q want %q, stderr = %q", stdout, want, stderr)
 	}
 }
+
+// A command on a headless Agent whose Pane row was deleted is recorded even
+// when it is refused before the row is written back, and `before` is what the
+// Registry held when the command was read.
+func TestAgentLifecycleDeletedPaneActualCLI(t *testing.T) {
+	copiedCLI(t, "PMX_TEST_CLI")
+	f := deferredResumeCLIFixture(t, aiModeClaude)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	ref, _ := retiredHeadlessAgent(t, ctx, f, aiModeClaude)
+	records := filepath.Join(f.root, "state", "projmux", "agent-lifecycle-records.jsonl")
+	for number, refused := range []struct {
+		operation string
+		args      []string
+	}{
+		{"resume", []string{"agent", "resume", ref, "--detach", "--effort", "bogus", "--", "continue"}},
+		{"relaunch", []string{"agent", "relaunch", ref, "--detach", "--profile", "no-such-profile"}},
+	} {
+		if out, err := exec.CommandContext(ctx, f.binary, refused.args...).CombinedOutput(); err == nil {
+			t.Fatalf("%v succeeded: %s", refused.args, out)
+		}
+		lines := readLifecycleCLILines(t, records)
+		if len(lines) != 2*(number+1) {
+			t.Fatalf("%v: lifecycle records = %+v", refused.args, lines)
+		}
+		requested, _ := assertLifecyclePair(t, lines[2*number:], refused.operation, ref, "failed")
+		if requested.Before.PaneUID != "" || requested.Before.Generation != "" {
+			t.Fatalf("%v: before = %+v, want the deleted row's absence", refused.args, requested.Before)
+		}
+	}
+	seen := len(readLifecycleCLILines(t, records))
+	detachedResumeCLI(t, ctx, f, "agent", "resume", ref, "--detach", "--", "continue")
+	requested, settled := assertLifecyclePair(t, readLifecycleCLILines(t, records)[seen:], "resume", ref, "succeeded")
+	if requested.Before.PaneUID != "" || requested.Before.Generation != "" || settled.After.PaneUID == "" || settled.After.Generation == "" {
+		t.Fatalf("restored resume: before %+v after %+v", requested.Before, settled.After)
+	}
+}

@@ -163,7 +163,7 @@ func newPruneDeletionActor() pruneDeletionActor {
 	return pruneDeletionActor{
 		lookupEnv:             os.Getenv,
 		processAncestors:      processAncestry,
-		processActorAncestors: processCreatorAncestry,
+		processActorAncestors: processActorAncestry,
 		runner:                inttmux.ExecRunner{},
 		newOperationID:        newCreateOperationID,
 	}

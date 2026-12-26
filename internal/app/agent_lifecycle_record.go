@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	inttmux "github.com/crevissepartners/projmux/internal/integrations/tmux"
 )
@@ -24,6 +26,23 @@ import (
 // ancestry was read and holds no Agent. It does not say a human ran it: a
 // detached daemon looks the same.
 const actorBasisNoAgentAncestor = "no-agent-ancestor"
+
+// lifecycleActorQueryTimeout bounds the tmux query of one judgment. A server
+// that does not answer leaves the pane chain unproven, and the command goes on.
+const lifecycleActorQueryTimeout = 2 * time.Second
+
+// errProcessAncestryCut marks a walk that stopped at its bound with ancestors
+// left unread. Every process it did read is still evidence.
+var errProcessAncestryCut = errors.New("process ancestry cut at its bound")
+
+// processActorAncestry is the walk an actor is judged on.
+func processActorAncestry() ([]coremetadata.ProcessIdentity, error) {
+	chain, ended, err := localipc.ProcessAncestryEnded(os.Getpid())
+	if err == nil && !ended {
+		err = errProcessAncestryCut
+	}
+	return chain, err
+}
 
 // observeCommandActor names the Agent a command was run by, from the evidence
 // creation provenance uses and in its order: the pane chain, then the process
@@ -43,6 +62,10 @@ func observeCommandActor(ctx context.Context, lookupEnv func(string) string, pro
 		return DeletionActor{Basis: pane.skip}
 	}
 	chain, err := identities()
+	cut := errors.Is(err, errProcessAncestryCut)
+	if cut {
+		err = nil
+	}
 	process := observeProcessChainActor(working, func() ([]coremetadata.ProcessIdentity, error) { return chain, err })
 	switch {
 	case process.recorded():
@@ -52,7 +75,7 @@ func observeCommandActor(ctx context.Context, lookupEnv func(string) string, pro
 		return DeletionActor{Basis: pane.skip}
 	case process.skip != "":
 		return DeletionActor{Basis: process.skip}
-	case err != nil || len(chain) == 0 || len(chain) >= coremetadata.ProcessChainMaxSteps:
+	case err != nil || len(chain) == 0 || cut:
 		// Not every ancestor was read.
 		return DeletionActor{Basis: creatorSkipProcessUnobservable}
 	}
@@ -163,11 +186,13 @@ func (c *agentCommand) observeLifecycleActor(registry *coremetadata.Registry) De
 		ancestors = processAncestry
 	}
 	if identities == nil {
-		identities = processCreatorAncestry
+		identities = processActorAncestry
 	}
 	if runner == nil {
 		runner = inttmux.ExecRunner{}
 	}
 	confirm := deletionAnchorConfirm(runner, lenientDeletionRoute(deleteSocketFlags{}, lookupEnv), lookupEnv)
-	return observeCommandActor(context.Background(), lookupEnv, ancestors, identities, registry, confirm)
+	ctx, cancel := context.WithTimeout(context.Background(), lifecycleActorQueryTimeout)
+	defer cancel()
+	return observeCommandActor(ctx, lookupEnv, ancestors, identities, registry, confirm)
 }

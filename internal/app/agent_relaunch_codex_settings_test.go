@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -61,6 +62,7 @@ func TestACodexRelaunchAsksTheThreadForTheSettingsItLaunches(t *testing.T) {
 func TestARunningCodexRelaunchWhoseThreadCannotTakeSettingsIsRefusedBeforeTheStop(t *testing.T) {
 	f, _, controller, _ := codexRelaunchFixture(t)
 	controller.probeErr = errors.New("codex app-server request failed: rpc-refused")
+	records := filepath.Join(filepath.Dir(bindDeletionRecords(t, f.command.store)), "agent-lifecycle-records.jsonl")
 	beforeAnnotations := f.agent(t).Metadata.Annotations
 	before := f.store.snapshot()
 
@@ -73,6 +75,9 @@ func TestARunningCodexRelaunchWhoseThreadCannotTakeSettingsIsRefusedBeforeTheSto
 		t.Fatalf("refused relaunch printed %q and resumed %d threads", stdout, len(controller.resumes))
 	}
 	assertRelaunchNothingChanged(t, f, before, beforeAnnotations)
+	if lines := readLifecycleCLILines(t, records); len(lines) != 0 {
+		t.Fatalf("a refusal before the stop was recorded: %+v", lines)
+	}
 }
 
 // TestACodexRelaunchWhoseThreadDoesNotTakeTheSettingsRecoversWithAPlainResume

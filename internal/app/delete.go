@@ -93,7 +93,7 @@ func newDeleteCommand() *deleteCommand {
 		lookupEnv:             os.Getenv,
 		newOperationID:        newCreateOperationID,
 		processAncestors:      processAncestry,
-		processActorAncestors: processCreatorAncestry,
+		processActorAncestors: processActorAncestry,
 		actorRunner:           inttmux.ExecRunner{},
 	}
 }

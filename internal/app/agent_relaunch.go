@@ -187,19 +187,21 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) (ret
 	}
 	var life *agentLifecycle
 	if !request.dryRun {
-		life = c.agentLifecycleOf(intmetadata.AgentLifecycleRelaunch, projected, agent.Clone(), stderr)
+		life = c.agentLifecycleOf(intmetadata.AgentLifecycleRelaunch, registry, agent.Clone(), stderr)
 	}
 	defer func() { life.finish(returnErr) }()
 	if state == mutationruntime.DeletedProcessPaneRestorable {
 		if request.dryRun {
 			c, registry = c.previewingDeletedProcessPane(agent.Metadata.UID), projected
 		} else {
+			// The target is a headless Agent from here, so a refusal of the
+			// plan below is recorded too.
+			life.request()
 			// Plan the whole relaunch on the projection first, so that a refusal
 			// of the plan is made before the row is written back.
 			if _, err := c.previewingDeletedProcessPane(agent.Metadata.UID).previewRelaunch(projected, agent.Clone(), request); err != nil {
 				return err
 			}
-			life.request()
 			if registry, err = c.commitDeletedProcessPane(agent.Metadata.UID); err != nil {
 				return err
 			}
@@ -345,10 +347,12 @@ func (c *agentCommand) runTmuxRelaunch(registry coremetadata.Registry, target co
 	}
 	if changing, checked := request.changing, beforeStop; changing != nil {
 		beforeStop = func() error {
-			changing()
 			if checked != nil {
-				return checked()
+				if err := checked(); err != nil {
+					return err
+				}
 			}
+			changing()
 			return nil
 		}
 	}

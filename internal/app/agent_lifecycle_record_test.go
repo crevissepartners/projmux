@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 )
@@ -34,7 +35,9 @@ func TestCommandActorFromProcessChain(t *testing.T) {
 		{name: "no agent ancestor", chain: []coremetadata.ProcessIdentity{stranger}, want: DeletionActor{Basis: "no-agent-ancestor"}},
 		{name: "walk failed", chain: []coremetadata.ProcessIdentity{stranger}, err: errors.New("gone"), want: DeletionActor{Basis: "process-chain-unobservable"}},
 		{name: "nothing read", want: DeletionActor{Basis: "process-chain-unobservable"}},
-		{name: "walk cut at its bound", chain: full, want: DeletionActor{Basis: "process-chain-unobservable"}},
+		{name: "walk cut at its bound", chain: full, err: errProcessAncestryCut, want: DeletionActor{Basis: "process-chain-unobservable"}},
+		{name: "whole chain as long as the bound", chain: full, want: DeletionActor{Basis: "no-agent-ancestor"}},
+		{name: "agent ancestor below the cut", chain: found, err: errProcessAncestryCut, want: DeletionActor{AgentUID: agent, Basis: "process-chain"}},
 		{name: "reused pid", chain: []coremetadata.ProcessIdentity{reused}, want: DeletionActor{Basis: "process-child-identity-mismatch"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -54,6 +57,43 @@ func TestCommandActorFromProcessChain(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A tmux server that does not answer holds a command for a bounded time, and
+// the pane chain is reported as unproven.
+func TestLifecycleActorQueryIsBounded(t *testing.T) {
+	f := newRelaunchFixture(t)
+	seedDeletionActorRegistry(t, f.store)
+	for i := range f.store.registry.Panes {
+		if pane := &f.store.registry.Panes[i]; pane.Metadata.UID == "pan-alpha-claude" {
+			pane.Status.Activation = coremetadata.PaneActivation{
+				Generation: "gen-caller", AgentUID: "agt-alpha-claude", OperationID: "op-caller",
+				StartedAt: resourceFixtureClock, RuntimeID: "%77",
+			}
+		}
+	}
+	f.env["TMUX_PANE"] = "%77"
+	f.command.selfTargetRunner = hungTmuxRunner{}
+	f.command.processAncestors = func() ([]int, error) { return []int{90001, 7001}, nil }
+	f.command.processActorAncestors = func() ([]coremetadata.ProcessIdentity, error) { return nil, nil }
+	registry := f.store.registry.Clone()
+	answered := make(chan DeletionActor, 1)
+	go func() { answered <- f.command.observeLifecycleActor(&registry) }()
+	select {
+	case got := <-answered:
+		if got != (DeletionActor{Basis: creatorSkipAnchorQueryFailed}) {
+			t.Fatalf("actor = %+v", got)
+		}
+	case <-time.After(5 * lifecycleActorQueryTimeout):
+		t.Fatal("the actor query was not bounded")
+	}
+}
+
+type hungTmuxRunner struct{}
+
+func (hungTmuxRunner) Run(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 // A relaunch run from a tmux Agent's Pane names that Agent on the pane chain,

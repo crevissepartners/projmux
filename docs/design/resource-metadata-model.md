@@ -471,7 +471,9 @@ Termination evidence transport:
   `process-binding-mismatch`, `process-child-ambiguous`); a walk that failed or
   reached its bound before the last ancestor is
   `process-chain-unobservable`; and a whole ancestry with no Agent in it is
-  `no-agent-ancestor`. The pane-chain server step is the delete's own: one
+  `no-agent-ancestor`. That token says what was read, not who ran the command:
+  an Agent's command in tmux that lost its `TMUX_PANE` cannot be proven by
+  either chain and reads this way too. The pane-chain server step is the delete's own: one
   `display-message -t %N` through the route the delete addresses must answer
   with the `$TMUX` socket and server pid, the same `%N`, and the Registry
   Pane's mirrored uid. `prune` has no socket flags and judges on the inherited
@@ -510,7 +512,11 @@ Termination evidence transport:
   `relaunch` (a persona restart is a `relaunch`), `via` is `cli`, `result` is
   `succeeded` or `failed`, and `generation` is empty for a tmux Pane. `actor`
   is the deletion record's judgment, made only in the process the command was
-  typed into: a `--detach` owner records nothing. `settled` means the start or
+  typed into: a `--detach` owner records nothing. Its `display-message` is
+  given two seconds, after which the pane chain is `anchor-query-failed` and the
+  command goes on. `before` is what the Registry holds when the command is
+  read, so a deleted headless Pane that the command writes back is empty there.
+  `settled` means the start or
   the stop is over, not that the Agent ended: a foreground resume or relaunch
   writes it once it has started. A command that is killed leaves `requested`
   alone.
