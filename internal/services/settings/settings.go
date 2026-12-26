@@ -357,7 +357,9 @@ func (s Service) Get(ctx context.Context, key string) (Value, error) {
 		case "agent-host":
 			return Value{Key: key, DefaultHost: string(config.AgentHostTmux)}, nil
 		case "agent-idle-sleep":
-			return Value{Key: key, SleepAfter: config.AgentIdleSleepWord(config.DefaultAgentIdleSleep)}, nil
+			// Where the file is cannot be told, so it cannot be read: off, not
+			// the default, which would hide a stored off.
+			return Value{Key: key, SleepAfter: config.AgentIdleSleepOffWord}, nil
 		case "agent-approvals":
 			return Value{Key: key, Answering: string(config.AgentApprovalAnsweringClaude), Window: strconv.Itoa(config.DefaultAgentApprovalWindowSeconds)}, nil
 		}

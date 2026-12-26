@@ -854,8 +854,9 @@ Agent is kept running, in
 Idle agent sleep and the SDK's `ConfigAgentIdleSleep` read and write this same
 central file. The duration is a Go duration of at least `1m`, such as `45m` or
 `1h30m`; `off` turns sleep off. A missing file reads as `30m`, and stored content
-that is not a valid value reads as `off`. Invalid command or SDK input is refused
-before writing.
+that is not a valid value reads as `off`. It also reads as `off` when the
+configuration directory cannot be resolved, for example without `HOME`. Invalid
+command or SDK input is refused before writing.
 
 This version only stores the setting. No Agent is put to sleep yet.
 

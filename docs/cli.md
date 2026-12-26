@@ -1910,7 +1910,7 @@ Allowed effects:
 projmux config agent-idle-sleep [--after <duration|off>]
 ```
 
-Reads and writes agent-idle-sleep in the central config directory. Unset reads as 30m; a stored value that cannot be read reads as off. --after takes a duration of at least 1m, such as 45m or 2h, or off. Prints `after <value>` after a read or save.
+Reads and writes agent-idle-sleep in the central config directory. Unset reads as 30m; a stored value that cannot be read reads as off. --after takes a duration of at least 1m, such as 45m or 2h, or off. Prints `after <value>` after a read or save. This version only stores the setting; no Agent is put to sleep yet.
 
 ### `projmux config resources`
 
