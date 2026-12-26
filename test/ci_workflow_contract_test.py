@@ -315,6 +315,18 @@ DARWIN_COMMANDS = {
             'go test -v -count=1 -timeout=180s -run '
             "'^TestDetached(Process|Create|OwnerLog|Identity|Stop)' ./internal/app"
         ),
+        # DIAGNOSTIC, NOT FOR MERGE: remove with the workflow step.
+        "Diagnose the idle sleep wake": (
+            'failed=0\n'
+            'for i in 1 2 3 4 5 6 7 8 9 10; do\n'
+            '  PMX_TEST_CLI="$PWD/projmux" PMX_TEST_CLAUDE_REGRESSION_CLI="$RUNNER_TEMP/projmux-regression" '
+            'go test -v -count=1 -timeout=180s -run '
+            "'^TestDetachedProcessResumeSameConversationCLI$/^claude$/^idle-sleep$' ./internal/app "
+            '> "$RUNNER_TEMP/diag.log" 2>&1 || { failed=$((failed+1)); cat "$RUNNER_TEMP/diag.log"; }\n'
+            '  echo "diagnostic run $i: failed so far $failed"\n'
+            'done\n'
+            'test "$failed" = 0'
+        ),
     },
     "darwin-process": {
         "Exercise process Claude binding and endpoint receipts": (

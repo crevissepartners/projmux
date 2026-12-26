@@ -538,6 +538,20 @@ jobs:
           go build -tags=projmux_process_cli_regression -o "$RUNNER_TEMP/projmux-regression" ./cmd/projmux
           PMX_TEST_CLI="$PWD/projmux" PMX_TEST_CLAUDE_REGRESSION_CLI="$RUNNER_TEMP/projmux-regression" go test -v -count=1 -timeout=180s -run '^TestDetached(Process|Create|OwnerLog|Identity|Stop)' ./internal/app
 
+      # DIAGNOSTIC, NOT FOR MERGE: repeats one test to catch an intermittent
+      # failure with its cause. Remove before this change is ready.
+      - name: Diagnose the idle sleep wake
+        timeout-minutes: 15
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          failed=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            PMX_TEST_CLI="$PWD/projmux" PMX_TEST_CLAUDE_REGRESSION_CLI="$RUNNER_TEMP/projmux-regression" go test -v -count=1 -timeout=180s -run '^TestDetachedProcessResumeSameConversationCLI$/^claude$/^idle-sleep$' ./internal/app > "$RUNNER_TEMP/diag.log" 2>&1 || { failed=$((failed+1)); cat "$RUNNER_TEMP/diag.log"; }
+            echo "diagnostic run $i: failed so far $failed"
+          done
+          test "$failed" = 0
+
   darwin-process:
     name: Darwin / Process race
     runs-on: macos-15
