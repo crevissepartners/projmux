@@ -407,6 +407,7 @@ if at('crash-at-eof'): os._exit(7)
 	if err == nil || !bytes.Contains(out, []byte("going-to-sleep")) {
 		t.Fatalf("interrupt while going to sleep: %v %s", err, out)
 	}
+	detachedResumeCLI(t, ctx, f, "agent", "question", "list", first.ref)
 	// The Agent's own notice from outside its provider waits for the claim.
 	out, err = exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", first.ref, "--message-ref", "own-notice", "--", "watch ended").CombinedOutput()
 	if err != nil {
@@ -422,6 +423,10 @@ if at('crash-at-eof'): os._exit(7)
 	hanging(resume)
 	detachedResumeCLI(t, ctx, f, "delete", "agent", first.ref, "--yes")
 	noClaim("a delete during the stop for sleep")
+	// Only the provider that crashed above failed to sleep.
+	if log := sleepLog(); bytes.Count(log, []byte("sleep.failed")) != 1 {
+		t.Fatalf("sleep failures:\n%s", log)
+	}
 }
 
 func TestDetachedProcessResumeClaimStopWithoutChildCLI(t *testing.T) {

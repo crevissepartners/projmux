@@ -21,6 +21,8 @@ type ProcessResumeCandidateRequest struct {
 	ReadIdentity ProcessIdentityReader
 	// CheckClaim replaces the read-only claim check for a claim holder.
 	CheckClaim func(uid string) error
+	// Reload, when set, lets the judgment wait out a sleep in progress.
+	Reload func() (coremetadata.Registry, error)
 }
 
 // CheckDeferredClaimUnowned refuses an Agent whose deferred claim is live.
@@ -54,6 +56,11 @@ func ResolveProcessResumeCandidate(reg coremetadata.Registry, req ProcessResumeC
 		return ProcessResumeCandidate{}, err
 	}
 	uid := resolution.Matches[0].UID
+	if req.Reload != nil {
+		if reg, err = awaitAnotherSleep(req, reg, uid); err != nil {
+			return ProcessResumeCandidate{}, err
+		}
+	}
 	if req.CheckClaim != nil {
 		err = req.CheckClaim(uid)
 	} else {

@@ -45,6 +45,11 @@ type processQuestionRequest struct {
 	Selections map[int]agentquestion.Selection
 }
 
+// isList reports a request that only reads the pending questions.
+func (r processQuestionRequest) isList() bool {
+	return r.Action == "" && r.QuestionID == ""
+}
+
 // Preserve the exact provider input bytes across JSON transport. RawMessage
 // encoding compacts whitespace, which would invalidate the host's exact token.
 type processForegroundToken struct {

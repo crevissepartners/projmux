@@ -2,12 +2,14 @@ package runtime
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
 // SleepInProgress reports that a headless owner stopped the Agent's provider
@@ -35,6 +37,31 @@ func SleepInProgress(registryPath string, registry coremetadata.Registry, uid st
 	}
 	unlock()
 	return false
+}
+
+// awaitAnotherSleep waits while another owner puts uid to sleep, so that a
+// resume judges the claim that follows, and keeps the generation it was given.
+func awaitAnotherSleep(req ProcessResumeCandidateRequest, registry coremetadata.Registry, uid string) (coremetadata.Registry, error) {
+	pane, _ := ProcessAgentPane(registry, uid)
+	if pane == nil || pane.Status.ProcessSession == nil {
+		return registry, nil
+	}
+	binding := pane.Status.ProcessSession.Binding
+	// An owner claims its own sleeping generation while it holds the lock.
+	if owner, err := ReadProcessRetirement(req.RegistryPath, binding, pane.Status.LastTermination); err != nil || owner.HostProcess.PID == os.Getpid() {
+		return registry, nil
+	}
+	stopper := ProcessAgentStopper{RegistryPath: req.RegistryPath, Load: req.Reload, ReadIdentity: req.ReadIdentity}
+	ctx, cancel := context.WithTimeout(context.Background(), ProcessAgentStopTimeout)
+	defer cancel()
+	later, err := stopper.awaitSleep(ctx, registry, uid)
+	if err != nil {
+		return registry, err
+	}
+	if after, _ := ProcessAgentPane(later, uid); after == nil || after.Status.ProcessSession == nil || after.Status.ProcessSession.Binding != binding {
+		return registry, processhost.ErrStale
+	}
+	return later, nil
 }
 
 // leftBySleep reports the Offline generation a sleep left of the given Pane,

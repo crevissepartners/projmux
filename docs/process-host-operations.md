@@ -537,6 +537,11 @@ provider, such as by a watcher. Operator input is refused with the reason
 throughout: they either stop the provider before the Agent goes to sleep or wait
 for the transition and then stop or delete as they do for any waiting Agent.
 
+A sleeping Agent holds a waiting claim, so `agent resume`, `agent relaunch` and
+moving it to another host are refused, as for any waiting Agent. Run
+`agent stop` first. One of these run while the Agent is still going to sleep
+waits for the claim and is then refused the same way.
+
 A provider still running about four seconds after the stop, for example in a
 slow exit hook, is killed with its process group. The Agent still goes to sleep
 when that end is recorded as resumable and the Agent could still be woken. If the

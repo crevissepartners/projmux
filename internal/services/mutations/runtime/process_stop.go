@@ -195,6 +195,14 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 			return processhost.ErrStale
 		}
 		s.Termination = current.Status.LastTermination.Clone()
+		// A claim published after this Stop was accepted still stands. The
+		// Stop of a claim above ends it, so this runs once.
+		if target.Status.Phase == coremetadata.PhaseOffline {
+			record, err := ReadDeferredClaim(DeferredClaimPath(s.RegistryPath, agent.Metadata.UID))
+			if err == nil && record.Detached && DeferredClaimLive(record) && DeferredClaimMatches(record, latest, agent.Metadata.UID) {
+				return s.stopExact(admission, latest, target.Clone(), current.Clone(), explicit)
+			}
+		}
 		if target.Status.Phase == coremetadata.PhaseOffline && coremetadata.MatchesProcessWait(current.Status.ProcessSession.Binding, current.Status.LastTermination) && coremetadata.SameProcessWait(current.Status.LastTermination, target.Status.LastTermination) {
 			if !witnessed {
 				if err := WriteProcessRetirement(s.RegistryPath, activation, current.Status.LastTermination); err != nil {

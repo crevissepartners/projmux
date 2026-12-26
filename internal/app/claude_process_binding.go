@@ -221,7 +221,12 @@ func (s *claudeProcessService) exchange(ctx context.Context, conn *net.UnixConn)
 			return
 		}
 		result := applyExactProcessQuestions(bounded, peer, *request.Questions, func(ctx context.Context, b processhost.Binding) error {
-			if err := s.currentForegroundBinding(ctx, b); err != nil {
+			admit := s.currentForegroundBinding
+			if request.Questions.isList() {
+				// A provider going to sleep has an empty list, not a stale one.
+				admit = s.currentStoppableBinding
+			}
+			if err := admit(ctx, b); err != nil {
 				return err
 			}
 			snap, err := s.handle.Observe(b)
