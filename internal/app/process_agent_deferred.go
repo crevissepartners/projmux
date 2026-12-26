@@ -380,26 +380,31 @@ func (claim *deferredProcessClaim) reportHandover(result processAgentResumeResul
 }
 
 // settleInflight ends the record the claim was submitting, which may have
-// reached the provider. It returns the ref that could not be ended.
-func (claim *deferredProcessClaim) settleInflight() string {
+// reached the provider. It returns the ref that could not be ended. An error
+// means nobody can tell what was being sent: the claim file cannot be read, or
+// another claimant wrote it, whose submission is not this claim's to end.
+func (claim *deferredProcessClaim) settleInflight() (string, error) {
 	record, err := readDeferredClaim(claim.path)
 	if err != nil || record.Inflight == "" {
-		return ""
+		return "", err
+	}
+	if !deferredClaimIdentityEqual(record, claim.record) {
+		return "", deferredRefused("deferred claim changed before inflight cleanup")
 	}
 	ref, c := record.Inflight, claim.command
 	message, found, err := c.messageStore.Get(ref)
 	if err != nil {
-		return ref
+		return ref, nil
 	}
 	if found && !message.Delivery.State.Terminal() {
 		if _, err = c.terminalCoordination(message, coremessage.EventFail, "provider-handoff-outcome-unknown", true, nil); err != nil {
-			return ref
+			return ref, nil
 		}
 	}
 	if claim.markInflight("") != nil {
-		return ref
+		return ref, nil
 	}
-	return ""
+	return "", nil
 }
 
 // handOver gives what the claim still holds to the ordinary release of the
@@ -415,15 +420,25 @@ func (claim *deferredProcessClaim) handOver(ctx context.Context, result processA
 		}
 	}
 	c := claim.command
-	skip := claim.settleInflight()
+	// Records stay held while it is unknown which of them was being sent: a
+	// release could send that one again.
+	var skip string
+	if err := retryHandover(ctx, func() (err error) {
+		skip, err = claim.settleInflight()
+		return err
+	}); err != nil {
+		claim.pushWakeFailureNotice()
+		return
+	}
+	// A late record that cannot be held does not keep the held ones waiting.
+	if err := retryHandover(ctx, func() error { return claim.holdLate(agentMessageReleaseLockWait) }); err != nil {
+		claim.reportHandover(result, "hold-late")
+	}
 	old := deferredMessageRoute(claim.record)
 	next := old
 	next.ActivationGeneration = result.Binding.Generation
 	handed := 0
 	err := retryHandover(ctx, func() error {
-		if err := claim.holdLate(agentMessageReleaseLockWait); err != nil {
-			return err
-		}
 		store, ok := c.messageStore.(interface {
 			ReleaseDeferred(old, next coremessage.Route, reason, skip string, now time.Time) (int, error)
 		})
@@ -446,7 +461,12 @@ func (claim *deferredProcessClaim) handOver(ctx context.Context, result processA
 
 // endHeld ends every record the claim still holds, so its sender learns now.
 func (claim *deferredProcessClaim) endHeld(kind coremessage.EventKind, reason string) {
-	skip := claim.settleInflight()
+	// With the submission unknown the records are left to their deadline: an
+	// end written now could call a delivered one undelivered.
+	skip, err := claim.settleInflight()
+	if err != nil {
+		return
+	}
 	held, err := claim.held()
 	if err != nil {
 		return

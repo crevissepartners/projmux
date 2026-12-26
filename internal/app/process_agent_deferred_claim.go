@@ -206,7 +206,8 @@ func (c *agentCommand) closeLeftoverClaim(binding processhost.Binding) bool {
 		return true
 	}
 	claim := &deferredProcessClaim{command: c, path: path, record: record}
-	return claim.settleInflight() == "" && claim.Close() == nil
+	kept, err := claim.settleInflight()
+	return err == nil && kept == "" && claim.Close() == nil
 }
 
 // Explicit reply acceptance runs under the producer's target claim guard.

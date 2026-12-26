@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -203,6 +204,57 @@ func TestProcessWakeHandoverNeverHandsOverTheInflightPeer(t *testing.T) {
 	}
 	if len(f.released) != 0 {
 		t.Fatal("released with nothing to release")
+	}
+}
+
+// Without the claim file nobody knows which record was being sent, so none is
+// handed over.
+func TestProcessWakeHandoverHandsNothingOverAnUnreadableClaim(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.claim.fault = func(at string) error {
+		if at != "target-route" {
+			return nil
+		}
+		if err := f.claim.markInflight(f.waiting.Envelope.MessageRef); err != nil {
+			t.Error(err)
+		}
+		if err := os.WriteFile(f.claim.path, []byte("not a claim"), 0o600); err != nil {
+			t.Error(err)
+		}
+		return errors.New("release failed after a possible write")
+	}
+	if err := f.handover(); err != nil {
+		t.Fatal("the provider was stopped:", err)
+	}
+	f.untouched()
+}
+
+// A claim file another claimant wrote names its own submission.
+func TestProcessWakeHandoverLeavesAnotherClaimsInflightPeer(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.claim.fault = func(at string) error {
+		if at != "target-route" {
+			return nil
+		}
+		other := f.claim.record
+		other.Nonce, other.Inflight = "another-claim", f.waiting.Envelope.MessageRef
+		if err := writeDeferredClaim(f.claim.path, other); err != nil {
+			t.Error(err)
+		}
+		return errors.New("release failed")
+	}
+	if err := f.handover(); err != nil {
+		t.Fatal("the provider was stopped:", err)
+	}
+	f.untouched()
+}
+
+// untouched requires that the waiting peer was neither ended nor handed over.
+func (f *handoverFixture) untouched() {
+	f.t.Helper()
+	record := f.record(f.waiting.Envelope.MessageRef)
+	if record.Delivery.State != coremessage.StateHeld || record.Delivery.Reason != deferredHoldReason || len(f.released) != 0 {
+		f.t.Fatalf("waiting peer: %+v released %v", record.Delivery, f.released)
 	}
 }
 
