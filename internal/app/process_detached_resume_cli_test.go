@@ -254,13 +254,21 @@ if at('crash-at-eof'): os._exit(7)
 	if err = os.WriteFile(script, []byte(patched), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+	// Shorter than the package limit of the macOS step, so that a test that
+	// does not end still cleans up and prints.
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
+	// bounded is the limit of one wait of a shared helper.
+	bounded := func() context.Context {
+		wait, stop := context.WithTimeout(ctx, idleSleepWaitLimit)
+		t.Cleanup(stop)
+		return wait
+	}
 	args := []string{"--provider", aiModeClaude, "--profile", "none", "--model", "stub-model", "--effort", "low"}
 	first := startResumeCLIInvocation(t, ctx, f, f.args(append(args, "--", "first dialogue")...))
-	awaitDetachedInitialConversation(t, ctx, f, first.ref)
+	awaitDetachedInitialConversation(t, bounded(), f, first.ref)
 	first.shutdown(t)
-	old := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+	old := awaitProcessResumeRecord(t, bounded(), f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
 	reg, err := f.store.LoadReadOnly()
 	if err != nil {
 		t.Fatal(err)
@@ -277,26 +285,51 @@ if at('crash-at-eof'): os._exit(7)
 		t.Fatal(err)
 	}
 	source := startResumeCLIInvocation(t, ctx, f, f.args(append(args, "--name", "source", "--", "source task")...))
-	awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
+	awaitProcessResumeRecord(t, bounded(), f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
 	cleanupDetachedResume(t, f, first.ref)
 	t.Setenv("PMX_TEST_AGENT_IDLE_SLEEP", "2s")
 	// A detached owner discards its stderr: the tagged CLI keeps the error it
 	// ends with here.
 	ownerLog := filepath.Join(f.root, "owner-errors.log")
 	t.Setenv("PMX_TEST_OWNER_LOG", ownerLog)
+	store := messagestore.NewStore(filepath.Dir(filepath.Dir(f.store.Path())))
+	// Whatever fails, a wait or a refused send, the test says what projmux
+	// knew. Registered after the Agent's cleanup, so it runs before it.
+	var sent []string
 	t.Cleanup(func() {
-		if t.Failed() {
-			raw, err := os.ReadFile(ownerLog)
-			t.Logf("owner errors (read: %v):\n%s", err, raw)
+		if !t.Failed() {
+			return
+		}
+		raw, err := os.ReadFile(ownerLog)
+		t.Logf("owner errors (read: %v):\n%s", err, raw)
+		report, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		for _, args := range [][]string{{"diagnostics", "log"}, {"describe", "agent", first.ref}, {"describe", "agent", source.ref}} {
+			out, err := exec.CommandContext(report, f.binary, args...).CombinedOutput()
+			t.Logf("%s (%v):\n%s", strings.Join(args, " "), err, out)
+		}
+		for _, ref := range sent {
+			record, found, err := store.Get(ref)
+			t.Logf("message %s (found %t, %v): %+v", ref, found, err, record.Delivery)
 		}
 	})
+	// until waits for one named condition.
+	until := func(wait string, condition func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(idleSleepWaitLimit)
+		for !condition() {
+			if time.Now().After(deadline) || ctx.Err() != nil {
+				t.Fatalf("%s: did not happen (%v)", wait, ctx.Err())
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
 
 	claimPath := (&agentCommand{messagePaths: agentMessagePaths{registryPath: f.store.Path()}}).deferredClaimPath(old.Binding.AgentUID)
 	var owner coremetadata.ProcessIdentity
 	retired := old.Binding.Generation
-	// asleep waits for the next waiting claim, and says on failure which wait
-	// it was and what the owner last reported as keeping the provider.
+	// asleep waits for the next waiting claim.
 	asleep := func(wait string) {
 		t.Helper()
 		deadline := time.Now().Add(20 * time.Second)
@@ -312,22 +345,20 @@ if at('crash-at-eof'): os._exit(7)
 				return
 			}
 			if time.Now().After(deadline) || ctx.Err() != nil {
-				described, _ := exec.CommandContext(context.Background(), f.binary, "describe", "agent", first.ref).CombinedOutput()
-				log, _ := exec.CommandContext(context.Background(), f.binary, "diagnostics", "log", "--component", "agent").CombinedOutput()
-				t.Fatalf("%s: not asleep\n%s\n%s", wait, described, log)
+				t.Fatalf("%s: not asleep", wait)
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
-	store := messagestore.NewStore(filepath.Dir(filepath.Dir(f.store.Path())))
 	// wake sends one message to the sleeping Agent and waits for its delivery.
 	wake := func(ref string) {
 		t.Helper()
+		sent = append(sent, ref)
 		out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", ref, "--", "wake up").CombinedOutput()
 		if err != nil || !bytes.Contains(out, []byte("target-awaiting-resume")) {
 			t.Fatalf("%s send: %v %s", ref, err, out)
 		}
-		processCLIUntil(t, ctx, func() bool {
+		until(ref+" delivered", func() bool {
 			record, found, err := store.Get(ref)
 			if err != nil || !found {
 				return false
@@ -376,8 +407,8 @@ if at('crash-at-eof'): os._exit(7)
 	// A provider that dies by itself after the stop leaves none.
 	flag("crash-at-eof", true)
 	wake("sleep-crash")
-	processCLIUntil(t, ctx, func() bool { return bytes.Contains(sleepLog(), []byte("sleep.failed")) })
-	processCLIUntil(t, ctx, func() bool {
+	until("sleep.failed after a crash", func() bool { return bytes.Contains(sleepLog(), []byte("sleep.failed")) })
+	until("the owner error of a failed sleep", func() bool {
 		raw, err := os.ReadFile(ownerLog)
 		return err == nil && bytes.Contains(raw, []byte("could not go to sleep"))
 	})
@@ -406,10 +437,11 @@ if at('crash-at-eof'): os._exit(7)
 	}
 	told := wakeNotices()
 	flag("crash-at-start", true)
+	sent = append(sent, "start-crash")
 	if out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", "start-crash", "--", "wake up").CombinedOutput(); err != nil {
 		t.Fatalf("start-crash send: %v %s", err, out)
 	}
-	processCLIUntil(t, ctx, func() bool {
+	until("the failed wake ended its message", func() bool {
 		record, found, err := store.Get("start-crash")
 		if err == nil && found && record.Delivery.State == coremessage.StateDelivered {
 			t.Fatalf("a provider that died while starting took the message: %+v", record.Delivery)
@@ -433,7 +465,7 @@ if at('crash-at-eof'): os._exit(7)
 	// A relaunch without a prompt leaves its own claim, which a later
 	// relaunch does not end.
 	detachedResumeCLI(t, ctx, f, "agent", "relaunch", first.ref, "--detach")
-	processCLIUntil(t, ctx, func() bool {
+	until("the claim of a relaunch", func() bool {
 		claim, err := mutationruntime.ReadDeferredClaim(claimPath)
 		return err == nil && mutationruntime.DeferredClaimLive(claim) && claim.Process != owner
 	})
@@ -442,7 +474,7 @@ if at('crash-at-eof'): os._exit(7)
 		t.Fatalf("relaunch of a relaunched waiting Agent: %v %s", err, refused)
 	}
 	detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
-	processCLIUntil(t, ctx, func() bool {
+	until("the claim ended by a stop", func() bool {
 		claim, err := mutationruntime.ReadDeferredClaim(claimPath)
 		return err == nil && !mutationruntime.DeferredClaimLive(claim)
 	})
@@ -456,7 +488,7 @@ if at('crash-at-eof'): os._exit(7)
 		_ = os.Remove(marker)
 		flag("hang-at-eof", true)
 		trigger()
-		processCLIUntil(t, ctx, func() bool { _, err := os.Stat(marker); return err == nil })
+		until("a stop for sleep began", func() bool { _, err := os.Stat(marker); return err == nil })
 		flag("hang-at-eof", false)
 	}
 	resume := func() {
@@ -481,11 +513,12 @@ if at('crash-at-eof'): os._exit(7)
 		t.Errorf("question list while going to sleep: %v %s", err, out)
 	}
 	// The Agent's own notice from outside its provider waits for the claim.
+	sent = append(sent, "own-notice")
 	out, err = exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", first.ref, "--message-ref", "own-notice", "--", "watch ended").CombinedOutput()
 	if err != nil {
 		t.Fatalf("own notice while going to sleep: %v %s", err, out)
 	}
-	processCLIUntil(t, ctx, func() bool {
+	until("own-notice delivered", func() bool {
 		record, found, err := store.Get("own-notice")
 		return err == nil && found && record.Delivery.State == coremessage.StateDelivered
 	})
@@ -502,9 +535,9 @@ if at('crash-at-eof'): os._exit(7)
 
 	// A sleeping Agent is deleted: the delete ends the claim and its owner.
 	// The sender is the Agent left to do it with.
-	awaitDetachedInitialConversation(t, ctx, f, source.ref)
+	awaitDetachedInitialConversation(t, bounded(), f, source.ref)
 	source.shutdown(t)
-	left := awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+	left := awaitProcessResumeRecord(t, bounded(), f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
 	if reg, err = f.store.LoadReadOnly(); err != nil {
 		t.Fatal(err)
 	}
@@ -540,6 +573,9 @@ if at('crash-at-eof'): os._exit(7)
 		t.Fatal("the sleeping Agent was not deleted")
 	}
 }
+
+// idleSleepWaitLimit bounds each wait of the idle sleep test.
+const idleSleepWaitLimit = 30 * time.Second
 
 func TestDetachedProcessResumeClaimStopWithoutChildCLI(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {

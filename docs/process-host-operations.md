@@ -663,12 +663,14 @@ While that exact claimant process lives, peer sends are accepted with
 do not resend. The oldest unexpired message becomes the original conversation's
 first frame, retaining its untrusted coordination envelope. The remaining held
 messages follow in acceptance order after each provider turn finishes, within
-their deadlines; two accepted at the same instant follow in message ref order.
-A send that reached its target just before the claim stood is held for it in
-the same way instead of being pushed, whether a sleeping owner or you made the
-claim. Successful receipts become `delivered`. The first receipt retains the
-retired target generation; subsequent receipts show the resumed generation with
-the same Agent, Pane, provider and conversation incarnation.
+their deadlines. Two accepted at the same instant keep the order they were
+stored in, except those handed to the ordinary held-message release, which
+follow in message ref order. A send that reached its target just before the
+claim stood is held for it in the same way instead of being pushed, whether a
+sleeping owner or you made the claim. Successful receipts become `delivered`.
+The first receipt retains the retired target generation; subsequent receipts
+show the resumed generation with the same Agent, Pane, provider and
+conversation incarnation.
 
 The waiting Agent's own notices wake it the same way: a send whose `--source`
 and target are both that Agent (a CI watch reporting back to it, for example),
