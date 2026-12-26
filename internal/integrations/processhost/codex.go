@@ -665,8 +665,6 @@ func (c *codexAdapter) respond(ctx context.Context, a Authority, token Request, 
 	return nil
 }
 func (c *codexAdapter) readOutput() {
-	// The exit is published only after this returns.
-	defer c.closeRefusalNotices()
 	defer c.client.Close()
 	reading := true
 	for reading {

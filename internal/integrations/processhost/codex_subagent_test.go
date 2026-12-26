@@ -235,6 +235,27 @@ func TestCodexSubagentSlowNoticeDoesNotStall(t *testing.T) {
 	}
 }
 
+// The wait for notices is not part of draining the provider's output, so a slow
+// notice does not mark a gap in it.
+func TestCodexSubagentSlowNoticeLeavesNoStreamGap(t *testing.T) {
+	c, _, _ := codexStart(t, testHost(t, func(_ *Transactions, l *Limits) { l.Grace = 200 * time.Millisecond }), "codex-subagent")
+	codexOnSubagentRefused(c, func(SubagentRequest) { time.Sleep(400 * time.Millisecond) })
+	if err := c.Turn(context.Background(), codexAuthority(c), "op1", "sub-requests"); err != nil {
+		t.Fatal(err)
+	}
+	observeUntil(t, c.handle, func(s Snapshot) bool { return s.Turn == "" })
+	stopResume(t, c.handle)
+	events, _, err := c.Events(binding(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if event.Kind == "stream-gap" {
+			t.Fatalf("stream gap: %s", event.Raw)
+		}
+	}
+}
+
 // A notice that ends in time has ended once the exit is published.
 func TestCodexSubagentNoticeEndsBeforeTheExit(t *testing.T) {
 	c, _, _ := codexStart(t, testHost(t, nil), "codex-subagent")
