@@ -258,7 +258,9 @@ if at('crash-at-eof'): os._exit(7)
 	entered := filepath.Join(f.root, "entered.jsonl")
 	patched = patchFixtureAll(t, patched, "def messages():\n", fmt.Sprintf("def entered(frame):\n with write_lock: open(%q,'a').write(json.dumps(frame)+'\\n')\ndef messages():\n", entered))
 	patched = patchFixtureAll(t, patched, " frame=json.loads(line)\n", " frame=json.loads(line)\n if frame['type']=='user': entered(frame)\n")
-	patched = patchFixtureAll(t, patched, "emit({'type':'assistant','session_id':'process-session','message_echo':m})", "entered(m);emit({'type':'assistant','session_id':'process-session','message_echo':m})")
+	// A socket message is recorded as soon as it is read, before the frames
+	// that answer it.
+	patched = patchFixtureAll(t, patched, "assert f.readline()==b''\n", "assert f.readline()==b''\n  entered(m)\n")
 	// A message of a socket delivery ends as a turn of its own here: the
 	// fixture's native question and its missing result would keep the provider.
 	patched = patchFixtureAll(t, patched, "'message_echo':m});c.close()", "'message_echo':m});c.close();emit({'type':'result','subtype':'success','session_id':'process-session'});continue")
