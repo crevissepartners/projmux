@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -26,6 +27,44 @@ func TestAgentsUnderReachesEveryDeleteRoot(t *testing.T) {
 	}
 	if got := agentsUnder(reg, []string{"another-window"}); len(got) != 0 {
 		t.Fatalf("unrelated delete reaches %v", got)
+	}
+}
+
+// A Stop that waits for a sleep still ends only the generation it was given: a
+// replacement found after the wait is refused before any Stop request.
+func TestStopAwaitingASleepRefusesAReplacedGeneration(t *testing.T) {
+	sleeping, agent, pane := stopFixture()
+	activation := *pane.Status.Activation.Process
+	writeStopWait(&sleeping)
+	state := t.TempDir()
+	path := filepath.Join(state, "metadata", "registry.json")
+	if err := WriteProcessRetirement(path, activation, sleeping.Panes[0].Status.LastTermination); err != nil {
+		t.Fatal(err)
+	}
+	replaced, _, _ := stopFixture()
+	replaced.Panes[0].Status.ProcessSession.Binding.Generation += "-next"
+	unlock, err := messagestore.NewStore(state).LockTargetDispatch(agent.Metadata.UID, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	loads, stops := 0, 0
+	stopper := ProcessAgentStopper{RegistryPath: path,
+		ReadIdentity: func(int) (m.ProcessIdentity, int, error) { return activation.HostProcess, 1, nil },
+		Load: func() (m.Registry, error) {
+			if loads++; loads == 1 {
+				return sleeping.Clone(), nil
+			}
+			return replaced.Clone(), nil
+		},
+		CallStop: func(context.Context, m.Registry, m.Agent) error {
+			stops++
+			return errors.New("stop requested")
+		},
+	}
+	err = stopper.StopExact(context.Background(), sleeping, sleeping.Agents[0].Clone(), sleeping.Panes[0].Clone())
+	if !errors.Is(err, processhost.ErrStale) || stops != 0 {
+		t.Fatalf("stop of a replaced generation = %v, stop requests %d", err, stops)
 	}
 }
 

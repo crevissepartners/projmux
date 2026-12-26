@@ -118,15 +118,16 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 			return err
 		}
 		if p, ok := latest.Pane(pane.Metadata.UID); ok {
+			// The wait refreshes the status, never the generation to stop.
+			if p.Status.ProcessSession == nil || p.Status.ProcessSession.Binding != pane.Status.ProcessSession.Binding {
+				return processhost.ErrStale
+			}
 			pane = p.Clone()
 		}
 		if a, ok := latest.Agent(agent.Metadata.UID); ok {
 			agent = a.Clone()
 		}
 		reg = latest
-		if pane.Status.ProcessSession == nil {
-			return processhost.ErrStale
-		}
 	}
 	current, ok := latest.Pane(pane.Metadata.UID)
 	target, found := latest.Agent(agent.Metadata.UID)
