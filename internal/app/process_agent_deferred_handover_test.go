@@ -387,6 +387,55 @@ func TestProcessResumeFailureKeepsAnUnendedFrameInflight(t *testing.T) {
 	}
 }
 
+// A new claimant that cannot record the outcome of what a dead one was sending
+// makes no claim, so the inflight record is not lost and the frame not sent
+// again. Once the clock is back the same call ends it as unknown.
+func TestProcessDeferredClaimKeepsADeadClaimsUnendedFrame(t *testing.T) {
+	c, options := deferredClaimFixture(t)
+	claim, err := c.claimDeferredProcessAgent(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := c.messageStore.(*messagestore.Store)
+	route := deferredMessageRoute(claim.record)
+	now := time.Now().UTC()
+	const ref = "dead-inflight-peer"
+	if _, _, err = store.PutDeferred(coremessage.Envelope{Version: coremessage.Version, MessageRef: ref, ConversationRef: ref + "-conversation", Source: route, Target: route, Authority: coremessage.PeerAuthority(), Payload: "peer", AcceptedAt: now, Deadline: now.Add(time.Hour)}, "claude-coordination"); err != nil {
+		t.Fatal(err)
+	}
+	if err = claim.markInflight(ref); err != nil {
+		t.Fatal(err)
+	}
+	dead, err := readDeferredClaim(claim.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead.Process.Start += "-dead"
+	if err = writeDeferredClaim(claim.path, dead); err != nil {
+		t.Fatal(err)
+	}
+	c.messageNow = func() time.Time { return now.Add(-time.Second) }
+	if refused, err := c.claimDeferredProcessAgent(context.Background(), options); err == nil {
+		t.Cleanup(func() { _ = refused.Close() })
+		t.Fatal("claimed over a frame whose outcome is not recorded")
+	} else if !errors.Is(err, processhost.ErrResumeRefused) {
+		t.Fatal("refusal:", err)
+	}
+	if kept, err := readDeferredClaim(claim.path); err != nil || kept.Nonce != dead.Nonce || kept.Inflight != ref {
+		t.Fatalf("dead claim: %+v %v", kept, err)
+	}
+	c.messageNow = func() time.Time { return now.Add(time.Second) }
+	replacement, err := c.claimDeferredProcessAgent(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = replacement.Close() })
+	got, _, err := store.Get(ref)
+	if err != nil || got.Delivery.State != coremessage.StateFailed || !got.Delivery.OutcomeUnknown {
+		t.Fatalf("inflight peer: %+v %v", got.Delivery, err)
+	}
+}
+
 // untouched requires that the waiting peer was neither ended nor handed over.
 func (f *handoverFixture) untouched() {
 	f.t.Helper()

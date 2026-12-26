@@ -134,8 +134,14 @@ func (c *agentCommand) claimDeferredProcessAgentWithRefusal(ctx context.Context,
 		if record, found, e := c.messageStore.Get(old.Inflight); e != nil {
 			return nil, e
 		} else if found && !record.Delivery.State.Terminal() {
-			if _, e = c.terminalCoordination(record, "fail", "provider-handoff-outcome-unknown", true, nil); e != nil {
+			ended, e := c.terminalCoordination(record, "fail", "provider-handoff-outcome-unknown", true, nil)
+			if e != nil {
 				return nil, e
+			}
+			// The store can ignore the outcome: a new claim would drop the
+			// only record that this frame may have been sent.
+			if !ended.Delivery.State.Terminal() {
+				return nil, deferredRefused("the outcome of an earlier message is not recorded yet; retry shortly")
 			}
 		}
 	}
