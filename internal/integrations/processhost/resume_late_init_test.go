@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -20,6 +21,8 @@ import (
 const (
 	lateInitStartup = 2 * time.Second
 	lateInit        = lateInitStartup + 700*time.Millisecond
+	// largeLineLimit keeps the dropped-line fixture small.
+	largeLineLimit = 1024
 )
 
 func lateInitClaudeFixture(mode string) {
@@ -43,6 +46,10 @@ func lateInitClaudeFixture(mode string) {
 		case "resume-claude-no-init":
 			// A frame the host refuses that says itself it is not an init.
 			fmt.Println(`{"type":"result","subtype":"success","session_id":"another"}`)
+			return
+		case "resume-claude-large-untyped":
+			// Too long to keep and without a type: it could be anything.
+			fmt.Println(`{"pad":"` + strings.Repeat("a", 2*largeLineLimit) + `"}`)
 			return
 		case "resume-claude-odd-init":
 			// An init the host cannot decode whole.
@@ -125,13 +132,18 @@ func TestResumeClaudeInitWhileStoppingLeavesTheInputUnknown(t *testing.T) {
 		// init that it is itself. One nobody can read could have been it.
 		"resume-claude-garbled": true, "resume-claude-garbled-silent": true,
 		"resume-claude-odd-init": true, "resume-claude-no-init": false,
+		"resume-claude-large-untyped": true,
 		// Output left unread could have held the init.
 		"resume-claude-held-output": true,
 	} {
 		t.Run(mode, func(t *testing.T) {
 			command := fixtureCommand(mode)
 			command.Env = append(command.Env, escapedLeafEnv(t)...)
-			p, err := lateInitHost(t).ResumeClaude(context.Background(), Launch{Binding: resumedBinding(), Command: command}, lateInitRecord(), "new-turn", "ordinary")
+			host := lateInitHost(t)
+			if mode == "resume-claude-large-untyped" {
+				host.limits.FrameBytes = largeLineLimit
+			}
+			p, err := host.ResumeClaude(context.Background(), Launch{Binding: resumedBinding(), Command: command}, lateInitRecord(), "new-turn", "ordinary")
 			if !errors.Is(err, ErrResumeRefused) || errors.Is(err, ErrResumeInputUnknown) != unknown {
 				t.Fatalf("unknown=%t: %v", errors.Is(err, ErrResumeInputUnknown), err)
 			}

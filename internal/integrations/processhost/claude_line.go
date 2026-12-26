@@ -504,6 +504,8 @@ func (p *Handle) consumeDropped(line droppedLine) error {
 	case kind == "":
 		defer p.mu.Unlock()
 		p.idle.lineUnknown = true
+		// It could have been the init, so the output was not seen whole.
+		p.outputIncomplete = true
 		if p.state == "starting" || p.state == "ready" {
 			p.emitLocked("provider-event", payload, nil)
 		}
