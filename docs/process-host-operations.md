@@ -517,6 +517,30 @@ is unverified. See [managed Codex instructions](cli-guide.md#managed-codex-base-
 The new writer uses `thread/resume` after the old dedicated app server exits; an
 active-writer (`-32600`) refusal does not create a replacement conversation.
 
+## Idle sleep
+
+The owner of a detached headless Claude Agent stops its provider once nothing has
+kept it busy for the [configured time](configuration.md#idle-agent-sleep) (`30m`
+unless set; `off` turns it off), then waits for the next input the way
+[`agent resume --wait-for-peer`](#waiting-to-resume-on-a-peer-message) does.
+The next peer message, the Agent's own notice, a question answer or an operator
+input wakes the same conversation in a new generation. Any
+[sleep blocker](#reading-its-state), a held message included, keeps the provider
+running. Foreground owners, SDK or embedding consumers that hold the lifetime,
+Codex Agents and tmux Agents are never put to sleep. A sleeping Agent does not
+survive a reboot.
+
+While the provider is being stopped, a sender waits and its message is held until
+the Agent wakes. Operator input is refused with the reason `going-to-sleep` and
+nothing is written. `agent stop` and `delete` wait for the transition and then
+stop or delete as they do for any waiting Agent. If the waiting claim cannot be
+made after the provider stopped, the Agent is left offline and resumable, one
+notification is pushed, and it is not retried.
+
+`projmux diagnostics log --component agent` shows an `agent.sleep` record with
+code `sleep.asleep`, `sleep.woken` or `sleep.failed`, carrying only `agent_uid`
+and `pane_uid`.
+
 ## Waiting to resume on a peer message
 
 An Offline Agent with a recorded resumable conversation can have one claimant,

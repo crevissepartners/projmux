@@ -160,17 +160,26 @@ func (s *processIdleSleeper) sleep(ctx context.Context, stopped processOwnedWait
 	if ctx.Err() != nil || stopped.owner.stopRecorder.stopAsked() {
 		return nil, nil
 	}
-	uid := stopped.binding.Agent
+	uid, pane := stopped.binding.Agent, stopped.binding.Pane
+	journal := stopped.owner.stopRecorder.journal
+	// The provider is gone: a failure leaves the Agent offline and resumable,
+	// tells a person once and is never retried.
+	failed := func(cause error) error {
+		journal.RecordAgentSleep("failed", uid, pane)
+		pushProcessSleepNotice(stopped.owner.registryPath, stopped.binding, stopped.owner.Provider, ":sleep")
+		return fmt.Errorf("agent uid:%s could not go to sleep and is offline; run `projmux agent resume uid:%s`: %w", uid, uid, cause)
+	}
 	claim, err := s.agents.claimDeferredProcessAgent(ctx, processAgentResumeOptions{Agent: selector.Ref{Kind: coremetadata.KindAgent, UID: uid}})
 	if err != nil {
-		return nil, fmt.Errorf("agent uid:%s could not go to sleep and is offline; run `projmux agent resume uid:%s`: %w", uid, uid, err)
+		return nil, failed(err)
 	}
 	claim.slept = true
 	// Messages accepted while the provider stopped are held, in their order,
 	// before a waiting sender can take the lock.
 	if err := claim.holdUnsubmitted(); err != nil {
-		return nil, errors.Join(err, claim.Close())
+		return nil, failed(errors.Join(err, claim.Close()))
 	}
+	journal.RecordAgentSleep("asleep", uid, pane)
 	watch.release()
 	result, err := claim.WaitPeer(ctx)
 	if err != nil {
@@ -180,6 +189,7 @@ func (s *processIdleSleeper) sleep(ctx context.Context, stopped processOwnedWait
 		}
 		return nil, errors.Join(err, closeErr)
 	}
+	journal.RecordAgentSleep("woken", uid, pane)
 	changed, controls, attention, err := result.resumeSynchronization(s.agents.rebind.create)
 	if err != nil {
 		return nil, errors.Join(result.fail(err), claim.Close())

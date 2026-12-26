@@ -858,7 +858,9 @@ that is not a valid value reads as `off`. It also reads as `off` when the
 configuration directory cannot be resolved, for example without `HOME`. Invalid
 command or SDK input is refused before writing.
 
-This version only stores the setting. No Agent is put to sleep yet.
+Only a detached headless Claude Agent is put to sleep; a running owner reads the
+setting again as it goes, so a change applies without a restart. See
+[Idle sleep](process-host-operations.md#idle-sleep).
 
 ## Agent Question Answering
 

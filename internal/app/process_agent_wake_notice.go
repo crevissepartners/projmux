@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/crevissepartners/projmux/internal/core/notify"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
 // pushWakeFailureNotice tells a person that a held message could not wake the
@@ -14,9 +15,14 @@ import (
 // The claim's generation is retired, so no live attention row backs the notice:
 // it lists as inactive until a person acknowledges it.
 func (claim *deferredProcessClaim) pushWakeFailureNotice() {
-	binding := processSchemaBinding(claim.record.Binding)
-	notice := processAttentionInput(processAttentionRecord{Binding: binding, Provider: claim.record.Provider}, 0, "error")
-	notice.ID += ":wake"
-	stateDir := filepath.Dir(filepath.Dir(claim.command.messagePaths.registryPath))
+	pushProcessSleepNotice(claim.command.messagePaths.registryPath, processSchemaBinding(claim.record.Binding), claim.record.Provider, ":wake")
+}
+
+// pushProcessSleepNotice tells a person that an Agent which was asleep, or
+// going to sleep, is now offline without a claimant.
+func pushProcessSleepNotice(registryPath string, binding processhost.Binding, provider, suffix string) {
+	notice := processAttentionInput(processAttentionRecord{Binding: binding, Provider: provider}, 0, "error")
+	notice.ID += suffix
+	stateDir := filepath.Dir(filepath.Dir(registryPath))
 	_, _, _ = notify.NewStore(filepath.Join(stateDir, notify.NotifyFileName)).Push(notice)
 }
