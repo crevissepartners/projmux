@@ -2,6 +2,7 @@ package processhost
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -20,9 +21,15 @@ import (
 // in milliseconds; the bounds only cover a server that does not answer, and
 // keep the whole operation inside the 5s control-socket exchange that carries
 // an operator's input, interrupt, or stop.
+//
+// A caller's 5s also runs while its request waits behind an earlier one, which
+// this owner cannot see. Registration therefore stays well under half of it, so
+// an input queued behind an unanswered one still returns its own result. Once a
+// bound passes, whether the server applied the request is unknown; it is not
+// sent again.
 const (
-	goalRegisterTimeout = 2 * time.Second
-	goalConfirmTimeout  = time.Second
+	goalRegisterTimeout = time.Second
+	goalConfirmTimeout  = 500 * time.Millisecond
 	goalPauseTimeout    = 2 * time.Second
 	// goalReplyMargin is kept from the caller's deadline to return its result.
 	goalReplyMargin = time.Second
@@ -125,15 +132,17 @@ func (c *codexAdapter) registerGoalLocked(ctx context.Context, thread, prompt st
 		return
 	}
 	defer cancel()
-	err := c.client.SetUserThreadGoal(set, thread, objective)
+	reports := c.goalReportCount()
+	mark := c.awaitGoalReply(reports, "")
+	applied, err := c.client.SetUserThreadGoal(set, thread, objective, mark)
 	switch {
 	case err == nil:
-		// Frames that preceded the reply are applied before the next admission.
-		// A failure here is the connection's, which its reader reports.
-		_ = c.flushNotifications(ctx)
+		c.applyBeforeNextAdmission(ctx, mark, applied)
 	case codexappserver.IsResponseError(err):
+		c.dropGoalReply()
 		c.goalNotice(GoalRegister, GoalRefused)
 	default:
+		c.dropGoalReply()
 		// The server may have applied it. Ask once instead of setting again.
 		get, stop, ok := goalContext(ctx, goalConfirmTimeout)
 		if !ok {
@@ -141,11 +150,130 @@ func (c *codexAdapter) registerGoalLocked(ctx context.Context, thread, prompt st
 			return
 		}
 		defer stop()
-		goal, getErr := c.client.ThreadGoal(get, thread)
-		if getErr != nil || goal == nil || goal.Objective != objective {
+		mark = c.awaitGoalReply(reports, objective)
+		goal, getErr := c.client.ConfirmThreadGoal(get, thread, mark)
+		// The same words on a paused or finished goal mean the set did not land,
+		// or that it has already stopped again; neither is a confirmation.
+		if getErr != nil || goal == nil || goal.Objective != objective || goal.Status != codexappserver.GoalStatusActive {
+			c.dropGoalReply()
 			c.goalNotice(GoalRegister, GoalNoReply)
+			return
 		}
+		c.applyBeforeNextAdmission(ctx, mark, goal)
 	}
+}
+
+// applyBeforeNextAdmission applies the frames that preceded a goal reply before
+// the next admission, while the control semaphore is still held. Among them can
+// be the start of a turn the goal opened: a later input must not be admitted as
+// if the thread were idle.
+//
+// A reply still awaited after that has no message behind it applied yet, so
+// this is its place too. Applying it here keeps a later registration, with no
+// message in between, from replacing it.
+func (c *codexAdapter) applyBeforeNextAdmission(ctx context.Context, mark uint64, goal *codexappserver.ThreadGoal) {
+	// A failure here is the connection's, which its reader reports. The reply
+	// then stays for the next message to carry.
+	if c.flushNotifications(ctx) != nil || goal == nil {
+		return
+	}
+	c.p.mu.Lock()
+	defer c.p.mu.Unlock()
+	c.confirmGoalLocked(mark, *goal)
+}
+
+// codexGoalReply is what a registration's goal reply is checked against when
+// the reader reaches it. The zero value awaits none.
+type codexGoalReply struct {
+	mark      uint64
+	reports   uint64 // goal notifications applied before the set
+	objective string // required of the reply's goal; empty for the set's own
+}
+
+// awaitGoalReply records, before a request is sent, how its reply is to be
+// applied, and returns the mark to send it with.
+func (c *codexAdapter) awaitGoalReply(reports uint64, objective string) uint64 {
+	c.p.mu.Lock()
+	defer c.p.mu.Unlock()
+	c.goalMarks++
+	c.goalAwaited = codexGoalReply{mark: c.goalMarks, reports: reports, objective: objective}
+	return c.goalMarks
+}
+
+// dropGoalReply forgets a reply that will not be applied, with the objective it
+// was to be checked against.
+func (c *codexAdapter) dropGoalReply() {
+	c.p.mu.Lock()
+	defer c.p.mu.Unlock()
+	c.goalAwaited = codexGoalReply{}
+}
+
+// goalReportCount is how many goal notifications have been applied.
+func (c *codexAdapter) goalReportCount() uint64 {
+	c.p.mu.Lock()
+	defer c.p.mu.Unlock()
+	return c.goalReports
+}
+
+// applyGoalReplyLocked applies a goal reply carried by the first message behind
+// it on the wire, ahead of that message.
+func (c *codexAdapter) applyGoalReplyLocked(marked codexappserver.MarkedReply) {
+	var reply struct {
+		Goal codexappserver.ThreadGoal `json:"goal"`
+	}
+	if json.Unmarshal(marked.Result, &reply) == nil {
+		c.confirmGoalLocked(marked.Mark, reply.Goal)
+	}
+}
+
+// confirmGoalLocked marks the goal active for the awaited reply, once, so every
+// turn end behind the reply is read with the goal known. It does so when the
+// reply shows it so and no notification has reported on the goal since before
+// the set. A notification always wins: an earlier one is counted here, and a
+// later one is applied after this. A Codex that reports the goal neither active
+// nor stopped leaves it marked active.
+func (c *codexAdapter) confirmGoalLocked(mark uint64, goal codexappserver.ThreadGoal) {
+	awaited := c.goalAwaited
+	if mark != awaited.mark {
+		return
+	}
+	c.goalAwaited = codexGoalReply{}
+	if c.goalReports != awaited.reports || goal.Status != codexappserver.GoalStatusActive ||
+		(awaited.objective != "" && goal.Objective != awaited.objective) {
+		return
+	}
+	c.goalActive = true
+}
+
+// observeGoalLocked keeps whether the thread's goal is active, from Codex's own
+// notifications. A resumed thread with a goal reports it before its first turn,
+// so nothing is persisted. An unreadable status counts as not active.
+func (c *codexAdapter) observeGoalLocked(n codexappserver.Notification) {
+	switch n.Method {
+	case "thread/goal/cleared":
+		c.goalReports++
+		c.goalActive = false
+	case "thread/goal/updated":
+		c.goalReports++
+		var params struct {
+			Goal codexappserver.ThreadGoal `json:"goal"`
+		}
+		c.goalActive = json.Unmarshal(n.Params, &params) == nil && params.Goal.Status == codexappserver.GoalStatusActive
+	}
+}
+
+// goalContinuesLocked reports whether the turn ended by params is followed by
+// one the goal opens. Codex reports a goal that stops before the end of the turn
+// that stopped it. An interrupted or failed turn can end while the goal still
+// reads active, so only a completed one counts.
+func (c *codexAdapter) goalContinuesLocked(params []byte) bool {
+	if !c.goalActive {
+		return false
+	}
+	var done struct {
+		Turn codexResultTurn `json:"turn"`
+	}
+	return json.Unmarshal(params, &done) == nil && done.Turn.Status == "completed"
 }
 
 // pauseGoalLocked pauses the thread's goal only while it is active.

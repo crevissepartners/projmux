@@ -187,6 +187,7 @@ type Handle struct {
 	completionContext      context.Context
 
 	messageReservationTimer *time.Timer
+	idle                    claudeIdle
 
 	// changed is handed out by Changed and closed by the next Snapshot change;
 	// nil while nobody waits.
@@ -221,6 +222,9 @@ type Event struct {
 	Raw                       json.RawMessage
 	Request                   *Request
 	Exit                      *Exit
+	// GoalContinues marks a Codex turn-result of a turn that completed while the
+	// thread's goal was active: Codex opens the next turn itself.
+	GoalContinues bool `json:",omitempty"`
 	// Completed Claude join history can be evicted within its original turn.
 	// This retention metadata is private and never changes the public event.
 	completedJoinHistory bool
@@ -894,11 +898,19 @@ func (p *Handle) emitLocked(kind string, raw []byte, request *Request) {
 }
 
 func (p *Handle) emitTurnLocked(kind string, raw []byte, request *Request, turn string) {
+	p.publishLocked(p.nextEventLocked(kind, raw, request, turn))
+}
+
+func (p *Handle) nextEventLocked(kind string, raw []byte, request *Request, turn string) Event {
 	p.seq++
 	event := Event{Binding: p.launch.Binding, Session: p.session, Connection: p.connection, Turn: turn, Sequence: p.seq, Kind: kind, Raw: bytes.Clone(raw), Request: request, Exit: p.exit}
 	event.completedJoinHistory = kind == "joined-inputs-consumed"
+	return event
+}
+
+func (p *Handle) publishLocked(event Event) {
 	p.changedLocked()
-	if kind != "output" && kind != "provider-event" {
+	if event.Kind != "output" && event.Kind != "provider-event" {
 		p.critical = append(p.critical, event)
 		p.trimCriticalLocked()
 		return

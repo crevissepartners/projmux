@@ -464,6 +464,7 @@ func (p *Handle) joinRefusalLocked(join bool) error {
 // visibly opened. Provider frames set turnOpen.
 func (p *Handle) beginTurnLocked(turn, origin string) {
 	p.turn, p.turnOrigin, p.turnOpen = turn, origin, false
+	p.idle.touch()
 	p.joined, p.joinedBytes, p.unattributed = nil, 0, nil
 	p.joinedBudget, p.claudeModelMessage = nil, ""
 	p.rememberTurnLocked(turn)
@@ -476,6 +477,7 @@ func (p *Handle) beginTurnLocked(turn, origin string) {
 func (p *Handle) endTurnLocked() {
 	p.carriedJoined = p.joined
 	p.turn, p.turnOrigin, p.turnOpen = "", "", false
+	p.idle.touch()
 	p.joined, p.joinedBytes, p.unattributed = nil, 0, nil
 	p.joinedBudget, p.claudeModelMessage = nil, ""
 	p.changedLocked()
@@ -823,6 +825,7 @@ func (p *Handle) consumeFrame(raw, payload []byte) error {
 	if frame.Session != "" && p.session != "" && frame.Session != p.session {
 		return errors.New("provider session changed")
 	}
+	p.observeIdleLocked(frame.Type, frame.Subtype, raw)
 	switch frame.Type {
 	case "system":
 		if frame.Subtype != "init" {

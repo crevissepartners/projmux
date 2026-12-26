@@ -233,6 +233,11 @@ func (r *processAttentionRecord) applyEvent(event processhost.Event) (string, er
 		kind = aibadge.InputRequired
 	case "turn-result":
 		r.PendingEnded = false
+		if event.GoalContinues {
+			// Codex opens the next turn itself, so the Agent is still working.
+			r.Badge = aibadge.InProgress
+			break
+		}
 		r.Badge, kind = aibadge.ResponseComplete, aibadge.ResponseComplete
 		if processAttentionFailed(event.Raw) {
 			kind = "error"
