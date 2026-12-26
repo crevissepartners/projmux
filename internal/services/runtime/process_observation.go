@@ -42,6 +42,8 @@ type ProcessHostObservation struct {
 	// Compaction is the context compaction running now. An owner that predates
 	// the field leaves it out.
 	Compaction *processhost.Compaction `json:",omitempty"`
+	// Idle is set only on an Observe that asked for it.
+	Idle *processhost.IdleReport `json:",omitempty"`
 }
 
 // ProcessSchemaBinding converts a Registry process binding to the host's

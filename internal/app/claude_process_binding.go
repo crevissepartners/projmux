@@ -52,6 +52,8 @@ type claudeProcessCheck struct {
 	Questions  *processQuestionRequest
 	Foreground *processForegroundRequest
 	Events     *runtimeservice.ProcessEventsRequest `json:",omitempty"`
+	// Idle asks an Observe to report what keeps the provider from sleeping.
+	Idle bool `json:",omitempty"`
 }
 
 // Helper registration authority is live host state, never a durable Registry
@@ -262,6 +264,9 @@ func (s *claudeProcessService) exchange(ctx context.Context, conn *net.UnixConn)
 		view := newProcessHostObservation(binding, host, s.ownedProcess, snap, claudeForegroundActions)
 		view.OwnerMode = s.ownerMode
 		if readErr == nil && hostErr == nil && regErr == nil && binding == s.binding && snap.PID == s.ownedProcess.PID && processObservationMatches(reg, binding, view) {
+			if request.Idle {
+				view.Idle = s.idleReport(binding)
+			}
 			result = processForegroundResult{Accepted: true, Observation: &view}
 		}
 		_ = localipc.WriteJSON(conn, result)
@@ -784,6 +789,7 @@ func startProcessClaude(ctx context.Context, host *processhost.Host, launch proc
 		if startErr != nil {
 			return handle, errors.Join(startErr, service.rollback(ctx))
 		}
+		readResumedClaudeSchedules(handle, registryPath, launch.Binding.Agent)
 	} else {
 		service.initialize(ctx, host, launch)
 	}
@@ -815,6 +821,7 @@ func startProcessClaudeTransfer(ctx context.Context, host *processhost.Host, lau
 	if startErr != nil {
 		return handle, errors.Join(startErr, service.rollback(ctx))
 	}
+	readResumedClaudeSchedules(handle, registryPath, launch.Binding.Agent)
 	return handle, nil
 }
 

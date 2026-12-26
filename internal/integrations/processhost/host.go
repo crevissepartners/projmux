@@ -187,6 +187,7 @@ type Handle struct {
 	completionContext      context.Context
 
 	messageReservationTimer *time.Timer
+	idle                    claudeIdle
 
 	// changed is handed out by Changed and closed by the next Snapshot change;
 	// nil while nobody waits.
