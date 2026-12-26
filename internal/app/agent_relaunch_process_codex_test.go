@@ -142,14 +142,20 @@ func TestProcessCodexRelaunchPermissionsKeptActualCLI(t *testing.T) {
 	defer cancel()
 	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeCodex, "--profile", "guard", "--", "first task"))
 	awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ThreadID != "" && r.TurnID == "" })
-	before, _ := f.store.LoadReadOnly()
-	wireBefore, _ := os.ReadFile(f.trace)
+	before, errBefore := f.store.LoadReadOnly()
+	wireBefore, errWireBefore := os.ReadFile(f.trace)
+	if errBefore != nil || errWireBefore != nil {
+		t.Fatalf("read before the relaunch: Registry %v; provider wire %v", errBefore, errWireBefore)
+	}
 	out, err := exec.CommandContext(ctx, f.binary, "agent", "relaunch", first.ref, "--profile", "none", "--yes").CombinedOutput()
 	if err == nil || !bytes.Contains(out, []byte(relaunchReasonCodexPermissionsKept)) {
 		t.Fatalf("permissions kept refusal: %v %s", err, out)
 	}
-	after, _ := f.store.LoadReadOnly()
-	wire, _ := os.ReadFile(f.trace)
+	after, errAfter := f.store.LoadReadOnly()
+	wire, errWire := os.ReadFile(f.trace)
+	if errAfter != nil || errWire != nil {
+		t.Fatalf("read after the relaunch: Registry %v; provider wire %v", errAfter, errWire)
+	}
 	if !reflect.DeepEqual(before, after) || !bytes.Equal(wireBefore, wire) {
 		t.Fatalf("permissions refusal wrote Registry/provider: Registry changes %s; provider wire %d -> %d bytes, added methods %v",
 			registryChanges(t, before, after), len(wireBefore), len(wire), addedWireMethods(wireBefore, wire))
