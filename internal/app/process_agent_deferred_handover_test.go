@@ -251,6 +251,95 @@ func TestProcessWakeHandoverLeavesAnotherClaimsInflightPeer(t *testing.T) {
 	f.untouched()
 }
 
+// A claim file that is gone, or another claimant's, is not evidence that
+// nothing was being sent: nothing is handed over and nothing is ended.
+func TestProcessWakeHandoverLeavesWhatItsClaimFileNoLongerShows(t *testing.T) {
+	for _, what := range []string{"missing", "another claimant's"} {
+		for _, then := range []string{"hand over", "end"} {
+			t.Run(what+"/"+then, func(t *testing.T) {
+				f := newHandoverFixture(t)
+				cause := errors.New("release failed")
+				if then == "end" {
+					cause = processhost.ErrStale
+				}
+				f.claim.fault = func(at string) error {
+					if at != "target-route" {
+						return nil
+					}
+					var err error
+					if what == "missing" {
+						err = os.Remove(f.claim.path)
+					} else {
+						other := f.claim.record
+						other.Nonce = "another-claim"
+						err = writeDeferredClaim(f.claim.path, other)
+					}
+					if err != nil {
+						t.Error(err)
+					}
+					return cause
+				}
+				if err := f.handover(); err != nil {
+					t.Fatal("the provider was stopped:", err)
+				}
+				f.untouched()
+			})
+		}
+	}
+}
+
+// committedThenFails is a store whose first release is written and then reports
+// an error, as a failed directory sync after the rename does.
+type committedThenFails struct {
+	*messagestore.Store
+	failed bool
+}
+
+func (s *committedThenFails) ReleaseDeferred(old, next coremessage.Route, reason, skip string, now time.Time) (int, error) {
+	moved, err := s.Store.ReleaseDeferred(old, next, reason, skip, now)
+	if err == nil && moved > 0 && !s.failed {
+		s.failed = true
+		return 0, errors.New("directory sync failed")
+	}
+	return moved, err
+}
+
+// The retry finds nothing left to move, and the records that did move still need
+// the ordinary release.
+func TestProcessWakeHandoverReleasesAfterAWriteThatReportedAnError(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.c.messageStore = &committedThenFails{Store: f.store}
+	f.failAt("release-lock", errors.New("store is busy"))
+	if err := f.handover(); err != nil {
+		t.Fatal("the provider was stopped:", err)
+	}
+	f.handedOver()
+}
+
+// A clock that stepped back makes the store ignore an outcome without an error.
+// The record is then still unsettled, so it is never handed over.
+func TestProcessWakeHandoverNeverHandsOverAFrameItsStoreDidNotEnd(t *testing.T) {
+	for _, path := range []string{"deliver", "settle"} {
+		t.Run(path, func(t *testing.T) {
+			f := newHandoverFixture(t)
+			before := f.first.Envelope.AcceptedAt.Add(-time.Second)
+			f.c.messageNow = func() time.Time { return before }
+			if path == "deliver" {
+				f.failAt("release-lock", errors.New("store is busy"))
+				if err := f.handover(); err != nil {
+					t.Fatal("the provider was stopped:", err)
+				}
+			} else {
+				f.claim.handOver(context.Background(), f.result)
+			}
+			first := f.record(f.first.Envelope.MessageRef)
+			if first.Envelope.Target != f.first.Envelope.Target || first.Delivery.Reason != deferredHoldReason {
+				t.Fatalf("submitted frame moved to the ordinary release: %+v", first.Delivery)
+			}
+		})
+	}
+}
+
 // untouched requires that the waiting peer was neither ended nor handed over.
 func (f *handoverFixture) untouched() {
 	f.t.Helper()

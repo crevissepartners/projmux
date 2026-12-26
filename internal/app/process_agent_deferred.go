@@ -264,7 +264,12 @@ func (claim *deferredProcessClaim) handover(ctx context.Context, first *messages
 	undelivered := false
 	if first != nil {
 		err := attempt("deliver", func() error {
-			_, _, err := c.messageStore.Apply(first.Envelope.MessageRef, c.publicMessageEvent(*first, coremessage.EventDeliver, "provider-resume-first-frame", false))
+			record, _, err := c.messageStore.Apply(first.Envelope.MessageRef, c.publicMessageEvent(*first, coremessage.EventDeliver, "provider-resume-first-frame", false))
+			// The store ignores an outcome observed before the acceptance, as
+			// after a clock step, and reports no error: the record is still open.
+			if err == nil && keep && !record.Delivery.State.Terminal() {
+				return errors.New("delivery was not recorded")
+			}
 			return err
 		})
 		if err != nil {
@@ -385,11 +390,16 @@ func (claim *deferredProcessClaim) reportHandover(result processAgentResumeResul
 // another claimant wrote it, whose submission is not this claim's to end.
 func (claim *deferredProcessClaim) settleInflight() (string, error) {
 	record, err := readDeferredClaim(claim.path)
-	if err != nil || record.Inflight == "" {
+	if err != nil {
 		return "", err
 	}
+	// A claim file that is gone or another claimant's says nothing about what
+	// this claim was sending, so this is judged before the inflight record.
 	if !deferredClaimIdentityEqual(record, claim.record) {
 		return "", deferredRefused("deferred claim changed before inflight cleanup")
+	}
+	if record.Inflight == "" {
+		return "", nil
 	}
 	ref, c := record.Inflight, claim.command
 	message, found, err := c.messageStore.Get(ref)
@@ -397,7 +407,8 @@ func (claim *deferredProcessClaim) settleInflight() (string, error) {
 		return ref, nil
 	}
 	if found && !message.Delivery.State.Terminal() {
-		if _, err = c.terminalCoordination(message, coremessage.EventFail, "provider-handoff-outcome-unknown", true, nil); err != nil {
+		ended, endErr := c.terminalCoordination(message, coremessage.EventFail, "provider-handoff-outcome-unknown", true, nil)
+		if endErr != nil || !ended.Delivery.State.Terminal() {
 			return ref, nil
 		}
 	}
@@ -437,7 +448,9 @@ func (claim *deferredProcessClaim) handOver(ctx context.Context, result processA
 	old := deferredMessageRoute(claim.record)
 	next := old
 	next.ActivationGeneration = result.Binding.Generation
-	handed := 0
+	// A write can report an error after it took effect, and the retry then finds
+	// nothing to move: any failed try may have left records for the release.
+	handed, unsure := 0, false
 	err := retryHandover(ctx, func() error {
 		store, ok := c.messageStore.(interface {
 			ReleaseDeferred(old, next coremessage.Route, reason, skip string, now time.Time) (int, error)
@@ -447,15 +460,15 @@ func (claim *deferredProcessClaim) handOver(ctx context.Context, result processA
 		}
 		var err error
 		handed, err = store.ReleaseDeferred(old, next, claudeHoldReasonTurnActive, skip, c.messageClock())
+		unsure = unsure || err != nil
 		return err
 	})
-	if err != nil {
-		claim.pushWakeFailureNotice()
-		return
-	}
-	if handed > 0 && c.messageRelease != nil {
+	if (handed > 0 || unsure) && c.messageRelease != nil {
 		// A launch that fails leaves them to the next turn end's release.
 		_ = c.messageRelease(claim.record.Agent)
+	}
+	if err != nil {
+		claim.pushWakeFailureNotice()
 	}
 }
 
