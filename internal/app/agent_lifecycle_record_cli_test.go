@@ -259,21 +259,21 @@ func TestAgentLifecycleActorActualCLI(t *testing.T) {
 	}
 
 	// 6: a record that cannot be written costs one stderr line and nothing else.
-	detachedResumeCLI(t, ctx, f, "agent", "resume", second, "--detach", "--", "once more")
-	awaitDetachedInitialConversation(t, ctx, f, second)
+	// A new Agent: this criterion does not depend on the failed restart above.
+	third := detachedTarget("third")
 	if err = os.Remove(records); err != nil {
 		t.Fatal(err)
 	}
 	if err = os.Mkdir(records, 0700); err != nil {
 		t.Fatal(err)
 	}
-	stdout, stderr := detachedResumeCLISplit(t, ctx, f, "agent", "stop", second)
+	stdout, stderr := detachedResumeCLISplit(t, ctx, f, "agent", "stop", third)
 	reg, err = f.store.LoadReadOnly()
 	if err != nil {
 		t.Fatal(err)
 	}
-	pane, _ = processResumePane(reg, strings.TrimPrefix(second, "uid:"))
-	if want := "stopped agent " + second + " pane uid:" + pane.Metadata.UID + "\n"; stdout != want || stderr != "agent lifecycle not recorded: append-failed\n" {
+	pane, _ = processResumePane(reg, strings.TrimPrefix(third, "uid:"))
+	if want := "stopped agent " + third + " pane uid:" + pane.Metadata.UID + "\n"; stdout != want || stderr != "agent lifecycle not recorded: append-failed\n" {
 		t.Fatalf("stdout = %q want %q, stderr = %q", stdout, want, stderr)
 	}
 }
