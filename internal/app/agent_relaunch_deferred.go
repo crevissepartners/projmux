@@ -12,11 +12,16 @@ import (
 
 // Only same-location Claude relaunch calls this consumer. Host transfer keeps
 // its own prompt requirement and never enters the deferred claim path.
-func (c *agentCommand) startDeferredRelaunch(ctx context.Context, cancel context.CancelFunc, candidate processResumeCandidate, request agentRelaunchRequest, recipe processRelaunchRecipe, launch processRelaunchLaunch, result agentRelaunchResult, stdout, stderr io.Writer) error {
+func (c *agentCommand) startDeferredRelaunch(ctx context.Context, cancel context.CancelFunc, candidate processResumeCandidate, request agentRelaunchRequest, recipe processRelaunchRecipe, launch processRelaunchLaunch, result agentRelaunchResult, stdout, stderr io.Writer) (returnErr error) {
 	record, err := c.planDeferredRelaunchRecord(candidate, recipe, launch, true)
 	if err != nil {
 		return err
 	}
+	woke, err := c.endSleepClaim(ctx, record.Agent)
+	if err != nil {
+		return err
+	}
+	defer func() { returnErr = sleepEnded(woke, record.Agent, returnErr) }()
 	// Acquire uses the same guard and identity checks as ordinary deferred resume.
 	claim, err := c.claimDeferredProcessAgent(ctx, c.processRelaunchResumeOptions(record.Agent), true)
 	if err != nil {

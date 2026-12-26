@@ -311,7 +311,9 @@ func TestStopFindsAClaimPublishedWhileItLooksForASleep(t *testing.T) {
 // The caller of a Stop saw the generation running; it went to sleep before the
 // Stop looked at its claim. The sleeping claim of that generation still ends.
 func TestStopEndsTheClaimOfAGenerationItSawRunning(t *testing.T) {
-	for _, loads := range []int{0, 1} {
+	// The sleep is published on the publishOn-th read, and the first loads reads
+	// still show Running: {1, 1} is the change just before the waiting lock.
+	for _, c := range []struct{ loads, publishOn int }{{0, 1}, {1, 2}, {1, 1}} {
 		claimant := exec.Command("sleep", "30")
 		if err := claimant.Start(); err != nil {
 			t.Fatal(err)
@@ -338,10 +340,7 @@ func TestStopEndsTheClaimOfAGenerationItSawRunning(t *testing.T) {
 		}
 		read := 0
 		stopper := &ProcessAgentStopper{RegistryPath: path, Load: func() (m.Registry, error) {
-			if read++; read <= loads {
-				return running.Clone(), nil
-			}
-			if read == loads+1 {
+			if read++; read == c.publishOn {
 				if err := WriteProcessRetirement(path, activation, asleep.Panes[0].Status.LastTermination); err != nil {
 					t.Fatal(err)
 				}
@@ -349,6 +348,9 @@ func TestStopEndsTheClaimOfAGenerationItSawRunning(t *testing.T) {
 				if err := WriteDeferredClaim(claimPath, record); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if read <= c.loads {
+				return running.Clone(), nil
 			}
 			return asleep.Clone(), nil
 		}, CallStop: func(context.Context, m.Registry, m.Agent) error { return processhost.ErrStale },
@@ -359,11 +361,16 @@ func TestStopEndsTheClaimOfAGenerationItSawRunning(t *testing.T) {
 				end()
 				return os.Remove(claimPath)
 			}}
+		stopper.Update = func(_ context.Context, change func(*m.Registry) error) (m.Registry, bool, error) {
+			err := change(&asleep)
+			return asleep.Clone(), err == nil, err
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		err = stopper.StopExact(ctx, running, running.Agents[0].Clone(), running.Panes[0].Clone())
+		err = stopper.StopExplicit(ctx, running, running.Agents[0].Clone(), running.Panes[0].Clone())
 		cancel()
-		if err != nil || !stopper.ClaimReleased || stopper.Termination == nil {
-			t.Fatalf("claim published after %d loads: stop = %v, released %t, termination %v", loads, err, stopper.ClaimReleased, stopper.Termination)
+		recorded := asleep.Panes[0].Status
+		if err != nil || !stopper.ClaimReleased || !recorded.ProcessSession.StopRequested || !m.SameProcessWait(stopper.Termination, recorded.LastTermination) {
+			t.Fatalf("case %+v: stop = %v, released %t, requested %t, termination %v", c, err, stopper.ClaimReleased, recorded.ProcessSession.StopRequested, stopper.Termination)
 		}
 	}
 }
@@ -396,9 +403,54 @@ func TestSleepInProgressChangesNoMode(t *testing.T) {
 		if got := SleepInProgress(path, reg, uid, alive); got != held {
 			t.Fatalf("lock held %t: in progress %t", held, got)
 		}
-		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o500 {
-			t.Fatalf("lock held %t: directory %v, %v", held, info.Mode(), err)
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatalf("lock held %t: directory: %v", held, err)
 		}
+		if info.Mode().Perm() != 0o500 {
+			t.Fatalf("lock held %t: directory mode %v", held, info.Mode())
+		}
+	}
+}
+
+// The claim of a sleep is the one its retired host holds. It does not refuse a
+// resume; a claim a person made does, and says what to run.
+func TestSleepClaimIsTheRetiredHostsClaim(t *testing.T) {
+	reg, agent, pane := stopFixture()
+	writeStopWait(&reg)
+	reg.Windows = []m.Window{{Metadata: m.ObjectMeta{UID: "window", Name: "window"}}}
+	path := filepath.Join(t.TempDir(), "metadata", "registry.json")
+	own, _, err := localipc.Process(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	activation := *pane.Status.Activation.Process
+	activation.HostProcess = own
+	if err := WriteProcessRetirement(path, activation, reg.Panes[0].Status.LastTermination); err != nil {
+		t.Fatal(err)
+	}
+	claimPath := DeferredClaimPath(path, agent.Metadata.UID)
+	if err := os.MkdirAll(filepath.Dir(claimPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record := DeferredClaimRecord{Version: 1, Nonce: "claim", Process: own, Detached: true, Agent: agent.Metadata.UID, Provider: "codex", Binding: pane.Status.ProcessSession.Binding, Thread: "thread"}
+	if err := WriteDeferredClaim(claimPath, record); err != nil {
+		t.Fatal(err)
+	}
+	if _, asleep := SleepClaim(path, reg, agent.Metadata.UID); !asleep {
+		t.Fatal("the retired host's claim is a sleep")
+	}
+	// A claimant that hosted no provider of this generation is a person's.
+	activation.HostProcess.Start += "-other"
+	if err := os.RemoveAll(filepath.Join(filepath.Dir(filepath.Dir(path)), "process-retirements")); err != nil {
+		t.Fatal(err)
+	}
+	if _, asleep := SleepClaim(path, reg, agent.Metadata.UID); asleep {
+		t.Fatal("a claim without its host's retirement is no sleep")
+	}
+	_, err = ResolveProcessResumeCandidate(reg, ProcessResumeCandidateRequest{Agent: selector.Ref{Kind: m.KindAgent, UID: agent.Metadata.UID}, RegistryPath: path})
+	if !errors.Is(err, processhost.ErrResumeRefused) || !strings.Contains(err.Error(), "projmux agent stop uid:agent") {
+		t.Fatalf("resume of a claimed Agent = %v", err)
 	}
 }
 

@@ -538,12 +538,16 @@ lists no pending question. `agent stop` and `delete` are accepted
 throughout: they either stop the provider before the Agent goes to sleep or wait
 for the transition and then stop or delete as they do for any waiting Agent.
 
-A sleeping Agent holds a waiting claim, so `agent resume`, `agent relaunch` and
-moving it to another host are refused, as for any waiting Agent. Run
-`agent stop` first. While the Agent is still going to sleep, a resume is
-refused because the Agent still has its host until the provider's end is
-recorded; after that and before the claim stands, it waits for the claim and is
-then refused the same way.
+`agent resume`, `agent relaunch` and moving a sleeping Agent to another host end
+its waiting claim and go on, once every other check has passed; a dry run ends
+nothing. While the Agent is still going to sleep, a resume is refused because
+the Agent still has its host until the provider's end is recorded; after that
+and before the claim stands, one of these waits for the claim first. While a
+message or input is waking the Agent they are refused as busy. A failure after
+the claim ended leaves the Agent offline and names the command to run; no
+message wakes it until then. A claim made by `agent resume --wait-for-peer` is
+not ended this way: run `agent stop` first. A Claude `agent relaunch` without a
+prompt leaves a waiting claim of that kind, as it does for a running Agent.
 
 A provider still running about four seconds after the stop, for example in a
 slow exit hook, is killed with its process group. The Agent still goes to sleep
