@@ -283,24 +283,36 @@ func TestCLIAsyncInterruptedDispatchWithAcceptedReceiptIsUnknown(t *testing.T) {
 	}
 }
 
+// questionClaudeQueuedFixture takes an answer and never proves it delivered.
+type questionClaudeQueuedFixture struct{ questionClaudePeerFixture }
+
+func (f *questionClaudeQueuedFixture) Submit(_ context.Context, _ string, _ metadata.AgentRouteRef, e message.Envelope) (agentdelivery.Delivery, error) {
+	f.envelopes = append(f.envelopes, e)
+	return agentdelivery.Delivery{MessageRef: e.MessageRef, State: agentdelivery.StateQueued}, nil
+}
+
+func (f *questionClaudeQueuedFixture) Status(_ context.Context, _ string, _ metadata.AgentRouteRef, ref string) (agentdelivery.Delivery, error) {
+	return agentdelivery.Delivery{MessageRef: ref, State: agentdelivery.StateQueued}, nil
+}
+
 // An answer handed to the provider whose wake then expired must not be sent
-// again: its message deadline is the result deadline.
+// again: its message lives as long as the result, so it cannot expire while the
+// result could still be sent under a new reference.
 func TestCLIAsyncOutboxNeverResendsAnAnswerThatExpiredAfterHandoff(t *testing.T) {
-	cmd, resources, _ := exactControlCLICommand(t)
+	f := newClaudeCoordinationTestFixture(t)
+	cmd := newAgentCommand()
 	now := time.Now().UTC()
 	cmd.now = func() time.Time { return now }
 	cmd.messageNow = cmd.now
-	cmd.loadRegistry = func() (metadata.Registry, error) { return resources.registry.Clone(), nil }
+	cmd.loadRegistry = intmetadata.NewStore(f.registryPath).LoadReadOnly
+	cmd.messagePaths = agentMessagePaths{registryPath: f.registryPath, loadRegistry: cmd.loadRegistry}
 	disk := messagestore.NewStore(t.TempDir())
 	cmd.messageStore = disk
-	cmd.messageRoute = &traceMessageRouteResolver{route: mustMessageRoute(t, resources.registry, "agt-alpha-codex")}
-	writes := 0
-	cmd.controlCall = func(context.Context, string, metadata.CodexEndpointRef, codexLifecycleIdentity, agentControlRequest) (agentControlResponse, error) {
-		writes++
-		return agentControlResponse{OK: true, ThreadID: "thread-1", TurnID: "turn-1"}, nil
-	}
+	cmd.messageRoute = &traceMessageRouteResolver{route: f.route}
+	peer := &questionClaudeQueuedFixture{}
+	cmd.messageClaude = peer
 	st := agentquestion.NewStore(t.TempDir()).WithClock(cmd.now).CLIAsyncStore()
-	r, e := st.Create("agt-alpha-codex", json.RawMessage(`[{"question":"Which?","options":[{"label":"yes"}]}]`), time.Hour)
+	r, e := st.Create(publicMessageRoute(f.route).AgentUID, json.RawMessage(`[{"question":"Which?","options":[{"label":"yes"}]}]`), time.Hour)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -308,29 +320,49 @@ func TestCLIAsyncOutboxNeverResendsAnAnswerThatExpiredAfterHandoff(t *testing.T)
 	if e != nil {
 		t.Fatal(e)
 	}
-	bodies, _ := r.Messages()
-	route := publicMessageRoute(mustMessageRoute(t, resources.registry, r.AgentUID))
-	envelope := message.Envelope{Version: message.Version, MessageRef: r.Parts[0].MessageRef, ConversationRef: "conversation-expired-handoff", Source: route, Target: route, Authority: message.PeerAuthority(), Payload: bodies[0], AcceptedAt: now, Deadline: r.ResultDeadline}
-	record, _, e := disk.PutAccepted(envelope, "codex-inbox")
-	if e != nil {
-		t.Fatal(e)
+	ref := r.Parts[0].MessageRef
+	dispatch := func() {
+		t.Helper()
+		if err := cmd.dispatchQuestionOutbox(context.Background(), st); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if e = st.MutateResult(r.ID, func(v *agentquestion.CLIAsyncRecord) error { v.Parts[0].State = "accepted"; return nil }); e != nil {
-		t.Fatal(e)
+	unchanged := func(when string) {
+		t.Helper()
+		got, _, err := st.Get(r.ID)
+		if err != nil || got.Parts[0].MessageRef != ref || got.Parts[0].Attempt != r.Parts[0].Attempt || len(peer.envelopes) != 1 {
+			t.Fatalf("%s: %+v sends=%d %v", when, got, len(peer.envelopes), err)
+		}
 	}
+
+	dispatch()
+	unchanged("first send")
+	record, found, e := disk.Get(ref)
+	if e != nil || !found || record.Delivery.State.Terminal() {
+		t.Fatalf("accepted answer: %+v found=%t %v", record.Delivery, found, e)
+	}
+	if record.Envelope.Deadline.Before(r.ResultDeadline) {
+		t.Fatalf("message deadline %s is before the result deadline %s", record.Envelope.Deadline, r.ResultDeadline)
+	}
+
+	now = r.ResultDeadline.Add(-time.Second)
+	for range 2 {
+		dispatch()
+		unchanged("before the deadline")
+	}
+
 	now = r.ResultDeadline
-	if _, _, e = disk.Apply(envelope.MessageRef, cmd.publicMessageEvent(record, message.EventExpire, "deadline-expired", false)); e != nil {
+	if _, _, e = disk.Apply(ref, cmd.publicMessageEvent(record, message.EventExpire, "deadline-expired", false)); e != nil {
 		t.Fatal(e)
 	}
 	for range 2 {
-		if e = cmd.dispatchQuestionOutbox(context.Background(), st); e != nil {
-			t.Fatal(e)
-		}
+		dispatch()
+		unchanged("after the deadline")
 		now = now.Add(time.Minute)
 	}
 	got, _, e := st.Get(r.ID)
-	if e != nil || got.Outcome != "result-expired" || got.Parts[0].MessageRef != envelope.MessageRef || got.Parts[0].Attempt != r.Parts[0].Attempt || writes != 0 {
-		t.Fatalf("expired answer: %+v writes=%d %v", got, writes, e)
+	if e != nil || got.Outcome != "result-expired" {
+		t.Fatalf("expired answer: %+v %v", got, e)
 	}
 }
 
