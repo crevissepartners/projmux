@@ -38,7 +38,9 @@ for a shorter critical path; runner time and wall time must be measured separate
   provider-group TERM/HUP, exact stop/Wait and repeated stop, create-window,
   startup hook failure, and caller cancellation. The Darwin native/link
   child builds its own checkout and executes these boundary fixtures as well as
-  their unit tests; it does not substitute cross-compilation for execution.
+  their unit tests; it does not substitute cross-compilation for execution. It
+  also builds a CLI with the `projmux_process_cli_regression` tag, so the idle
+  sleep cycles run on Darwin instead of being skipped.
 - `make test-process-host-cli` builds this checkout, copies the binary into a
   temporary root, and runs every top-level test in
   `codex_process_binding_test.go`, `codex_process_ownership_test.go`,

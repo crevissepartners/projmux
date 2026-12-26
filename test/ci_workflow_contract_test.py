@@ -310,7 +310,9 @@ DARWIN_COMMANDS = {
             "go test -exec /usr/bin/true -count=1 -run '^$' ./..."
         ),
         "Exercise detached process CLI lifetime boundaries": (
-            'PMX_TEST_CLI="$PWD/projmux" go test -v -count=1 -timeout=120s -run '
+            'go build -tags=projmux_process_cli_regression -o "$RUNNER_TEMP/projmux-regression" ./cmd/projmux\n'
+            'PMX_TEST_CLI="$PWD/projmux" PMX_TEST_CLAUDE_REGRESSION_CLI="$RUNNER_TEMP/projmux-regression" '
+            'go test -v -count=1 -timeout=180s -run '
             "'^TestDetached(Process|Create|OwnerLog|Identity|Stop)' ./internal/app"
         ),
     },
