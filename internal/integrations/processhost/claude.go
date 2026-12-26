@@ -121,8 +121,10 @@ func (p *Handle) admitLocked(ctx context.Context, a Authority) error {
 	if a.Binding != p.launch.Binding || a.Connection != p.connection || !sessionMatches {
 		return ErrStale
 	}
-	// Ownership alone still admits a Stop of a provider going to sleep.
-	if p.sleeping {
+	// Ownership alone still admits a Stop of a provider going to sleep. An
+	// ended one is closed like any other, which the owner's last close of
+	// its control records expects.
+	if p.sleeping && p.state != "exited" && p.state != "unknown" {
 		return ErrClaudeGoingToSleep
 	}
 	return p.admitOwnershipLocked(ctx, a.Binding)

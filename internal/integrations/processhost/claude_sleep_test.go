@@ -70,6 +70,12 @@ func TestClaudeStopIfIdleClosesAdmissionWithoutAWrite(t *testing.T) {
 	if f.stopIfIdle(0) {
 		t.Fatal("a stopping provider was put to sleep twice")
 	}
+	// The owner's last synchronization of controls follows the Wait and takes
+	// a closed authority in its stride.
+	f.p.state = "exited"
+	if err := f.p.ValidateAuthority(context.Background(), f.authority()); !errors.Is(err, ErrClosed) {
+		t.Fatalf("authority of the ended provider = %v", err)
+	}
 }
 
 func TestClaudeStopIfIdleRefusesAnotherBinding(t *testing.T) {

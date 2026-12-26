@@ -232,6 +232,16 @@ func testDetachedClaudeIdleSleepCycles(t *testing.T) {
 	}
 	t.Setenv("PMX_TEST_CLI", product)
 	f := deferredResumeCLIFixture(t, aiModeClaude)
+	// A Claude init names its model and permission mode; without them the
+	// owner cannot tell that nothing keeps the provider.
+	script := filepath.Join(f.root, "provider.py")
+	raw, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(script, []byte(patchFixtureAll(t, string(raw), "'subtype':'init',", "'subtype':'init','model':'stub-model','permissionMode':'default',")), 0600); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	args := []string{"--provider", aiModeClaude, "--profile", "none", "--model", "stub-model", "--effort", "low"}
@@ -263,25 +273,33 @@ func testDetachedClaudeIdleSleepCycles(t *testing.T) {
 	claimPath := (&agentCommand{messagePaths: agentMessagePaths{registryPath: f.store.Path()}}).deferredClaimPath(old.Binding.AgentUID)
 	var owner coremetadata.ProcessIdentity
 	retired := old.Binding.Generation
-	asleep := func() {
+	// asleep waits for the next waiting claim, and says on failure which wait
+	// it was and what the owner last reported as keeping the provider.
+	asleep := func(wait string) {
 		t.Helper()
-		processCLIUntil(t, ctx, func() bool {
+		deadline := time.Now().Add(20 * time.Second)
+		for {
 			claim, err := mutationruntime.ReadDeferredClaim(claimPath)
-			if err != nil || !mutationruntime.DeferredClaimLive(claim) || claim.Binding.Generation == retired {
-				return false
+			if err == nil && mutationruntime.DeferredClaimLive(claim) && claim.Binding.Generation != retired {
+				if owner == (coremetadata.ProcessIdentity{}) {
+					owner = claim.Process
+				} else if owner != claim.Process {
+					t.Fatalf("%s: another owner sleeps: %+v, first %+v", wait, claim.Process, owner)
+				}
+				retired = claim.Binding.Generation
+				return
 			}
-			if owner == (coremetadata.ProcessIdentity{}) {
-				owner = claim.Process
-			} else if owner != claim.Process {
-				t.Fatalf("another owner sleeps: %+v, first %+v", claim.Process, owner)
+			if time.Now().After(deadline) || ctx.Err() != nil {
+				described, _ := exec.CommandContext(context.Background(), f.binary, "describe", "agent", first.ref).CombinedOutput()
+				log, _ := exec.CommandContext(context.Background(), f.binary, "diagnostics", "log", "--component", "agent").CombinedOutput()
+				t.Fatalf("%s: not asleep\n%s\n%s", wait, described, log)
 			}
-			retired = claim.Binding.Generation
-			return true
-		})
+			time.Sleep(20 * time.Millisecond)
+		}
 	}
 	store := messagestore.NewStore(filepath.Dir(filepath.Dir(f.store.Path())))
 	for cycle := 1; cycle <= 3; cycle++ {
-		asleep()
+		asleep(fmt.Sprintf("cycle %d", cycle))
 		ref := fmt.Sprintf("sleep-%d", cycle)
 		out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", ref, "--", "wake up").CombinedOutput()
 		if err != nil || !bytes.Contains(out, []byte("target-awaiting-resume")) {
@@ -299,7 +317,7 @@ func testDetachedClaudeIdleSleepCycles(t *testing.T) {
 		})
 	}
 	// The woken generation is watched again.
-	asleep()
+	asleep("after cycle 3")
 	detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
 	processCLIUntil(t, ctx, func() bool {
 		claim, err := mutationruntime.ReadDeferredClaim(claimPath)

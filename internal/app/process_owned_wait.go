@@ -194,12 +194,20 @@ func (w processOwnedWait) runGeneration(ctx context.Context, end context.CancelF
 		}
 	}
 	sleeper, watch := w.startWatch(ctx)
-	snapshot, waitErr := w.owner.waitProcessAgentWithAttention(ctx, processSnapshotSynchronizer(w.changed, func(snapshot processhost.Snapshot) error {
+	synchronize := processSnapshotSynchronizer(w.changed, func(snapshot processhost.Snapshot) error {
 		if len(snapshot.Pending) > 0 {
 			return w.controls(context.WithoutCancel(ctx))
 		}
 		return nil
-	}), w.attention)
+	})
+	snapshot, waitErr := w.owner.waitProcessAgentWithAttention(ctx, func(snapshot processhost.Snapshot) error {
+		// A synchronization that meets the stop for sleep has nothing to do:
+		// controls close after the Wait.
+		if err := synchronize(snapshot); !errors.Is(err, processhost.ErrClaudeGoingToSleep) {
+			return err
+		}
+		return nil
+	}, w.attention)
 	var asleep *processAsleep
 	// failed marks an end that leaves a generation stopped for sleep without a
 	// claim; a Stop or the end of this owner is no failure to report.
