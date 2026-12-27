@@ -166,34 +166,24 @@ func TestProcessCodexRelaunchPermissionsKeptActualCLI(t *testing.T) {
 	first.shutdown(t)
 }
 
-// refusedAgentChanges names what a refused command changed of the Agent it was
-// asked for: the Agent, its Panes, and how many Agents and Panes there are. The
+// refusedAgentChanges names what a refused command changed in the Registry. The
 // owner of a live Agent keeps writing by itself: it acknowledges its activation
 // about 0.1s after the conversation is recorded, which may fall between the two
-// reads. That one step, and the time of the last write, are not changes here.
+// reads. Only that step of the named Agent, with the write time it leaves, is
+// not a change here.
 func refusedAgentChanges(t *testing.T, before, after coremetadata.Registry, agentUID string) []string {
 	t.Helper()
-	if len(before.Agents) != len(after.Agents) || len(before.Panes) != len(after.Panes) {
-		return []string{fmt.Sprintf("Agents %d -> %d, Panes %d -> %d", len(before.Agents), len(after.Agents), len(before.Panes), len(after.Panes))}
+	before = before.Clone()
+	was, had := before.Agent(agentUID)
+	is, has := after.Agent(agentUID)
+	if !had || !has {
+		t.Fatalf("Agent %s is not in the Registry: before %t, after %t", agentUID, had, has)
 	}
-	view := func(registry coremetadata.Registry) (view coremetadata.Registry) {
-		agent, found := registry.Agent(agentUID)
-		if !found {
-			t.Fatalf("Agent %s is not in the Registry", agentUID)
-		}
-		view.Agents = []coremetadata.Agent{agent.Clone()}
-		for _, pane := range registry.Panes {
-			if pane.Metadata.OwnerUID() == agentUID {
-				view.Panes = append(view.Panes, pane.Clone())
-			}
-		}
-		return view
+	if was.Status.Activation.State == coremetadata.ActivationPending && is.Status.Activation.State == coremetadata.ActivationAcknowledged {
+		was.Status.Activation = is.Status.Activation
+		before.UpdatedAt = after.UpdatedAt
 	}
-	was, is := view(before), view(after)
-	if now := is.Agents[0].Status.Activation; was.Agents[0].Status.Activation.State == coremetadata.ActivationPending && now.State == coremetadata.ActivationAcknowledged {
-		was.Agents[0].Status.Activation = now
-	}
-	return registryChanges(t, was, is)
+	return registryChanges(t, before, after)
 }
 
 // registryChanges names each stored field that differs with its value before

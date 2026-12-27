@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,9 +38,8 @@ func TestProjectProcessStopBornClaimGenerationCancellationAndRetirement(t *testi
 			before := reg.Clone()
 			path := filepath.Join(t.TempDir(), "metadata", "registry.json")
 			// Prepare disk evidence outside the Stop budget, but keep Wait private
-			// until CallStop admits the binding. The short-budget modes must reach
-			// the owner checks in time. cancel-admitted still has Stop write the
-			// witness, under the watchdog.
+			// until CallStop admits the binding. cancel-admitted still has Stop
+			// write the witness, under the watchdog.
 			var prepared m.Registry
 			prewrite := mode == "born" || mode == "child-live" || mode == "identity-error"
 			if prewrite {
@@ -51,10 +51,16 @@ func TestProjectProcessStopBornClaimGenerationCancellationAndRetirement(t *testi
 			}
 			// Success and refusals have a hang watchdog, not a scheduler/fsync speed
 			// contract. Only the modes that must time out get a short budget.
+			// child-live and identity-error must reach the owner check before they
+			// time out, so theirs also covers a stalled runner.
 			budget := 5 * time.Second
-			if mode == "deadline" || mode == "no-wait" || mode == "child-live" || mode == "identity-error" {
+			switch mode {
+			case "deadline", "no-wait":
 				budget = 90 * time.Millisecond
+			case "child-live", "identity-error":
+				budget = time.Second
 			}
+			var ownerChecks atomic.Int32
 			ctx, cancel := context.WithTimeout(context.Background(), budget)
 			defer cancel()
 			if mode == "cancel-before" {
@@ -83,9 +89,11 @@ func TestProjectProcessStopBornClaimGenerationCancellationAndRetirement(t *testi
 				return reg.Clone(), nil
 			}, ReadIdentity: func(pid int) (m.ProcessIdentity, int, error) {
 				if mode == "identity-error" {
+					ownerChecks.Add(1)
 					return m.ProcessIdentity{}, 0, errors.New("injected unreadable proc")
 				}
 				if mode == "child-live" && pid == 101 {
+					ownerChecks.Add(1)
 					return before.Panes[0].Status.Activation.Process.Child, 0, nil
 				}
 				return m.ProcessIdentity{}, 0, localipc.ErrProcessAbsent
@@ -115,6 +123,9 @@ func TestProjectProcessStopBornClaimGenerationCancellationAndRetirement(t *testi
 				return nil
 			}}
 			stopped, err := s.Stop(ctx, "project")
+			if (mode == "child-live" || mode == "identity-error") && ownerChecks.Load() == 0 {
+				t.Errorf("Stop ended without the owner check: %v", err)
+			}
 			switch mode {
 			case "born", "cancel-admitted":
 				if err != nil || len(stopped) != 1 || calls != 1 {
