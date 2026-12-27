@@ -119,3 +119,25 @@ impl Socket {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_this_process_and_no_absent_one() {
+        let boot = boot_id().unwrap();
+        let pid = std::process::id().into();
+        let (own, parent) = process(&boot, pid).unwrap();
+        assert_eq!(parent, i64::from(std::os::unix::process::parent_id()));
+        assert_eq!(own.owner, own_uid());
+        assert_eq!(Process::from_json(&own.to_json()), Some(own));
+        assert!(process(&boot, i64::from(i32::MAX)).is_none());
+    }
+
+    #[test]
+    fn a_connection_names_its_peer() {
+        let (one, _other) = UnixStream::pair().unwrap();
+        assert_eq!(peer("boot", &one).unwrap().0.pid, i64::from(std::process::id()));
+    }
+}

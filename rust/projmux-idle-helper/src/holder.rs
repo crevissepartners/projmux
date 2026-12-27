@@ -6,7 +6,7 @@ use crate::start::Start;
 use crate::worker::{projmux, Worker};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
-use std::io::{pipe, Write};
+use std::io::{pipe, ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
@@ -19,6 +19,10 @@ const LINGER: Duration = Duration::from_secs(1);
 /// Between two judgments nobody waits for, while no verdict settles it.
 const JUDGE_AGAIN: Duration = Duration::from_secs(1);
 const JUDGE_AGAIN_MAX: Duration = Duration::from_secs(10);
+/// An answered lease connection stays open until its asker, who may look its
+/// peer up first, closes it: at most this long, and this many at once.
+const HOLD: Duration = Duration::from_secs(2);
+const HOLDS: usize = 32;
 
 /// One coordination request, still arriving.
 struct Arriving {
@@ -32,9 +36,12 @@ struct Request {
     stream: UnixStream,
     data: String,
     peer: Option<(Process, i64)>,
+    /// Only chooses the refusal. What the request means is the worker's to say.
     operation: String,
-    /// What the worker marks once this request's outcome may be unknown, and
-    /// the message whose reservation it may hold. Empty for most requests.
+    /// The worker has said the rest: what it marks once this request's outcome
+    /// may be unknown, and the message whose reservation it may hold. Both are
+    /// empty for most requests.
+    taken: bool,
     mark: String,
     message: String,
 }
@@ -42,17 +49,15 @@ struct Request {
 impl Request {
     fn new(stream: UnixStream, data: &[u8], peer: Option<(Process, i64)>) -> Request {
         let value: Value = serde_json::from_slice(data).unwrap_or(Value::Null);
-        let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
-        let operation = text(&value["operation"]);
-        let (mark, message) = match operation.as_str() {
-            "submit" => {
-                let message = text(&value["envelope"]["messageRef"]);
-                (format!("submit:{message}"), message)
-            }
-            "explicit-reply" => (format!("reply:{}", text(&value["replyEnvelope"]["replyTo"])), String::new()),
-            _ => (String::new(), String::new()),
-        };
-        Request { stream, data: String::from_utf8_lossy(data).into_owned(), peer, operation, mark, message }
+        Request {
+            stream,
+            data: String::from_utf8_lossy(data).into_owned(),
+            peer,
+            operation: value["operation"].as_str().unwrap_or_default().to_string(),
+            taken: false,
+            mark: String::new(),
+            message: String::new(),
+        }
     }
 }
 
@@ -99,6 +104,8 @@ pub struct Holder {
     judge: bool,
     judging: Option<Vec<UnixStream>>,
     lease_waiting: Vec<UnixStream>,
+    /// Answered lease connections, oldest first.
+    held: VecDeque<(UnixStream, Instant)>,
     judge_after: Instant,
     judge_again: Duration,
     over: Option<String>,
@@ -133,6 +140,7 @@ impl Holder {
             judge: false,
             judging: None,
             lease_waiting: Vec::new(),
+            held: VecDeque::new(),
             judge_after: now,
             judge_again: JUDGE_AGAIN,
             over: None,
@@ -154,6 +162,7 @@ impl Holder {
             self.read_comparison();
             self.accept();
             self.read_arriving();
+            self.held.retain_mut(|(stream, since)| since.elapsed() < HOLD && still_open(stream));
             self.compare();
             self.run_worker();
         }
@@ -167,6 +176,7 @@ impl Holder {
         on(self.lease.as_raw_fd(), libc::POLLIN);
         on(self.coordination.as_raw_fd(), libc::POLLIN);
         self.arriving.iter().for_each(|arriving| on(arriving.stream.as_raw_fd(), libc::POLLIN));
+        self.held.iter().for_each(|(stream, _)| on(stream.as_raw_fd(), libc::POLLIN));
         let exchanges = self.relayed.iter().map(|(_, exchange)| exchange);
         exchanges.chain(&self.undoing).chain(&self.comparing).for_each(|exchange| on(exchange.fd(), libc::POLLIN));
         if let Some(worker) = &self.worker {
@@ -268,7 +278,7 @@ impl Holder {
     fn compared_as(&mut self, same: bool) {
         for waiter in std::mem::take(&mut self.waiting) {
             match waiter {
-                Waiter::Lease(stream) if same => answer(stream, &[1]),
+                Waiter::Lease(stream) if same => self.answer_lease(stream),
                 Waiter::Lease(stream) => self.lease_waiting.push(stream),
                 Waiter::Direct(stream, _, _, known) if same => answer(stream, known.as_bytes()),
                 Waiter::Direct(stream, data, asker, _) => self.queue.push_back(Request::new(stream, &data, asker)),
@@ -283,9 +293,7 @@ impl Holder {
     }
 
     fn worker_rests(&self) -> bool {
-        self.worker.as_ref().is_some_and(Worker::takes_requests)
-            && self.inflight.is_empty()
-            && self.judging.is_none()
+        self.worker.as_ref().is_some_and(Worker::takes_requests) && self.inflight.is_empty() && self.judging.is_none()
     }
 
     /// Starts, feeds, and ends the worker.
@@ -352,6 +360,11 @@ impl Holder {
                 }
                 self.worked = Instant::now();
             }
+            "took" => {
+                if let Some(request) = self.inflight.get_mut(&id) {
+                    (request.taken, request.mark, request.message) = (true, text("data"), text("ref"));
+                }
+            }
             "mark" => self.marks.push(text("data")),
             "undo" => drop(self.undo.insert(text("ref"), text("undo"))),
             "host" => {
@@ -391,12 +404,23 @@ impl Holder {
         let askers = self.judging.take().unwrap_or_default();
         match verdict {
             "ended" => self.over = Some(evidence),
-            "current" => askers.into_iter().for_each(|stream| answer(stream, &[1])),
+            "current" => askers.into_iter().for_each(|stream| self.answer_lease(stream)),
             // Closed without the byte: this helper cannot say that it is current.
             _ => {}
         }
         self.judge_later();
         self.judge = !self.lease_waiting.is_empty();
+    }
+
+    /// At the limit the oldest goes first: the newest asker is the one still to
+    /// look.
+    fn answer_lease(&mut self, mut stream: UnixStream) {
+        if stream.write_all(&[1]).is_ok() {
+            if self.held.len() >= HOLDS {
+                self.held.pop_front();
+            }
+            self.held.push_back((stream, Instant::now()));
+        }
     }
 
     fn judge_later(&mut self) {
@@ -434,17 +458,20 @@ impl Holder {
         worker.end();
         self.relayed.clear();
         for (_, request) in std::mem::take(&mut self.inflight) {
-            if self.marks.contains(&request.mark) {
-                // Perhaps written. The caller hears nothing, which it records as
-                // unknown, and no later worker tries it again.
-                if !self.unknown.contains(&request.mark) {
-                    self.unknown.push(request.mark);
-                }
-            } else {
+            // Marked is perhaps written, and one the worker had not taken may be
+            // the same message. The caller hears nothing, which it records as
+            // unknown.
+            let unknown = if request.taken { self.marks.contains(&request.mark) } else { !self.marks.is_empty() };
+            if !unknown {
                 self.refuse(request);
             }
         }
-        self.marks.clear();
+        // No later worker tries these again.
+        for mark in std::mem::take(&mut self.marks) {
+            if !self.unknown.contains(&mark) {
+                self.unknown.push(mark);
+            }
+        }
         for (_, undo) in std::mem::take(&mut self.undo) {
             self.undoing.extend(self.ask_host(&undo));
         }
@@ -487,6 +514,11 @@ impl Holder {
         drop(output);
         let _ = projmux(&self.projmux, &self.image, "claude-endpoint-finalize").stdin(input).exec();
     }
+}
+
+/// An asker sends nothing: anything to read is its close.
+fn still_open(stream: &mut UnixStream) -> bool {
+    matches!(stream.read(&mut [0]), Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted))
 }
 
 /// One small write into an empty buffer. An asker that is gone hears nothing.

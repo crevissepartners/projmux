@@ -36,6 +36,9 @@ fn main() -> ExitCode {
             let [Some(start), Some(lease), Some(coordination), Some(image)] = fds else {
                 return ExitCode::from(2);
             };
+            // It was started through a descriptor, whose number ps would show.
+            // SAFETY: the name is a nul-terminated literal that is only read.
+            unsafe { libc::prctl(libc::PR_SET_NAME, c"projmux-idle-helper".as_ptr()) };
             match start::Start::read(start) {
                 Some(start) => {
                     holder::Holder::new(start, projmux, lease.into(), coordination.into(), image).serve();

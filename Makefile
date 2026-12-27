@@ -164,6 +164,19 @@ test-unit-shard:
 test-process-host-cli:
 	GO="$(GO)" python3 scripts/test-process-host-cli.py
 
+# The experimental small Claude idle helper (Linux only). The first target is a
+# part of the build that Rust is not required for; see the script.
+IDLE_HELPER_BIN ?= $(BUILD_DIR)/projmux-idle-helper
+
+.PHONY: idle-helper test-idle-helper
+idle-helper:
+	@scripts/idle-helper.sh build "$(IDLE_HELPER_BIN)"
+
+# Check the program, then run the process fixtures of the ordinary helper with
+# the program in its place.
+test-idle-helper:
+	GO="$(GO)" scripts/idle-helper.sh test
+
 smoke-assert-contract:
 	bash test/smoke-assert-contract.sh
 
