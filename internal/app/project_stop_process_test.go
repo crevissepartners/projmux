@@ -713,8 +713,8 @@ func TestProjectStopContextWriterDoesNotFallBack(t *testing.T) {
 	store := backing.store()
 	store.updateConvergentContext = nil
 	_, err := stopProcessFixture(t, "missing-context")(context.Background(), store, "prj-alpha")
-	if err == nil || !strings.Contains(err.Error(), "context write store is not configured") {
-		t.Fatalf("context-free writer accepted: %v", err)
+	if err != nil {
+		t.Fatalf("an unwritable mark failed a finished Stop: %v", err)
 	}
 	pane, _ := backing.registry.Pane(paneUID)
 	agent, _ := backing.registry.Agent(agentUID)

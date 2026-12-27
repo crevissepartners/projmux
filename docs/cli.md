@@ -474,7 +474,7 @@ Allowed effects:
 projmux agent stop <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--reason <text>]
 ```
 
-Process Agents only; tmux targets are refused before a control write. A detached deferred claim is released by exact claimant identity before child birth, without creating Wait evidence. After birth, success requires the exact generation's durable provider Wait and kernel retirement of its owner and provider. A target already stopped with that evidence is a no-op. Unknown or stale owners never become successful stops. Resume uses the preserved conversation.
+Process Agents only; tmux targets are refused before a control write. A detached deferred claim is released by exact claimant identity before child birth, without creating Wait evidence. After birth, success requires the exact generation's durable provider Wait and kernel retirement of its owner and provider. A target already stopped with that evidence is a no-op. A claimant the kernel proves gone counts as released. Unknown or stale owners never become successful stops. Resume uses the preserved conversation.
 
 `--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before the command changes or records anything, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it.
 
@@ -5512,6 +5512,8 @@ projmux unregister project [<ref>...] [--project <ref> | -p <ref>] [--selector k
 ```
 
 Aliases: `projects`
+
+Also ends the detached processes that only kept the removed Agents asleep. Running providers are left alone.
 
 ## `projmux update`
 

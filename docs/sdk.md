@@ -889,6 +889,11 @@ Stop uses the owned host's exact socket and kernel identity directly; it neither
 starts an executable nor invokes the CLI, and needs no `ProjmuxExecutable`.
 Cancellation prevents admission. After admission, retirement finishes separately
 from caller cancellation, bounded by the earlier caller deadline or ten seconds.
+Once the provider has ended, the owner still has to record its Wait, and that
+write may wait for the Registry lock: the bound is then the earlier caller
+deadline or thirty more seconds, and it ends early when the owner is gone
+without a record. When only the explicit stop mark cannot be
+recorded, the Stop still succeeds without it.
 
 `StopAgentResult` includes `AgentUID`, `PaneUID`, `Binding`, and any observed
 `Termination` on failure as well as success. `Stopped=false` does not imply the
@@ -922,8 +927,8 @@ that changes during the shared stop barrier are refused as `stop-agent-stale`.
 
 For a matching Agent, this method waits for the same confirmed retirement or
 claim release as `StopAgent`. Cancellation prevents admission; after admission,
-retirement is bounded by the earlier caller deadline or ten seconds and is not
-interrupted by cancellation alone. An initial no-op can succeed on a canceled
+retirement has the same bounds as `StopAgent` and is not interrupted by
+cancellation alone. An initial no-op can succeed on a canceled
 context. Registry read errors retain their cause, even if the context is
 canceled, and are never treated as absence.
 
@@ -1187,6 +1192,7 @@ refuses an unwitnessed retired generation. Present private retirement evidence
 must confirm exact owner/child retirement. Previously, CLI claim deletion could remove Registry resources and return while
 the claimant remained alive. The shared executor now durably requests claim
 release and waits for the claimant to retire before removing those resources.
+A claim whose claimant is proven gone needs no release: its file is removed.
 The existing CLI runtime/evidence projection, text and receipt remain unchanged
 for claim cleanup; no provider Wait is invented.
 
@@ -1576,7 +1582,8 @@ executable is started. Project, desired topology, Agent, Pane and conversation
 identities remain available for public CLI resume.
 
 Process Stops dispatch concurrently with one shared deadline, bounded by the
-earlier caller deadline or ten seconds. Cancellation prevents admission;
+earlier caller deadline or ten seconds. A process Agent whose provider has ended
+gets the same thirty more seconds as `StopAgent`. Cancellation prevents admission;
 admitted Stop and tmux compensation finish independently of later cancellation.
 A child-free claim keeps the CLI Project-stop refusal policy: Running is retained
 and no termination evidence is fabricated. This differs from `StopAgent`'s

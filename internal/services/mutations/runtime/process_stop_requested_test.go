@@ -151,7 +151,11 @@ func TestStopRequestedExplicitVersusCleanupAndFailure(t *testing.T) {
 			} else {
 				err = s.StopExplicit(ctx, reg, agent, pane)
 			}
-			success := mode == "explicit" || mode == "cancel-after" || mode == "cleanup" || mode == "natural" || mode == "natural-after-snapshot"
+			// An Agent that ended is stopped even when the mark cannot be written.
+			if (s.StopRequestUnrecorded != nil) != (mode == "write-error") {
+				t.Fatalf("unrecorded mark: %v", s.StopRequestUnrecorded)
+			}
+			success := mode == "explicit" || mode == "write-error" || mode == "cancel-after" || mode == "cleanup" || mode == "natural" || mode == "natural-after-snapshot"
 			if (err == nil) != success {
 				t.Fatalf("unexpected outcome: %v", err)
 			}
@@ -235,7 +239,15 @@ func testStopRequestedChildFreeClaim(t *testing.T, mode string) {
 		raceError <- errors.Join(err, os.Remove(path))
 		close(done)
 	}()
-	s := ProcessAgentStopper{RegistryPath: storage.Path(), Load: storage.LoadReadOnly, CallStop: func(context.Context, m.Registry, m.Agent) error { t.Fatal("claim controlled provider"); return nil }}
+	// A claimant closes its claim before it exits: once it is gone, a read sees
+	// what it left.
+	load := func() (m.Registry, error) {
+		if ProcessIdentityAbsent(identity, localipc.Process) {
+			<-done
+		}
+		return storage.LoadReadOnly()
+	}
+	s := ProcessAgentStopper{RegistryPath: storage.Path(), Load: load, CallStop: func(context.Context, m.Registry, m.Agent) error { t.Fatal("claim controlled provider"); return nil }}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err = s.StopExplicit(ctx, reg, agent, pane)

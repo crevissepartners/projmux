@@ -154,6 +154,11 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 	if identityErr != nil || kernelOwner != identity.Owner {
 		_ = launcher.Process.Kill()
 		<-done
+		// An owner that refuses sends its reason and exits, so a caller that
+		// looks late finds the reason already here and the owner gone.
+		if refused, ok := endedOwnerRefusal(conn, decoder, deadline, identity.Owner); ok {
+			return refused, errors.New(refused.Error)
+		}
 		return ready, errors.New("process-detached-owner-identity-unconfirmed")
 	}
 	var initialFrame json.RawMessage
@@ -241,6 +246,32 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 	}
 	failed = false
 	return ready, nil
+}
+
+// endedOwnerRefusal reads what an owner sent before it ended and returns the
+// refusal among it. Every reply but a refusal still needs a confirmed owner.
+func endedOwnerRefusal(conn net.Conn, decoder *json.Decoder, deadline time.Time, owner coremetadata.ProcessIdentity) (ProcessDetachedReply, bool) {
+	// The ended owner sends nothing more, so only an unexpected holder of its
+	// end of the connection could keep this read waiting.
+	limit := time.Now().Add(time.Second)
+	if !deadline.IsZero() && deadline.Before(limit) {
+		limit = deadline
+	}
+	if conn.SetReadDeadline(limit) != nil {
+		return ProcessDetachedReply{}, false
+	}
+	reply := ProcessDetachedReply{Owner: owner}
+	for first := true; ; first = false {
+		var frame json.RawMessage
+		if decoder.Decode(&frame) != nil || json.Unmarshal(frame, &reply) != nil || reply.Owner != owner {
+			return ProcessDetachedReply{}, false
+		}
+		if reply.Error != "" {
+			reply.initialResumeRefusal = first && reply.Phase == ProcessDetachedResumeRefusedBeforeReservation &&
+				detachedReplyExplicitOwnerMatches(frame, owner)
+			return reply, true
+		}
+	}
 }
 
 func detachedReplyExplicitOwnerMatches(frame json.RawMessage, owner coremetadata.ProcessIdentity) bool {

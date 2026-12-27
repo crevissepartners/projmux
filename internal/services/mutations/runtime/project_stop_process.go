@@ -124,7 +124,7 @@ func (s ProjectProcessStopExecutor) Stop(ctx context.Context, projectUID string)
 				return original(bounded, reg, agent)
 			}
 
-			stopper := ProcessAgentStopper{Update: s.Update, RegistryPath: s.RegistryPath, Load: s.Load, ReadIdentity: s.ReadIdentity, CallStop: call,
+			stopper := ProcessAgentStopper{Update: s.Update, RegistryPath: s.RegistryPath, Load: s.Load, ReadIdentity: s.ReadIdentity, CallStop: call, RetirementContext: ctx,
 				ClaimStopAdmission: func(metadata.Registry, func() error) error { return processhost.ErrStale }}
 			failures[i] = stopper.StopExplicit(bounded, reg, target.Agent, target.Pane)
 			confirmed[i] = failures[i] == nil && !stopper.ClaimReleased

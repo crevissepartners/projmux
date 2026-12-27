@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/cli"
+	"github.com/crevissepartners/projmux/internal/config"
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/notify"
@@ -27,6 +28,8 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	localstate "github.com/crevissepartners/projmux/internal/state"
+	"github.com/crevissepartners/projmux/pkg/projmux"
+	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
 func detachedResumeCLI(t *testing.T, ctx context.Context, f processCreateCLI, args ...string) []byte {
@@ -2350,5 +2353,117 @@ func TestDetachedProcessResumeClaimSelfNoticeOrderCLI(t *testing.T) {
 				t.Fatalf("frames %q, want %q once each in order", got, refs)
 			}
 		})
+	}
+}
+
+// A detached claimant that died without closing its claim owns nothing, and
+// one whose Agent left the Registry has nothing left to wait for.
+func TestDetachedClaimantGoneOrUnregisteredCLI(t *testing.T) {
+	copiedCLI(t, "PMX_TEST_CLI")
+	for _, provider := range []string{aiModeClaude, aiModeCodex} {
+		for _, action := range []string{"stop", "delete", "resume", "unregister", "sdk-unregister"} {
+			t.Run(provider+"/"+action, func(t *testing.T) {
+				f := deferredResumeCLIFixture(t, provider)
+				ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+				defer cancel()
+				first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", provider, "--profile", "none", "--", "initial"))
+				awaitDetachedInitialConversation(t, ctx, f, first.ref)
+				first.shutdown(t)
+				cleanupDetachedResume(t, f, first.ref)
+				detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--wait-for-peer")
+				uid := strings.TrimPrefix(first.ref, "uid:")
+				path := mutationruntime.DeferredClaimPath(f.store.Path(), uid)
+				claim, err := mutationruntime.ReadDeferredClaim(path)
+				if err != nil || !mutationruntime.DeferredClaimLive(claim) {
+					t.Fatalf("claim %+v %v", claim, err)
+				}
+				gone := func() bool { return mutationruntime.ProcessIdentityAbsent(claim.Process, localipc.Process) }
+				run := func(args ...string) {
+					t.Helper()
+					if out, err := exec.CommandContext(ctx, f.binary, args...).CombinedOutput(); err != nil {
+						t.Fatalf("%v: %v %s", args, err, out)
+					}
+				}
+				switch action {
+				case "unregister", "sdk-unregister":
+					if action == "unregister" {
+						run("unregister", "project", "uid:"+f.project, "--yes")
+					} else {
+						paths, err := config.DefaultPathsFromEnv()
+						if err != nil {
+							t.Fatal(err)
+						}
+						client, err := projmux.NewClient(projmux.Options{ConfigDir: paths.ConfigDir, StateDir: paths.StateDir, HomeDir: f.root})
+						if err != nil {
+							t.Fatal(err)
+						}
+						if _, err = client.UnregisterProject(ctx, core.UnregisterRequest{Ref: "uid:" + f.project, Confirm: true}); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if !gone() {
+						t.Fatal("claimant outlived its unregistered Project")
+					}
+					return
+				}
+				if err = syscall.Kill(claim.Process.PID, syscall.SIGKILL); err != nil {
+					t.Fatal(err)
+				}
+				for !gone() {
+					if ctx.Err() != nil {
+						t.Fatal("killed claimant still present")
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				if action == "resume" {
+					run("agent", "resume", first.ref, "--detach", "--", "go on")
+					run("agent", "stop", first.ref)
+				}
+				if action != "delete" {
+					run("agent", "stop", first.ref)
+				}
+				run("delete", "agent", first.ref, "--yes")
+				if reg, err := f.store.LoadReadOnly(); err != nil {
+					t.Fatal(err)
+				} else if _, found := reg.Agent(uid); found {
+					t.Fatal("deleted Agent is still registered")
+				}
+				if _, err = os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("claim file left: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// Many owners write their Wait under one Registry lock, so a Stop whose
+// provider has ended may wait for that lock longer than a Stop may take.
+func TestProcessStopOutlastsAHeldRegistryLockCLI(t *testing.T) {
+	copiedCLI(t, "PMX_TEST_CLI")
+	f := processResumeCLIFixture(t, aiModeClaude)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--profile", "none", "--", "initial"))
+	awaitDetachedInitialConversation(t, ctx, f, first.ref)
+	lock, err := os.OpenFile(f.store.Path()+".flock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(mutationruntime.ProcessAgentStopTimeout+time.Second, func() { _ = lock.Close() })
+	out, err := exec.CommandContext(ctx, f.binary, "agent", "stop", first.ref).CombinedOutput()
+	if err != nil || bytes.Contains(out, []byte("not recorded")) {
+		t.Fatalf("stop: %v %s", err, out)
+	}
+	reg, err := f.store.LoadReadOnly()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _ := reg.Agent(strings.TrimPrefix(first.ref, "uid:"))
+	pane, _ := processResumePane(reg, agent.Metadata.UID)
+	if agent.Status.Phase != coremetadata.PhaseOffline || !pane.Status.ProcessSession.StopRequested {
+		t.Fatalf("stopped Agent %+v", agent.Status)
 	}
 }

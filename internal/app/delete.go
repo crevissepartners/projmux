@@ -12,6 +12,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/cli"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	inttmux "github.com/crevissepartners/projmux/internal/integrations/tmux"
 	"github.com/crevissepartners/projmux/internal/services/mutations"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
@@ -477,6 +478,7 @@ func (c *deleteCommand) runProjectUnregister(verb, spelling string, plan deleteP
 		Mutate:   c.store.mutate,
 		Actor:    func(working *coremetadata.Registry) DeletionActor { return c.observeDeletionActor(actorRoute, working) },
 		StateDir: c.store.stateDir, NewOperationID: c.mintOperationID, Via: c.deletionVia(), Operation: operation, Warnings: stderr,
+		EndSleepers: c.endUnregisteredSleepers,
 	})
 	if err != nil {
 		return wrapProjectLifecycleError(coremetadata.ProjectLifecycleDeleteProject, "registry-unregister", strings.Join(oldUIDs, ","), "", err)
@@ -495,6 +497,19 @@ func (c *deleteCommand) runProjectUnregister(verb, spelling string, plan deleteP
 		return wrapProjectLifecycleError(coremetadata.ProjectLifecycleDeleteProject, "result-flush", strings.Join(oldUIDs, ","), "", err)
 	}
 	return nil
+}
+
+// endUnregisteredSleepers ends what kept the unregistered Agents asleep. A store
+// with no state root holds no claim.
+func (c *deleteCommand) endUnregisteredSleepers(removed coremetadata.Registry, agentUIDs []string) error {
+	if c.store.stateDir == nil {
+		return nil
+	}
+	state, err := c.store.stateDir()
+	if err != nil {
+		return err
+	}
+	return mutationruntime.EndUnregisteredSleepers(context.Background(), intmetadata.PathFor(state), removed, agentUIDs)
 }
 
 // explicitUIDTargetRefs reports whether the operator named the complete target

@@ -138,7 +138,7 @@ func TestDetachedStopRejectsChangedGeneration(t *testing.T) {
 		t.Fatal("stale stop inspected runtime")
 		return coremetadata.ProcessIdentity{}, 0, nil
 	}}
-	err := command.stopExactProcessAgent(context.Background(), reg, agent.Clone(), pane.Clone())
+	_, err := command.stopExactProcessAgent(context.Background(), reg, agent.Clone(), pane.Clone())
 	if !errors.Is(err, processhost.ErrStale) || !reflect.DeepEqual(latest, before) {
 		t.Fatalf("stale stop borrowed another generation's Wait: %v", err)
 	}

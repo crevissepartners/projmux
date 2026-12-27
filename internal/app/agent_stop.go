@@ -53,19 +53,22 @@ func (c *agentCommand) runStop(args []string, stdout, stderr io.Writer) error {
 	// spend the time the Stop has.
 	life := c.agentLifecycleOf(intmetadata.AgentLifecycleStop, *reason, reg, agent.Clone(), stderr)
 	life.request()
-	ctx, cancel := context.WithTimeout(context.Background(), processRelaunchRetirementTimeout)
-	defer cancel()
-	err = c.stopExactProcessAgent(ctx, reg, agent.Clone(), pane.Clone())
+	unrecorded, err := c.stopExactProcessAgent(context.Background(), reg, agent.Clone(), pane.Clone())
 	life.finish(err)
 	if err != nil {
 		return err
+	}
+	if unrecorded != nil {
+		fmt.Fprintf(stderr, "agent uid:%s is stopped, but the explicit stop mark was not recorded: %v\n", agent.Metadata.UID, unrecorded)
 	}
 	_, err = fmt.Fprintf(stdout, "stopped agent uid:%s pane uid:%s\n", agent.Metadata.UID, pane.Metadata.UID)
 	return err
 }
 
-func (c *agentCommand) stopExactProcessAgent(ctx context.Context, reg coremetadata.Registry, agent coremetadata.Agent, pane coremetadata.Pane) error {
+// stopExactProcessAgent stops one exact generation. unrecorded is why a Stop
+// that succeeded could not record that it was asked for.
+func (c *agentCommand) stopExactProcessAgent(ctx context.Context, reg coremetadata.Registry, agent coremetadata.Agent, pane coremetadata.Pane) (unrecorded, err error) {
 	stopper := mutationruntime.ProcessAgentStopper{RegistryPath: c.messagePaths.registryPath, Load: c.loadRegistry, ReadIdentity: mutationruntime.ProcessIdentityReader(c.readProcessIdentity())}
-
-	return stopper.StopExplicit(ctx, reg, agent, pane)
+	err = stopper.StopExplicit(ctx, reg, agent, pane)
+	return stopper.StopRequestUnrecorded, err
 }

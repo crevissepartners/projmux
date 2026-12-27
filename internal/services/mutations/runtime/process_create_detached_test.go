@@ -103,3 +103,46 @@ func TestProcessDetachedIdentitySocketFirstHasNoBinding(t *testing.T) {
 		t.Fatalf("text=%q want=%q", err, want)
 	}
 }
+
+// The owner of a refused start is already gone when the caller looks at its
+// PID, because it sent its refusal and exited.
+func TestProcessDetachedLaunchReportsTheRefusalOfAnEndedOwner(t *testing.T) {
+	gone := endedProcess(t)
+	owner := fmt.Sprintf(`{"pid":%d,"ownerUID":%d,"start":%q}`, gone.PID, gone.OwnerUID, gone.Start)
+	const unconfirmed = "process-detached-owner-identity-unconfirmed"
+	for _, tc := range []struct {
+		name, frames, want, code string
+		initial                  bool
+	}{
+		{name: "refused", frames: `{"Owner":` + owner + `,"Error":"the real reason","ErrorCode":"relaunch-agent-busy"}`, want: "the real reason", code: "relaunch-agent-busy"},
+		{name: "refused after starting", frames: `{"Owner":` + owner + `,"Phase":"starting"}` + "\n" + `{"Owner":` + owner + `,"Error":"provider refused"}`, want: "provider refused"},
+		{name: "resume refused before reservation", frames: `{"Owner":` + owner + `,"Phase":"` + ProcessDetachedResumeRefusedBeforeReservation + `","Error":"not resumable"}`, want: "not resumable", initial: true},
+		{name: "nothing sent", want: unconfirmed},
+		{name: "no refusal", frames: `{"Owner":` + owner + `,"Phase":"complete"}`, want: unconfirmed},
+		{name: "another owner", frames: `{"Owner":{"pid":1,"ownerUID":0,"start":"other"},"Error":"not this owner"}`, want: unconfirmed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			launcher, sent := filepath.Join(root, "launcher"), filepath.Join(root, "sent")
+			if err := os.WriteFile(sent, []byte(`{"Owner":`+owner+"}\n"+tc.frames+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexec cat '"+sent+"' >&3\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			cleaned := 0
+			l := ProcessDetachedLauncher{Executable: launcher, PayloadDir: root, Cleanup: func(owner coremetadata.ProcessIdentity, _ ProcessDetachedReply) error {
+				if owner == gone {
+					cleaned++
+				}
+				return nil
+			}}
+			reply, err := l.Launch(ctx, struct{}{}, io.Discard, io.Discard)
+			if err == nil || err.Error() != tc.want || reply.ErrorCode != tc.code || reply.Owner != gone || reply.initialResumeRefusal != tc.initial || cleaned != 1 {
+				t.Fatalf("launch = %v, reply %+v, cleaned %d", err, reply, cleaned)
+			}
+		})
+	}
+}

@@ -158,6 +158,10 @@ func TestProcessDeleteFinalClaimAndCommitGuard(t *testing.T) {
 			d := NewProcessAgentDeleter(path)
 			reads, mutated := 0, false
 			before := reg.Clone()
+			claimant, _, err := localipc.Process(os.Getpid())
+			if err != nil {
+				t.Fatal(err)
+			}
 			d.Load = func() (m.Registry, error) {
 				reads++
 				if reads == 1 && mode == "late-claim" {
@@ -165,7 +169,7 @@ func TestProcessDeleteFinalClaimAndCommitGuard(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					claim := DeferredClaimRecord{Version: 1, Agent: target.Agent, Binding: target.Binding, Provider: "codex", Process: target.Activation.HostProcess, Nonce: "new-claim", Detached: true}
+					claim := DeferredClaimRecord{Version: 1, Agent: target.Agent, Binding: target.Binding, Provider: "codex", Process: claimant, Nonce: "new-claim", Detached: true}
 					err = WriteDeferredClaim(claimPath, claim)
 					release()
 					if err != nil {
@@ -350,7 +354,13 @@ func TestProcessDeleteRejectsReplacedClaimBeforeEffect(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !targets[0].Claim || targets[0].HostPID != oldID.PID {
+			// A claim of a prior birth names a process that is gone, so only its
+			// live replacement is a claim to refuse for.
+			if mode == "same-pid-different-birth" {
+				if targets[0].Claim {
+					t.Fatal("a dead claimant was classified as an owner")
+				}
+			} else if !targets[0].Claim || targets[0].HostPID != oldID.PID {
 				t.Fatal("fixture did not classify first owner")
 			}
 			if mode != "nonce-only" && mode != "same-pid-different-birth" {
