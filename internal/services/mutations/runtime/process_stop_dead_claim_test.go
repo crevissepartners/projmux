@@ -38,7 +38,7 @@ func sleepingClaimStore(t *testing.T, claimant m.ProcessIdentity, change func(*D
 		t.Fatal(err)
 	}
 	unlock()
-	record := DeferredClaimRecord{Version: 1, Agent: a.Metadata.UID, Binding: p.Status.ProcessSession.Binding, Provider: "codex", Thread: "thread", Process: claimant, Nonce: "claim", Detached: true}
+	record := DeferredClaimRecord{Version: 1, Agent: a.Metadata.UID, Binding: p.Status.ProcessSession.Binding, Provider: "codex", Thread: "thread", Process: claimant, Nonce: "claim", Detached: true, Visible: true}
 	if change != nil {
 		change(&record)
 	}
@@ -102,6 +102,23 @@ func TestStopAndDeleteWithTheClaimOfADeadProcess(t *testing.T) {
 			}
 		})
 	}
+	// A claim written before claimants recorded their visibility.
+	t.Run("older version", func(t *testing.T) {
+		claimant := endedProcess(t)
+		storage, reg, agent, pane, path := sleepingClaimStore(t, claimant, func(r *DeferredClaimRecord) { r.Visible = false })
+		owner := m.ProcessActivation{Binding: pane.Status.ProcessSession.Binding, HostProcess: claimant, Child: endedProcess(t)}
+		if err := RecordVisibleProcessOwner(storage.Path(), owner); err != nil {
+			t.Fatal(err)
+		}
+		s := ProcessAgentStopper{RegistryPath: storage.Path(), Load: storage.LoadReadOnly}
+		if err := s.StopExplicit(context.Background(), reg, agent, pane); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("claim file after stop: %v", err)
+		}
+		deleteClaimedAgent(t, storage, reg, agent.Metadata.UID)
+	})
 	// The claim of an earlier generation stays behind when its dead claimant's
 	// Agent was resumed with a prompt instead.
 	t.Run("earlier generation/delete", func(t *testing.T) {
@@ -163,7 +180,8 @@ func TestStopAndDeleteKeepTheClaimOfAnUnprovenProcess(t *testing.T) {
 	}{
 		{name: "live under another boot ID", claimant: otherBoot},
 		{name: "live under another boot ID in the foreground", claimant: otherBoot, change: func(r *DeferredClaimRecord) { r.Detached = false }},
-		{name: "in a nested PID namespace", claimant: endedProcess(t), change: func(r *DeferredClaimRecord) { r.Nested = true }},
+		{name: "not known to be visible", claimant: endedProcess(t), change: func(r *DeferredClaimRecord) { r.Visible = false }},
+		{name: "not known to be visible in the foreground", claimant: endedProcess(t), change: func(r *DeferredClaimRecord) { r.Visible, r.Detached = false, false }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.claimant == otherBoot && !strings.HasPrefix(self.Start, "linux:") {
@@ -265,10 +283,15 @@ func TestEndUnregisteredSleepers(t *testing.T) {
 		ended bool
 		// slow outlasts the deadline of the caller.
 		slow bool
+		// unproven cannot be confirmed to run or to have ended.
+		unproven bool
 	}{
 		{name: "asleep", trap: `rm -f "$1"; exit 0`, ended: true},
 		{name: "ends without closing its claim", trap: `exit 1`, ended: true},
 		{name: "outlasts the deadline of the caller", trap: `sleep 5; exit 0`, slow: true},
+		{name: "live under another boot ID", trap: `rm -f "$1"; exit 0`, unproven: true, claim: func(r *DeferredClaimRecord) {
+			r.Process.Start = "linux:00000000-0000-0000-0000-000000000000:" + startWithoutBoot(r.Process)
+		}},
 		{name: "foreground claim", trap: `rm -f "$1"; exit 0`, claim: func(r *DeferredClaimRecord) { r.Detached = false }},
 		{name: "claim of another generation", trap: `rm -f "$1"; exit 0`, claim: func(r *DeferredClaimRecord) { r.Binding.Generation = "other" }},
 	} {
@@ -317,7 +340,7 @@ func TestEndUnregisteredSleepers(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
+			if (err != nil) != tc.unproven || (err != nil && !strings.Contains(err.Error(), "not confirmed ended")) {
 				t.Fatal(err)
 			}
 			if gone := ProcessIdentityAbsent(identity, localipc.Process); gone != tc.ended {

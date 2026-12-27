@@ -8,6 +8,7 @@ import (
 	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 )
 
 // EndUnregisteredSleepers ends the detached processes that kept the given
@@ -40,8 +41,13 @@ func EndUnregisteredSleepers(ctx context.Context, registryPath string, removed c
 				return
 			}
 			claim, err := ReadDeferredClaim(DeferredClaimPath(registryPath, uid))
-			if err != nil || !claim.Detached || !DeferredClaimLive(claim) || !DeferredClaimMatches(claim, removed, uid) {
+			if err != nil || !claim.Detached || !DeferredClaimMatches(claim, removed, uid) || deferredClaimantGone(registryPath, claim, localipc.Process) {
 				failures[i] = err
+				return
+			}
+			if !DeferredClaimLive(claim) {
+				// Not proven gone, and not known well enough to signal.
+				failures[i] = fmt.Errorf("process %d of unregistered agent uid:%s was not confirmed ended: its identity cannot be confirmed", claim.Process.PID, uid)
 				return
 			}
 			if err := stopper.StopExact(ctx, removed, agent.Clone(), pane.Clone()); err != nil {

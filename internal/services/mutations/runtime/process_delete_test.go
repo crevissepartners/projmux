@@ -341,7 +341,7 @@ func TestProcessDeleteRejectsReplacedClaimBeforeEffect(t *testing.T) {
 					t.Fatal(e)
 				}
 			}
-			claim := DeferredClaimRecord{Version: 1, Agent: target.Agent, Binding: target.Binding, Provider: session.Provider, Session: session.SessionID, Thread: session.ThreadID, Process: oldID, Nonce: "first-claim", Detached: true}
+			claim := DeferredClaimRecord{Version: 1, Agent: target.Agent, Binding: target.Binding, Provider: session.Provider, Session: session.SessionID, Thread: session.ThreadID, Process: oldID, Nonce: "first-claim", Detached: true, Visible: true}
 			// Model a previous birth at the same PID; never force kernel PID reuse.
 			if mode == "same-pid-different-birth" {
 				claim.Process.Start += "-prior-birth"
@@ -355,10 +355,11 @@ func TestProcessDeleteRejectsReplacedClaimBeforeEffect(t *testing.T) {
 				t.Fatal(err)
 			}
 			// A claim of a prior birth names a process that is gone, so only its
-			// live replacement is a claim to refuse for.
+			// live replacement is a claim to refuse for. A nested PID namespace
+			// proves no process gone.
 			if mode == "same-pid-different-birth" {
-				if targets[0].Claim {
-					t.Fatal("a dead claimant was classified as an owner")
+				if targets[0].Claim == localipc.SeesAllProcesses() {
+					t.Fatalf("a prior birth was classified as an owner: %v", targets[0].Claim)
 				}
 			} else if !targets[0].Claim || targets[0].HostPID != oldID.PID {
 				t.Fatal("fixture did not classify first owner")

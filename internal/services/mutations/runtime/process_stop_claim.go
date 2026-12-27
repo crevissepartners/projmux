@@ -72,7 +72,7 @@ func (s *ProcessAgentStopper) stopDetachedClaim(ctx, admission context.Context, 
 	if !pane.Status.Activation.IsZero() {
 		*pane = current.Clone()
 	}
-	gone := deferredClaimantGone(record, localipc.Process)
+	gone := deferredClaimantGone(s.RegistryPath, record, localipc.Process)
 	if !gone && !DeferredClaimLive(record) {
 		unlock()
 		return true, stopFailure("agent-stop-claim-release-unconfirmed", errors.New("agent-stop-claim-release-unconfirmed: exact claimant unavailable; inspect the Agent before retrying"))
@@ -134,7 +134,7 @@ func (s *ProcessAgentStopper) stopDetachedClaim(ctx, admission context.Context, 
 		if latest.Nonce == "" && ProcessIdentityAbsent(record.Process, localipc.Process) {
 			return true, nil
 		}
-		if latest.Nonce != "" && deferredClaimantGone(latest, localipc.Process) {
+		if latest.Nonce != "" && deferredClaimantGone(s.RegistryPath, latest, localipc.Process) {
 			// The claimant ended without closing its claim. Reservation takes
 			// the same guard, so no new generation starts in between.
 			unlock, err := LockDeferredClaimContext(ctx, path)

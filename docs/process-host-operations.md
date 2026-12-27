@@ -696,12 +696,16 @@ claim ownership is confirmed. Caller EOF does not release a detached claim.
 the first peer wakes the provider, Stop uses actual provider Wait instead.
 
 A claimant that was killed leaves its claim file behind. Once the kernel proves
-that exact process gone, the file protects nothing: stop, delete, resume and
-relaunch go on, and stop and delete remove it. The file is kept when it names a
-message that may have reached the provider, until the Agent is deleted. Nothing
-is proven, and the file still protects the Agent, when the command or the
-claimant runs in a nested PID namespace, or when a live process with the recorded
-PID differs only in its boot ID.
+that exact process gone, stop and delete go on and remove the file. Stop keeps it
+when it names a message that may have reached the provider; delete removes it
+with the Agent. Resume and relaunch replace the claim of any claimant they cannot
+confirm to be running.
+
+Stop and delete still refuse when nothing is proven: the command or the claimant
+runs in a nested PID namespace, a live process with the recorded PID differs only
+in its boot ID, or an older version wrote the claim and no record says that its
+process was visible. If that claimant is known to be gone, replace its claim with
+`agent resume <agent-ref> --wait-for-peer --detach`, then stop or delete the Agent.
 
 `unregister project` also ends the detached claimants of the Agents it removed.
 It leaves a running provider and a foreground `--wait-for-peer` command alone. A

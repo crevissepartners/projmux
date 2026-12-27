@@ -2364,7 +2364,7 @@ func TestDetachedClaimantGoneOrUnregisteredCLI(t *testing.T) {
 	}
 	copiedCLI(t, "PMX_TEST_CLI")
 	for _, provider := range []string{aiModeClaude, aiModeCodex} {
-		for _, action := range []string{"stop", "delete", "resume", "unregister", "sdk-unregister"} {
+		for _, action := range []string{"stop", "delete", "resume", "older-version", "unregister", "sdk-unregister"} {
 			t.Run(provider+"/"+action, func(t *testing.T) {
 				f := deferredResumeCLIFixture(t, provider)
 				ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -2417,6 +2417,16 @@ func TestDetachedClaimantGoneOrUnregisteredCLI(t *testing.T) {
 						t.Fatal("killed claimant still present")
 					}
 					time.Sleep(10 * time.Millisecond)
+				}
+				if action == "older-version" {
+					claim.Visible = false
+					if err = mutationruntime.WriteDeferredClaim(path, claim); err != nil {
+						t.Fatal(err)
+					}
+					if out, err := exec.CommandContext(ctx, f.binary, "delete", "agent", first.ref, "--yes").CombinedOutput(); err == nil {
+						t.Fatalf("deleted behind an unproven claimant: %s", out)
+					}
+					run("agent", "resume", first.ref, "--wait-for-peer", "--detach")
 				}
 				if action == "resume" {
 					run("agent", "resume", first.ref, "--detach", "--", "go on")

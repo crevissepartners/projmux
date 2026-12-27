@@ -40,6 +40,14 @@ func processAbsenceProvable(registryPath string, activation coremetadata.Process
 	return err == nil && found && owner.Version == 1 && owner.Activation == activation
 }
 
+// visibleProcessOwnerIs reports whether process was the visible owner of the
+// Agent's last provider, as an owner that went to sleep after it was.
+func visibleProcessOwnerIs(registryPath, uid string, process coremetadata.ProcessIdentity) bool {
+	var owner visibleProcessOwner
+	found, err := ReadDeferredState(visibleProcessOwnerPath(registryPath, uid), &owner)
+	return err == nil && found && owner.Version == 1 && owner.Activation.Binding.AgentUID == uid && owner.Activation.HostProcess == process
+}
+
 // processActivationGone is stricter than ProcessActivationAbsent, which takes
 // any other identity under a recorded PID as proof. Here a live PID counts as
 // reused only when its start time differs.
