@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +15,8 @@ import (
 )
 
 // A wake that fails after the provider was given the text must not read as a
-// refusal: a question answer is sent again on a refusal and would arrive twice.
+// refusal: it would be given to the provider twice. One that fails before keeps
+// the message held for the next claim.
 func TestDetachedProcessResumeWakeHandoffOutcomeCLI(t *testing.T) {
 	const marker = "wake-handoff-marker"
 	for _, tc := range []struct {
@@ -46,15 +48,21 @@ func TestDetachedProcessResumeWakeHandoffOutcomeCLI(t *testing.T) {
 			}
 			cleanupDetachedResume(t, f, first.ref)
 			detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--wait-for-peer", "--detach")
+			claimPath := deferredFixtureCommand(f).deferredClaimPath(strings.TrimPrefix(first.ref, "uid:"))
 			detachedResumeCLI(t, ctx, f, "agent", "message", "send", first.ref, "--source", first.ref, "--message-ref", "wake-handoff", "--", marker)
 			var receipt struct{ Delivery coremessage.Delivery }
 			processCLIUntil(t, ctx, func() bool {
 				out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "status", "wake-handoff", "-o", "json").Output()
-				return err == nil && json.Unmarshal(out, &receipt) == nil && receipt.Delivery.State.Terminal()
+				claim, claimErr := readDeferredClaim(claimPath)
+				return err == nil && json.Unmarshal(out, &receipt) == nil && claimErr == nil && !deferredClaimLive(claim)
 			})
 			got := receipt.Delivery
-			if got.State != coremessage.StateFailed || got.OutcomeUnknown != tc.unknown || (got.Reason == "provider-handoff-outcome-unknown") != tc.unknown {
-				t.Fatalf("delivery = %+v, want failed with unknown=%t", got, tc.unknown)
+			state, reason := coremessage.StateHeld, deferredHoldReason
+			if tc.unknown {
+				state, reason = coremessage.StateFailed, "provider-handoff-outcome-unknown"
+			}
+			if got.State != state || got.OutcomeUnknown != tc.unknown || got.Reason != reason {
+				t.Fatalf("delivery = %+v, want %s with unknown=%t", got, state, tc.unknown)
 			}
 		})
 	}
