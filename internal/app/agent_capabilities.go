@@ -92,7 +92,7 @@ func capabilityProbes() agentcatalog.Probes {
 	return agentcatalog.Probes{Lease: probeClaudeLease, Qualification: probeClaudeQualification, ProcessAlive: claudeActivationProcessAlive, ProcessRoute: agentcatalog.ProcessClaudeRoute}
 }
 func projectClaudeCoordinationEligibilityAt(registry coremetadata.Registry, agent coremetadata.Agent, registryPath string) *agentCapabilityCoordination {
-	return capabilityProbes().CoordinationAt(registry, agent, registryPath)
+	return capabilityProbes().Project(registry, agent, aiprovider.Claude, registryPath).Runtime.Coordination
 }
 
 // probeClaudeLease and probeClaudeQualification are the two live probes the

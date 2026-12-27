@@ -330,11 +330,6 @@ func (p Probes) claudeRoute(registry coremetadata.Registry, agent coremetadata.A
 	return coremetadata.ResolveAgentRoute(registry, agent.Metadata.UID)
 }
 
-func (p Probes) CoordinationAt(registry coremetadata.Registry, agent coremetadata.Agent, registryPath string) *Coordination {
-	route, reason := p.claudeRoute(registry, agent, registryPath)
-	return p.coordination(registry, agent, registryPath, route, reason)
-}
-
 func (p Probes) coordination(registry coremetadata.Registry, agent coremetadata.Agent, registryPath string, route coremetadata.AgentRouteRef, reason string) *Coordination {
 	projection := &Coordination{Evidence: "local-registration-lease"}
 	process := runningProcessClaude(registry, agent)
