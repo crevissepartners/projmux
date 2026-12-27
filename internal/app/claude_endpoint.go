@@ -502,13 +502,10 @@ func runClaudeEndpointHelper(args []string, recorder *diagnostics.ClaudeRegistra
 					if onFirstThread() {
 						reason = handOverClaudeRegistration(program, served, lease, coordination)
 					}
-					runtime.UnlockOSThread()
 					recorder.Record(diagnostics.ClaudeRegistrationRecord{Source: diagnostics.ClaudeRegistrationSourceHelper,
 						Reason: reason, Duration: time.Since(started),
 						AgentUID: bootstrap.AgentUID, PaneUID: bootstrap.PaneUID})
 				}
-			} else {
-				runtime.UnlockOSThread()
 			}
 			return serveClaudeRegistration(context.Background(), bootstrap, ack, idle)
 		},
@@ -896,6 +893,7 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 	// a registration by pid.
 	handOver := idle.handOver != nil && bootstrap.ProcessProof != nil && replyTool == nil
 	if !handOver {
+		runtime.UnlockOSThread()
 		serveCoordination()
 	}
 	if !current() {
@@ -911,6 +909,7 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 	}
 	if handOver {
 		idle.handOver(served, listener, coordinationListener.Unix)
+		runtime.UnlockOSThread()
 		serveCoordination()
 	}
 	holds := &claudeLeaseHolds{}
