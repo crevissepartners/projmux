@@ -170,18 +170,25 @@ func validCoordinationRef(value string) bool {
 	return value != "" && len(value) <= 160 && !strings.ContainsAny(value, "\r\n\x00")
 }
 
-type claudeCoordinationServer struct {
+// claudeCoordinationHandler answers coordination requests for one registration.
+// It is given each request and its peer, and owns no socket.
+type claudeCoordinationHandler struct {
 	profile *claudeDialogueObservedState
 	tool    *claudeReplyToolGate
 	// Serialize reply commits without making official hooks wait for each other.
 	// A concurrent boundary announces invalidation before trying this mutex.
-	hookMu   sync.Mutex
+	hookMu  sync.Mutex
+	hub     *claudeCoordinationHub
+	route   coremetadata.AgentRouteRef
+	current func() bool
+	broker  claudeDialogueBroker
+	poster  claudeProviderPoster
+}
+
+// claudeCoordinationServer serves a handler on its socket.
+type claudeCoordinationServer struct {
+	*claudeCoordinationHandler
 	listener *localipc.Listener
-	hub      *claudeCoordinationHub
-	route    coremetadata.AgentRouteRef
-	current  func() bool
-	broker   claudeDialogueBroker
-	poster   claudeProviderPoster
 	done     chan struct{}
 }
 
@@ -475,15 +482,16 @@ func validClaudeAssistantReply(value string) bool {
 func startClaudeCoordinationServerWithPoster(listener *localipc.Listener, route coremetadata.AgentRouteRef, current func() bool,
 	broker claudeDialogueBroker, poster claudeProviderPoster, tool ...*claudeReplyToolGate,
 ) *claudeCoordinationServer {
-	server := &claudeCoordinationServer{listener: listener, hub: newClaudeCoordinationHub(), route: route, current: current,
-		broker: broker, poster: poster, done: make(chan struct{})}
+	handler := &claudeCoordinationHandler{hub: newClaudeCoordinationHub(), route: route, current: current,
+		broker: broker, poster: poster}
 	if len(tool) == 1 && tool[0] != nil {
-		server.tool = tool[0]
-		server.hub.replyExecutable = tool[0].policy.Executable
+		handler.tool = tool[0]
+		handler.hub.replyExecutable = tool[0].policy.Executable
 		if tool[0].profile != nil {
-			server.profile = &claudeDialogueObservedState{peer: tool[0].profileObserver}
+			handler.profile = &claudeDialogueObservedState{peer: tool[0].profileObserver}
 		}
 	}
+	server := &claudeCoordinationServer{claudeCoordinationHandler: handler, listener: listener, done: make(chan struct{})}
 	go server.serve()
 	return server
 }
@@ -504,26 +512,38 @@ func (s *claudeCoordinationServer) handle(conn *net.UnixConn) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(localipc.Deadline))
 	var request claudeCoordinationRequest
-	if localipc.ReadJSON(conn, &request) != nil || request.Version != claudeCoordinationVersion || !request.Target.Matches(s.route) || !s.current() {
-		_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "stale"})
-		return
+	readErr := localipc.ReadJSON(conn, &request)
+	if response := s.answer(request, readErr, func() (coremetadata.ProcessIdentity, int, error) {
+		return localipc.PeerProcess(conn)
+	}); response != nil {
+		_ = localipc.WriteJSON(conn, response)
 	}
-	peer, parent, err := localipc.PeerProcess(conn)
+}
+
+// answer judges one request, which readErr says was not read whole. The peer is
+// looked up only for a request to this registration while it is current. A nil
+// answer means the asker is told nothing.
+func (s *claudeCoordinationHandler) answer(request claudeCoordinationRequest, readErr error,
+	peerProcess func() (coremetadata.ProcessIdentity, int, error),
+) *claudeCoordinationResponse {
+	if readErr != nil || request.Version != claudeCoordinationVersion || !request.Target.Matches(s.route) || !s.current() {
+		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "stale"}
+	}
+	peer, parent, err := peerProcess()
 	if err != nil || int64(peer.OwnerUID) != int64(os.Getuid()) {
-		_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "refused"})
-		return
+		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "refused"}
 	}
 	authority := request.Target.Authority
 	switch request.Operation {
 	case "probe":
-		_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "ready"})
+		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "ready"}
 	case "profile-observe":
 		accepted := s.recordDialogueObservation(peer, parent, request.Observation)
 		kind := "profile-refused"
 		if accepted {
 			kind = "profile-observed"
 		}
-		_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: kind})
+		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: kind}
 	case "profile-evidence":
 		evidence, available := s.dialogueProfileEvidence()
 		response := claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "profile-unavailable"}
@@ -532,7 +552,7 @@ func (s *claudeCoordinationServer) handle(conn *net.UnixConn) {
 			response.ProfileEvidence = &evidence
 			response.ToolEvidence = s.dialogueToolEvidence()
 		}
-		_ = localipc.WriteJSON(conn, response)
+		return &response
 	case "eligibility":
 		// Delivery no longer requires the isolated reply-only profile or a
 		// completed explicit-reply qualification. Any current activation that
@@ -543,45 +563,42 @@ func (s *claudeCoordinationServer) handle(conn *net.UnixConn) {
 		if s.poster != nil {
 			kind, reason = "qualified", "exact-public-init-and-explicit-reply"
 		}
-		_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: kind,
-			ProviderVersion: claudeFrozenFrameProviderVersion, Reason: reason})
+		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: kind,
+			ProviderVersion: claudeFrozenFrameProviderVersion, Reason: reason}
 	case "qualify":
 		if !s.dialogueProfileCurrent() || !s.tool.ready() {
-			_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion,
-				Kind: "qualification-refused", Reason: "pinned-reply-execution-required"})
-			return
+			return &claudeCoordinationResponse{Version: claudeCoordinationVersion,
+				Kind: "qualification-refused", Reason: "pinned-reply-execution-required"}
 		}
 		if request.Qualification == nil || !request.ExplicitOptIn {
-			_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion,
-				Kind: "qualification-refused", Reason: "missing-public-init-evidence"})
-			return
+			return &claudeCoordinationResponse{Version: claudeCoordinationVersion,
+				Kind: "qualification-refused", Reason: "missing-public-init-evidence"}
 		}
 		evidence := *request.Qualification
 		if s.profile != nil {
 			current, ok := s.dialogueProfileEvidence()
 			if !ok {
-				return
+				return nil
 			}
 			evidence = current
 		}
-		_ = localipc.WriteJSON(conn, s.hub.beginExplicitQualification(evidence, s.route, request.Envelope, s.broker, s.poster))
+		response := s.hub.beginExplicitQualification(evidence, s.route, request.Envelope, s.broker, s.poster)
+		return &response
 	case "qualification-status":
 		if !s.dialogueProfileCurrent() {
-			_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "qualification-failed", QualificationRef: request.QualificationRef, ProviderVersion: claudeFrozenFrameProviderVersion, Reason: "reply-observer-not-current"})
-			return
+			return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "qualification-failed", QualificationRef: request.QualificationRef, ProviderVersion: claudeFrozenFrameProviderVersion, Reason: "reply-observer-not-current"}
 		}
-		_ = localipc.WriteJSON(conn, s.hub.qualificationResponse(request.QualificationRef))
+		response := s.hub.qualificationResponse(request.QualificationRef)
+		return &response
 	case "submit":
 		if s.poster == nil || request.Envelope == nil || !request.Envelope.valid(time.Now(), s.route) {
-			_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "refused"})
-			return
+			return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "refused"}
 		}
 		delivery := s.hub.submitPush(*request.Envelope, s.broker, s.poster)
-		_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: string(delivery.State), Delivery: delivery})
+		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: string(delivery.State), Delivery: delivery}
 	case "user-prompt":
 		if parent != authority.Process.PID || request.SessionID != authority.SessionID {
-			_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "refused"})
-			return
+			return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "refused"}
 		}
 		// Preserve the bounded compatibility observation. Explicit reply
 		// authorization is independent of this human-turn counter.
@@ -592,12 +609,12 @@ func (s *claudeCoordinationServer) handle(conn *net.UnixConn) {
 		} else {
 			s.hub.replyBoundaryLost.Store(true)
 		}
-		_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "boundary-closed"})
+		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "boundary-closed"}
 	case "stop-reply":
 		// Stop text has no reply authority. Kept as a quiet compatibility sink
 		// for an older installed hook; it cannot qualify or publish a message.
-		_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion,
-			Kind: "reply-refused", Reason: "explicit-reply-required"})
+		return &claudeCoordinationResponse{Version: claudeCoordinationVersion,
+			Kind: "reply-refused", Reason: "explicit-reply-required"}
 	case "tool-prepare", "tool-consume":
 		var result *claudeReplyToolResult
 		toolErr := errClaudeReplyTool
@@ -612,23 +629,23 @@ func (s *claudeCoordinationServer) handle(conn *net.UnixConn) {
 		if toolErr == nil {
 			kind = "tool-permitted"
 		}
-		_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: kind, ToolResult: result})
+		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: kind, ToolResult: result}
 	case "explicit-reply":
 		// The reply-only profile is no longer required to reply. The caller
 		// must still be a descendant of the exact provider process and match
 		// its session, so the reply provably comes from inside this activation.
 		if request.ReplyEnvelope == nil || request.SessionID != authority.SessionID ||
 			!claudeProviderDescendant(peer, authority.Process) || (s.tool != nil && !s.tool.authorizeCommit(peer, *request.ReplyEnvelope)) {
-			_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion,
-				Kind: "reply-refused", Reason: "exact-provider-caller-required"})
-			return
+			return &claudeCoordinationResponse{Version: claudeCoordinationVersion,
+				Kind: "reply-refused", Reason: "exact-provider-caller-required"}
 		}
-		_ = localipc.WriteJSON(conn, s.hub.commitExplicitReply(*request.ReplyEnvelope, s.route, s.broker))
+		response := s.hub.commitExplicitReply(*request.ReplyEnvelope, s.route, s.broker)
+		return &response
 	case "status":
 		delivery := s.hub.status(request.MessageRef)
-		_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: string(delivery.State), Delivery: delivery})
+		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: string(delivery.State), Delivery: delivery}
 	default:
-		_ = localipc.WriteJSON(conn, claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "refused"})
+		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "refused"}
 	}
 }
 
