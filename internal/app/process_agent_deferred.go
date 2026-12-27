@@ -252,27 +252,30 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 }
 
 // handover takes over a provider whose init proved the original conversation.
-// A running Claude provider is not stopped for a step that fails: the step is
-// tried again, what still waits goes to the ordinary release, and only a
+// A step that fails is tried again. A running Claude provider is then not
+// stopped for it: what still waits goes to the ordinary release, and only a
 // missing synchronization stops it. Codex has no ordinary release, so there a
-// failed step stops the provider.
+// step that keeps failing stops the provider, and what it was not given waits
+// for the next claim.
 func (claim *deferredProcessClaim) handover(ctx context.Context, first *messagestore.Record, result processAgentResumeResult) (processAgentResumeResult, error) {
 	c := claim.command
 	keep := claim.record.Provider == aiModeClaude
 	attempt := func(step string, run func() error) error {
-		once := func() error {
+		return retryHandover(ctx, func() error {
 			if err := claim.faultAt(step); err != nil {
 				return err
 			}
 			return run()
-		}
-		if !keep {
-			return once()
-		}
-		return retryHandover(ctx, once)
+		})
 	}
 	stop := func(step string, cause error) error {
 		claim.reportHandover(result, step)
+		// Before the stop, so that nothing still addressed to the retired
+		// generation is judged against the stopped one.
+		if !keep && ctx.Err() == nil {
+			claim.carry(ctx, result)
+			claim.pushWakeFailureNotice()
+		}
 		return result.fail(fmt.Errorf("resume handover %s: %w", step, cause))
 	}
 	// Persist delivery before clearing its crash witness, so no new claimant can
@@ -283,7 +286,7 @@ func (claim *deferredProcessClaim) handover(ctx context.Context, first *messages
 			record, _, err := c.messageStore.Apply(first.Envelope.MessageRef, c.publicMessageEvent(*first, coremessage.EventDeliver, "provider-resume-first-frame", false))
 			// The store ignores an outcome observed before the acceptance, as
 			// after a clock step, and reports no error: the record is still open.
-			if err == nil && keep && !record.Delivery.State.Terminal() {
+			if err == nil && !record.Delivery.State.Terminal() {
 				return errors.New("delivery was not recorded")
 			}
 			return err
@@ -334,7 +337,7 @@ func (claim *deferredProcessClaim) handover(ctx context.Context, first *messages
 	if undelivered {
 		// A release would find the delivered frame still held and send it again.
 		claim.handOver(ctx, result)
-	} else if err := claim.drain(ctx, result); err != nil && err != ctx.Err() {
+	} else if err := claim.drainRetrying(ctx, result); err != nil && err != ctx.Err() {
 		step := "held-release"
 		var failed *handoverFailure
 		if errors.As(err, &failed) {
@@ -383,6 +386,65 @@ func retryHandover(ctx context.Context, step func() error) error {
 		}
 		wait *= 2
 	}
+}
+
+// drainRetrying tries a Codex drain again while it fails before anything is
+// submitted. A Claude drain hands what is left to the ordinary release instead.
+func (claim *deferredProcessClaim) drainRetrying(ctx context.Context, result processAgentResumeResult) error {
+	wait := handoverFirstWait
+	for try := 1; ; try++ {
+		err := claim.drain(ctx, result)
+		var failed *handoverFailure
+		if claim.record.Provider == aiModeClaude || try == handoverRetries || !errors.As(err, &failed) ||
+			failed.step == "held-release" || errors.Is(err, processhost.ErrStale) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		wait *= 2
+	}
+}
+
+// carry addresses what a Codex claim still holds to the woken generation, which
+// is about to stop: the next claim looks there. The frame that was being sent is
+// ended or stays inflight, and either way is not offered again.
+func (claim *deferredProcessClaim) carry(ctx context.Context, result processAgentResumeResult) {
+	var skip string
+	if retryHandover(ctx, func() (err error) {
+		skip, err = claim.settleInflight()
+		return err
+	}) != nil {
+		return
+	}
+	// A late record that cannot be held does not keep the held ones behind.
+	_ = retryHandover(ctx, func() error { return claim.holdLate(agentMessageReleaseLockWait) })
+	store, ok := claim.command.messageStore.(interface {
+		ReaddressDeferred(string, coremessage.Route, coremessage.Route, string, time.Time) (messagestore.Record, error)
+	})
+	if !ok {
+		return
+	}
+	old := deferredMessageRoute(claim.record)
+	next := old
+	next.ActivationGeneration = result.Binding.Generation
+	_ = retryHandover(ctx, func() error {
+		held, err := claim.held()
+		if err != nil {
+			return err
+		}
+		for _, record := range held {
+			if record.Envelope.MessageRef == skip || record.Envelope.Target != old || !record.Envelope.Deadline.After(claim.command.messageClock()) {
+				continue
+			}
+			if _, err = store.ReaddressDeferred(record.Envelope.MessageRef, old, next, deferredHoldReason, claim.command.messageClock()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // handoverFailure names the release step a failure came from.

@@ -125,6 +125,9 @@ func (p *Handle) admitLocked(ctx context.Context, a Authority) error {
 	// ended one is closed like any other, which the owner's last close of
 	// its control records expects.
 	if p.sleeping && p.state != "exited" && p.state != "unknown" {
+		if p.adapter != nil {
+			return errCodexGoingToSleep
+		}
 		return ErrClaudeGoingToSleep
 	}
 	return p.admitOwnershipLocked(ctx, a.Binding)
@@ -286,9 +289,24 @@ var (
 	ErrClaudeEventLimit = fmt.Errorf("claude turn holds its critical event limit: %w", ErrBusy)
 	// ErrClaudeGoingToSleep refuses input with zero writes while the owner
 	// stops an idle provider. The same input is accepted a moment later by the
-	// sleeping Agent, which wakes for it.
+	// sleeping Agent, which wakes for it. A Codex provider refuses with an
+	// error that also is this one.
 	ErrClaudeGoingToSleep = fmt.Errorf("claude provider is going to sleep: %w", ErrBusy)
+
+	errCodexGoingToSleep error = codexGoingToSleep{}
 )
+
+// codexGoingToSleep is ErrClaudeGoingToSleep for a Codex provider: the same
+// refusal to every caller, with words that name no other provider.
+type codexGoingToSleep struct{}
+
+func (codexGoingToSleep) Error() string {
+	return "codex provider is going to sleep: " + ErrBusy.Error()
+}
+func (codexGoingToSleep) Unwrap() error { return ErrBusy }
+func (codexGoingToSleep) Is(target error) bool {
+	return target == ErrClaudeGoingToSleep
+}
 
 type claudePeerReservation struct {
 	turn  string

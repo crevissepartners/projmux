@@ -21,7 +21,7 @@ import (
 // lock. A busy lock means a send is under way: the next round looks again.
 const processIdleDispatchWait = 20 * time.Millisecond
 
-// processIdleSleeper lets a detached owner stop its idle headless Claude
+// processIdleSleeper lets a detached owner stop its idle headless
 // provider and wait, as a sleeping Agent, for the next input. The dispatch lock
 // of the Agent is held from the stop until the waiting claim stands, so a sender
 // never meets the moment in between.
@@ -79,6 +79,7 @@ type processIdleHandle interface {
 
 // processIdleWatch is the idle watch of one owned generation.
 type processIdleWatch struct {
+	handle     processIdleHandle
 	quit, done chan struct{}
 	// stopped, stoppedAt, and unlock are written by the watch goroutine and read
 	// after done.
@@ -89,7 +90,7 @@ type processIdleWatch struct {
 
 // watch looks at the generation until it stops it or join ends the watch.
 func (s *processIdleSleeper) watch(ctx context.Context, handle processIdleHandle, binding processhost.Binding) *processIdleWatch {
-	w := &processIdleWatch{quit: make(chan struct{}), done: make(chan struct{})}
+	w := &processIdleWatch{handle: handle, quit: make(chan struct{}), done: make(chan struct{})}
 	previous, previousWall := s.now(), s.wall()
 	go func() {
 		defer close(w.done)
@@ -129,7 +130,7 @@ func (s *processIdleSleeper) stop(w *processIdleWatch, handle processIdleHandle,
 	store, counts := s.agents.messageStore.(interface {
 		Unsettled(string, time.Time) (int, error)
 	})
-	if !ok || !counts || !s.canWake(binding) || !s.agents.closeLeftoverClaim(binding) {
+	if !ok || !counts || !s.canWake(binding, handle) || !s.agents.closeLeftoverClaim(binding) {
 		return false
 	}
 	unlock, err := locker.LockTargetDispatch(binding.Agent, processIdleDispatchWait)
@@ -149,10 +150,11 @@ func (s *processIdleSleeper) stop(w *processIdleWatch, handle processIdleHandle,
 }
 
 // canWake looks, while the provider still runs, at what would keep a claim from
-// starting it again: a conversation that is not confirmed, a transcript that is
-// gone, or a launch that no longer resolves (provider turned off, workspace,
-// profile scope, instructions). An Agent that could not wake is left running.
-func (s *processIdleSleeper) canWake(binding processhost.Binding) bool {
+// starting it again: a conversation that is not confirmed, a transcript or
+// rollout that is gone, or a launch that no longer resolves (provider turned
+// off, workspace, profile scope, instructions). An Agent that could not wake is
+// left running. A Codex conversation without a turn has no rollout yet.
+func (s *processIdleSleeper) canWake(binding processhost.Binding, handle processIdleHandle) bool {
 	if s.agents.loadRegistry == nil {
 		return false
 	}
@@ -166,11 +168,19 @@ func (s *processIdleSleeper) canWake(binding processhost.Binding) bool {
 		return false
 	}
 	record := pane.Status.ProcessSession
-	if record == nil || record.Binding != metadataProcessBinding(binding) || record.SessionID == "" || record.ConnectionID != binding.Operation ||
-		agent.Status.SessionRef.ConversationID() != record.SessionID {
+	if record == nil || record.Binding != metadataProcessBinding(binding) || record.ConnectionID != binding.Operation {
 		return false
 	}
-	info, err := os.Stat(claudeAgentTranscriptPath(*agent))
+	conversation, file := record.SessionID, ""
+	if codex, ok := handle.(interface{ rollout() string }); ok {
+		conversation, file = record.ThreadID, codex.rollout()
+	} else {
+		file = claudeAgentTranscriptPath(*agent)
+	}
+	if conversation == "" || agent.Status.SessionRef.ConversationID() != conversation {
+		return false
+	}
+	info, err := os.Stat(file)
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
@@ -357,15 +367,46 @@ func (claim *deferredProcessClaim) holdLate(wait time.Duration) error {
 	return claim.holdUnsubmitted()
 }
 
-// startWatch watches the generations that may sleep: headless Claude only.
+// startWatch watches the generations that may sleep: headless ones only.
 func (w processOwnedWait) startWatch(ctx context.Context) (*processIdleSleeper, *processIdleWatch) {
 	sleeper := processIdleSleeperFrom(ctx)
-	if sleeper == nil || w.owner.Provider != aiModeClaude || processOwnerMode(ctx) != processHostOwnerDetached {
+	if sleeper == nil || processOwnerMode(ctx) != processHostOwnerDetached {
 		return nil, nil
 	}
-	handle, ok := w.owner.Handle.(processIdleHandle)
-	if !ok {
+	var handle processIdleHandle
+	switch owned := w.owner.Handle.(type) {
+	case processIdleHandle:
+		handle = owned
+	case codexIdleHandle:
+		handle = codexSleeper{ctx: ctx, handle: owned}
+	default:
 		return nil, nil
 	}
 	return sleeper, sleeper.watch(ctx, handle, w.binding)
 }
+
+// codexIdleHandle is what the watch needs of a Codex handle.
+type codexIdleHandle interface {
+	IdleNotified(processhost.Binding, int) (processhost.IdleReport, error)
+	StopIfIdle(context.Context, processhost.Binding, int, time.Duration) (processhost.IdleReport, bool, error)
+	Rollout() string
+}
+
+// codexSleeper fits a Codex handle to the watch. Its first look reads no more
+// than what the provider reported; StopIfIdle asks the app-server.
+type codexSleeper struct {
+	ctx    context.Context
+	handle codexIdleHandle
+}
+
+func (c codexSleeper) IdleReport(binding processhost.Binding, held int) (processhost.IdleReport, error) {
+	return c.handle.IdleNotified(binding, held)
+}
+
+func (c codexSleeper) StopIfIdle(binding processhost.Binding, held int, after time.Duration) (processhost.IdleReport, bool, error) {
+	ctx, cancel := context.WithTimeout(c.ctx, codexIdleReadLimit)
+	defer cancel()
+	return c.handle.StopIfIdle(ctx, binding, held, after)
+}
+
+func (c codexSleeper) rollout() string { return c.handle.Rollout() }

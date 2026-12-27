@@ -399,6 +399,14 @@ func (e *codexProcessEndpoint) exchangeForeground(ctx context.Context, conn *net
 		if a != e.authority() {
 			return processhost.ErrStale
 		}
+		// This generation going to sleep is busy by name, not replaced. A
+		// Stop still reaches its owner, before a claim does.
+		if err := e.handle.ValidateAuthority(ctx, a); errors.Is(err, processhost.ErrClaudeGoingToSleep) {
+			if r.Action == "stop" || r.Action == "delete-stop" {
+				return nil
+			}
+			return err
+		}
 		_, err := e.route(ctx)
 		return err
 	}

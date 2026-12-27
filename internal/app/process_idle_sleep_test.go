@@ -218,6 +218,60 @@ func TestProcessIdleWatchKeepsAProviderThatIsNotDueOrCouldNotWake(t *testing.T) 
 	}
 }
 
+// codexSleepHandle is idleSleepHandle with the rollout a Codex one names.
+type codexSleepHandle struct {
+	*idleSleepHandle
+	file *string
+}
+
+func (h codexSleepHandle) rollout() string { return *h.file }
+
+// A Codex conversation is stopped only while its rollout is there, and only for
+// the thread the Agent confirmed.
+func TestProcessIdleWatchKeepsACodexProviderWithoutARollout(t *testing.T) {
+	f := newIdleSleepFixture(t)
+	f.set(5 * time.Minute)
+	agent, _ := f.registry.Agent(f.binding.Agent)
+	pane, _ := processResumePane(f.registry, f.binding.Agent)
+	record := pane.Status.ProcessSession
+	record.Provider, record.SessionID, record.ThreadID = "codex", "", "thread"
+	for i := range f.registry.Panes {
+		if f.registry.Panes[i].Metadata.UID == pane.Metadata.UID {
+			f.registry.Panes[i].Status.ProcessSession = record
+		}
+	}
+	confirmed := &coremetadata.AgentSessionRef{Provider: "codex", ObservedAt: f.now, Codex: &coremetadata.CodexSessionRef{ThreadID: "thread"}}
+	agent.Spec.Provider, agent.Status.SessionRef = "codex", confirmed
+	rollout := ""
+	handle := codexSleepHandle{f.handle, &rollout}
+	w := f.sleeper.watch(context.Background(), handle, f.binding)
+	<-f.waiting
+
+	f.notAsked("no rollout named")
+	rollout = filepath.Join(t.TempDir(), "rollout.jsonl")
+	f.notAsked("rollout not written yet")
+	if err := os.WriteFile(rollout, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := confirmed.Clone()
+	other.Codex.ThreadID = "another-thread"
+	agent.Status.SessionRef = other
+	f.notAsked("another thread")
+	agent.Status.SessionRef = confirmed
+
+	f.handle.stop <- true
+	f.round <- f.now
+	select {
+	case <-f.handle.calls:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a quiet Codex provider that could wake was not stopped")
+	}
+	if !w.join() {
+		t.Fatal("the stop was lost")
+	}
+	w.release()
+}
+
 // A message accepted before the claim stood and one sent right after it are
 // held for the claim in their order. A claim a person made takes the second one
 // the same way.

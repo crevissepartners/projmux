@@ -583,16 +583,24 @@ active-writer (`-32600`) refusal does not create a replacement conversation.
 
 ## Idle sleep
 
-The owner of a detached headless Claude Agent stops its provider once nothing has
-kept it busy for the [configured time](configuration.md#idle-agent-sleep) (`30m`
-unless set; `off` turns it off), then waits for the next input the way
+The owner of a detached headless Claude or Codex Agent stops its provider once
+nothing has kept it busy for the [configured time](configuration.md#idle-agent-sleep)
+(`30m` unless set; `off` turns it off), then waits for the next input the way
 [`agent resume --wait-for-peer`](#waiting-to-resume-on-a-peer-message) does.
 The next peer message, the Agent's own notice, a question answer or an operator
 input wakes the same conversation in a new generation. Any
 [sleep blocker](#reading-its-state), a held message included, keeps the provider
-running. Foreground owners, SDK or embedding consumers that hold the lifetime,
-Codex Agents and tmux Agents are never put to sleep. A sleeping Agent does not
-survive a reboot.
+running. Foreground owners, SDK or embedding consumers that hold the lifetime
+and tmux Agents are never put to sleep. A sleeping Agent does not survive a
+reboot.
+
+A Codex conversation is stopped only when its rollout file exists, which the
+app-server writes with the first turn, so an Agent without a turn keeps running.
+Before the stop the owner asks the app-server for loaded threads, background
+terminals and the goal; a read that fails or a report of work during them keeps
+the provider. A spawned thread that had finished is not loaded again by the
+woken Agent: the model brings it back with `resume_agent`. A goal that is
+paused, or that the app-server marked blocked or complete, stays as it was.
 
 While the provider is being stopped, a sender waits and its message is held until
 the Agent wakes. This includes the Agent's own notice sent from outside its
@@ -635,15 +643,18 @@ and `pane_uid`, plus `disposition: forced-stop` on a `sleep.asleep` whose
 provider had to be killed.
 
 Waking takes several more steps after the provider has the first message. A
-Claude Agent is not stopped when one of them fails: a file or store step is
-retried, and messages still waiting are handed to the ordinary held-message
+failed file or store step is retried. A Claude Agent is not stopped when it keeps
+failing: messages still waiting are handed to the ordinary held-message
 release. The exception is the step that lets the owner show the provider's
 questions and approvals: without it the provider is stopped, the waiting
-messages fail and one notification is pushed. A failed takeover step is
-recorded as `sleep.handover-failed` with the step's name in `disposition`, for
-Codex too, whose takeover still stops the provider on any failed step. A failure
-while the waiting messages are then handed over, or while the release is
-started, gets no record of its own.
+messages fail and one notification is pushed. Codex has no such release, so a
+step that keeps failing stops its provider and one notification is pushed. The
+message it was already given is not sent again; the others stay held until their
+deadline, and [`agent resume --wait-for-peer`](#waiting-to-resume-on-a-peer-message)
+delivers each once. A failed takeover step is recorded as `sleep.handover-failed`
+with the step's name in `disposition`. A failure while the waiting messages are
+then handed over to the ordinary release, or while that release is started, gets
+no record of its own.
 
 ## Waiting to resume on a peer message
 

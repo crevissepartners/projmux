@@ -3,6 +3,8 @@ package processhost
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -261,6 +263,104 @@ func TestCodexIdleReportWhileAnotherReads(t *testing.T) {
 		if len(report.Blockers) != 0 || report.IdleSince.IsZero() {
 			t.Fatalf("report %+v", report)
 		}
+	}
+}
+
+func codexStopIfIdle(t *testing.T, c *CodexHandle, held int, after time.Duration) (IdleReport, bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	report, stopped, err := c.StopIfIdle(ctx, binding(), held, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report, stopped
+}
+
+// A quiet provider is stopped, and input that arrives from then on is refused
+// with nothing written.
+func TestCodexStopIfIdleStopsAQuietProvider(t *testing.T) {
+	c, _, log := codexStart(t, testHost(t, nil), "codex-idle-quiet")
+	authority := codexAuthority(c)
+	if report, stopped := codexStopIfIdle(t, c, 0, 0); !stopped || len(report.Blockers) != 0 {
+		t.Fatalf("stopped=%t report %+v", stopped, report)
+	}
+	err := c.Turn(context.Background(), authority, "op-late", "late")
+	if !errors.Is(err, ErrBusy) && !errors.Is(err, ErrClosed) {
+		t.Fatalf("late input: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.Wait(ctx, binding()); err != nil {
+		t.Fatal(err)
+	}
+	if n := countMethod(codexWire(t, log), "turn/start"); n != 0 {
+		t.Fatalf("written %d times", n)
+	}
+	if _, stopped := codexStopIfIdle(t, c, 0, 0); stopped {
+		t.Fatal("stopped twice")
+	}
+}
+
+// Whatever keeps the provider awake, or makes its report uncertain, leaves it
+// running and taking input.
+func TestCodexStopIfIdleKeepsAProviderThatIsNotIdle(t *testing.T) {
+	for _, tc := range []struct {
+		variant string
+		held    int
+		after   time.Duration
+	}{
+		{variant: "quiet", after: time.Hour},
+		{variant: "quiet", held: 1},
+		{variant: "quiet", held: -1},
+		{variant: "terminal"},
+		{variant: "goal"},
+		{variant: "no-loaded"},
+		{variant: "no-terminals"},
+		{variant: "no-goal"},
+		{variant: "activity"},
+		{variant: "late-activity"},
+	} {
+		t.Run(fmt.Sprintf("%s held=%d after=%s", tc.variant, tc.held, tc.after), func(t *testing.T) {
+			t.Parallel()
+			c, _, _ := codexStart(t, testHost(t, nil), "codex-idle-"+tc.variant)
+			if report, stopped := codexStopIfIdle(t, c, tc.held, tc.after); stopped {
+				t.Fatalf("stopped on %+v", report)
+			}
+			snapshot, err := c.Observe(binding())
+			if err != nil || snapshot.State != "ready" || snapshot.GoingToSleep() {
+				t.Fatal("the provider changed:", snapshot.State, err)
+			}
+		})
+	}
+}
+
+// Input that arrives while the last reads are out waits for them, and is then
+// refused as going to sleep with nothing written.
+func TestCodexStopIfIdleRefusesInputThatWaitedForIt(t *testing.T) {
+	c, _, log := codexStart(t, testHost(t, nil), "codex-idle-slow")
+	authority := codexAuthority(c)
+	stopped := make(chan bool, 1)
+	go func() {
+		_, done, _ := c.StopIfIdle(context.Background(), binding(), 0, 0)
+		stopped <- done
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for countMethod(codexWire(t, log), "thread/goal/get") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the goal was never read")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	err := c.Turn(context.Background(), authority, "op-waiting", "waiting")
+	if !errors.Is(err, ErrClaudeGoingToSleep) || !errors.Is(err, ErrBusy) || strings.Contains(err.Error(), "claude") {
+		t.Fatalf("waiting input: %v", err)
+	}
+	if !<-stopped {
+		t.Fatal("not stopped")
+	}
+	if n := countMethod(codexWire(t, log), "turn/start"); n != 0 {
+		t.Fatalf("written %d times", n)
 	}
 }
 

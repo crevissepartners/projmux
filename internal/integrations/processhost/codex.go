@@ -264,16 +264,33 @@ func (c *codexAdapter) lock(ctx context.Context) error {
 	}
 	select {
 	case c.control <- struct{}{}:
-		if err := ctx.Err(); err != nil {
-			c.unlock()
-			return err
+		err := ctx.Err()
+		if err == nil {
+			err = c.goingToSleep()
 		}
-		return nil
+		if err != nil {
+			c.unlock()
+		}
+		return err
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-c.p.done:
+		if err := c.goingToSleep(); err != nil {
+			return err
+		}
 		return ErrClosed
 	}
+}
+
+// goingToSleep refuses whoever waited for control while StopIfIdle held it: the
+// stopped provider may be gone before the waiter looks.
+func (c *codexAdapter) goingToSleep() error {
+	c.p.mu.Lock()
+	defer c.p.mu.Unlock()
+	if c.p.sleeping {
+		return errCodexGoingToSleep
+	}
+	return nil
 }
 func (c *codexAdapter) unlock() { <-c.control }
 func (c *codexAdapter) initialize(ctx context.Context) error {
