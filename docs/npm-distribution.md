@@ -18,6 +18,12 @@ Each platform package also carries `THIRD_PARTY_NOTICES`, the license notices
 of the Go runtime and the Go modules its binary links. The root package has no
 binary and no notices.
 
+The two Linux packages also carry `bin/projmux-idle-helper`, the program behind
+the [experimental small idle helper](configuration.md#experimental-small-idle-helper-for-claude),
+and `THIRD_PARTY_NOTICES.idle-helper`, the notices of what it links. Both come
+from the release archives, so a package staged without `--release-dir` has the
+notices and not the program.
+
 The shim sets `PROJMUX_INSTALLER=npm` before executing the real binary so
 `projmux update status` and the Settings About screen can present
 npm-specific guidance. npm is only an update/install source label here; the

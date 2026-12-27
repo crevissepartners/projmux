@@ -843,6 +843,7 @@ func TestUpdateApplyDryRunForGitHubRelease(t *testing.T) {
 	for _, want := range []string{
 		"would fetch: https://example.invalid/latest",
 		"would download: projmux_latest_linux_amd64.tar.gz",
+		"would replace: /home/me/bin/projmux-idle-helper (experimental; when the archive has one)",
 		"would replace: /home/me/bin/projmux (atomic via temp file)",
 		"would run before replacement: /home/me/bin/projmux config apply --bin /home/me/bin/projmux --socket projmux",
 		"would run: /home/me/bin/projmux config apply",
@@ -859,9 +860,21 @@ func TestUpdateApplyRunsGitHubReleaseReplacement(t *testing.T) {
 	tests := []struct {
 		name              string
 		args              []string
+		idleHelper        string
 		wantCommands      func(string) []string
 		wantExplicitApply bool
 	}{
+		{
+			name:       "an idle helper in the archive goes beside projmux",
+			args:       []string{"apply"},
+			idleHelper: "new helper\n",
+			wantCommands: func(target string) []string {
+				return []string{
+					target + " config apply --bin " + target + " --socket projmux",
+					target + " config apply",
+				}
+			},
+		},
 		{
 			name: "normal pre-converges and post-verifies",
 			args: []string{"apply"},
@@ -898,7 +911,11 @@ func TestUpdateApplyRunsGitHubReleaseReplacement(t *testing.T) {
 			}
 			cmd.Executable = func() (string, error) { return target, nil }
 			assetURL := "https://github.com/crevissepartners/projmux/releases/download/v0.4.2/projmux_0.4.2_linux_amd64.tar.gz"
-			archive := testReleaseArchive(t, "new\n")
+			entries := []testTarEntry{{name: "projmux_0.4.2_linux_amd64/projmux", data: []byte("new\n")}}
+			if tc.idleHelper != "" {
+				entries = append(entries, testTarEntry{name: "projmux_0.4.2_linux_amd64/projmux-idle-helper", data: []byte(tc.idleHelper)})
+			}
+			archive := testTarArchive(t, entries)
 			cmd.Client = &http.Client{Transport: updateRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				switch req.URL.String() {
 				case cmd.APIURL:
@@ -935,6 +952,10 @@ func TestUpdateApplyRunsGitHubReleaseReplacement(t *testing.T) {
 			}
 			if string(got) != "new\n" {
 				t.Fatalf("target content = %q, want new binary", got)
+			}
+			helper, err := os.ReadFile(filepath.Join(filepath.Dir(target), "projmux-idle-helper"))
+			if string(helper) != tc.idleHelper || (err != nil) != (tc.idleHelper == "") {
+				t.Fatalf("idle helper = %q, %v, want %q", helper, err, tc.idleHelper)
 			}
 			want := tc.wantCommands(target)
 			if !slices.Equal(ran, want) {
@@ -1320,6 +1341,17 @@ func TestExtractProjmuxBinaryRemovesOutputAfterLateArchiveFailure(t *testing.T) 
 			},
 			want: "multiple projmux binaries",
 		},
+		{
+			name: "duplicate idle helper",
+			archive: func(t *testing.T) []byte {
+				return testTarArchive(t, []testTarEntry{
+					{name: "first/projmux", data: []byte("one")},
+					{name: "first/projmux-idle-helper", data: []byte("one")},
+					{name: "second/projmux-idle-helper", data: []byte("two")},
+				})
+			},
+			want: "multiple projmux-idle-helper binaries",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1330,8 +1362,10 @@ func TestExtractProjmuxBinaryRemovesOutputAfterLateArchiveFailure(t *testing.T) 
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("extractProjmuxBinaryWithLimits() error = %v, want %q", err, tc.want)
 			}
-			if _, statErr := os.Stat(dst); !errors.Is(statErr, os.ErrNotExist) {
-				t.Fatalf("extracted destination stat error = %v, want not exist", statErr)
+			for _, path := range []string{dst, idleHelperBeside(dst)} {
+				if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("extracted destination stat error = %v, want not exist", statErr)
+				}
 			}
 		})
 	}

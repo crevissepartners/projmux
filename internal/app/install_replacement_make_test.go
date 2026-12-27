@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// Execute the real install recipe with an inert executable. The build is marked
-// old, every command only writes its argv, and publication is inside TempDir:
+// Execute the real install recipe with an inert executable. Both builds are
+// marked old, every command only writes its argv, and publication is inside TempDir:
 // no tmux, broker, shared binary, or user config is reached.
 func TestMakeInstallPropagatesReplacementFailureAfterResidue(t *testing.T) {
 	t.Parallel()
@@ -50,7 +50,7 @@ esac
 			if err := os.WriteFile(fixture, []byte(body), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command(makePath, "--no-print-directory", "-f", makefile, "-o", "build", "install", // #nosec G204 -- make and fixture arguments are this test's own.
+			cmd := exec.Command(makePath, "--no-print-directory", "-f", makefile, "-o", "build", "-o", "idle-helper", "install", // #nosec G204 -- make and fixture arguments are this test's own.
 				"GO=true", "PROJMUX_BIN="+fixture, "INSTALL_DIR="+filepath.Dir(installed))
 			cmd.Dir = root
 			cmd.Env = append(os.Environ(),
