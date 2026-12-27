@@ -46,7 +46,7 @@ build:
 	  $(GO) build $$vcs_flag -o $(PROJMUX_BIN) ./cmd/projmux
 	@echo ">> built $(PROJMUX_BIN)"
 
-install: build
+install: build idle-helper
 	@mkdir -p $(INSTALL_DIR)
 	@echo ">> checking live process owners before binary publication..."
 	@$(PROJMUX_BIN) internal install-preflight || { \
@@ -58,6 +58,7 @@ install: build
 	  echo "install pre-publication convergence failed; binary publication not started; recovery: run \`projmux config apply --socket $(PROJMUX_INSTALL_SOCKET)\`" >&2; \
 	  exit 1; \
 	}
+	@scripts/idle-helper.sh install "$(IDLE_HELPER_BIN)" "$(INSTALL_DIR)"
 	@tmpfile="$(INSTALL_BIN).tmp.$$$$"; \
 	  cp $(PROJMUX_BIN) "$$tmpfile" && \
 	  chmod 0755 "$$tmpfile" && \
