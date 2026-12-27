@@ -467,5 +467,5 @@ Audit operation:
   strings, and locale policy, and CI runs them. To reproduce a failure, run only
   the failed test:
   `GOCACHE=/tmp/projmux-go-cache go test -run '^TestName$' ./internal/i18n`.
-- Before pushing, run the [Local checks](../AGENTS.md#commands). CI runs the
+- Before pushing, run the [Local checks](../AGENTS.md#every-change). CI runs the
   full unit, integration, and e2e suites on every pull request.

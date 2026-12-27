@@ -82,13 +82,6 @@ func sectionTablePaths(t *testing.T, file, doc, heading string, column int) []st
 	return paths
 }
 
-// repoMapPaths returns the backticked paths in the first column of the
-// AGENTS.md "## Repo map" table.
-func repoMapPaths(t *testing.T, agents string) []string {
-	t.Helper()
-	return sectionTablePaths(t, "AGENTS.md", agents, "Repo map", 1)
-}
-
 // layersPaths returns the backticked paths in the second column of the
 // docs/architecture.md "## Layers" table, the column after the layer name.
 func layersPaths(t *testing.T, architecture string) []string {
@@ -188,7 +181,6 @@ func repoMapProblems(t *testing.T, root string) []string {
 		also  []string // required beyond the top-level internal/ directories
 	}
 	maps := []repoMap{
-		{file: "AGENTS.md", paths: repoMapPaths(t, readRepoFile(t, root, "AGENTS.md"))},
 		{file: "docs/repo-layout.md", paths: layoutTreePaths(t, readRepoFile(t, root, "docs/repo-layout.md"))},
 		{file: "docs/architecture.md", paths: layersPaths(t, readRepoFile(t, root, "docs/architecture.md")), also: []string{layersEntrypoint}},
 	}
@@ -228,9 +220,9 @@ func repoMapProblems(t *testing.T, root string) []string {
 	return problems
 }
 
-// TestRepoMapsListEveryTopLevelInternalDirectory holds the AGENTS.md repo map,
-// the docs/repo-layout.md tree, and the docs/architecture.md layer table to the
-// tree on disk: each must name every top-level internal/ directory, directly or
+// TestRepoMapsListEveryTopLevelInternalDirectory holds the
+// docs/repo-layout.md tree and the docs/architecture.md layer table to the tree
+// on disk: each must name every top-level internal/ directory, directly or
 // through the optional extra map, the layer table must also place cmd/projmux,
 // and every path any of them lists must exist.
 func TestRepoMapsListEveryTopLevelInternalDirectory(t *testing.T) {
@@ -247,7 +239,6 @@ func TestRepoMapsListEveryTopLevelInternalDirectory(t *testing.T) {
 func TestRepoMapsCountTheOptionalExtraMap(t *testing.T) {
 	t.Parallel()
 	const (
-		agents = "# Agent Guide\n\n## Repo map\n| Path | Purpose |\n| --- | --- |\n| `internal/app` | App. |\n\n## Workflow\n"
 		layout = "# Repository Layout\n\n## Current layout\n\n```text\nprojmux/\n  internal/\n    app/\n```\n"
 		layers = "# Architecture\n\n## Layers\n\n| Layer | Path | Responsibility |\n| --- | --- | --- |\n| Entry | `cmd/projmux` | Entry. |\n| Application | `internal/app` | App. |\n\n## Non-goals\n"
 	)
@@ -265,7 +256,7 @@ func TestRepoMapsCountTheOptionalExtraMap(t *testing.T) {
 		if architecture == "" {
 			architecture = layers
 		}
-		files := map[string]string{"AGENTS.md": agents, "docs/repo-layout.md": layout, "docs/architecture.md": architecture}
+		files := map[string]string{"docs/repo-layout.md": layout, "docs/architecture.md": architecture}
 		if extraMap != "" {
 			files[extraMapPath] = extraMap
 		}
@@ -288,7 +279,6 @@ func TestRepoMapsCountTheOptionalExtraMap(t *testing.T) {
 			name:     "no extra map, unlisted directory",
 			extraDir: "internal/extra",
 			want: []string{
-				"AGENTS.md does not list these top-level internal/ directories; add each one: internal/extra",
 				"docs/repo-layout.md does not list these top-level internal/ directories; add each one: internal/extra",
 				"docs/architecture.md does not list these top-level internal/ directories; add each one: internal/extra",
 			},

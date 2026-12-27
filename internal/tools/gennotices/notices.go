@@ -19,8 +19,9 @@ import (
 // command is the package whose dependencies are what the binary links.
 const command = "./cmd/projmux"
 
-// platforms are the supported build targets (AGENTS.md, Compatibility). A
-// module any of them links is listed, so one file serves every binary.
+// platforms are the supported build targets (docs/install.md, Supported
+// platforms). A module any of them links is listed, so one file serves every
+// binary.
 var platforms = [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "amd64"}, {"darwin", "arm64"}}
 
 // part is one thing the binary is made of, as the notices name it.
