@@ -687,19 +687,20 @@ class ProcessCLIBudgetRunnerContractTest(unittest.TestCase):
                     error = exc
             return calls, output.getvalue(), summary.read_text() if summary.exists() else "", error
 
-    def test_dynamic_inventory_runs_in_two_sequential_disjoint_budgets(self):
+    def test_dynamic_inventory_runs_in_three_sequential_disjoint_budgets(self):
         calls, output, summary, error = self.exercise()
         self.assertIsNone(error)
-        self.assertEqual([c[0] for c in calls], ["build", "build", "compile", "test", "test"])
+        self.assertEqual([c[0] for c in calls], ["build", "build", "compile", "test", "test", "test"])
         self.assertEqual([c[1] for c in calls if c[0] == "test"],
-                         [["TestFixture0", "TestFixture2", "TestFixture4", "TestFixture6"],
-                          ["TestFixture1", "TestFixture3", "TestFixture5"]])
+                         [["TestFixture0", "TestFixture3", "TestFixture6"],
+                          ["TestFixture1", "TestFixture4"],
+                          ["TestFixture2", "TestFixture5"]])
         report = json.loads(output.split("process CLI summary: ")[1])
         self.assertEqual(report["selected"], 7)
         self.assertEqual(report["passed"], 7)
         for field in ("skip", "fail", "missing", "duplicate", "unexpected", "missing_run"):
             self.assertEqual(report[field], [])
-        self.assertEqual(len(report["batches"]), 2)
+        self.assertEqual(len(report["batches"]), 3)
         for batch in report["batches"]:
             self.assertEqual(batch["limit_seconds"], 420)
             self.assertEqual(batch["test_command_seconds"], 10)
@@ -724,7 +725,7 @@ class ProcessCLIBudgetRunnerContractTest(unittest.TestCase):
             with self.subTest(name=name):
                 calls, output, summary, error = self.exercise(mutation)
                 self.assertIsInstance(error, ValueError)
-                self.assertEqual(len([c for c in calls if c[0] == "test"]), 2)
+                self.assertEqual(len([c for c in calls if c[0] == "test"]), 3)
                 self.assertIn("FAIL", summary)
 
     def test_outer_timeout_preserves_partial_evidence_and_runs_other_batch(self):
@@ -735,7 +736,7 @@ class ProcessCLIBudgetRunnerContractTest(unittest.TestCase):
             raise subprocess.TimeoutExpired(command, 480, output=partial.encode(), stderr=sentinel)
         calls, output, summary, error = self.exercise(expire, seconds=480)
         self.assertIsInstance(error, subprocess.TimeoutExpired)
-        self.assertEqual(len([c for c in calls if c[0] == "test"]), 2)
+        self.assertEqual(len([c for c in calls if c[0] == "test"]), 3)
         self.assertNotIn(sentinel, output + summary)
         evidence = json.loads(output.split("process CLI timeout evidence: ")[1])
         self.assertEqual(evidence["batch"], 1)
@@ -942,7 +943,7 @@ class CIWorkflowContractTest(unittest.TestCase):
         job = workflow_job(workflow, "process-host-cli")
         self.assertIn("    name: Process Host CLI Tests", job)
         self.assertIn("    runs-on: ubuntu-latest", job)
-        self.assertIn("    timeout-minutes: 30", job)
+        self.assertIn("    timeout-minutes: 40", job)
         self.assertIn("go-version-file: go.mod", job)
         self.assertNotIn("continue-on-error:", job)
         self.assertNotRegex(job, r"(?m)^\s+if:")
