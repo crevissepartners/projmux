@@ -13,7 +13,7 @@ package app
 // resp, and verdict. Its stdin closing ends the worker.
 //
 // A worker can end at any instruction. What it leaves is settled by what it had
-// sent: a request with no mark wrote nothing and may be refused, a marked one
+// sent: a worker that was never ready took no request, a request with no mark wrote nothing and may be refused, a marked one
 // has an unknown outcome, and an undo is the host message that ends a
 // reservation the worker still held.
 
@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
@@ -109,9 +110,9 @@ type claudeRelayFrame struct {
 type claudeRelayWorker struct {
 	served  *claudeServedRegistration
 	handler *claudeCoordinationHandler
-	// unresolved is why the registration's own route could not be read, and
-	// then no request is current.
-	unresolved error
+	// over is the proof, found as the worker started, that the registration has
+	// ended. No request is current then.
+	over error
 	// exit ends the process. It does not return.
 	exit func(int)
 
@@ -151,11 +152,11 @@ func serveClaudeRelay(in io.Reader, out io.Writer, holder int, handoffRoute func
 		return errors.New("claude endpoint worker state is malformed")
 	}
 	w := &claudeRelayWorker{exit: exit, out: json.NewEncoder(out), waiting: make(map[uint64]chan claudeRelayFrame)}
-	w.send(claudeRelayFrame{T: "ready"})
 	if err := w.build(handoff, handoffRoute); err != nil {
 		return err
 	}
 	w.handler.hub.restore(state, first.Unknown)
+	w.send(claudeRelayFrame{T: "ready"})
 	for {
 		frame, err := read()
 		if errors.Is(err, io.EOF) {
@@ -181,7 +182,9 @@ func serveClaudeRelay(in io.Reader, out io.Writer, holder int, handoffRoute func
 	}
 }
 
-// build makes what serveClaudeRegistration makes, without its sockets.
+// build makes what serveClaudeRegistration makes, without its sockets. It fails
+// when nothing says whether the registration is current: the next worker looks
+// again, where this one would refuse every request it is kept for.
 func (w *claudeRelayWorker) build(handoff claudeRelayHandoff, handoffRoute func(diagnostics.ClaudeHandoffRouteRecord)) error {
 	bootstrap := handoff.Bootstrap
 	broker, err := newLiveClaudeDialogueBroker(bootstrap.RegistryPath)
@@ -194,12 +197,20 @@ func (w *claudeRelayWorker) build(handoff claudeRelayHandoff, handoffRoute func(
 		providerIdentity: handoff.ProviderIdentity, resolveRoute: processClaudeRouteResolver(bootstrap.RegistryPath, *bootstrap.ProcessProof)}
 	broker.resolveRoute = w.served.resolveRoute
 	broker.handoffRoute = handoffRoute
-	w.unresolved = w.resolve()
+	if err := w.resolve(); err != nil {
+		if claudeRegistrationEvidence(err) == "" {
+			err = w.served.identityState()
+		}
+		if claudeRegistrationEvidence(err) == "" {
+			return errors.New("claude endpoint worker cannot judge its registration")
+		}
+		w.over = err
+	}
 	poster := w.served.processPoster()
 	poster.ask = w.askHost
 	poster.native = claudeRelayNativePoster{claudeProviderPoster: poster.native, worker: w, poster: poster}
 	w.handler = &claudeCoordinationHandler{hub: newClaudeCoordinationHub(), route: w.served.route, broker: claudeRelayBroker{broker, w}, poster: poster,
-		current: func() bool { return w.unresolved == nil && w.served.current() }}
+		current: func() bool { return w.over == nil && w.served.current() }}
 	return nil
 }
 
@@ -268,7 +279,7 @@ func (w *claudeRelayWorker) request(frame claudeRelayFrame) {
 func (w *claudeRelayWorker) judge() {
 	err := w.served.identityState()
 	if claudeRegistrationEvidence(err) == "" {
-		later := w.unresolved
+		later := w.over
 		if later == nil {
 			later = w.served.registryState(w.served.store.LoadDegradedReadOnlyReused)
 		}
@@ -389,6 +400,19 @@ func runClaudeEndpointFinalize(args []string, recorder *diagnostics.ClaudeRegist
 	return finalizeClaudeRelay(os.Stdin, os.Getpid(), recorder)
 }
 
+// removeClaudeRelayLease removes the very socket the helper bound, whatever its
+// permissions are by now, and never one that replaced it.
+func removeClaudeRelayLease(path string, owned claudeSocketIdentity) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return
+	}
+	// #nosec G115 -- the widths of one platform's stat fields differ from another's.
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok && uint64(stat.Dev) == owned.Device && stat.Ino == owned.Inode {
+		_ = os.Remove(path)
+	}
+}
+
 func finalizeClaudeRelay(in io.Reader, holder int, recorder *diagnostics.ClaudeRegistrationRecorder) error {
 	started := time.Now()
 	var end claudeRelayEnd
@@ -402,9 +426,7 @@ func finalizeClaudeRelay(in io.Reader, holder int, recorder *diagnostics.ClaudeR
 	_ = localipc.RemoveOwnedSocket(handoff.CoordinationPath, handoff.CoordinationIdentity)
 	_ = registerClaudeProcessHelper(handoff.Bootstrap, "clear")
 	_ = os.Remove(handoff.LeasePath + ".json")
-	if observed, err := claudeadapter.InspectSocket(handoff.LeasePath); err == nil && observed == handoff.LeaseIdentity {
-		_ = os.Remove(handoff.LeasePath)
-	}
+	removeClaudeRelayLease(handoff.LeasePath, handoff.LeaseIdentity)
 	_ = os.Remove(filepath.Dir(handoff.LeasePath))
 	recorder.Record(diagnostics.ClaudeRegistrationRecord{Source: diagnostics.ClaudeRegistrationSourceHelper,
 		Reason: diagnostics.ClaudeRegistrationEndedNotCurrent, Evidence: end.Evidence, Duration: time.Since(started),

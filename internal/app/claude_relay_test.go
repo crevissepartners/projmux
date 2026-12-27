@@ -190,6 +190,9 @@ func (f *claudeRelayFixture) worker(t *testing.T, state string, unknown []string
 	}()
 	t.Cleanup(h.cut)
 	h.send(claudeRelayFrame{T: "init", Data: f.data(t), State: state, Unknown: unknown})
+	if stop == "ready" {
+		return h
+	}
 	if frame := h.next(); frame.T != "ready" {
 		t.Fatalf("first frame = %+v", frame)
 	}
@@ -410,7 +413,11 @@ func TestClaudeRelayWorkerJudges(t *testing.T) {
 			}
 			test.change(f)
 			// A worker that saw the registration current, and one that did not.
-			for _, h := range []*claudeRelayHolder{running, f.worker(t, "", nil, "")} {
+			workers := []*claudeRelayHolder{running}
+			if test.verdict != claudeRelayVerdictUnknown {
+				workers = append(workers, f.worker(t, "", nil, ""))
+			}
+			for _, h := range workers {
 				h.send(claudeRelayFrame{T: "judge"})
 				if got := h.next(); got.T != "verdict" || got.Verdict != test.verdict || got.Evidence != test.evidence {
 					t.Fatalf("verdict = %+v, want %s %s", got, test.verdict, test.evidence)
@@ -422,6 +429,31 @@ func TestClaudeRelayWorkerJudges(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A worker that cannot read the registration takes no request, so that the next
+// one can deliver it once the registration is readable again.
+func TestClaudeRelayWorkerEndsWhenItCannotJudge(t *testing.T) {
+	t.Parallel()
+	f := newClaudeRelayFixture(t)
+	path := f.handoff.Bootstrap.RegistryPath
+	registry, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unread := f.worker(t, "", nil, "ready")
+	if data, err := io.ReadAll(unread.frames); err != nil || len(data) != 0 || <-unread.ended == nil {
+		t.Fatalf("a worker that cannot judge said %q, %v", data, err)
+	}
+	if err := os.WriteFile(path, registry, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.worker(t, "", nil, "").exchange(f.submit(t, "message-1")); got.Kind != "delivered" {
+		t.Fatalf("after the registry is readable again = %+v", got)
 	}
 }
 
@@ -464,10 +496,23 @@ func TestClaudeRelayRefusesAnotherHandoff(t *testing.T) {
 	}
 }
 
-// Finalize clears the registration and removes what the helper left.
+// Finalize clears the registration and removes what the helper left, also when
+// the lease's own permissions are what ended it.
 func TestClaudeRelayFinalizeEndsTheRegistration(t *testing.T) {
 	t.Parallel()
+	for name, mode := range map[string]os.FileMode{"as bound": 0o600, "opened to others": 0o640} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			testClaudeRelayFinalize(t, mode)
+		})
+	}
+}
+
+func testClaudeRelayFinalize(t *testing.T, mode os.FileMode) {
 	f := newClaudeRelayFixture(t, true)
+	if err := os.Chmod(f.handoff.LeasePath, mode); err != nil {
+		t.Fatal(err)
+	}
 	receipt := f.handoff.LeasePath + ".json"
 	if err := writeClaudeLeaseOwner(receipt, f.handoff.Bootstrap, f.handoff.CoordinationIdentity); err != nil {
 		t.Fatal(err)
