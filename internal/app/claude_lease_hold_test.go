@@ -13,6 +13,13 @@ import (
 	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 )
 
+// leaseTestWatch only stops a test that would otherwise hang; no assertion
+// depends on how fast the runner is. leaseTestLongHold outlasts every test.
+const (
+	leaseTestWatch    = 10 * time.Second
+	leaseTestLongHold = 5 * time.Minute
+)
+
 // servedLease is one serial accept loop over the helper's own serving step.
 type servedLease struct {
 	path   string
@@ -20,7 +27,7 @@ type servedLease struct {
 	served chan struct{} // one per returned serving step
 }
 
-func servedLeaseFixture(t *testing.T, current bool) servedLease {
+func servedLeaseFixture(t *testing.T, current bool, hold time.Duration) servedLease {
 	t.Helper()
 	// A short root keeps the address inside Darwin's sun_path.
 	dir, err := os.MkdirTemp("/tmp", "pmx-lh-")
@@ -28,7 +35,7 @@ func servedLeaseFixture(t *testing.T, current bool) servedLease {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	f := servedLease{path: filepath.Join(dir, "lease.sock"), holds: &claudeLeaseHolds{}, served: make(chan struct{}, 4*claudeLeaseHoldLimit)}
+	f := servedLease{path: filepath.Join(dir, "lease.sock"), holds: &claudeLeaseHolds{timeout: hold}, served: make(chan struct{}, 4*claudeLeaseHoldLimit)}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: f.path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +60,7 @@ func servedLeaseFixture(t *testing.T, current bool) servedLease {
 	return f
 }
 
-// ask dials and reads the readiness byte within the client's own bound.
+// ask dials and reads the readiness byte.
 func (f servedLease) ask(t *testing.T) net.Conn {
 	t.Helper()
 	connection, err := net.Dial("unix", f.path)
@@ -61,7 +68,7 @@ func (f servedLease) ask(t *testing.T) net.Conn {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = connection.Close() })
-	_ = connection.SetReadDeadline(time.Now().Add(claudeadapter.LeaseReadinessReadTimeout))
+	_ = connection.SetReadDeadline(time.Now().Add(leaseTestWatch))
 	var ready [1]byte
 	if _, err := io.ReadFull(connection, ready[:]); err != nil || ready[0] != 1 {
 		t.Fatalf("readiness byte=%v err=%v", ready, err)
@@ -79,9 +86,9 @@ func assertHeld(t *testing.T, connection net.Conn) {
 	}
 }
 
-func assertClosedWithin(t *testing.T, connection net.Conn, bound time.Duration) {
+func assertHelperClosed(t *testing.T, connection net.Conn) {
 	t.Helper()
-	_ = connection.SetReadDeadline(time.Now().Add(bound))
+	_ = connection.SetReadDeadline(time.Now().Add(leaseTestWatch))
 	if rest, err := io.ReadAll(connection); err != nil || len(rest) != 0 {
 		t.Fatalf("rest=%v err=%v, want the close", rest, err)
 	}
@@ -91,7 +98,7 @@ func assertClosedWithin(t *testing.T, connection net.Conn, bound time.Duration) 
 // peer once it has closed, so the helper must still hold the connection then.
 func TestClaudeProcessLeaseHelperHoldsUntilTheAskerHasLooked(t *testing.T) {
 	t.Parallel()
-	f := servedLeaseFixture(t, true)
+	f := servedLeaseFixture(t, true, leaseTestLongHold)
 	self, _, err := claudeadapter.Process(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +108,7 @@ func TestClaudeProcessLeaseHelperHoldsUntilTheAskerHasLooked(t *testing.T) {
 		lookups++
 		select {
 		case <-f.served:
-		case <-time.After(5 * time.Second):
+		case <-time.After(leaseTestWatch):
 			t.Error("the helper did not finish serving while the asker was connected")
 		}
 		return claudeadapter.PeerProcess(conn)
@@ -111,36 +118,38 @@ func TestClaudeProcessLeaseHelperHoldsUntilTheAskerHasLooked(t *testing.T) {
 	}
 	defer connection.Close()
 	var ready [1]byte
-	_ = connection.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_ = connection.SetReadDeadline(time.Now().Add(leaseTestWatch))
 	if _, err := io.ReadFull(connection, ready[:]); err != nil || ready[0] != 1 {
 		t.Fatalf("readiness byte=%v err=%v", ready, err)
 	}
 	assertHeld(t, connection)
 }
 
-// Askers that keep their connection, as one does through its coordination
-// check, delay no later answer and are all held at once.
+// An asker that keeps its connection, as one does through its coordination
+// check, delays no later answer: the next one arrives while the first is held.
 func TestClaudeProcessLeaseHoldDelaysNoOtherAsker(t *testing.T) {
 	t.Parallel()
-	f := servedLeaseFixture(t, true)
+	f := servedLeaseFixture(t, true, leaseTestLongHold)
 	first := f.ask(t)
 	second := f.ask(t)
 	assertHeld(t, first)
 	assertHeld(t, second)
 }
 
-// An asker that never closes is held for a bounded time, and only a bounded
-// number are held: the oldest makes room. The helper's end closes the rest.
-func TestClaudeProcessLeaseHoldEnds(t *testing.T) {
+// Only a bounded number are held: the oldest makes room. The helper's end
+// closes the rest without waiting for their holds.
+func TestClaudeProcessLeaseHoldsAreLimited(t *testing.T) {
 	t.Parallel()
-	f := servedLeaseFixture(t, true)
+	f := servedLeaseFixture(t, true, leaseTestLongHold)
 	oldest := f.ask(t)
-	for range claudeLeaseHoldLimit - 1 {
+	second := f.ask(t)
+	for range claudeLeaseHoldLimit - 2 {
 		f.ask(t)
 	}
 	assertHeld(t, oldest)
 	newest := f.ask(t)
-	assertClosedWithin(t, oldest, time.Second)
+	assertHelperClosed(t, oldest)
+	assertHeld(t, second)
 	assertHeld(t, newest)
 	for range claudeLeaseHoldLimit + 1 {
 		<-f.served
@@ -148,31 +157,40 @@ func TestClaudeProcessLeaseHoldEnds(t *testing.T) {
 	f.holds.mu.Lock()
 	held := len(f.holds.held)
 	f.holds.mu.Unlock()
-	if held > claudeLeaseHoldLimit {
-		t.Fatalf("held = %d, want at most %d", held, claudeLeaseHoldLimit)
+	if held != claudeLeaseHoldLimit {
+		t.Fatalf("held = %d, want %d", held, claudeLeaseHoldLimit)
 	}
-	assertClosedWithin(t, newest, claudeLeaseHoldTimeout+5*time.Second)
 
-	last := f.ask(t)
-	<-f.served
-	ending := time.Now()
-	f.holds.end()
-	if took := time.Since(ending); took >= claudeLeaseHoldTimeout {
-		t.Fatalf("end waited %s for a hold", took)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		f.holds.end()
+	}()
+	select {
+	case <-ended:
+	case <-time.After(leaseTestWatch):
+		t.Fatal("end waited for a hold")
 	}
-	assertClosedWithin(t, last, time.Second)
+	assertHelperClosed(t, newest)
+}
+
+// An asker that never closes is let go at the time bound.
+func TestClaudeProcessLeaseHoldExpires(t *testing.T) {
+	t.Parallel()
+	f := servedLeaseFixture(t, true, 100*time.Millisecond)
+	assertHelperClosed(t, f.ask(t))
 }
 
 // A helper that is not current closes without a byte and holds nothing.
 func TestClaudeProcessLeaseNotCurrentClosesAtOnce(t *testing.T) {
 	t.Parallel()
-	f := servedLeaseFixture(t, false)
+	f := servedLeaseFixture(t, false, leaseTestLongHold)
 	connection, err := net.Dial("unix", f.path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer connection.Close()
-	assertClosedWithin(t, connection, time.Second)
+	assertHelperClosed(t, connection)
 	<-f.served
 	f.holds.mu.Lock()
 	defer f.holds.mu.Unlock()

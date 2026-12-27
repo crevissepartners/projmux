@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -1000,6 +1001,7 @@ const (
 // loop, so holding one delays neither the next answer nor the helper's own
 // checks.
 type claudeLeaseHolds struct {
+	timeout time.Duration // of one hold; zero is claudeLeaseHoldTimeout
 	mu      sync.Mutex
 	held    []*net.UnixConn // oldest first
 	waiting sync.WaitGroup
@@ -1043,7 +1045,7 @@ func (h *claudeLeaseHolds) hold(connection *net.UnixConn) {
 		h.held = h.held[1:]
 	}
 	h.held = append(h.held, connection)
-	_ = connection.SetReadDeadline(time.Now().Add(claudeLeaseHoldTimeout))
+	_ = connection.SetReadDeadline(time.Now().Add(cmp.Or(h.timeout, claudeLeaseHoldTimeout)))
 	h.waiting.Go(func() {
 		// An asker sends nothing: this returns at its close or at the bound.
 		var unused [1]byte
