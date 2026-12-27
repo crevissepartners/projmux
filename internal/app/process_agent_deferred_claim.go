@@ -7,6 +7,7 @@ import (
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"os"
 	"sync"
+	"time"
 
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -32,6 +33,10 @@ type deferredProcessClaim struct {
 	// slept marks, in memory only, a claim an idle owner put itself to sleep
 	// behind: it also holds late records of its retired route.
 	slept bool
+	// carryWait is how long an owner waits before it first tries again to
+	// address the holds of a stopped wake; zero is the product's wait. Only a
+	// test shortens it.
+	carryWait time.Duration
 	// fault fails one handover step in a test; it is nil in the product.
 	fault func(step string) error
 }

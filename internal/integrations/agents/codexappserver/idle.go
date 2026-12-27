@@ -103,10 +103,22 @@ func (c *Client) ThreadPermissions() (sandbox, approval string) {
 	return c.sandbox, c.approval
 }
 
+// ThreadRollout returns the file a thread/start or thread/resume answer named as
+// the thread's rollout, empty when none did. The app-server writes it with the
+// thread's first turn, and a thread cannot be resumed without it.
+func (c *Client) ThreadRollout() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rollout
+}
+
 func (c *Client) rememberThreadPermissions(result threadResult) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sandbox, c.approval = CanonicalSetting(result.Sandbox), CanonicalSetting(result.ApprovalPolicy)
+	if result.Thread.Path != "" {
+		c.rollout = result.Thread.Path
+	}
 }
 
 // CanonicalSetting spells a thread setting of the wire in one form, so that two

@@ -29,15 +29,18 @@ type transitionSend struct {
 	sourceRoutes int
 }
 
-func newTransitionSend(t *testing.T) *transitionSend {
+// sleepingProviders are the providers whose Agents are put to sleep.
+var sleepingProviders = []string{"claude", "codex"}
+
+func newTransitionSend(t *testing.T, provider string) *transitionSend {
 	t.Helper()
 	f := &transitionSend{claimFrom: 2, sourceRoutes: 2}
 	for _, uid := range []string{"agent-source", "agent-original", "agent-new"} {
 		a := metadata.Agent{Metadata: metadata.ObjectMeta{UID: uid, Name: uid}}
-		a.Spec.Provider = "claude"
+		a.Spec.Provider = provider
 		p := metadata.Pane{Metadata: metadata.ObjectMeta{UID: "pane-" + uid, OwnerRef: &metadata.OwnerRef{Kind: metadata.KindAgent, UID: uid}}}
 		p.Spec.Runtime.Kind = metadata.RuntimeProcess
-		p.Status.ProcessSession = &metadata.ProcessSessionRecord{Provider: "claude"}
+		p.Status.ProcessSession = &metadata.ProcessSessionRecord{Provider: provider}
 		f.registry.Agents = append(f.registry.Agents, a)
 		f.registry.Panes = append(f.registry.Panes, p)
 	}
@@ -96,15 +99,23 @@ func (f *transitionSend) send(source, target string) error {
 }
 
 func TestSendJudgesTheSameAgentsAgainAfterATransition(t *testing.T) {
-	f := newTransitionSend(t)
-	if err := f.send("uid:agent-source", "recipient"); err != nil || strings.Join(f.judged, ",") != "agent-original,agent-original" {
-		t.Fatalf("judged %v, err %v", f.judged, err)
-	}
-	// The sender's own route is judged again after the wait.
-	f = newTransitionSend(t)
-	f.sourceRoutes = 1
-	if err := f.send("uid:agent-source", "recipient"); err == nil || !strings.Contains(err.Error(), "source route gone") || len(f.judged) != 1 {
-		t.Fatalf("judged %v, err %v", f.judged, err)
+	for _, provider := range sleepingProviders {
+		f := newTransitionSend(t, provider)
+		if err := f.send("uid:agent-source", "recipient"); err != nil || strings.Join(f.judged, ",") != "agent-original,agent-original" {
+			t.Fatalf("%s: judged %v, err %v", provider, f.judged, err)
+		}
+		// The sender's own route is judged again after the wait.
+		f = newTransitionSend(t, provider)
+		f.sourceRoutes = 1
+		if err := f.send("uid:agent-source", "recipient"); err == nil || !strings.Contains(err.Error(), "source route gone") || len(f.judged) != 1 {
+			t.Fatalf("%s: judged %v, err %v", provider, f.judged, err)
+		}
+		// A target in tmux is never put to sleep and is not waited for.
+		f = newTransitionSend(t, provider)
+		f.registry.Panes[1].Status.ProcessSession = nil
+		if err := f.send("uid:agent-source", "recipient"); err == nil || len(f.judged) != 1 {
+			t.Fatalf("%s without a process session: judged %v, err %v", provider, f.judged, err)
+		}
 	}
 }
 
@@ -115,18 +126,20 @@ func TestOwnNoticeDuringATransitionWaitsForTheClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, hook := range []bool{false, true} {
-		f := newTransitionSend(t)
-		f.sourceRoutes = 0
-		if hook {
-			f.registry.Panes[1].Status.Activation.Process = &metadata.ProcessActivation{Child: parent}
-		}
-		err := f.send("uid:agent-original", "uid:agent-original")
-		switch {
-		case hook && (err == nil || len(f.judged) != 1):
-			t.Fatalf("sender below the provider: judged %v, err %v", f.judged, err)
-		case !hook && (err != nil || len(f.judged) != 2):
-			t.Fatalf("detached sender: judged %v, err %v", f.judged, err)
+	for _, provider := range sleepingProviders {
+		for _, hook := range []bool{false, true} {
+			f := newTransitionSend(t, provider)
+			f.sourceRoutes = 0
+			if hook {
+				f.registry.Panes[1].Status.Activation.Process = &metadata.ProcessActivation{Child: parent}
+			}
+			err := f.send("uid:agent-original", "uid:agent-original")
+			switch {
+			case hook && (err == nil || len(f.judged) != 1):
+				t.Fatalf("%s sender below the provider: judged %v, err %v", provider, f.judged, err)
+			case !hook && (err != nil || len(f.judged) != 2):
+				t.Fatalf("%s detached sender: judged %v, err %v", provider, f.judged, err)
+			}
 		}
 	}
 }
@@ -138,18 +151,20 @@ func TestOwnNoticeWhoseRouteGoesAfterTheSenderCheckWaitsForTheClaim(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, hook := range []bool{false, true} {
-		f := newTransitionSend(t)
-		f.sourceRoutes = 1
-		if hook {
-			f.registry.Panes[1].Status.Activation.Process = &metadata.ProcessActivation{Child: parent}
-		}
-		err := f.send("uid:agent-original", "uid:agent-original")
-		switch {
-		case hook && (err == nil || len(f.judged) != 1):
-			t.Fatalf("sender below the provider: judged %v, err %v", f.judged, err)
-		case !hook && (err != nil || len(f.judged) != 2):
-			t.Fatalf("detached sender: judged %v, err %v", f.judged, err)
+	for _, provider := range sleepingProviders {
+		for _, hook := range []bool{false, true} {
+			f := newTransitionSend(t, provider)
+			f.sourceRoutes = 1
+			if hook {
+				f.registry.Panes[1].Status.Activation.Process = &metadata.ProcessActivation{Child: parent}
+			}
+			err := f.send("uid:agent-original", "uid:agent-original")
+			switch {
+			case hook && (err == nil || len(f.judged) != 1):
+				t.Fatalf("%s sender below the provider: judged %v, err %v", provider, f.judged, err)
+			case !hook && (err != nil || len(f.judged) != 2):
+				t.Fatalf("%s detached sender: judged %v, err %v", provider, f.judged, err)
+			}
 		}
 	}
 }
@@ -330,7 +345,7 @@ func TestCodexSendDoesNotPushIntoASleepingTarget(t *testing.T) {
 func TestRefusedSendToAnAgentNeverPutToSleepCreatesNothing(t *testing.T) {
 	for _, source := range []string{"uid:agent-source", "uid:agent-original"} {
 		dir := t.TempDir()
-		f := newTransitionSend(t)
+		f := newTransitionSend(t, "claude")
 		f.service.Store, f.claimFrom = store.NewStore(dir), 99
 		if source == "uid:agent-original" {
 			f.sourceRoutes = 0

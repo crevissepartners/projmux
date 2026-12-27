@@ -217,6 +217,171 @@ func TestDetachedProcessResumeSameConversationCLI(t *testing.T) {
 		})
 	}
 	t.Run("claude/idle-sleep", testDetachedClaudeIdleSleepCycles)
+	t.Run("codex/idle-sleep", testDetachedCodexIdleSleepCycles)
+}
+
+// A detached Codex owner puts its idle provider to sleep and a peer message
+// wakes it, twice. Each message is given to the provider once.
+func testDetachedCodexIdleSleepCycles(t *testing.T) {
+	product := os.Getenv("PMX_TEST_CLAUDE_REGRESSION_CLI")
+	if product == "" {
+		if os.Getenv("PMX_TEST_CLI") != "" {
+			t.Fatal("missing tagged regression CLI; refusing ordinary CLI fallback")
+		}
+		t.Skip("set PMX_TEST_CLAUDE_REGRESSION_CLI to the tagged copied CLI")
+	}
+	t.Setenv("PMX_TEST_CLI", product)
+	f := deferredResumeCLIFixture(t, aiModeCodex)
+	script := filepath.Join(f.root, "codex-provider.py")
+	raw, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The app-server names the conversation's rollout and writes it with a turn,
+	// and answers the reads an idle check makes.
+	patched := patchFixture(t, string(raw), "reply({'thread':{'id':'process-thread'},", "reply({'thread':{'id':'process-thread','path':os.path.join(os.environ['HOME'],'rollout.jsonl')},")
+	// A file in HOME makes the provider die before it answers anything.
+	patched = patchFixture(t, patched, "turn=0\n", "turn=0\nif os.path.exists(os.path.join(os.environ['HOME'],'crash-at-start')) and 'app-server' in sys.argv: __import__('time').sleep(0.5); os._exit(7)\n")
+	patched = patchFixture(t, patched, " elif method=='turn/start':\n", ` elif method=='thread/loaded/list':reply({'data':['process-thread'],'nextCursor':None})
+ elif method=='thread/backgroundTerminals/list':reply({'data':[]})
+ elif method=='turn/start':
+  open(os.path.join(os.environ['HOME'],'rollout.jsonl'),'a').write('{}\n')
+`)
+	if err = os.WriteFile(script, []byte(patched), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	defer cancel()
+	args := []string{"--provider", aiModeCodex, "--profile", "none", "--model", "stub-model", "--effort", "low"}
+	first := startResumeCLIInvocation(t, ctx, f, f.args(append(args, "--", "first task")...))
+	awaitProcessConversationConfirmed(t, ctx, f, first.ref)
+	first.shutdown(t)
+	old := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+	source := startResumeCLIInvocation(t, ctx, f, f.args(append(args, "--name", "source", "--", "source task")...))
+	awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
+	cleanupDetachedResume(t, f, first.ref)
+	ownerLog := filepath.Join(f.root, "owner-errors.log")
+	t.Setenv("PMX_TEST_AGENT_IDLE_SLEEP", "1s")
+	t.Setenv("PMX_TEST_OWNER_LOG", ownerLog)
+	defer func() {
+		if t.Failed() {
+			raw, err := os.ReadFile(ownerLog)
+			t.Logf("owner errors (read: %v):\n%s", err, raw)
+		}
+	}()
+	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
+
+	store := messagestore.NewNonblockingStore(filepath.Dir(filepath.Dir(f.store.Path())))
+	claimPath := (&agentCommand{messagePaths: agentMessagePaths{registryPath: f.store.Path()}}).deferredClaimPath(old.Binding.AgentUID)
+	retired := old.Binding.Generation
+	until := func(wait string, condition func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(idleSleepWaitLimit)
+		for !condition() {
+			if ctx.Err() != nil || time.Now().After(deadline) {
+				t.Fatalf("%s: did not happen in time", wait)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	asleep := func(wait string) {
+		t.Helper()
+		until(wait+": asleep", func() bool {
+			claim, err := mutationruntime.ReadDeferredClaim(claimPath)
+			if err != nil || !mutationruntime.DeferredClaimLive(claim) || claim.Binding.Generation == retired {
+				return false
+			}
+			retired = claim.Binding.Generation
+			return true
+		})
+	}
+	asleep("first turn")
+	for _, ref := range []string{"wake-one", "wake-two"} {
+		out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", ref, "--", ref+" text").CombinedOutput()
+		if err != nil || !bytes.Contains(out, []byte("target-awaiting-resume")) {
+			t.Fatalf("%s send: %v %s", ref, err, out)
+		}
+		until(ref+" delivered", func() bool {
+			record, found, err := store.Get(ref)
+			if err != nil || !found {
+				return false
+			}
+			if record.Delivery.State.Terminal() && record.Delivery.State != coremessage.StateDelivered {
+				t.Fatalf("%s message: %+v", ref, record.Delivery)
+			}
+			return record.Delivery.State == coremessage.StateDelivered
+		})
+		asleep(ref)
+	}
+	wire, err := os.ReadFile(f.trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	given := map[string]int{}
+	for line := range bytes.SplitSeq(bytes.TrimSpace(wire), []byte("\n")) {
+		var frame struct {
+			Method string `json:"method"`
+			Params struct {
+				Input []struct {
+					Text string `json:"text"`
+				} `json:"input"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal(line, &frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Method == "turn/start" && len(frame.Params.Input) == 1 {
+			for _, ref := range []string{"wake-one", "wake-two"} {
+				if strings.Contains(frame.Params.Input[0].Text, ref+" text") {
+					given[ref]++
+				}
+			}
+		}
+	}
+	if given["wake-one"] != 1 || given["wake-two"] != 1 {
+		t.Fatalf("given %v", given)
+	}
+
+	// A provider that dies while it starts a wake ends the message and tells a
+	// person; the Agent can still be resumed, sleeps and wakes again.
+	notices := filepath.Join(filepath.Dir(filepath.Dir(f.store.Path())), notify.NotifyFileName)
+	crash := filepath.Join(f.root, "crash-at-start")
+	if err := os.WriteFile(crash, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", "start-crash", "--", "wake up").CombinedOutput(); err != nil {
+		t.Fatalf("start-crash send: %v %s", err, out)
+	}
+	until("the failed wake ended its message", func() bool {
+		record, found, err := store.Get("start-crash")
+		if err == nil && found && record.Delivery.State == coremessage.StateDelivered {
+			t.Fatalf("a provider that died while starting took the message: %+v", record.Delivery)
+		}
+		entries, listErr := notify.NewStore(notices).List()
+		return err == nil && found && record.Delivery.State.Terminal() && listErr == nil &&
+			slices.ContainsFunc(entries, func(e notify.Notification) bool { return strings.HasSuffix(e.ID, ":wake") })
+	})
+	if err := os.Remove(crash); err != nil {
+		t.Fatal(err)
+	}
+	// Resume and relaunch end the claim the sleep made, and the Agent sleeps
+	// again.
+	for _, verb := range []string{"resume", "relaunch"} {
+		detachedResumeCLI(t, ctx, f, "agent", verb, first.ref, "--detach", "--", "continue dialogue")
+		asleep("after " + verb + " of a sleeping Agent")
+	}
+	// A sleeping Agent is stopped like any waiting one, then woken and deleted.
+	detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
+	until("the claim ended by a stop", func() bool {
+		claim, err := mutationruntime.ReadDeferredClaim(claimPath)
+		return err == nil && !mutationruntime.DeferredClaimLive(claim)
+	})
+	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
+	asleep("after a resume of a stopped Agent")
+	detachedResumeCLI(t, ctx, f, "delete", "agent", first.ref, "--yes")
+	if _, err = os.Stat(claimPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("claim remains after a delete: %v", err)
+	}
 }
 
 // A detached Claude owner puts its idle provider to sleep, wakes it for a peer

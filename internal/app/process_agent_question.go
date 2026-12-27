@@ -227,12 +227,22 @@ func (c *codexProcessControl) exactQuestions(ctx context.Context, r processQuest
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if r.isList() && c.endpoint.goingToSleep(ctx) != nil {
+		return []ExactProcessQuestion{}, nil
+	}
 	if _, err := c.endpoint.route(ctx); err != nil {
+		if r.isList() && c.endpoint.goingToSleep(ctx) != nil {
+			return []ExactProcessQuestion{}, nil
+		}
 		return nil, err
 	}
 	snap, err := c.endpoint.handle.Observe(c.endpoint.binding)
 	if err != nil {
 		return nil, err
+	}
+	// The stop can begin between the route check and this read.
+	if r.isList() && snap.GoingToSleep() {
+		return []ExactProcessQuestion{}, nil
 	}
 	if err = captureExactQuestions(aiModeCodex, c.endpoint.binding, snap, &c.records, &c.nativeQuestions, c.questionAnswering, c.questions, c.questionWindow, c.now); err != nil {
 		return nil, err

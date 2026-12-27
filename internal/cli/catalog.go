@@ -1396,7 +1396,7 @@ var routes = []Route{
 				Invocation: InvocationNatural,
 				Summary:    "Show how long an idle process Agent waits before it sleeps; --after stores a duration or off",
 				Usage:      []string{"projmux config agent-idle-sleep [--after <duration|off>]"},
-				Notes:      []string{"Reads and writes agent-idle-sleep in the central config directory. Unset reads as 30m; a stored value that cannot be read reads as off. --after takes a duration of at least 1m, such as 45m or 2h, or off. Prints `after <value>` after a read or save. Only a detached headless Claude Agent is put to sleep, and a running owner follows a changed value."},
+				Notes:      []string{"Reads and writes agent-idle-sleep in the central config directory. Unset reads as 30m; a stored value that cannot be read reads as off. --after takes a duration of at least 1m, such as 45m or 2h, or off. Prints `after <value>` after a read or save. Only a detached headless Claude or Codex Agent is put to sleep, and a running owner follows a changed value."},
 				Canonical:  []string{"config agent-idle-sleep"},
 			},
 			{

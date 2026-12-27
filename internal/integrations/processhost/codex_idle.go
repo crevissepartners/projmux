@@ -327,17 +327,75 @@ func (c *codexAdapter) idleReportLocked(held int, probing bool) IdleReport {
 // that could not be read. The app-server is asked only when nothing it already
 // reported keeps the provider awake, within ctx.
 func (c *CodexHandle) IdleReport(ctx context.Context, binding Binding, held int) (IdleReport, error) {
+	if binding != c.handle.launch.Binding {
+		return IdleReport{}, ErrStale
+	}
+	return c.handle.adapter.(*codexAdapter).checkIdle(ctx, held, nil), nil
+}
+
+// IdleNotified is IdleReport from what the provider already reported: the
+// app-server is asked nothing, so an empty report does not say it is idle.
+func (c *CodexHandle) IdleNotified(binding Binding, held int) (IdleReport, error) {
 	p := c.handle
 	if binding != p.launch.Binding {
 		return IdleReport{}, ErrStale
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.adapter.(*codexAdapter).idleReportLocked(held, false), nil
+}
+
+// Rollout is the file the app-server named for this conversation, without which
+// it cannot be resumed.
+func (c *CodexHandle) Rollout() string {
+	return c.handle.adapter.(*codexAdapter).client.ThreadRollout()
+}
+
+// StopIfIdle stops this Codex provider only if nothing has kept it busy for
+// after. It holds provider control from the first read of the app-server until
+// admission is closed, so input that arrives meanwhile waits and is then
+// refused with ErrClaudeGoingToSleep, with nothing written. held is as in
+// IdleReport.
+func (c *CodexHandle) StopIfIdle(ctx context.Context, binding Binding, held int, after time.Duration) (IdleReport, bool, error) {
+	p := c.handle
+	if binding != p.launch.Binding {
+		return IdleReport{}, false, ErrStale
+	}
 	a := p.adapter.(*codexAdapter)
+	due := func(report IdleReport) bool {
+		return !p.sleeping && len(report.Blockers) == 0 && !report.IdleSince.IsZero() && time.Since(report.IdleSince) >= after
+	}
+	// A provider that is not due is asked nothing.
+	p.mu.Lock()
+	report := a.idleReportLocked(held, false)
+	ask := due(report)
+	p.mu.Unlock()
+	if !ask {
+		return report, false, nil
+	}
+	stop := false
+	report = a.checkIdle(ctx, held, func(report IdleReport) {
+		if due(report) {
+			p.sleeping, stop = true, true
+		}
+	})
+	if stop {
+		p.stopWithIntent(true)
+	}
+	return report, stop, nil
+}
+
+// checkIdle judges what keeps the provider awake, asking the app-server only
+// when nothing it reported does. decide, when set, sees a report that both
+// reads completed while p.mu and provider control are still held.
+func (a *codexAdapter) checkIdle(ctx context.Context, held int, decide func(IdleReport)) IdleReport {
+	p := a.p
 	p.mu.Lock()
 	report := a.idleReportLocked(held, false)
 	seen, thread := a.idle.activity, p.session
 	p.mu.Unlock()
 	if len(report.Blockers) > 0 {
-		return report, nil
+		return report
 	}
 	unknown := func(report IdleReport, reason string) IdleReport {
 		if !slices.ContainsFunc(report.Blockers, func(b SleepBlocker) bool { return b.Kind == BlockerUnknown }) {
@@ -347,7 +405,7 @@ func (c *CodexHandle) IdleReport(ctx context.Context, binding Binding, held int)
 		return report
 	}
 	if err := a.lockProbe(ctx); err != nil {
-		return unknown(report, IdleReasonControl), nil
+		return unknown(report, IdleReasonControl)
 	}
 	defer a.unlockProbe()
 	commands, goalActive, failed := a.probeIdle(ctx, thread)
@@ -360,9 +418,9 @@ func (c *CodexHandle) IdleReport(ctx context.Context, binding Binding, held int)
 	report = a.idleReportLocked(held, true)
 	switch {
 	case failed != "":
-		return unknown(report, failed), nil
+		return unknown(report, failed)
 	case a.idle.activity != seen:
-		return unknown(report, IdleReasonChanged), nil
+		return unknown(report, IdleReasonChanged)
 	}
 	if commands > 0 {
 		report.Blockers = append(report.Blockers, SleepBlocker{Kind: BlockerBackground, Count: commands})
@@ -370,7 +428,10 @@ func (c *CodexHandle) IdleReport(ctx context.Context, binding Binding, held int)
 	if goalActive {
 		report.Blockers = append(report.Blockers, SleepBlocker{Kind: BlockerWakeup, Count: 1})
 	}
-	return report, nil
+	if decide != nil {
+		decide(report)
+	}
+	return report
 }
 
 // codexProbeRetry is how often a check asks again for a held control.

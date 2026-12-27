@@ -136,6 +136,7 @@ type Client struct {
 	// sandbox and approval are what the last thread/start or thread/resume
 	// answer named, in CanonicalSetting form. Guarded by mu.
 	sandbox, approval string
+	rollout           string // see ThreadRollout; guarded by mu
 
 	closeOnce  sync.Once
 	closeErr   error

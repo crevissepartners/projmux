@@ -234,6 +234,8 @@ type wireThreadStatus struct {
 
 type wireThread struct {
 	ID string `json:"id"`
+	// Path is the thread's rollout file, read from a start or resume answer.
+	Path string `json:"path"`
 }
 
 type turnStartParams struct {
