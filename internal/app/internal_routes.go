@@ -130,6 +130,10 @@ func (c *internalCommand) Run(args []string, stdout, stderr io.Writer) error {
 		return runClaudeEndpointRegistration(rest, c.claudeRegistration)
 	case claudeEndpointHelperRoute:
 		return runClaudeEndpointHelper(rest, c.claudeRegistration)
+	case claudeEndpointWorkerRoute:
+		return runClaudeEndpointWorker(rest, c.claudeRegistration)
+	case claudeEndpointFinalizeRoute:
+		return runClaudeEndpointFinalize(rest, c.claudeRegistration)
 	case "claude-dialogue-exec":
 		return runClaudeDialogueExec(rest)
 	case "claude-dialogue-observe":

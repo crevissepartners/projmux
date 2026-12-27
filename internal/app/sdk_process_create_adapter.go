@@ -260,7 +260,7 @@ func processCreateObservationStateDir(args []string) (string, bool, error) {
 		payload := os.NewFile(uintptr(descriptor), "process-create-context-observation")
 		defer payload.Close()
 		return processCreateObservationStatePayload(payload)
-	case "claude-endpoint-register", claudeEndpointHelperRoute, "claude-question-hook", "claude-permission-hook":
+	case "claude-endpoint-register", claudeEndpointHelperRoute, claudeEndpointWorkerRoute, claudeEndpointFinalizeRoute, "claude-question-hook", "claude-permission-hook":
 		return processCreateHookObservationState(os.Getenv)
 	}
 	return "", false, nil

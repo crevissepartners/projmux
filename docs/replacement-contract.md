@@ -278,7 +278,7 @@ the same words.
 | `lifecycle-observer` | `internal agent-hook ingest codex-broker-watch` | one per Codex pane | that pane's lifecycle ingestion until it is relaunched |
 | `supervisor` | `internal supervise` | one per pane | the pane it supervises |
 | `session-client` | `shell` | one per attached client | **the operator's whole attached session.** This role is the reason a drain cannot be uniform: every other role is background work, and this one is the person at the terminal |
-| `agent-endpoint` | `internal claude-endpoint-helper` | one per registered agent activation | that agent's messaging endpoint until its pane is recreated |
+| `agent-endpoint` | `internal claude-endpoint-helper`, `claude-endpoint-worker`, `claude-endpoint-finalize` | one per registered agent activation | that agent's messaging endpoint until its pane is recreated |
 | `usage-watcher` | `internal status usage --watch-codex-rate-limits` | one per machine, lease-held | rate-limit sampling until the lease is taken again |
 | `process-host-helper` | `internal process-host-supervisor` | one per live process Agent activation | that process Agent's provider; it lives exactly as long as its owner's activation |
 | `other` | every route not named above | unbounded | — |

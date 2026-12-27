@@ -198,7 +198,8 @@ func (h *claudeCoordinationHub) commitExplicitReply(reply coremessage.Envelope,
 		return response
 	}
 	h.expireQualificationLocked(h.now())
-	if message := h.messages[reply.ReplyTo]; message != nil {
+	message := h.messages[reply.ReplyTo]
+	if message != nil && !message.carried {
 		return h.judgeExplicitReplyLocked(reply, source, broker, refuse, explicitReplyOriginal{
 			envelope: message.envelope.BrokerEnvelope, deadline: message.envelope.Deadline,
 			delivered: message.delivery.State == agentdelivery.StateDelivered, reservation: &message.claudeReplyReservation})
@@ -221,12 +222,14 @@ func (h *claudeCoordinationHub) commitExplicitReply(reply coremessage.Envelope,
 	case !found:
 		return refuse("broker-reply-original-not-found")
 	}
-	if h.storeReplies == nil {
-		h.storeReplies = make(map[string]*claudeReplyReservation)
-	}
 	reservation := h.storeReplies[reply.ReplyTo]
-	if reservation == nil {
-		reservation = &claudeReplyReservation{}
+	if message != nil {
+		reservation = &message.claudeReplyReservation
+	} else if reservation == nil {
+		if h.storeReplies == nil {
+			h.storeReplies = make(map[string]*claudeReplyReservation)
+		}
+		reservation = &claudeReplyReservation{deadline: record.Envelope.Deadline}
 		h.storeReplies[reply.ReplyTo] = reservation
 	}
 	return h.judgeExplicitReplyLocked(reply, source, broker, refuse, explicitReplyOriginal{

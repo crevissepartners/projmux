@@ -316,7 +316,7 @@ func TestClaudeRegistrationRecorderFailureIsSilent(t *testing.T) {
 // state change, so a nil result writes no command.outcome.
 func TestClaudeRegistrationRoutesClassifyWithoutAnOutcome(t *testing.T) {
 	t.Parallel()
-	for _, route := range []string{"claude-endpoint-register", "claude-endpoint-helper"} {
+	for _, route := range []string{"claude-endpoint-register", "claude-endpoint-helper", "claude-endpoint-worker", "claude-endpoint-finalize"} {
 		class := Classify([]string{"internal", route})
 		if class != (CommandClass{Command: route}) {
 			t.Fatalf("Classify(internal %s) = %#v", route, class)

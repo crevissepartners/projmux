@@ -406,7 +406,9 @@ Both routes are classified as the internal-only commands
 `claude-endpoint-register` and `claude-endpoint-helper`, so the helper's slow
 `registry.lock.acquisition` records carry `command=claude-endpoint-helper`.
 Neither is state-changing and both always return nil, so neither writes a
-`command.outcome`.
+`command.outcome`. `claude-endpoint-worker` and `claude-endpoint-finalize`,
+which serve and end a registration whose helper handed its sockets over, are
+classified the same way.
 
 projmux no longer emits `session-state.outcome` records. Project snapshots
 were removed, and the retained `internal tmux autosave-session-state` route is

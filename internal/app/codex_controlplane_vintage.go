@@ -433,7 +433,8 @@ func projmuxProcessRole(cmdline []string) string {
 		return projmuxProcessRoleProcessHostHelper
 	case slices.Contains(words, "supervise"):
 		return projmuxProcessRoleSupervisor
-	case slices.Contains(words, claudeEndpointHelperRoute):
+	case slices.Contains(words, claudeEndpointHelperRoute) || slices.Contains(words, claudeEndpointWorkerRoute) ||
+		slices.Contains(words, claudeEndpointFinalizeRoute):
 		return projmuxProcessRoleAgentEndpoint
 	case slices.Contains(words, "usage") && slices.Contains(words, usagecmd.NativeWatcherInternalFlag):
 		return projmuxProcessRoleUsageWatcher

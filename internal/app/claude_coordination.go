@@ -99,9 +99,13 @@ func (e claudeCoordinationEnvelope) valid(now time.Time, route coremetadata.Agen
 type claudeReplyReservation struct {
 	replyReserved bool
 	replyRef      string
+	deadline      time.Time // of a storeReplies original
 }
 
 type claudeCoordinationMessage struct {
+	// carried says an earlier worker pushed this message, so envelope holds only
+	// its ref and deadline; a reply reads the original from the durable store.
+	carried  bool
 	envelope claudeCoordinationEnvelope
 	delivery agentdelivery.Delivery
 	claudeReplyReservation

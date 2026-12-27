@@ -179,6 +179,8 @@ func TestClassifyCoversEveryTopLevelRule(t *testing.T) {
 		{args: []string{"internal", "activation-exec"}},
 		{args: []string{"internal", "claude-endpoint-register"}},
 		{args: []string{"internal", "claude-endpoint-helper"}},
+		{args: []string{"internal", "claude-endpoint-worker"}},
+		{args: []string{"internal", "claude-endpoint-finalize"}},
 	}
 	seen := make(map[string]bool, len(tests))
 	for _, tt := range tests {
