@@ -225,7 +225,7 @@ func TestDetachedProcessResumeSameConversationCLI(t *testing.T) {
 // A sleeping Agent whose wake fails sleeps again with its messages. The idle
 // sleep tests above run the first step of this too; the macOS step, which has
 // little time left, runs only those.
-func TestFailedWakeSleepsAgainActualCLI(t *testing.T) {
+func TestIdleSleepFailedWakeActualCLI(t *testing.T) {
 	t.Run("claude", func(t *testing.T) { testDetachedClaudeIdleSleepCycles(t, true) })
 	t.Run("codex", func(t *testing.T) { testDetachedCodexIdleSleepCycles(t, true) })
 }
@@ -1057,7 +1057,7 @@ func (w failedWake) sleptAgain(after string, before deferredClaimRecord, held ..
 
 // sleepsAgain requires that a failed wake keeps the Agent asleep with its
 // messages, and that the next message or a person's input delivers each once
-// and in order. It leaves the Agent asleep or on its way there. Without full it
+// and in order. It leaves the Agent asleep. Without full it
 // ends after one failed wake and the message that follows.
 func (w failedWake) sleepsAgain(full bool) {
 	w.t.Helper()
@@ -1149,6 +1149,15 @@ func (w failedWake) sleepsAgain(full bool) {
 	delivered("kept-p-b")
 	ordered("kept-p-", "kept-p-human", "kept-p-b")
 	sleeping("after a person's input", before.Binding.Generation)
+	// The same owner goes on as after any wake.
+	normal := w.claim()
+	if normal.Process != before.Process || normal.Parked {
+		w.t.Fatalf("claim after a wake that worked: %+v, was %+v", normal, before)
+	}
+	w.send("kept-n")
+	delivered("kept-n")
+	ordered("kept-n", "kept-n")
+	sleeping("after an ordinary message", normal.Binding.Generation)
 
 	// A stop ends the sleep and leaves the message to its deadline, which its
 	// sender can read. Until then a held message keeps the Agent from sleeping.
@@ -1156,6 +1165,7 @@ func (w failedWake) sleepsAgain(full bool) {
 	before = w.claim()
 	w.send("kept-stop", "--ttl", "10s")
 	w.sleptAgain("message before a stop", before, "kept-stop")
+	before = w.claim()
 	if out, err := w.cli("agent", "stop", w.ref); err != nil {
 		w.t.Fatalf("stop: %v %s", err, out)
 	}
@@ -1172,6 +1182,7 @@ func (w failedWake) sleepsAgain(full bool) {
 		w.t.Fatalf("an expired message was given: %q", got)
 	}
 	detachedResumeCLI(w.t, w.ctx, w.f, "agent", "resume", w.ref, "--detach", "--", "continue dialogue")
+	sleeping("after a resume by hand", before.Binding.Generation)
 }
 
 // idleSleepWaitLimit bounds each wait of the idle sleep test.
