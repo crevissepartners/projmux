@@ -28,6 +28,16 @@ func SeesAllProcesses() bool {
 	return err == nil && namespace == initialPIDNamespace
 }
 
+// FromEarlierBoot reports that identity was read before this kernel started. It
+// is false whenever either boot cannot be named.
+func FromEarlierBoot(identity coremetadata.ProcessIdentity) bool {
+	rest, ok := strings.CutPrefix(identity.Start, "linux:")
+	recorded, _, found := strings.Cut(rest, ":")
+	current, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	boot := strings.TrimSpace(string(current))
+	return ok && found && recorded != "" && err == nil && boot != "" && recorded != boot
+}
+
 type linuxProcessStat struct {
 	state, start string
 	parent       int

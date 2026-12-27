@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"net"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -19,7 +20,6 @@ import (
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
-	runtimeservice "github.com/crevissepartners/projmux/internal/services/runtime"
 )
 
 func requireAllProcessesVisible(t *testing.T) {
@@ -43,6 +43,17 @@ func lostHostState(t *testing.T, store *intmetadata.Store, b processhost.Binding
 	return agent.Clone(), pane.Clone()
 }
 
+// visibleHostLostStore is hostLostStore whose owner ran in the outermost PID
+// namespace and said so.
+func visibleHostLostStore(t *testing.T, provider string) (*intmetadata.Store, processhost.Binding, coremetadata.ProcessActivation) {
+	t.Helper()
+	store, b, activation := hostLostStore(t, provider)
+	if err := mutationruntime.RecordVisibleProcessOwner(store.Path(), activation); err != nil {
+		t.Fatal(err)
+	}
+	return store, b, activation
+}
+
 func changeLostHost(t *testing.T, store *intmetadata.Store, change func(*coremetadata.Registry)) {
 	t.Helper()
 	if _, _, err := store.UpdateConvergent(func(reg *coremetadata.Registry) error { change(reg); return nil }); err != nil {
@@ -56,7 +67,7 @@ func TestRetireLostProcessHostMakesAgentOffline(t *testing.T) {
 	requireAllProcessesVisible(t)
 	for _, provider := range []string{aiModeClaude, aiModeCodex} {
 		t.Run(provider, func(t *testing.T) {
-			store, b, activation := hostLostStore(t, provider)
+			store, b, activation := visibleHostLostStore(t, provider)
 			before, oldPane := lostHostState(t, store, b)
 			if before.Status.Phase != coremetadata.PhaseRunning {
 				t.Fatalf("fixture phase %s", before.Status.Phase)
@@ -95,7 +106,7 @@ func TestRetireLostProcessHostMakesAgentOffline(t *testing.T) {
 // resume, and is not Running either.
 func TestRetireLostProcessHostWithoutConversation(t *testing.T) {
 	requireAllProcessesVisible(t)
-	store, b, activation := hostLostStore(t, aiModeCodex)
+	store, b, activation := visibleHostLostStore(t, aiModeCodex)
 	changeLostHost(t, store, func(reg *coremetadata.Registry) {
 		pane, _ := reg.Pane(b.Pane)
 		pane.Status.ProcessSession.ThreadID, pane.Status.ProcessSession.ConnectionID = "", ""
@@ -122,7 +133,7 @@ func TestRetireLostProcessHostKeepsRecordedWait(t *testing.T) {
 	requireAllProcessesVisible(t)
 	for _, absorbed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "journal", true: "absorbed"}[absorbed], func(t *testing.T) {
-			store, b, activation := hostLostStore(t, aiModeClaude)
+			store, b, activation := visibleHostLostStore(t, aiModeClaude)
 			code := 0
 			wait := coremetadata.TerminationEvidence{Source: coremetadata.TerminationSourceSupervisor, Classification: coremetadata.TerminationNormal, ObservedAt: time.Now().UTC(), PaneUID: b.Pane, AgentUID: b.Agent, Generation: b.Generation, OperationID: b.Operation, ExitCode: &code}
 			earlier := wait
@@ -160,6 +171,7 @@ func TestRetireLostProcessHostKeepsRecordedWait(t *testing.T) {
 
 // Whatever may still be alive, or is being taken over, is left as it is.
 func TestRetireLostProcessHostLeavesUnprovenAgents(t *testing.T) {
+	requireAllProcessesVisible(t)
 	for name, setup := range map[string]func(*testing.T, *intmetadata.Store, processhost.Binding, coremetadata.ProcessActivation) processIdentityReader{
 		"host-live": func(_ *testing.T, _ *intmetadata.Store, _ processhost.Binding, a coremetadata.ProcessActivation) processIdentityReader {
 			return func(pid int) (coremetadata.ProcessIdentity, int, error) {
@@ -182,16 +194,17 @@ func TestRetireLostProcessHostLeavesUnprovenAgents(t *testing.T) {
 				return coremetadata.ProcessIdentity{}, 0, errors.New("permission denied")
 			}
 		},
-		"owner-socket-answers": func(t *testing.T, store *intmetadata.Store, b processhost.Binding, _ coremetadata.ProcessActivation) processIdentityReader {
-			socket := runtimeservice.ClaudeHostSocket(store.Path(), b.Pane, b.Generation)
-			if err := os.Mkdir(filepath.Dir(socket), 0o700); err != nil {
+		"visibility-unknown": func(t *testing.T, store *intmetadata.Store, b processhost.Binding, _ coremetadata.ProcessActivation) processIdentityReader {
+			if err := os.RemoveAll(filepath.Join(filepath.Dir(filepath.Dir(store.Path())), "visible-owners")); err != nil {
 				t.Fatal(err)
 			}
-			listener, err := net.Listen("unix", socket)
-			if err != nil {
+			return absentProcess
+		},
+		"visibility-of-another-generation": func(t *testing.T, store *intmetadata.Store, _ processhost.Binding, a coremetadata.ProcessActivation) processIdentityReader {
+			a.Binding.Generation = "earlier"
+			if err := mutationruntime.RecordVisibleProcessOwner(store.Path(), a); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = listener.Close(); _ = os.RemoveAll(filepath.Dir(socket)) })
 			return absentProcess
 		},
 		"live-claim": func(t *testing.T, store *intmetadata.Store, b processhost.Binding, _ coremetadata.ProcessActivation) processIdentityReader {
@@ -210,7 +223,7 @@ func TestRetireLostProcessHostLeavesUnprovenAgents(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			store, b, activation := hostLostStore(t, aiModeClaude)
+			store, b, activation := visibleHostLostStore(t, aiModeClaude)
 			read := setup(t, store, b, activation)
 			before, _ := os.ReadFile(store.Path())
 			retired, err := mutationruntime.LostProcessHostRetirer{Load: store.LoadReadOnly, Update: store.UpdateConvergentContext, Mutator: intmetadata.DefaultMutator(), RegistryPath: store.Path(), ReadIdentity: mutationruntime.ProcessIdentityReader(read)}.Retire(context.Background())
@@ -226,7 +239,8 @@ func TestRetireLostProcessHostLeavesUnprovenAgents(t *testing.T) {
 
 // The Agent may be resumed between the look and the transaction.
 func TestRetireLostProcessHostRechecksInTransaction(t *testing.T) {
-	store, b, _ := hostLostStore(t, aiModeClaude)
+	requireAllProcessesVisible(t)
+	store, b, _ := visibleHostLostStore(t, aiModeClaude)
 	update := func(ctx context.Context, fn func(*coremetadata.Registry) error) (coremetadata.Registry, bool, error) {
 		changeLostHost(t, store, func(reg *coremetadata.Registry) {
 			pane, _ := reg.Pane(b.Pane)
@@ -246,7 +260,7 @@ func TestRetireLostProcessHostRechecksInTransaction(t *testing.T) {
 // A running owner of another Agent finds the lost one on its schedule.
 func TestProcessOwnerRetiresAnotherLostHost(t *testing.T) {
 	requireAllProcessesVisible(t)
-	store, b, _ := hostLostStore(t, aiModeClaude)
+	store, b, _ := visibleHostLostStore(t, aiModeClaude)
 	owned := b
 	owned.Agent, owned.Pane, owned.Generation = "other-agent", "other-pane", "other-generation"
 	handle := newGenerationOwnedHandle(store, aiModeClaude, b)
@@ -268,7 +282,7 @@ func TestProcessOwnerRetiresAnotherLostHost(t *testing.T) {
 // After a reboot the app may start before any process owner does.
 func TestApplyRetiresLostHost(t *testing.T) {
 	requireAllProcessesVisible(t)
-	store, b, _ := hostLostStore(t, aiModeClaude)
+	store, b, _ := visibleHostLostStore(t, aiModeClaude)
 	home := t.TempDir()
 	cmd := &tmuxCommand{
 		executable: func() (string, error) { return "/tmp/projmux", nil },
@@ -301,27 +315,167 @@ func awaitLostHostOffline(t *testing.T, store *intmetadata.Store, b processhost.
 	}
 }
 
-// Inside a PID namespace of its own a process sees none of the live owners
-// outside, so nothing there may read as gone.
-func TestSeesAllProcessesIsFalseInNestedPIDNamespace(t *testing.T) {
-	if os.Getenv("PMX_TEST_NESTED_PID") == "1" {
-		if localipc.SeesAllProcesses() {
-			t.Fatal("a nested PID namespace claims to see every process")
-		}
-		return
-	}
+// nestedPIDTest runs the calling test again inside a PID namespace of its own
+// with a private /tmp, sharing only shared.
+func nestedPIDTest(t *testing.T, shared string) *exec.Cmd {
+	t.Helper()
 	requireAllProcessesVisible(t)
 	bwrap, err := exec.LookPath("bwrap")
 	if err != nil {
 		t.Skip("bwrap is unavailable")
 	}
-	sandbox := []string{"--ro-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "--dev", "/dev", "--"}
+	raw, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(shared, "nested.test")
+	if err = os.WriteFile(binary, raw, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sandbox := []string{"--ro-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", shared, shared, "--chdir", shared, "--"}
 	if exec.Command(bwrap, append(slices.Clone(sandbox), "true")...).Run() != nil {
 		t.Skip("PID namespaces are unavailable")
 	}
-	cmd := exec.Command(bwrap, append(sandbox, os.Args[0], "-test.run=^"+t.Name()+"$")...)
-	cmd.Env = append(os.Environ(), "PMX_TEST_NESTED_PID=1")
-	if output, err := cmd.CombinedOutput(); err != nil {
+	cmd := exec.Command(bwrap, append(sandbox, binary, "-test.run=^"+t.Name()+"$")...)
+	cmd.Env = append(os.Environ(), "PMX_TEST_NESTED_PID="+shared)
+	return cmd
+}
+
+// Inside a PID namespace of its own a process sees none of the live owners
+// outside, so nothing there may read as gone.
+func TestSeesAllProcessesIsFalseInNestedPIDNamespace(t *testing.T) {
+	if os.Getenv("PMX_TEST_NESTED_PID") != "" {
+		if localipc.SeesAllProcesses() {
+			t.Fatal("a nested PID namespace claims to see every process")
+		}
+		return
+	}
+	if output, err := nestedPIDTest(t, t.TempDir()).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, output)
+	}
+}
+
+// The other way round, the PIDs that a live owner recorded inside a namespace
+// name nothing outside. Its Agent works and must stay Running.
+func TestRetireLostProcessHostLeavesOwnerInNestedPIDNamespace(t *testing.T) {
+	if state := os.Getenv("PMX_TEST_NESTED_PID"); state != "" {
+		recordNestedOwner(t, intmetadata.PathFor(state))
+		return
+	}
+	requireAllProcessesVisible(t)
+	fixture, b, _ := hostLostStore(t, aiModeCodex)
+	changeLostHost(t, fixture, func(reg *coremetadata.Registry) {
+		pane, _ := reg.Pane(b.Pane)
+		pane.Status.Activation = coremetadata.PaneActivation{}
+	})
+	state := filepath.Dir(filepath.Dir(fixture.Path()))
+	cmd := nestedPIDTest(t, state)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var process *coremetadata.ProcessActivation
+	for deadline := time.Now().Add(10 * time.Second); process == nil && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		_, pane := lostHostState(t, fixture, b)
+		process = pane.Status.Activation.Process
+	}
+	var retired []string
+	absent := false
+	if process != nil {
+		absent = mutationruntime.ProcessActivationAbsent(*process, localipc.Process)
+		retired, err = retireLostProcessHosts(context.Background(), fixture.Path())
+	}
+	_ = stdin.Close()
+	if waitErr := cmd.Wait(); waitErr != nil || process == nil {
+		t.Fatalf("nested owner %+v: %v: %s", process, waitErr, output.String())
+	}
+	if !absent {
+		t.Fatal("the nested owner is not absent from outside; the test proves nothing")
+	}
+	if agent, _ := lostHostState(t, fixture, b); err != nil || len(retired) != 0 || agent.Status.Phase != coremetadata.PhaseRunning {
+		t.Fatalf("retired a live nested owner: %v %v phase=%s", retired, err, agent.Status.Phase)
+	}
+}
+
+// recordNestedOwner records this process and a child as an owner does, then
+// lives until its input ends.
+func recordNestedOwner(t *testing.T, registryPath string) {
+	t.Helper()
+	child := exec.Command("sleep", "60")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
+	host, _, hostErr := localipc.Process(os.Getpid())
+	provider, _, childErr := localipc.Process(child.Process.Pid)
+	reg, err := intmetadata.NewStore(registryPath).LoadReadOnly()
+	if err = errors.Join(hostErr, childErr, err); err != nil {
+		t.Fatal(err)
+	}
+	for _, pane := range reg.Panes {
+		if pane.Status.ProcessSession != nil {
+			err = recordProcessChild(context.Background(), registryPath, coremetadata.ProcessActivation{Binding: pane.Status.ProcessSession.Binding, HostProcess: host, Child: provider})
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+// An owner of an earlier projmux left no evidence of its PID namespace. No
+// process outlives a reboot, whichever namespace it ran in.
+func TestRetireLostProcessHostFromEarlierBoot(t *testing.T) {
+	requireAllProcessesVisible(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("a process identity names its boot only on Linux")
+	}
+	store, b, _ := hostLostStore(t, aiModeClaude)
+	if retired, err := retireLostProcessHosts(context.Background(), store.Path()); err != nil || len(retired) != 0 {
+		t.Fatalf("this boot: retired %v: %v", retired, err)
+	}
+	changeLostHost(t, store, func(reg *coremetadata.Registry) {
+		pane, _ := reg.Pane(b.Pane)
+		pane.Status.Activation.Process.HostProcess.Start = "linux:earlier-boot:1"
+		pane.Status.Activation.Process.Child.Start = "linux:earlier-boot:2"
+	})
+	if retired, err := retireLostProcessHosts(context.Background(), store.Path()); err != nil || !slices.Equal(retired, []string{b.Agent}) {
+		t.Fatalf("earlier boot: retired %v: %v", retired, err)
+	}
+}
+
+// A resume says that the last turn may be cut off, whether or not something
+// made the lost Agent Offline first. A real Wait does not say so.
+func TestResumeAfterLostHostKeepsTruncationWarning(t *testing.T) {
+	requireAllProcessesVisible(t)
+	for _, provider := range []string{aiModeClaude, aiModeCodex} {
+		for _, recorded := range []bool{false, true} {
+			t.Run(provider+map[bool]string{false: "/lost", true: "/wait"}[recorded], func(t *testing.T) {
+				store, b, _ := visibleHostLostStore(t, provider)
+				if recorded {
+					code := 0
+					journal, err := terminationJournalForRegistryPath(store.Path())
+					if err == nil {
+						err = journal.append(coremetadata.TerminationEvidence{Source: coremetadata.TerminationSourceSupervisor, Classification: coremetadata.TerminationNormal, ObservedAt: time.Now().UTC(), PaneUID: b.Pane, AgentUID: b.Agent, Generation: b.Generation, OperationID: b.Operation, ExitCode: &code})
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := retireLostProcessHosts(context.Background(), store.Path()); err != nil {
+					t.Fatal(err)
+				}
+				reg, _ := store.LoadReadOnly()
+				got := listResumableProcessAgents(reg, processResumeFilter{})
+				if len(got) != 1 || got[0].HostLost != nil || got[0].Previous.MayBeTruncated == recorded {
+					t.Fatalf("candidates: %+v", got)
+				}
+			})
+		}
 	}
 }

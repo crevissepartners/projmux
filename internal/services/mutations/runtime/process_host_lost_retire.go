@@ -4,23 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
-	runtimeservice "github.com/crevissepartners/projmux/internal/services/runtime"
 )
-
-// lostHostDialLimit bounds one connection attempt to a recorded owner socket.
-const lostHostDialLimit = 250 * time.Millisecond
 
 // LostProcessHostRetirer makes every process Agent Offline whose recorded host
 // and provider child are both gone, for example after a reboot. Nobody asked
 // for it, so it refuses more than ProcessAgentMarkOffline does: a process that
-// cannot see every process, an owner socket that still answers, a live deferred
-// claim, and a relaunch prepared for the lost generation all leave the Agent
-// as it is.
+// cannot see every process, an owner whose PIDs may belong to another PID
+// namespace, a live deferred claim, and a relaunch prepared for the lost
+// generation all leave the Agent as it is.
 type LostProcessHostRetirer struct {
 	Load func() (coremetadata.Registry, error)
 	// Update must be a convergent Registry transaction under the given context.
@@ -54,7 +48,7 @@ func (r LostProcessHostRetirer) Retire(ctx context.Context) ([]string, error) {
 			continue
 		}
 		activation, _, current := registry.CurrentProcessActivation(pane.Status.Activation.Process.Binding)
-		if current && ProcessActivationAbsent(activation, read) {
+		if current && ProcessActivationAbsent(activation, read) && processAbsenceProvable(r.RegistryPath, activation) {
 			lost = append(lost, activation)
 		}
 	}
@@ -99,7 +93,7 @@ func (r LostProcessHostRetirer) retire(ctx context.Context, activation coremetad
 	if err != nil {
 		return false, err
 	}
-	if DeferredClaimLive(claim) || (launch != nil && launch.HostLost != nil) || r.ownerAnswers(ctx, activation) {
+	if DeferredClaimLive(claim) || (launch != nil && launch.HostLost != nil) {
 		return false, nil
 	}
 	_, changed, err := r.Update(ctx, func(working *coremetadata.Registry) error {
@@ -122,23 +116,6 @@ func (r LostProcessHostRetirer) retire(ctx context.Context, activation coremetad
 		return r.Mutator.RecordProcessWait(working, current, *wait)
 	})
 	return changed, err
-}
-
-// ownerAnswers reports that something still listens on the generation's owner
-// socket. An owner started inside a PID namespace of its own reads as absent
-// from outside, and only its socket shows that it lives.
-func (r LostProcessHostRetirer) ownerAnswers(ctx context.Context, activation coremetadata.ProcessActivation) bool {
-	dialer := net.Dialer{Timeout: lostHostDialLimit}
-	for _, socket := range []string{
-		runtimeservice.ClaudeHostSocket(r.RegistryPath, activation.Binding.PaneUID, activation.Binding.Generation),
-		runtimeservice.CodexHostSocket(r.RegistryPath, activation.Binding.PaneUID, activation.Binding.Generation),
-	} {
-		if connection, err := dialer.DialContext(ctx, "unix", socket); err == nil {
-			_ = connection.Close()
-			return true
-		}
-	}
-	return false
 }
 
 // recordedProcessWait finds the exact Wait of binding's child that its owner

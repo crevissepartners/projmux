@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
@@ -29,6 +30,20 @@ func startLostHostSweep(ctx context.Context, registryPath string, schedule proce
 		}
 	}()
 	return cancel
+}
+
+// recordProcessChild records the birth of an owned provider child. The evidence
+// that lets others prove its loss goes first; without it the Agent only keeps
+// needing an explicit mark-offline, so a failure does not stop the launch.
+func recordProcessChild(ctx context.Context, registryPath string, activation coremetadata.ProcessActivation) error {
+	_ = mutationruntime.RecordVisibleProcessOwner(registryPath, activation)
+	_, _, err := intmetadata.NewStore(registryPath).UpdateConvergent(func(reg *coremetadata.Registry) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return intmetadata.DefaultMutator().RecordProcessChild(reg, activation)
+	})
+	return err
 }
 
 func retireLostProcessHosts(ctx context.Context, registryPath string) ([]string, error) {

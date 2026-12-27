@@ -47,13 +47,7 @@ func processCodexCreateSpawn(path string, binding processhost.Binding) *processh
 			return err
 		}
 		activation := coremetadata.ProcessActivation{Binding: metadataProcessBinding(binding), HostProcess: host, Child: child}
-		_, _, err = intmetadata.NewStore(path).UpdateConvergent(func(reg *coremetadata.Registry) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			return intmetadata.DefaultMutator().RecordProcessChild(reg, activation)
-		})
-		return err
+		return recordProcessChild(ctx, path, activation)
 	}}
 }
 
