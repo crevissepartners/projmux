@@ -161,8 +161,11 @@ func TestProcessCodexHostUpgradeCurrentConfigurationCLI(t *testing.T) {
 			}
 			duplicate, err := exec.CommandContext(ctx, f.binary, "agent", "resume", first.ref, "--detach").CombinedOutput()
 			wireAfter, readErr := os.ReadFile(f.trace)
-			if err == nil || !bytes.Contains(duplicate, []byte("process-resume-owned")) || readErr != nil || !bytes.Equal(wireBefore, wireAfter) || !reflect.DeepEqual(after, mustRegistry(t, f)) {
-				t.Fatalf("live writer refusal changed Registry/wire: %v %v %s", err, readErr, duplicate)
+			if err == nil || !bytes.Contains(duplicate, []byte("process-resume-owned")) || readErr != nil || !bytes.Equal(wireBefore, wireAfter) {
+				t.Fatalf("live writer refusal changed the wire: %v %v %s", err, readErr, duplicate)
+			}
+			if changes := refusedAgentChanges(t, after, mustRegistry(t, f), old.Binding.AgentUID); len(changes) > 0 {
+				t.Fatalf("live writer refusal changed the Agent: %s", changes)
 			}
 			detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
 			assertCodexUpgradeStopped(t, ctx, f, next, activation)

@@ -55,8 +55,11 @@ func TestProcessCodexRelaunchActualCLI(t *testing.T) {
 		}
 		after, err := f.store.LoadReadOnly()
 		wire, _ := os.ReadFile(f.trace)
-		if err != nil || !reflect.DeepEqual(before, after) || !bytes.Equal(wireBefore, wire) {
-			t.Fatal("refusal mutated Registry or provider", err)
+		if err != nil || !bytes.Equal(wireBefore, wire) {
+			t.Fatal("refusal mutated the provider or left the Registry unreadable", err)
+		}
+		if changes := refusedAgentChanges(t, before, after, old.Binding.AgentUID); len(changes) > 0 {
+			t.Fatalf("refusal %q changed the Agent: %s", tc.flags, changes)
 		}
 	}
 	out, err := exec.CommandContext(ctx, f.binary, "agent", "relaunch", first.ref, "--model", "new-model", "--effort", "high", "--dry-run", "-o", "json").CombinedOutput()
@@ -66,8 +69,8 @@ func TestProcessCodexRelaunchActualCLI(t *testing.T) {
 	}
 	after, _ := f.store.LoadReadOnly()
 	wire, _ := os.ReadFile(f.trace)
-	if !reflect.DeepEqual(before, after) || !bytes.Equal(wireBefore, wire) {
-		t.Fatal("dry-run mutated Registry or provider")
+	if changes := refusedAgentChanges(t, before, after, old.Binding.AgentUID); len(changes) > 0 || !bytes.Equal(wireBefore, wire) {
+		t.Fatalf("dry-run mutated Registry or provider: %s", changes)
 	}
 
 	second, result := startProcessRelaunchCLI(t, ctx, f, first.ref, "--model", "new-model", "--effort", "high", "--yes")
@@ -156,11 +159,31 @@ func TestProcessCodexRelaunchPermissionsKeptActualCLI(t *testing.T) {
 	if errAfter != nil || errWire != nil {
 		t.Fatalf("read after the relaunch: Registry %v; provider wire %v", errAfter, errWire)
 	}
-	if !reflect.DeepEqual(before, after) || !bytes.Equal(wireBefore, wire) {
-		t.Fatalf("permissions refusal wrote Registry/provider: Registry changes %s; provider wire %d -> %d bytes, added methods %v",
-			registryChanges(t, before, after), len(wireBefore), len(wire), addedWireMethods(wireBefore, wire))
+	if changes := refusedAgentChanges(t, before, after, strings.TrimPrefix(first.ref, "uid:")); len(changes) > 0 || !bytes.Equal(wireBefore, wire) {
+		t.Fatalf("permissions refusal wrote Registry/provider: Agent changes %s; provider wire %d -> %d bytes, added methods %v",
+			changes, len(wireBefore), len(wire), addedWireMethods(wireBefore, wire))
 	}
 	first.shutdown(t)
+}
+
+// refusedAgentChanges names what a refused command changed in the Registry. The
+// owner of a live Agent keeps writing by itself: it acknowledges its activation
+// about 0.1s after the conversation is recorded, which may fall between the two
+// reads. Only that step of the named Agent, with the write time it leaves, is
+// not a change here.
+func refusedAgentChanges(t *testing.T, before, after coremetadata.Registry, agentUID string) []string {
+	t.Helper()
+	before = before.Clone()
+	was, had := before.Agent(agentUID)
+	is, has := after.Agent(agentUID)
+	if !had || !has {
+		t.Fatalf("Agent %s is not in the Registry: before %t, after %t", agentUID, had, has)
+	}
+	if was.Status.Activation.State == coremetadata.ActivationPending && is.Status.Activation.State == coremetadata.ActivationAcknowledged {
+		was.Status.Activation = is.Status.Activation
+		before.UpdatedAt = after.UpdatedAt
+	}
+	return registryChanges(t, before, after)
 }
 
 // registryChanges names each stored field that differs with its value before
@@ -284,8 +307,8 @@ func TestProcessCodexRelaunchUnretiredWriterActualCLI(t *testing.T) {
 	}
 	after, _ := f.store.LoadReadOnly()
 	wire, _ := os.ReadFile(f.trace)
-	if !reflect.DeepEqual(before, after) || !bytes.Equal(wireBefore, wire) {
-		t.Fatal("unretired writer mutated Registry/provider")
+	if changes := refusedAgentChanges(t, before, after, old.Binding.AgentUID); len(changes) > 0 || !bytes.Equal(wireBefore, wire) {
+		t.Fatalf("unretired writer mutated Registry/provider: %s", changes)
 	}
 	if strings.Count(string(wire), "initialize") != 2 || bytes.Contains(wire, []byte("thread/resume")) {
 		t.Fatalf("new writer started: %s", wire)

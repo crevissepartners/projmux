@@ -552,12 +552,24 @@ jobs:
       - name: Exercise detached process CLI lifetime boundaries
         env:
           CGO_ENABLED: "1"
-        # The idle sleep cycles run a second CLI built with the regression tag
-        # and take about 22s on Linux; without them this step took about 83s
-        # here, which left too little of a 120s limit.
+        # The idle sleep tests run a second CLI built with the regression tag.
+        # They spend about 80s waiting for idle time to pass and use almost no
+        # CPU, so they run beside the other tests, which take about 70s here.
         run: |
           go build -tags=projmux_process_cli_regression -o "$RUNNER_TEMP/projmux-regression" ./cmd/projmux
-          PMX_TEST_CLI="$PWD/projmux" PMX_TEST_CLAUDE_REGRESSION_CLI="$RUNNER_TEMP/projmux-regression" go test -v -count=1 -timeout=180s -run '^TestDetached(Process|Create|OwnerLog|Identity|Stop)' ./internal/app
+          go test -c -o "$RUNNER_TEMP/app.test" ./internal/app
+          export PMX_TEST_CLI="$PWD/projmux" PMX_TEST_CLAUDE_REGRESSION_CLI="$RUNNER_TEMP/projmux-regression"
+          cd internal/app
+          detached() { "$RUNNER_TEMP/app.test" -test.v -test.count=1 -test.timeout=180s "$@"; }
+          idle_log="$RUNNER_TEMP/idle-sleep.log"
+          detached -test.run '^TestDetachedProcessIdleSleep' >"$idle_log" 2>&1 &
+          idle=$!
+          status=0
+          detached -test.run '^TestDetached(Process|Create|OwnerLog|Identity|Stop)' -test.skip '^TestDetachedProcessIdleSleep' || status=$?
+          wait "$idle" || status=$?
+          cat "$idle_log"
+          [ "$(grep -c '^--- PASS: TestDetachedProcessIdleSleep' "$idle_log")" -eq 2 ] || status=1
+          exit "$status"
 
   darwin-process:
     name: Darwin / Process race
