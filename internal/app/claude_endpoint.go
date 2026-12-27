@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -12,7 +13,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -944,6 +947,8 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 	if idle.admitted != nil {
 		idle.admitted()
 	}
+	holds := &claudeLeaseHolds{}
+	defer holds.end()
 	for {
 		if ctx.Err() != nil {
 			return diagnostics.ClaudeRegistrationEndedContextDone
@@ -979,8 +984,87 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 			}
 			return diagnostics.ClaudeRegistrationEndedAcceptFailed
 		}
-		answerClaudeLeaseReadiness(connection, current, time.Now)
+		holds.serve(connection, current, time.Now)
 	}
+}
+
+// An asker looks its peer up after connecting, and Darwin names no peer once
+// the other end has closed. An answered lease connection therefore stays open
+// until its asker closes it, at most claudeLeaseHoldTimeout, and at most
+// claudeLeaseHoldLimit at once.
+const (
+	claudeLeaseHoldTimeout = 2 * time.Second
+	claudeLeaseHoldLimit   = 32
+)
+
+// claudeLeaseHolds keeps answered lease connections open beside the accept
+// loop, so holding one delays neither the next answer nor the helper's own
+// checks.
+type claudeLeaseHolds struct {
+	timeout time.Duration // of one hold; zero is claudeLeaseHoldTimeout
+	mu      sync.Mutex
+	held    []*net.UnixConn // oldest first
+	waiting sync.WaitGroup
+}
+
+// serve answers one accepted lease connection. A connection that got no byte
+// closes at once.
+func (h *claudeLeaseHolds) serve(connection *net.UnixConn, current func() bool, now func() time.Time) {
+	answered := &claudeAnsweredLease{UnixConn: connection, holds: h}
+	answerClaudeLeaseReadiness(answered, current, now)
+}
+
+// claudeAnsweredLease turns the close that follows a written answer into a hold.
+type claudeAnsweredLease struct {
+	*net.UnixConn
+	holds    *claudeLeaseHolds
+	answered bool
+}
+
+func (c *claudeAnsweredLease) Write(data []byte) (int, error) {
+	written, err := c.UnixConn.Write(data)
+	c.answered = err == nil && written == len(data)
+	return written, err
+}
+
+func (c *claudeAnsweredLease) Close() error {
+	if !c.answered {
+		return c.UnixConn.Close()
+	}
+	c.holds.hold(c.UnixConn)
+	return nil
+}
+
+// hold closes the connection when its asker has, or at the bound. At the limit
+// the oldest goes first: the newest asker is the one still to look.
+func (h *claudeLeaseHolds) hold(connection *net.UnixConn) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.held) >= claudeLeaseHoldLimit {
+		_ = h.held[0].Close()
+		h.held = h.held[1:]
+	}
+	h.held = append(h.held, connection)
+	_ = connection.SetReadDeadline(time.Now().Add(cmp.Or(h.timeout, claudeLeaseHoldTimeout)))
+	h.waiting.Go(func() {
+		// An asker sends nothing: this returns at its close or at the bound.
+		var unused [1]byte
+		_, _ = connection.Read(unused[:])
+		_ = connection.Close()
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.held = slices.DeleteFunc(h.held, func(other *net.UnixConn) bool { return other == connection })
+	})
+}
+
+// end closes whatever is still held and waits for the holds to return.
+func (h *claudeLeaseHolds) end() {
+	h.mu.Lock()
+	for _, connection := range h.held {
+		_ = connection.Close()
+	}
+	h.mu.Unlock()
+	h.waiting.Wait()
 }
 
 // claudeAcceptRanShort reports an accept that failed for want of a descriptor
