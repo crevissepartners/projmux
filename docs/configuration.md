@@ -862,6 +862,28 @@ Only a detached headless Claude or Codex Agent is put to sleep; a running owner 
 setting again as it goes, so a change applies without a restart. See
 [Idle sleep](process-host-operations.md#idle-sleep).
 
+## Experimental: Small Idle Helper For Claude
+
+Each process-hosted Claude Agent has one helper process that waits for messages.
+With this setting, the helper hands its sockets to a small program,
+`projmux-idle-helper`, once the Agent is registered. The program waits in its
+place and starts projmux only while a message is handled, which takes far less
+memory while the Agent is idle. Delivery, replies and permissions do not change.
+
+It is off unless this file says `on`:
+
+```sh
+echo on > "${XDG_CONFIG_HOME:-$HOME/.config}/projmux/experimental-claude-idle-helper"
+```
+
+There is no command or Settings row for it. A helper reads the file once, when
+its Agent starts, resumes or compacts; running helpers keep what they have, so
+remove the file and resume an Agent to go back. It works on Linux only, and only
+for process-hosted Agents. When `projmux-idle-helper` is not beside the running
+`projmux`, speaks another version, or cannot be started, the ordinary helper
+keeps serving and records why; see
+[operational diagnostics](operational-diagnostics.md).
+
 ## Agent Question Answering
 
 How a Claude Agent's `AskUserQuestion` or a Codex Agent's blocking
@@ -1906,7 +1928,7 @@ Settings live in two layers:
 
 | Layer | Where | What |
 | --- | --- | --- |
-| central | `config.toml` central keys (`[ui] locale`, `[update]`, `[startup]`, `[hooks.*]`, `[env]`, `[ai] split_cwd_from`), `ai-enabled-agents`, `ai-new-window-mode`, `live-resources`, `statusbar-defaults.json`, `projdir`, `workdirs`, `pins`, `tags`, `project-hooks`, `desktop-notify-mode`, `ai-notify-dedupe-seconds`, `agent-question-window-seconds`, `agent-question-answering`, `agent-approval-window-seconds`, `agent-approval-answering`, `agent-default-host`, `agent-idle-sleep`, `provider-accounts.json`, `ai-hook-actions.json`, `ai-semantic-policies.json`, `ai-hooks.d/`, `hooks/`, `personas/`, `profiles/`, `project-links/`, `project-guidance/` | product behavior every surface shares |
+| central | `config.toml` central keys (`[ui] locale`, `[update]`, `[startup]`, `[hooks.*]`, `[env]`, `[ai] split_cwd_from`), `ai-enabled-agents`, `ai-new-window-mode`, `live-resources`, `statusbar-defaults.json`, `projdir`, `workdirs`, `pins`, `tags`, `project-hooks`, `desktop-notify-mode`, `ai-notify-dedupe-seconds`, `agent-question-window-seconds`, `agent-question-answering`, `agent-approval-window-seconds`, `agent-approval-answering`, `agent-default-host`, `agent-idle-sleep`, `experimental-claude-idle-helper`, `provider-accounts.json`, `ai-hook-actions.json`, `ai-semantic-policies.json`, `ai-hooks.d/`, `hooks/`, `personas/`, `profiles/`, `project-links/`, `project-guidance/` | product behavior every surface shares |
 | TUI | `statusbar-visibility-*`, `statusbar-decoration*`, `ai-badge-style`, `runtime-diagnostics-visibility`, `keymap.toml`, `tmux-ai-split-mode`, `config.toml` `[theme]`, `[ui] native_keys`, `[ai] resume_*` | how the terminal looks and launches |
 
 Central files live under `${XDG_CONFIG_HOME:-$HOME/.config}/projmux/`, except

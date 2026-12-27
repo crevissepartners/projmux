@@ -91,7 +91,7 @@ type claudeIdleOwnHelper struct {
 	done                                chan error
 }
 
-func startClaudeIdleOwnHelper(t *testing.T) *claudeIdleOwnHelper {
+func startClaudeIdleOwnHelper(t *testing.T, configure ...func(*claudeEndpointIdleOptions)) *claudeIdleOwnHelper {
 	t.Helper()
 	root := shortTempDomain(t)
 	process := func(pid int) (coremetadata.ProcessIdentity, int) {
@@ -141,6 +141,9 @@ func startClaudeIdleOwnHelper(t *testing.T) *claudeIdleOwnHelper {
 		proof: proof, owner: owner, ended: make(chan diagnostics.ClaudeRegistrationReason, 1), done: make(chan error, 1)}
 	probe, options := newClaudeEndpointIdleProbe((*intmetadata.Store).RegistryFileIdentity, time.Hour)
 	h.probe = probe
+	for _, set := range configure {
+		set(options)
+	}
 	bootstrap := claudeEndpointBootstrap{RegistryPath: path, AgentUID: binding.AgentUID, PaneUID: binding.PaneUID, Generation: binding.Generation,
 		Registration: coremetadata.ClaudeRegistration{Authority: coremetadata.ClaudeAuthorityRef{SessionID: "session", Process: provider,
 			LeaseProcess: provider, RegistrationGeneration: "registered"}},
@@ -167,7 +170,9 @@ func startClaudeIdleOwnHelper(t *testing.T) *claudeIdleOwnHelper {
 	case <-time.After(10 * time.Second):
 		t.Fatal("helper did not acknowledge")
 	}
-	probe.awaitTicks(t, h.done, 2)
+	if options.handOver == nil {
+		probe.awaitTicks(t, h.done, 2)
+	}
 	return h
 }
 

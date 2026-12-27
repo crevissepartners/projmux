@@ -38,6 +38,8 @@ type claudeRelayFixture struct {
 	// frames receives each provider frame's second line, the message.
 	frames chan string
 	host   *localipc.Listener
+	// lease and coordination are the holder's own sockets.
+	lease, coordination *localipc.Listener
 }
 
 func newClaudeRelayFixture(t *testing.T, chain ...bool) *claudeRelayFixture {
@@ -99,6 +101,7 @@ func newClaudeRelayFixture(t *testing.T, chain ...bool) *claudeRelayFixture {
 		t.Fatal(err)
 	}
 	lease, coordination := listen("leases/lease.sock"), listen("coordination.sock")
+	f.lease, f.coordination = lease, coordination
 	f.handoff = claudeRelayHandoff{Version: claudeRelayVersion,
 		Bootstrap: claudeEndpointBootstrap{RegistryPath: path, AgentUID: binding.AgentUID, PaneUID: binding.PaneUID, Generation: binding.Generation,
 			Registration: registration, HookProcess: hook, Socket: inbox.Path, Token: "fixture-token", ProcessProof: &proof},

@@ -29,6 +29,7 @@ var nonTmuxSpawnSites = map[string]string{
 	"internal/app.startCodexLifecycleObserverProcess":                    "own executable: Codex lifecycle observer route",
 	"internal/app.runClaudeDialogueExec":                                 "own executable observer and the Claude dialogue argv",
 	"internal/app.startClaudeEndpointHelper":                             "own executable: Claude endpoint helper route",
+	"internal/app.handOverClaudeRegistration":                            "own idle helper program, installed beside this executable",
 	"internal/app.runClaudeReplyTool":                                    "own executable: Claude reply tool argv",
 	"internal/app.startCodexBrokerRuntimeProcessForRoute":                "own executable: Codex broker runtime route",
 	"internal/app.restartKeyBrokerProcess":                               "own executable: macOS key broker restart",

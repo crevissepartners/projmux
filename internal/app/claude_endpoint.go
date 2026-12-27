@@ -486,10 +486,23 @@ func runClaudeEndpointHelper(args []string, recorder *diagnostics.ClaudeRegistra
 		openAck:  func() (*os.File, diagnostics.ClaudeRegistrationReason) { return openClaudeEndpointAck(3) },
 		producer: func(bootstrap claudeEndpointBootstrap) bool { return claudeHelperProducerMatches(bootstrap, parentPID) },
 		serve: func(bootstrap claudeEndpointBootstrap, ack io.Writer, admitted func()) diagnostics.ClaudeRegistrationReason {
-			return serveClaudeRegistration(context.Background(), bootstrap, ack, claudeEndpointIdleOptions{
+			idle := claudeEndpointIdleOptions{
 				stat: (*intmetadata.Store).RegistryFileIdentity, now: time.Now, floor: claudeEndpointIdleRegistryFloor, admitted: admitted,
 				handoffRoute: recorder.RecordHandoffRoute,
-				ended:        func(proved diagnostics.ClaudeRegistrationEvidence) { evidence = proved }})
+				ended:        func(proved diagnostics.ClaudeRegistrationEvidence) { evidence = proved }}
+			if program := claudeIdleHelperPath(); program != "" {
+				idle.handOver = func(served *claudeServedRegistration, lease, coordination *net.UnixListener) {
+					started := time.Now()
+					// The program must not keep the hook's pipe open.
+					if closer, ok := ack.(io.Closer); ok {
+						_ = closer.Close()
+					}
+					recorder.Record(diagnostics.ClaudeRegistrationRecord{Source: diagnostics.ClaudeRegistrationSourceHelper,
+						Reason: handOverClaudeRegistration(program, served, lease, coordination), Duration: time.Since(started),
+						AgentUID: bootstrap.AgentUID, PaneUID: bootstrap.PaneUID})
+				}
+			}
+			return serveClaudeRegistration(context.Background(), bootstrap, ack, idle)
 		},
 	})
 }
@@ -660,6 +673,10 @@ type claudeEndpointIdleOptions struct {
 	// ended, when set, receives what proved a Ready registration not current,
 	// just before the helper stops for it.
 	ended func(diagnostics.ClaudeRegistrationEvidence)
+	// handOver, when set, gives a Ready process registration to the idle helper
+	// after the acknowledgement. It returns only when this process keeps
+	// serving. No coordination request is accepted before it does.
+	handOver func(served *claudeServedRegistration, lease, coordination *net.UnixListener)
 }
 
 // claudeEndpointIdleRegistryGate decides whether one idle tick reloads the
@@ -861,9 +878,18 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 			return diagnostics.ClaudeRegistrationReplyToolGate
 		}
 	}
-	coordination := startClaudeCoordinationServerWithPoster(coordinationListener, expectedRoute, current, dialogueBroker, providerPoster, replyTool)
-	coordinationListenerOwned = false
-	defer coordination.Close()
+	var coordination *claudeCoordinationServer
+	serveCoordination := func() {
+		coordination = startClaudeCoordinationServerWithPoster(coordinationListener, expectedRoute, current, dialogueBroker, providerPoster, replyTool)
+		coordinationListenerOwned = false
+	}
+	defer func() { coordination.Close() }()
+	// A reply tool keeps state in this process, and only a process host proves
+	// a registration by pid.
+	handOver := idle.handOver != nil && bootstrap.ProcessProof != nil && replyTool == nil
+	if !handOver {
+		serveCoordination()
+	}
 	if !current() {
 		return diagnostics.ClaudeRegistrationStaleBeforeAck
 	}
@@ -874,6 +900,10 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 	_, _ = ack.Write([]byte{1})
 	if idle.admitted != nil {
 		idle.admitted()
+	}
+	if handOver {
+		idle.handOver(served, listener, coordinationListener.Unix)
+		serveCoordination()
 	}
 	holds := &claudeLeaseHolds{}
 	defer holds.end()
