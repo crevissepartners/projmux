@@ -6,7 +6,8 @@ The tree lists every top-level `internal/` directory and a few of the packages
 below them. It is not a full package list.
 `TestRepoMapsListEveryTopLevelInternalDirectory` in `internal/tools/gendocs`
 fails when a top-level `internal/` directory is missing from this tree or from
-the `AGENTS.md` repo map, or when a path in this tree does not exist.
+the [architecture layer table](architecture.md#layers), or when a path in this
+tree does not exist.
 
 A derived tree can list the top-level directories it adds in an optional
 `docs/repo-layout.local.md` table instead of editing these maps. The test

@@ -104,7 +104,7 @@ make fix
 make test   # full suite; CI runs it on every pull request
 ```
 
-Before pushing, run only the [Local checks](AGENTS.md#commands) for what you
+Before pushing, run only the [Local checks](AGENTS.md#every-change) for what you
 changed. See [Testing](docs/testing.md), [Architecture](docs/architecture.md), and
 [Repo Layout](docs/repo-layout.md).
 

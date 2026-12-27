@@ -172,8 +172,9 @@ same across PRs.
   repository-policy range scan rejects a PR base that is not an ancestor of its
   head, so publishing that state only produces a failed CI run.
 
-The merge commands, including branch cleanup from a linked worktree, are in
-[AGENTS.md — Commands](../AGENTS.md#commands).
+From a linked worktree, run `gh pr merge <num> --squash` without
+`--delete-branch`, which checks out `main` and fails when another worktree holds
+it. Delete the remote branch separately: `git push origin --delete <branch>`.
 
 ## Release-please coupling
 

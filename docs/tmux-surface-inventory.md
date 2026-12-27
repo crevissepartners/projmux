@@ -124,7 +124,7 @@ integration or e2e coverage when live tmux behavior changes.
 
 ## Validation Contract
 
-Changes to this surface follow the [Local checks](../AGENTS.md#commands). Cover
+Changes to this surface follow the [Local checks](../AGENTS.md#every-change). Cover
 the affected semantic helper or typed client with focused unit tests. CI runs the
 full unit, integration, and e2e suites on the published head.
 
