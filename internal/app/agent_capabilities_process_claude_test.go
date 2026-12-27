@@ -1,11 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
 	"github.com/crevissepartners/projmux/internal/aiprovider"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/services/agentcatalog"
 )
 
@@ -95,4 +97,63 @@ func TestAgentCapabilitiesStoppedClaudeNamesResumeAndNoReplyOnlyRestart(t *testi
 		t.Fatalf("Running Agent with an incomplete tmux activation = %#v", projection)
 	}
 	assertNoReplyOnlyRestart(t, projection.Recovery)
+}
+
+// TestAgentCapabilitiesLostProcessClaudeNamesCommandsItsRecordAdmits follows
+// one lost process Claude through its own advice: mark-offline runs exactly
+// when it is named, and the resume it names afterwards carries the prompt that
+// process Claude requires. SessionRef stays empty throughout, because the
+// conversation of a process Agent is in its Pane's process session.
+func TestAgentCapabilitiesLostProcessClaudeNamesCommandsItsRecordAdmits(t *testing.T) {
+	for _, recorded := range []bool{true, false} {
+		store, b, _ := hostLostStore(t, aiModeClaude)
+		if !recorded {
+			if _, _, err := store.UpdateConvergent(func(reg *coremetadata.Registry) error {
+				pane, _ := reg.Pane(b.Pane)
+				pane.Status.ProcessSession.SessionID = ""
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		recovery := func() string {
+			registry, err := store.LoadReadOnly()
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent, _ := registry.Agent(b.Agent)
+			if agent.Status.SessionRef != nil {
+				t.Fatal("fixture recorded a SessionRef")
+			}
+			projection := projectClaudeCoordinationEligibilityAt(registry, *agent, store.Path())
+			if projection.Eligible {
+				t.Fatalf("lost host is eligible: %#v", projection)
+			}
+			assertNoReplyOnlyRestart(t, projection.Recovery)
+			return projection.Recovery
+		}
+		resume := "projmux agent resume uid:" + b.Agent + " -- <prompt>"
+		lost := recovery()
+		if named := strings.Contains(lost, "agent mark-offline") && strings.Contains(lost, resume); named != recorded || recorded == strings.Contains(lost, "replacement Agent") {
+			t.Fatalf("recorded=%t lost recovery: %q", recorded, lost)
+		}
+		var stdout, stderr bytes.Buffer
+		err := markOfflineCommand(store, localipc.Process).Run([]string{"mark-offline", "uid:" + b.Agent}, &stdout, &stderr)
+		if (err == nil) != recorded {
+			t.Fatalf("recorded=%t mark-offline: %v", recorded, err)
+		}
+		if !recorded {
+			// The owner sweep makes it Offline without a conversation.
+			if _, _, err := store.UpdateConvergent(func(reg *coremetadata.Registry) error {
+				pane, _ := reg.Pane(b.Pane)
+				return (coremetadata.Mutator{}).RetireLostProcessHost(reg, *pane.Status.Activation.Process)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stopped := recovery()
+		if strings.Contains(stopped, resume) != recorded || strings.Contains(stopped, "replacement Agent") == recorded {
+			t.Fatalf("recorded=%t stopped recovery: %q", recorded, stopped)
+		}
+	}
 }

@@ -11,6 +11,7 @@ import (
 	claude "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/services/agentmessages"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
 type Probes struct {
@@ -339,9 +340,9 @@ func (p Probes) coordination(registry coremetadata.Registry, agent coremetadata.
 	process := runningProcessClaude(registry, agent)
 	if reason != "" {
 		projection.Reason = reason
-		projection.Recovery = claudeRouteNextAction(agent)
+		projection.Recovery = claudeRouteNextAction(registry, agent)
 		if process {
-			projection.Recovery = processClaudeNextAction(agent)
+			projection.Recovery = processClaudeNextAction(registry, agent)
 			return projection
 		}
 		// A missing registration is three different situations with three
@@ -357,7 +358,7 @@ func (p Probes) coordination(registry coremetadata.Registry, agent coremetadata.
 		projection.Reason = "Claude registration lease is stale or unavailable"
 		projection.Recovery = claudeLeaseProbeNextAction(agent)
 		if process {
-			projection.Recovery = processClaudeNextAction(agent)
+			projection.Recovery = processClaudeNextAction(registry, agent)
 		}
 		return projection
 	}
@@ -366,27 +367,27 @@ func (p Probes) coordination(registry coremetadata.Registry, agent coremetadata.
 		projection.Recovery = claudeUnqualifiedNextAction(agent)
 		if process {
 			projection.Reason = "process Claude did not confirm that it can receive a message"
-			projection.Recovery = processClaudeNextAction(agent)
+			projection.Recovery = processClaudeNextAction(registry, agent)
 		}
 		return projection
 	}
 	projection.Eligible = true
 	projection.Evidence = "helper-memory-exact-version-qualification"
 	projection.Reason = "exact local registration and current-version qualification are ready for coordination delivery"
+	if process {
+		projection.Reason = "the live process host confirmed the current registration, and this Claude can receive messages"
+	}
 	return projection
 }
 
 // claudeRouteNextAction answers the route reasons that are not a missing
 // registration: the Agent is not Running, or the Registry's own record of its
 // activation does not hold together.
-func claudeRouteNextAction(agent coremetadata.Agent) string {
+func claudeRouteNextAction(registry coremetadata.Registry, agent coremetadata.Agent) string {
 	uid := agent.Metadata.UID
 	switch agent.Status.Phase {
 	case coremetadata.PhaseOffline, coremetadata.PhaseFailed:
-		if agent.Status.SessionRef == nil || agent.Status.SessionRef.ConversationID() == "" {
-			return "this Agent is not running and has no recorded conversation to resume; create a replacement Agent"
-		}
-		return "this Agent is not running; projmux agent resume uid:" + uid + " continues the same Agent and conversation. If projmux get agents shows it as sleeping, send the message instead: it is held and wakes the Agent"
+		return claudeStoppedNextAction(registry, agent)
 	case coremetadata.PhaseRunning:
 		return "read the recorded activation with projmux describe agent uid:" + uid + " -o json, then re-run projmux agent capabilities uid:" + uid + " -o json; do not end a session that still answers on this reading alone"
 	default:
@@ -394,13 +395,46 @@ func claudeRouteNextAction(agent coremetadata.Agent) string {
 	}
 }
 
+// claudeStoppedNextAction reads the record resume itself reads. A process
+// Agent's conversation is in its Pane's process session, and its SessionRef can
+// be empty; any other Agent's is in SessionRef. Process Claude resumes only
+// with a prompt, and tmux accepts one, so the prompt is always named.
+func claudeStoppedNextAction(registry coremetadata.Registry, agent coremetadata.Agent) string {
+	uid := agent.Metadata.UID
+	resume := "this Agent is not running; projmux agent resume uid:" + uid + " -- <prompt> continues the same Agent and conversation"
+	replace := "this Agent is not running and has no recorded conversation to resume; create a replacement Agent"
+	pane, ambiguous := mutationruntime.ProcessAgentPane(registry, uid)
+	switch {
+	case !ambiguous && pane == nil:
+		if agent.Status.SessionRef == nil || agent.Status.SessionRef.ConversationID() == "" {
+			return replace
+		}
+		return resume
+	case !ambiguous && pane.Status.ProcessSession != nil && pane.Status.ProcessSession.SessionID == "":
+		return replace
+	case !ambiguous && pane.Status.ProcessSession != nil && pane.Status.ProcessSession.ResumeState == coremetadata.ProcessResumable:
+		return resume + ". If projmux get agents shows it as sleeping, send the message instead: it is held and wakes the Agent"
+	default:
+		return "this Agent is not running and its record does not say that it can be resumed; projmux agent resume uid:" + uid + " --dry-run checks that and changes nothing"
+	}
+}
+
 // processClaudeNextAction answers a Running process Claude whose live host did
 // not prove it. A host that is gone and one that is too busy to answer inside
 // the fixed deadline look the same here, so it names the retry first. After
-// that, mark-offline is safe to name: it refuses unless the host is gone.
-func processClaudeNextAction(agent coremetadata.Agent) string {
+// that, mark-offline is safe to name: it refuses unless the host is gone. It
+// also refuses an activation with no recorded conversation, which nothing can
+// resume.
+func processClaudeNextAction(registry coremetadata.Registry, agent coremetadata.Agent) string {
 	uid := agent.Metadata.UID
-	return "re-run projmux agent capabilities uid:" + uid + " -o json after about a minute, because a busy host can miss the fixed deadline. If it still fails, run projmux agent mark-offline uid:" + uid + ", which refuses while the host or its Claude process is alive, and then projmux agent resume uid:" + uid + " to continue the same conversation. Do not end a session that still answers."
+	next := "re-run projmux agent capabilities uid:" + uid + " -o json after about a minute, because a busy host can miss the fixed deadline. If it still fails, "
+	pane, ok := registry.Pane(agent.Status.PaneRef)
+	if ok && pane.Status.ProcessSession != nil && pane.Status.ProcessSession.SessionID != "" && pane.Status.ProcessSession.ConnectionID == pane.Status.ProcessSession.Binding.OperationID {
+		next += "run projmux agent mark-offline uid:" + uid + ", which refuses while the host or its Claude process is alive, and then projmux agent resume uid:" + uid + " -- <prompt> to continue the same conversation"
+	} else {
+		next += "read projmux describe agent uid:" + uid + " -o json; no conversation is recorded for this activation, so if its process is gone, create a replacement Agent"
+	}
+	return next + ". Do not end a session that still answers."
 }
 
 // claudeLeaseProbeNextAction answers the branch whose registration is present
