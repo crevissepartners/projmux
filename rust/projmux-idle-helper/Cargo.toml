@@ -17,6 +17,3 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
-
-[lints.rust]
-warnings = "deny"

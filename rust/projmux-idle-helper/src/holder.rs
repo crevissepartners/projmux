@@ -283,9 +283,7 @@ impl Holder {
     }
 
     fn worker_rests(&self) -> bool {
-        self.worker.as_ref().is_some_and(Worker::takes_requests)
-            && self.inflight.is_empty()
-            && self.judging.is_none()
+        self.worker.as_ref().is_some_and(Worker::takes_requests) && self.inflight.is_empty() && self.judging.is_none()
     }
 
     /// Starts, feeds, and ends the worker.
