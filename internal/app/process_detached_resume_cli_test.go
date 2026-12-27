@@ -1656,7 +1656,7 @@ func logDetachedPeerPrewriteFailure(t testing.TB, f processCreateCLI, primary []
 		MessageMatches, ConversationMatches, SourceRouteSame, TargetRouteSame, DeadlineSame bool
 	}
 	// Stage is the refusing proof step a handoff record names, "absent" when
-	// it names none, and empty for registration records.
+	// it names none. A registration record has its proof there, or nothing.
 	type eventEvidence struct {
 		Event, Source, Code, Stage, Result, At, RunSHA256, Phase string
 		AgentIsSource, AgentIsTarget, PaneMatchesTarget          bool

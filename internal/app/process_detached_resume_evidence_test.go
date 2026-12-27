@@ -69,7 +69,24 @@ func TestClaudeEvidenceReadersKeepRowsBesideUnreadableLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bad := "private-text\n" +
+	// The recorder never writes a wrongly paired proof, so two are made from
+	// its records: an unregistered name on ended-not-current, and a registered
+	// name on a reason that carries none.
+	otherPath := filepath.Join(t.TempDir(), "logs", "operations.jsonl")
+	diagnostics.NewLifecycleRecorder(diagnostics.NewStore(otherPath), "helper-run", "1.0.0", "tmux").ClaudeRegistration().Record(
+		diagnostics.ClaudeRegistrationRecord{Source: diagnostics.ClaudeRegistrationSourceHelper,
+			Reason: diagnostics.ClaudeRegistrationEndedNotCurrent, Evidence: diagnostics.ClaudeRegistrationEvidenceLeaseSocket,
+			AgentUID: evidenceTarget, PaneUID: evidencePaneID})
+	ended, err := os.ReadFile(otherPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unregisteredProof := strings.Replace(string(ended), `"lease-socket"`, `"private-proof"`, 1)
+	proofOnReady := strings.Replace(string(good), "{", `{"classification":"lease-socket",`, 1)
+	if unregisteredProof == string(ended) || proofOnReady == string(good) {
+		t.Fatal("a wrongly paired record was not made")
+	}
+	bad := unregisteredProof + proofOnReady + "private-text\n" +
 		`{"private-field":"private-text"}` + "\n" +
 		`{"at":"private-text","at":"private-text"}` + "\n" +
 		`{"at":null}` + "\n" +
@@ -113,7 +130,7 @@ func TestClaudeEvidenceReadersKeepRowsBesideUnreadableLines(t *testing.T) {
 		want         []string
 	}{
 		{"peer", peer.output(), []string{`"Journal":"partial"`, `"Records":2`, `"Matched":2`, `"Code":"claude.registration.ready"`, `"Stage":"lease-socket"`,
-			`"not-json-object":1`, `"unknown-field":1`, `"duplicate-field":1`, `"null-field":1`, `"record-refused: invalid claude registration code":1`, `"unterminated-line":1`}},
+			`"not-json-object":1`, `"unknown-field":1`, `"duplicate-field":1`, `"null-field":1`, `"record-refused: invalid claude registration code":1`, `"record-refused: invalid claude registration evidence":2`, `"unterminated-line":1`}},
 		{"registration", registration.output(), []string{"state=partial records=2 matched=2", "code=claude.registration.ready proof=absent",
 			"code=claude.registration.ended-not-current proof=lease-socket", "not-json-object:1", "unterminated-line:1"}},
 	} {
