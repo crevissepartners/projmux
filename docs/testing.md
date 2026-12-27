@@ -53,6 +53,10 @@ for a shorter critical path; runner time and wall time must be measured separate
   their unit tests; it does not substitute cross-compilation for execution. It
   also builds a CLI with the `projmux_process_cli_regression` tag, so the idle
   sleep cycles run on Darwin instead of being skipped.
+- `make test-idle-helper` checks the experimental small idle helper
+  (`rust/projmux-idle-helper`) and runs the process fixtures with it in the
+  ordinary helper's place. It needs Linux and the Rust toolchain that
+  `scripts/idle-helper.sh` pins. `make test` skips those cases.
 - `make test-process-host-cli` builds this checkout, copies the binary into a
   temporary root, and runs every top-level test in
   `codex_process_binding_test.go`, `codex_process_ownership_test.go`,

@@ -84,3 +84,41 @@ impl Start {
         self.refusals.get(operation).or_else(|| self.refusals.get("")).map_or("", String::as_str)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn message() -> Value {
+        let process = json!({"pid": 7, "ownerUID": 1000, "start": "linux:boot:42"});
+        json!({
+            "handoff": "opaque", "provider": process,
+            "sockets": [{"path": "/run/a", "device": 1, "inode": 2, "owner": 1000, "mode": 49536}],
+            "host": {"socket": "/run/h", "process": process, "lookup": "L\n", "answer": "A\n"},
+            "direct": [{"request": "probe\n", "answer": "ready\n"}, {"request": "prompt\n", "parent": 7, "answer": "closed\n"}],
+            "refusals": {"": "refused\n", "explicit-reply": "reply-refused\n"},
+        })
+    }
+
+    #[test]
+    fn answers_only_the_exact_requests() {
+        let start = Start::parse(&message().to_string()).unwrap();
+        assert_eq!(start.direct(b"probe\n", 1), Some("ready\n"));
+        assert_eq!(start.direct(b"probe \n", 1), None);
+        assert_eq!(start.direct(b"prompt\n", 7), Some("closed\n"));
+        assert_eq!(start.direct(b"prompt\n", 8), None);
+        assert_eq!(start.refusal("explicit-reply"), "reply-refused\n");
+        assert_eq!(start.refusal("submit"), "refused\n");
+    }
+
+    #[test]
+    fn refuses_an_incomplete_message() {
+        for member in ["handoff", "provider", "sockets", "host", "direct", "refusals"] {
+            let mut message = message();
+            message.as_object_mut().unwrap().remove(member);
+            assert!(Start::parse(&message.to_string()).is_none(), "{member}");
+        }
+        assert!(Start::parse("{").is_none());
+    }
+}
