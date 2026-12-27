@@ -31,6 +31,15 @@ type DeferredClaimRecord struct {
 	StopRequested bool `json:",omitempty"`
 }
 
+// Conversation is the provider's key for the claimed conversation: a Codex
+// thread or a Claude session.
+func (record DeferredClaimRecord) Conversation() string {
+	if record.Provider == "codex" {
+		return record.Thread
+	}
+	return record.Session
+}
+
 func DeferredClaimPath(registryPath, uid string) string {
 	if registryPath == "" {
 		return ""

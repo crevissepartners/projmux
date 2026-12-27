@@ -15,9 +15,9 @@ const (
 	// DeferredFirstInputOrdinary is every turn delivery the claim does not
 	// divert: the caller goes on to TurnService.Execute.
 	DeferredFirstInputOrdinary DeferredFirstInputLane = "ordinary"
-	// DeferredFirstInputDeferred is a Claude start for a resumable Agent whose
-	// deferred claim is live: the command's deferred first-input lane, which
-	// starts a provider lifetime.
+	// DeferredFirstInputDeferred is a Claude or Codex start for a resumable
+	// Agent whose deferred claim is live: the command's deferred first-input
+	// lane, which starts a provider lifetime.
 	DeferredFirstInputDeferred DeferredFirstInputLane = "deferred"
 )
 
@@ -49,21 +49,27 @@ type DeferredFirstInputVerdict struct {
 	Claim DeferredClaimRecord
 }
 
-// DeferredClaimStartsFirstInput reports whether a read claim diverts a Claude
-// start into the deferred first-input lane: no stop request and a live claimant.
+// DeferredClaimStartsFirstInput reports whether a read claim diverts a Claude or
+// Codex start into the deferred first-input lane: no stop request and a live claimant.
 func DeferredClaimStartsFirstInput(claim DeferredClaimRecord) bool {
 	return !claim.StopRequested && DeferredClaimLive(claim)
 }
 
+// TakesDeferredInput reports whether a waiting Agent of this provider starts on
+// a person's own input.
+func TakesDeferredInput(provider string) bool {
+	return provider == processProviderClaude || provider == processProviderCodex
+}
+
 // JudgeDeferredFirstInput is the one order of the deferred first-input lane
-// decision: the action is start, the provider is Claude, the Agent is a
+// decision: the action is start, the provider takes deferred input, the Agent is a
 // process resume candidate (its resume token is empty), and only then is the
 // claim read; it must be neither stopping nor dead. A read error is returned as ReadClaim gave it. The CLI and the SDK
 // both call it. The claim guard, the refusal, and everything the lane does
 // stay with the caller.
 func JudgeDeferredFirstInput(in DeferredFirstInputJudgment) (DeferredFirstInputVerdict, error) {
 	ordinary := DeferredFirstInputVerdict{Lane: DeferredFirstInputOrdinary}
-	if in.Action != "start" || in.Agent.Spec.Provider != "claude" || ProcessResumeCandidateToken(in.Registry, in.Agent.Metadata.UID) != "" {
+	if in.Action != "start" || !TakesDeferredInput(in.Agent.Spec.Provider) || ProcessResumeCandidateToken(in.Registry, in.Agent.Metadata.UID) != "" {
 		return ordinary, nil
 	}
 	claim, err := in.ReadClaim()

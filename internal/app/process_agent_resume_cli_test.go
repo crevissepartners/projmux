@@ -29,6 +29,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	localstate "github.com/crevissepartners/projmux/internal/state"
 )
 
@@ -1189,6 +1190,165 @@ func TestDeferredClaimUserFirstFrameGoPathActualCLI(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A person's input to a waiting Codex Agent starts it once, as that person's
+// own text: a /goal input registers the goal.
+func TestDeferredCodexUserInputActualCLI(t *testing.T) {
+	for _, tc := range []struct{ name, text, objective string }{
+		{"text", "literal user input\nwith a newline", ""},
+		{"goal", "/goal keep the tests green", "keep the tests green"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := deferredResumeCLIFixture(t, aiModeCodex)
+			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+			defer cancel()
+			first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeCodex, "--profile", "none", "--model", "stub-model", "--effort", "low", "--", "first task"))
+			awaitProcessConversationConfirmed(t, ctx, f, first.ref)
+			first.shutdown(t)
+			run := startDeferredCLIClaim(t, ctx, f, first.ref)
+			out, err := exec.CommandContext(ctx, f.binary, "agent", "turn", "start", first.ref, "--", tc.text).CombinedOutput()
+			if err != nil || !bytes.Contains(out, []byte("runtime=process")) {
+				t.Fatalf("user input: %v %s", err, out)
+			}
+			run.finish(t)
+			raw, err := os.ReadFile(f.trace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			turns, wrapped := 0, bytes.Contains(raw, []byte("projmux-coordination"))
+			var objectives []string
+			for line := range bytes.SplitSeq(bytes.TrimSpace(raw), []byte("\n")) {
+				var frame struct {
+					Method string `json:"method"`
+					Params struct {
+						Objective string `json:"objective"`
+						Input     []struct {
+							Text string `json:"text"`
+						} `json:"input"`
+					} `json:"params"`
+				}
+				if err := json.Unmarshal(line, &frame); err != nil {
+					t.Fatal(err)
+				}
+				switch {
+				case frame.Method == "turn/start" && len(frame.Params.Input) == 1 && frame.Params.Input[0].Text == tc.text:
+					turns++
+				case frame.Method == "thread/goal/set":
+					objectives = append(objectives, frame.Params.Objective)
+				}
+			}
+			want := 0
+			if tc.objective != "" {
+				want = 1
+			}
+			if turns != 1 || wrapped || len(objectives) != want || want == 1 && objectives[0] != tc.objective {
+				t.Fatalf("turns=%d wrapped=%t goals=%q", turns, wrapped, objectives)
+			}
+		})
+	}
+	// The input's time limit covers the provider start and that input only: a
+	// message held behind it is still delivered once after a longer first turn.
+	t.Run("held peer behind a turn that outlasts the input", func(t *testing.T) {
+		f := deferredResumeCLIFixture(t, aiModeCodex)
+		provider := filepath.Join(f.root, "codex-provider.py")
+		raw, err := os.ReadFile(provider)
+		if err != nil {
+			t.Fatal(err)
+		}
+		script := patchFixture(t, string(raw), "elif prompt!='hold':complete()", "elif prompt=='slow':__import__('time').sleep(10);complete()\n  elif prompt!='hold':complete()")
+		if err = os.WriteFile(provider, []byte(script), 0600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeCodex, "--profile", "none", "--model", "stub-model", "--effort", "low", "--", "first task"))
+		awaitProcessConversationConfirmed(t, ctx, f, first.ref)
+		first.shutdown(t)
+		source := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeCodex, "--profile", "none", "--model", "stub-model", "--effort", "low", "--name", "source", "--", "source task"))
+		awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
+		claim := startDeferredCLIClaim(t, ctx, f, first.ref)
+		deferredPauseClaimant(t, ctx, f, first.ref, claim)
+
+		// Recorded here rather than by `agent turn start`, so that only a few
+		// seconds of the input's time limit are left.
+		uid := strings.TrimPrefix(first.ref, "uid:")
+		claimPath := mutationruntime.DeferredClaimPath(f.store.Path(), uid)
+		unlock, err := lockDeferredClaim(claimPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, err := readDeferredClaim(claimPath)
+		if err == nil {
+			_, err = mutationruntime.DeferredUserAdmission{
+				RegistryPath: f.store.Path(),
+				Load:         f.store.LoadReadOnly,
+				Now:          func() time.Time { return time.Now().Add(8*time.Second - deferredUserDeadline) },
+				NewOperation: newCreateOperationID,
+				HeldPeer:     func(deferredClaimRecord) error { return nil },
+			}.Accept(uid, "slow", record)
+		}
+		unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []byte
+		processCLIUntil(t, ctx, func() bool {
+			out, err = exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", "behind-input", "--ttl", "5m", "--", "peer task").CombinedOutput()
+			return !bytes.Contains(out, []byte("source Agent is not eligible"))
+		})
+		if err != nil || !bytes.Contains(out, []byte("held\ttarget-awaiting-resume")) {
+			t.Fatalf("held send %v %s", err, out)
+		}
+		if err = claim.cmd.Process.Signal(syscall.SIGCONT); err != nil {
+			t.Fatal(err)
+		}
+		deferredCLIStatus(t, ctx, f, "behind-input", "delivered")
+		input, err := mutationruntime.ReadDeferredInput(f.store.Path(), uid)
+		if err != nil || input == nil || !input.Success {
+			t.Fatalf("first input %+v %v", input, err)
+		}
+		claim.finish(t)
+		source.shutdown(t)
+		wire, err := os.ReadFile(f.trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var turns []string
+		for line := range bytes.SplitSeq(bytes.TrimSpace(wire), []byte("\n")) {
+			var frame struct {
+				Method string `json:"method"`
+				Params struct {
+					Input []struct {
+						Text string `json:"text"`
+					} `json:"input"`
+				} `json:"params"`
+			}
+			if err := json.Unmarshal(line, &frame); err != nil {
+				t.Fatal(err)
+			}
+			if frame.Method == "turn/start" && len(frame.Params.Input) == 1 {
+				turns = append(turns, frame.Params.Input[0].Text)
+			}
+		}
+		// The woken Agent gets the input first, then the held message, once each.
+		// The source's own turn is in the same trace and is not counted.
+		input1, held := 0, 0
+		for _, text := range turns {
+			switch {
+			case text == "slow":
+				input1++
+			case strings.Contains(text, `"messageRef":"behind-input"`):
+				held++
+				if input1 != 1 {
+					t.Fatalf("held message ran before the first input: %q", turns)
+				}
+			}
+		}
+		if input1 != 1 || held != 1 {
+			t.Fatalf("first input sent %d times, held message %d times: %q", input1, held, turns)
+		}
+	})
 }
 
 func TestDeferredClaimIdleCPUActualCLI(t *testing.T) {

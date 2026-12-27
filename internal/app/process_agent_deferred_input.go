@@ -41,7 +41,7 @@ func (c *agentCommand) reclaimDeferredInput(claim deferredClaimRecord) error {
 		input.Settle(false, true, "", "provider-handoff-outcome-unknown")
 	} else if !input.Deadline.After(c.messageClock()) {
 		input.Settle(false, false, "", "deadline-expired")
-	} else if input.Binding != claim.Binding || input.Session != claim.Session || input.Recipe != deferredLaunchDigest(launch) {
+	} else if input.Binding != claim.Binding || input.Session != claim.Conversation() || input.Recipe != deferredLaunchDigest(launch) {
 		input.Settle(false, false, "", "stale-binding")
 	} else {
 		input.Nonce, input.Process = claim.Nonce, claim.Process
@@ -62,7 +62,7 @@ func (c *agentCommand) closeDeferredInput(claim deferredClaimRecord) error {
 // user-first semantics; it defeats an unsubmitted CLI slot without submitting
 // that slot too. An active mailbox handoff can only be consumed by its owner.
 func (c *agentCommand) admitDeferredInput(claim *deferredProcessClaim) error {
-	if claim == nil || claim.record.Provider != aiModeClaude {
+	if claim == nil || !mutationruntime.TakesDeferredInput(claim.record.Provider) {
 		return nil
 	}
 	input, err := c.readDeferredInput(claim.record.Agent)
@@ -70,7 +70,7 @@ func (c *agentCommand) admitDeferredInput(claim *deferredProcessClaim) error {
 		return err
 	}
 	if claim.inputOperation != "" {
-		if input.Operation != claim.inputOperation || input.Phase != "inflight" || input.Nonce != claim.record.Nonce || input.Process != claim.record.Process || input.Binding != claim.record.Binding || input.Session != claim.record.Session || !input.Deadline.After(c.messageClock()) {
+		if input.Operation != claim.inputOperation || input.Phase != "inflight" || input.Nonce != claim.record.Nonce || input.Process != claim.record.Process || input.Binding != claim.record.Binding || input.Session != claim.record.Conversation() || !input.Deadline.After(c.messageClock()) {
 			return deferredRefused("first user input authority expired or changed")
 		}
 		return nil
@@ -108,7 +108,7 @@ func (c *agentCommand) settleDeferredInput(claim *deferredProcessClaim, success,
 // No new socket or daemon is involved. WaitPeer also checks this bounded slot;
 // only this method enters its inflight state while holding the claim mutex.
 func (claim *deferredProcessClaim) resumeDeferredInput(ctx context.Context) (processAgentResumeResult, bool, error) {
-	if claim.record.Provider != aiModeClaude {
+	if !mutationruntime.TakesDeferredInput(claim.record.Provider) {
 		return processAgentResumeResult{}, false, nil
 	}
 	if !claim.mu.TryLock() {
@@ -120,7 +120,11 @@ func (claim *deferredProcessClaim) resumeDeferredInput(ctx context.Context) (pro
 		return processAgentResumeResult{}, false, err
 	}
 	claim.inputOperation = input.Operation
-	defer func() { claim.inputOperation = "" }()
+	// Only a Codex claim has no ordinary release for what its handover leaves.
+	if claim.record.Provider == aiModeCodex {
+		claim.lifetime = ctx
+	}
+	defer func() { claim.inputOperation, claim.lifetime = "", nil }()
 	bounded, cancel := context.WithDeadline(ctx, input.Deadline)
 	defer cancel()
 	result, err := claim.resume(bounded, processResumeFirstFrame{Kind: "user", Text: input.Text}, nil)

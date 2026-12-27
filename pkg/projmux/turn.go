@@ -87,7 +87,7 @@ func (c *Client) turn(ctx context.Context, req core.TurnRequest, action string) 
 	}
 	out.AgentUID, out.PaneUID = a.Metadata.UID, a.Status.PaneRef
 	storage := store.NewStore(store.PathFor(c.paths.StateDir))
-	// A Claude start for a resumable Agent with a live claim is the command's
+	// A Claude or Codex start for a resumable Agent with a live claim is the command's
 	// deferred first-input lane, which starts a provider lifetime. SDK input
 	// enters it only on request, and then decides under the claim guard. Every
 	// other call ignores the claim, as the command does.

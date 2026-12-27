@@ -42,8 +42,9 @@ func TestSDKTurnDeferredClaimRefusesBeforeEffects(t *testing.T) {
 	for _, call := range []func(context.Context, core.TurnRequest) (core.TurnResult, error){c.StartTurn, c.SteerTurn, c.DeliverTurn, c.InterruptTurn} {
 		out, err := call(context.Background(), core.TurnRequest{Ref: "uid:" + uid, Text: "must not start claim"})
 		var refusal *Refusal
-		// A Codex claim is outside the CLI's deferred lane: the shared turn
-		// service refuses the retired binding, as the command does.
+		// This Agent is not resumable, so the claim is outside the CLI's deferred
+		// lane: the shared turn service refuses the retired binding, as the
+		// command does.
 		if !errors.As(err, &refusal) || refusal.Code != CodeTurnStale || out.Accepted || out.OutcomeUnknown {
 			t.Fatalf("claim %+v %v", out, err)
 		}
@@ -56,8 +57,33 @@ func TestSDKTurnDeferredClaimRefusesBeforeEffects(t *testing.T) {
 		t.Fatal("SDK acquired claim lifetime guard", err)
 	}
 
-	// A Claude start with a live claim on a resumable Agent is the deferred
-	// first-input lane, which SDK input never enters.
+	// A start with a live claim on a resumable Agent is the deferred first-input
+	// lane, which SDK input does not enter without AllowDeferredFirstInput.
+	if _, err = store.NewStore(store.PathFor(c.paths.StateDir)).Update(func(reg *metadata.Registry) error {
+		pane, _ := reg.Pane(puid)
+		pane.Status.ProcessSession.ResumeState = metadata.ProcessResumable
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	claim.Thread = "conversation"
+	if err = runtime.WriteDeferredClaim(path, claim); err != nil {
+		t.Fatal(err)
+	}
+	if before, err = os.ReadFile(path); err != nil {
+		t.Fatal(err)
+	}
+	codex, err := c.StartTurn(context.Background(), core.TurnRequest{Ref: "uid:" + uid, Text: "must not start claim"})
+	var unsupported *Refusal
+	if !errors.As(err, &unsupported) || unsupported.Code != CodeTurnDeferredUnsupported || codex.Accepted || codex.OutcomeUnknown {
+		t.Fatalf("codex lane %+v %v", codex, err)
+	}
+	if after, _ := os.ReadFile(path); string(before) != string(after) {
+		t.Fatal("SDK changed claim")
+	}
+	if _, err = os.Stat(path + ".lock"); !os.IsNotExist(err) {
+		t.Fatal("SDK acquired claim lifetime guard", err)
+	}
 	if _, err = store.NewStore(store.PathFor(c.paths.StateDir)).Update(func(reg *metadata.Registry) error {
 		a, _ := reg.Agent(uid)
 		a.Spec.Provider = "claude"

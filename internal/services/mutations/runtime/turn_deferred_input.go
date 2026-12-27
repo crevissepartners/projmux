@@ -37,7 +37,8 @@ var (
 // DeferredUserInput is one user's first input. A user input is not a
 // coordination envelope. This single private slot is fenced by operation,
 // retired conversation, claimant birth and recipe digest. Terminal records
-// retain only content-free evidence for the submitter.
+// retain only content-free evidence for the submitter. Session holds the
+// claim's conversation key, which for Codex is the thread.
 type DeferredUserInput struct {
 	Version                                                      int
 	Operation, Nonce, Session, Recipe, Phase, Text, Turn, Reason string
@@ -54,7 +55,7 @@ func (input *DeferredUserInput) Settle(success, unknown bool, turn, reason strin
 
 // Matches reports whether the input was recorded for this claim and recipe.
 func (input *DeferredUserInput) Matches(claim DeferredClaimRecord, recipe string) bool {
-	return input.Nonce == claim.Nonce && input.Process == claim.Process && input.Binding == claim.Binding && input.Session == claim.Session && input.Recipe == recipe
+	return input.Nonce == claim.Nonce && input.Process == claim.Process && input.Binding == claim.Binding && input.Session == claim.Conversation() && input.Recipe == recipe
 }
 
 // ReadDeferredInput returns the Agent's input slot, or nil when there is none.
@@ -132,7 +133,7 @@ func (a DeferredUserAdmission) Accept(uid, text string, claim DeferredClaimRecor
 	if err != nil {
 		return nil, err
 	}
-	if ProcessResumeCandidateToken(registry, uid) != "" || claim.Provider != processProviderClaude || !DeferredClaimMatches(claim, registry, uid) {
+	if ProcessResumeCandidateToken(registry, uid) != "" || !TakesDeferredInput(claim.Provider) || claim.Conversation() == "" || !DeferredClaimMatches(claim, registry, uid) {
 		return nil, ErrDeferredInputTarget
 	}
 	caller, _, err := localipc.Process(os.Getpid())
@@ -169,7 +170,7 @@ func (a DeferredUserAdmission) Accept(uid, text string, claim DeferredClaimRecor
 	if err != nil {
 		return nil, err
 	}
-	input := &DeferredUserInput{Version: 1, Operation: operation, Nonce: claim.Nonce, Binding: claim.Binding, Session: claim.Session, Recipe: DeferredLaunchDigest(launch), Process: claim.Process, Phase: "pending", Text: text, Deadline: a.Now().Add(DeferredUserDeadline)}
+	input := &DeferredUserInput{Version: 1, Operation: operation, Nonce: claim.Nonce, Binding: claim.Binding, Session: claim.Conversation(), Recipe: DeferredLaunchDigest(launch), Process: claim.Process, Phase: "pending", Text: text, Deadline: a.Now().Add(DeferredUserDeadline)}
 	return input, WriteDeferredInput(a.RegistryPath, input)
 }
 

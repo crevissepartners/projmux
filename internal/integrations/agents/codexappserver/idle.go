@@ -17,7 +17,7 @@ func (c *Client) AllLoadedThreadIDs(ctx context.Context, limit int) ([]string, e
 		loaded []string
 		params threadLoadedListParams
 	)
-	seen := map[string]bool{}
+	seen, listed := map[string]bool{}, map[string]bool{}
 	// Each page names a new cursor, so limit also bounds the pages read.
 	for range limit + 1 {
 		var result threadLoadedListResult
@@ -31,6 +31,10 @@ func (c *Client) AllLoadedThreadIDs(ctx context.Context, limit int) ([]string, e
 			if strings.TrimSpace(id) == "" {
 				return nil, fmt.Errorf("%w: thread/loaded/list returned a blank thread id", ErrProtocol)
 			}
+			if listed[id] {
+				return nil, fmt.Errorf("%w: thread/loaded/list returned a duplicate thread id", ErrProtocol)
+			}
+			listed[id] = true
 			loaded = append(loaded, id)
 		}
 		if len(loaded) > limit {
