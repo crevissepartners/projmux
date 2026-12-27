@@ -56,6 +56,20 @@ func codexFixture(mode string) {
 		// A same-stream marker proves the adapter read past the late item.
 		emit("thread/tokenUsage/updated", map[string]any{"threadId": "thread", "turnId": oldTurn, "lateItemBarrier": true})
 	}
+	// answered sends a request of the spawned thread and reads up to the
+	// client's answer to it.
+	answered := func(id int) {
+		_ = out.Encode(map[string]any{"id": id, "method": "item/future/requestApproval", "params": map[string]any{"threadId": "child", "turnId": "child-turn", "itemId": "pace"}})
+		for scanner.Scan() {
+			var answer struct {
+				ID     *int   `json:"id"`
+				Method string `json:"method"`
+			}
+			if json.Unmarshal(scanner.Bytes(), &answer) == nil && answer.Method == "" && answer.ID != nil && *answer.ID == id {
+				return
+			}
+		}
+	}
 	for scanner.Scan() {
 		raw := append([]byte{}, scanner.Bytes()...)
 		if logFile != "" {
@@ -115,7 +129,7 @@ func codexFixture(mode string) {
 				emit("turn/started", map[string]any{"threadId": id, "turn": map[string]string{"id": current}})
 			}
 			if mode == "codex-resume-subagent" {
-				codexFixtureSubagentNoise(emit, 512)
+				codexFixtureSubagentNoise(emit, answered, 512)
 			}
 			reply(map[string]any{"thread": map[string]string{"id": id}, "model": "fixture-model", "reasoningEffort": "high", "sandbox": map[string]string{"type": "readOnly"}, "approvalPolicy": "on-request"})
 			// As Codex does: the thread's goal, then a turn it runs for that goal.
@@ -206,7 +220,7 @@ func codexFixture(mode string) {
 				emit("item/started", params)
 			}
 			if len(p.Input) > 0 && p.Input[0].Text == "sub-noise" {
-				codexFixtureSubagentNoise(emit, 512)
+				codexFixtureSubagentNoise(emit, answered, 512)
 			}
 			// Intentionally send the first notification before the turn/start reply.
 			emit("turn/started", map[string]any{"threadId": "thread", "turn": map[string]string{"id": current}})

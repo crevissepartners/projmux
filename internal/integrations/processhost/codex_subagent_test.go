@@ -26,13 +26,14 @@ var codexSubagentRequests = map[int]struct{ method, result string }{
 	17: {"item/future/requestApproval", ""},
 }
 
-// codexFixtureSubagentNoise plays a talkative spawned thread, paced so that the
-// client's own backlog keeps up.
-func codexFixtureSubagentNoise(emit func(string, any), count int) {
+// codexFixtureSubagentNoise plays a talkative spawned thread, paced by the
+// client: every few frames it waits for the answer to a request of that thread,
+// so that the client has read what came before, however slow it is.
+func codexFixtureSubagentNoise(emit func(string, any), answered func(id int), count int) {
 	for i := range count {
 		emit("item/agentMessage/delta", map[string]any{"threadId": "child", "turnId": "child-turn", "delta": "output"})
 		if i%16 == 15 {
-			time.Sleep(time.Millisecond)
+			answered(9000 + i)
 		}
 	}
 }
@@ -128,11 +129,34 @@ func TestCodexSubagentThreadLeavesRootState(t *testing.T) {
 // A spawned thread's output never counts against the notifications held while
 // an answer is awaited.
 func TestCodexSubagentOutputDuringAnAwaitedReply(t *testing.T) {
-	c, _, _ := codexStart(t, testHost(t, func(_ *Transactions, l *Limits) { l.Events = 64 }), "codex-subagent")
-	if err := c.Turn(context.Background(), codexAuthority(c), "op1", "sub-noise"); err != nil {
-		t.Fatal(err)
+	for _, slow := range []bool{false, true} {
+		t.Run(fmt.Sprintf("slow reader=%t", slow), func(t *testing.T) {
+			c, _, _ := codexStart(t, testHost(t, func(_ *Transactions, l *Limits) { l.Events = 64 }), "codex-subagent")
+			if slow {
+				// Hold the lock the reader needs for most of the time, as a
+				// loaded or race-instrumented run does.
+				stop, stopped := make(chan struct{}), make(chan struct{})
+				defer func() { close(stop); <-stopped }()
+				go func() {
+					defer close(stopped)
+					for {
+						select {
+						case <-stop:
+							return
+						case <-time.After(100 * time.Microsecond):
+						}
+						c.handle.mu.Lock()
+						time.Sleep(20 * time.Millisecond)
+						c.handle.mu.Unlock()
+					}
+				}()
+			}
+			if err := c.Turn(context.Background(), codexAuthority(c), "op1", "sub-noise"); err != nil {
+				t.Fatal(err)
+			}
+			observeUntil(t, c.handle, func(s Snapshot) bool { return s.State == "ready" && s.Turn == "" })
+		})
 	}
-	observeUntil(t, c.handle, func(s Snapshot) bool { return s.State == "ready" && s.Turn == "" })
 }
 
 func TestCodexSubagentRequestsAreRefused(t *testing.T) {
