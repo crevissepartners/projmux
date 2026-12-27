@@ -29,6 +29,10 @@ type DeferredClaimRecord struct {
 	Inflight      string
 	Detached      bool `json:",omitempty"`
 	StopRequested bool `json:",omitempty"`
+	// Parked marks the claim of an owner that went back to sleep after a wake
+	// failed: what it then held does not wake it again, so a person's input may
+	// go ahead of a held message.
+	Parked bool `json:",omitempty"`
 }
 
 // Conversation is the provider's key for the claimed conversation: a Codex

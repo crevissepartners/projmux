@@ -39,6 +39,19 @@ func (claim *deferredProcessClaim) held() ([]messagestore.Record, error) {
 	return store.DeferredFor(claim.record.Agent, deferredHoldReason)
 }
 
+// heldRefs names what the claim holds, and is nil when that cannot be read.
+func (claim *deferredProcessClaim) heldRefs() map[string]bool {
+	held, err := claim.held()
+	if err != nil {
+		return nil
+	}
+	refs := make(map[string]bool, len(held))
+	for _, record := range held {
+		refs[record.Envelope.MessageRef] = true
+	}
+	return refs
+}
+
 // WaitPeer checks once immediately, then sleeps on a ticker. It owns no
 // detached worker, provider process or broker while waiting.
 func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentResumeResult, error) {
@@ -62,7 +75,11 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 		if err != nil {
 			return processAgentResumeResult{}, err
 		}
-		for _, record := range held {
+		// Only a message that no failed wake has met starts one. The oldest held
+		// message still goes first.
+		var oldest *messagestore.Record
+		fresh := false
+		for i, record := range held {
 			if !record.Envelope.Deadline.After(claim.command.messageClock()) {
 				if _, _, err = claim.command.messageStore.Status(record.Envelope.MessageRef, claim.command.messageClock()); err != nil {
 					return processAgentResumeResult{}, err
@@ -75,7 +92,16 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 				}
 				continue
 			}
-			text, err := deferredPeerText(record)
+			if oldest == nil {
+				oldest = &held[i]
+			}
+			if !claim.parked[record.Envelope.MessageRef] {
+				fresh = true
+				break
+			}
+		}
+		if fresh {
+			text, err := deferredPeerText(*oldest)
 			if err != nil {
 				return processAgentResumeResult{}, err
 			}
@@ -164,6 +190,7 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 		return processAgentResumeResult{}, err
 	}
 	c := claim.command
+	claim.tried = claim.heldRefs()
 	if first != nil {
 		text, err := deferredPeerText(*first)
 		if err != nil {

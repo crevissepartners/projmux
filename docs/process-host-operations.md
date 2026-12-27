@@ -615,7 +615,8 @@ its waiting claim and go on, once every other check has passed; a dry run ends
 nothing. While the Agent is still going to sleep, a resume is refused because
 the Agent still has its host until the provider's end is recorded; after that
 and before the claim stands, one of these waits for the claim first. While a
-message or input is waking the Agent they are refused as busy. A failure after
+message or input is waking the Agent, or messages wait after a wake that failed,
+they are refused as busy. A failure after
 the claim ended leaves the Agent offline and names the command to run; no
 message wakes it until then. A claim made by `agent resume --wait-for-peer` is
 not ended this way: run `agent stop` first. A Claude `agent relaunch` without a
@@ -631,6 +632,19 @@ is not retried.
 As with `agent stop`, an `agent message send` from the provider's exit hook is
 refused, whoever it is addressed to: its sender is no longer eligible. Nothing is
 accepted and the command exits 1.
+
+When a wake fails, the Agent goes back to sleep with its messages held, and one
+notification is pushed for a message's wake. The owner does not try again by
+itself: the next new message or operator input wakes the Agent once more. A new
+message is delivered after the older ones, and an operator input goes ahead of
+them; each is delivered once. The input that met the failed wake is refused and
+not run later. To start such an Agent by hand, run `agent stop` first, which
+leaves the messages to their deadlines; until then they keep the Agent from
+sleeping. When the failed provider's end is not recorded or no waiting claim can
+be made, the Agent is left offline as after a failed sleep, and if its
+conversation can no longer be resumed the messages end as `failed`. An older
+projmux that sends the operator input is refused as busy while messages are held,
+so update every projmux that shares the state.
 
 If the owner of a sleeping Agent dies, a message held for that Agent is not
 delivered by an ordinary `agent resume`. Claim it with
@@ -737,7 +751,8 @@ being stopped. The waiting Agent still cannot send to any other Agent, and
 
 When a held message cannot wake the Agent, a `Process attention error`
 notification is queued for a person. A message the provider was not given stays
-`held` / `target-awaiting-resume`, in its place before the others, and the next
+`held` / `target-awaiting-resume`, in its place before the others. A sleeping
+Agent [sleeps again](#idle-sleep) with them; any other claim ends, and the next
 claim delivers all of them, once each and in order. This also holds when a
 person's input started the failed wake; that input itself ends and is not run
 later. Nothing tries the wake again by itself, and a message still held at its

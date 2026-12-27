@@ -249,6 +249,9 @@ func (c *agentCommand) acceptDeferredUserClaim(uid, text string, claim deferredC
 }
 
 func (c *agentCommand) refuseHeldDeferredPeer(claim deferredClaimRecord) error {
+	if claim.Parked {
+		return nil
+	}
 	store, ok := c.messageStore.(interface {
 		DeferredFor(string, string) ([]messagestore.Record, error)
 	})

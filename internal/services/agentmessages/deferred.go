@@ -299,8 +299,11 @@ func (s Service) acceptedReceipt(envelope coremessage.Envelope, ref, reason stri
 // RefuseHeldDeferredPeer returns processhost.ErrBusy when a peer message
 // already waits for this claim, so a first user input cannot overtake it. The
 // message store lock is waited for only up to its bound; a store that stays
-// locked is busy too.
+// locked is busy too. What a parked claim holds waits for just such an input.
 func RefuseHeldDeferredPeer(stateDir string, claim runtime.DeferredClaimRecord, now time.Time) error {
+	if claim.Parked {
+		return nil
+	}
 	held, err := messagestore.NewBoundedWaitStore(stateDir).DeferredFor(claim.Agent, deferredHoldReason)
 	if errors.Is(err, messagestore.ErrBusy) {
 		return fmt.Errorf("deferred message store stayed locked: %w", processhost.ErrBusy)
