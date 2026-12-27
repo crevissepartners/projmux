@@ -42,6 +42,16 @@
       "rule": "G204",
       "scope": "internal/app/supervise_child_unix.go managed process supervisor",
       "reason": "running the argv it was handed is the route's entire purpose, the same way env(1) or nohup(1) does; the argv is built by the materializer that minted the generation, `internal supervise` is hidden plumbing rather than a public verb, and it confers no privilege an operator running the same command directly would not already have"
+    },
+    {
+      "rule": "G301",
+      "scope": "internal/services/skills/write.go skill folders",
+      "reason": "newDirMode is the 0755 a create gives the folders it makes, the same mode as the reviewed literal 0o755 entries; a skill folder holds instructions, not secrets"
+    },
+    {
+      "rule": "G302",
+      "scope": "internal/services/skills/write.go skill folder and internal/services/keybinding/keymap_migration.go keymap backup",
+      "reason": "0755 is the mode of a directory, not of a file; the backup gets the 0644 of the keymap it copies, which holds no secret, and is opened O_EXCL"
     }
   ],
   "entries": [
@@ -467,6 +477,20 @@
     },
     {
       "rule": "G301",
+      "path": "internal/services/skills/write.go",
+      "message": "Expect directory permissions to be 0750 or less",
+      "source": "if err := anchor.Mkdir(relative, newDirMode); errors.Is(err, fs.ErrExist) {",
+      "max_count": 1
+    },
+    {
+      "rule": "G301",
+      "path": "internal/services/skills/write.go",
+      "message": "Expect directory permissions to be 0750 or less",
+      "source": "switch err := anchor.Mkdir(relative, newDirMode); {",
+      "max_count": 1
+    },
+    {
+      "rule": "G301",
       "path": "internal/services/tmuxconfig/writer.go",
       "message": "Expect directory permissions to be 0750 or less",
       "source": "if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {",
@@ -555,6 +579,20 @@
       "message": "Expect file permissions to be 0600 or less",
       "source": "if err := os.Chmod(tmpName, 0o644); err != nil {",
       "max_count": 2
+    },
+    {
+      "rule": "G302",
+      "path": "internal/services/keybinding/keymap_migration.go",
+      "message": "Expect file permissions to be 0600 or less",
+      "source": "file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, defaultKeymapFileMode)",
+      "max_count": 1
+    },
+    {
+      "rule": "G302",
+      "path": "internal/services/skills/write.go",
+      "message": "Expect file permissions to be 0600 or less",
+      "source": "return dir.Chmod(newDirMode)",
+      "max_count": 1
     },
     {
       "rule": "G302",
@@ -909,14 +947,14 @@
     {
       "rule": "G703",
       "path": "internal/app/ai.go",
-      "message": "Path traversal via taint analysis",
+      "message": "Path traversal via taint analysis: os.Stat",
       "source": "info, err := os.Stat(path)",
       "max_count": 1
     },
     {
       "rule": "G703",
       "path": "internal/ui/picker/backend.go",
-      "message": "Path traversal via taint analysis",
+      "message": "Path traversal via taint analysis: os.OpenFile",
       "source": "file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)",
       "max_count": 1
     }
