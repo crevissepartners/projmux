@@ -884,6 +884,9 @@ for process-hosted Agents. When `projmux-idle-helper` is not beside the running
 keeps serving and records why; see
 [operational diagnostics](operational-diagnostics.md).
 
+The program comes with the Linux release archives and npm packages, and with a
+source install on a machine that has Rust. `go install` does not build it.
+
 ## Agent Question Answering
 
 How a Claude Agent's `AskUserQuestion` or a Codex Agent's blocking

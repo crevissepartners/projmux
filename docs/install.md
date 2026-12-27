@@ -125,6 +125,12 @@ exact `projmux config apply --socket <name>` recovery. Successful installs then
 reconcile the notify queue through `projmux notification reconcile`. Override
 the destination with `INSTALL_DIR=/usr/local/bin`.
 
+Rust is not required. On Linux, when `cargo` is on `PATH`, `make install` also
+builds the experimental
+[`projmux-idle-helper`](configuration.md#experimental-small-idle-helper-for-claude)
+and puts it beside `projmux`; without `cargo`, or when that build fails, it says
+so in one line and installs projmux as usual.
+
 In a linked worktree, `go build` stamps the enclosing checkout's `vcs.revision`
 (Go only treats a `.git` directory as a repository root), so `make build` there
 stamps no revision and says why. Prove a build's provenance with the binary's
@@ -150,7 +156,8 @@ export PROJMUX_INSTALLER=github-release
 With that set, `projmux update apply` downloads and verifies the latest matching
 release asset, converges the exact live route before replacement, atomically
 replaces the current executable, and reapplies the live tmux config as
-post-publication verification.
+post-publication verification. A Linux archive's `projmux-idle-helper` is put
+beside the executable in the same run.
 `--no-apply` skips the live reload only — the new binary still migrates the
 keymap schema and marker-owned provider files, then writes the generated
 config. It prints the exact explicit apply required before ordinary mutation

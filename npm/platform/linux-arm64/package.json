@@ -15,8 +15,10 @@
   ],
   "files": [
     "bin/projmux",
+    "bin/projmux-idle-helper",
     "README.md",
     "LICENSE",
-    "THIRD_PARTY_NOTICES"
+    "THIRD_PARTY_NOTICES",
+    "THIRD_PARTY_NOTICES.idle-helper"
   ]
 }
