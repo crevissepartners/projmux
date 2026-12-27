@@ -105,7 +105,10 @@ func TestProtocolBoundsAndRequestDisconnection(t *testing.T) {
 
 func TestReadinessAndOwnershipFailureRollBack(t *testing.T) {
 	t.Run("init-timeout", func(t *testing.T) {
-		p := start(t, testHost(t, func(_ *Transactions, l *Limits) { l.Startup = 50 * time.Millisecond }), "blocked")
+		p := start(t, testHost(t, nil), "blocked")
+		// Startup also bounds the supervisor's own preparation, which is over
+		// here. The first turn starts the wait for init that reads it next.
+		p.host.limits.Startup = 50 * time.Millisecond
 		turn(t, p, "first", "hello")
 		s := observeUntil(t, p, func(s Snapshot) bool { return s.State == "exited" })
 		if !strings.Contains(s.Failure, "initialization timeout") || hasEvent(p, "ready") {

@@ -37,9 +37,12 @@ func TestProjectProcessStopBornClaimGenerationCancellationAndRetirement(t *testi
 			before := reg.Clone()
 			path := filepath.Join(t.TempDir(), "metadata", "registry.json")
 			// Prepare disk evidence outside the Stop budget, but keep Wait private
-			// until CallStop admits the binding.
+			// until CallStop admits the binding. The short-budget modes must reach
+			// the owner checks in time. cancel-admitted still has Stop write the
+			// witness, under the watchdog.
 			var prepared m.Registry
-			if mode == "born" || mode == "cancel-admitted" {
+			prewrite := mode == "born" || mode == "child-live" || mode == "identity-error"
+			if prewrite {
 				prepared = reg.Clone()
 				writeStopWait(&prepared)
 				if err := WriteProcessRetirement(path, *reg.Panes[0].Status.Activation.Process, prepared.Panes[0].Status.LastTermination); err != nil {
@@ -100,11 +103,10 @@ func TestProjectProcessStopBornClaimGenerationCancellationAndRetirement(t *testi
 					<-admitted.Done()
 					return admitted.Err()
 				}
-				switch mode {
-				case "no-wait":
-				case "born", "cancel-admitted":
+				switch {
+				case prewrite:
 					reg = prepared.Clone()
-				default:
+				case mode != "no-wait":
 					writeStopWait(&reg)
 				}
 				if mode == "replacement-after-stop" {

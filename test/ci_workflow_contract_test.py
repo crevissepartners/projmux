@@ -310,10 +310,20 @@ DARWIN_COMMANDS = {
             "go test -exec /usr/bin/true -count=1 -run '^$' ./..."
         ),
         "Exercise detached process CLI lifetime boundaries": (
-            'go build -tags=projmux_process_cli_regression -o "$RUNNER_TEMP/projmux-regression" ./cmd/projmux\n'
-            'PMX_TEST_CLI="$PWD/projmux" PMX_TEST_CLAUDE_REGRESSION_CLI="$RUNNER_TEMP/projmux-regression" '
-            'go test -v -count=1 -timeout=180s -run '
-            "'^TestDetached(Process|Create|OwnerLog|Identity|Stop)' ./internal/app"
+            r'''go build -tags=projmux_process_cli_regression -o "$RUNNER_TEMP/projmux-regression" ./cmd/projmux
+go test -c -o "$RUNNER_TEMP/app.test" ./internal/app
+export PMX_TEST_CLI="$PWD/projmux" PMX_TEST_CLAUDE_REGRESSION_CLI="$RUNNER_TEMP/projmux-regression"
+cd internal/app
+detached() { "$RUNNER_TEMP/app.test" -test.v -test.count=1 -test.timeout=180s "$@"; }
+idle_log="$RUNNER_TEMP/idle-sleep.log"
+detached -test.run '^TestDetachedProcessIdleSleep' >"$idle_log" 2>&1 &
+idle=$!
+status=0
+detached -test.run '^TestDetached(Process|Create|OwnerLog|Identity|Stop)' -test.skip '^TestDetachedProcessIdleSleep' || status=$?
+wait "$idle" || status=$?
+cat "$idle_log"
+[ "$(grep -c '^--- PASS: TestDetachedProcessIdleSleep' "$idle_log")" -eq 2 ] || status=1
+exit "$status"'''
         ),
     },
     "darwin-process": {

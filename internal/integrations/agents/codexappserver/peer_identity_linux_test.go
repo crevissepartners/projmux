@@ -123,6 +123,24 @@ func TestEndpointPeerWitnessRejectsSamePathReplacementAndSyntheticPIDReuse(t *te
 		t.Fatalf("two connections to peer P differ: first=%+v second=%+v", first, second)
 	}
 
+	// echo proves that the peer accepted firstConn and still serves it.
+	echo := func(when string) {
+		t.Helper()
+		if err := firstConn.SetDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := firstConn.Write([]byte("p")); err != nil {
+			t.Fatalf("%s: shared P connection closed: %v", when, err)
+		}
+		var echoed [1]byte
+		if _, err := io.ReadFull(firstConn, echoed[:]); err != nil || echoed[0] != 'p' {
+			t.Fatalf("%s: shared P connection is not live: echo=%q err=%v", when, echoed, err)
+		}
+	}
+	// A dial succeeds before the peer accepts it, and closing a listener resets
+	// what still waits in its queue.
+	echo("before the listener closes")
+
 	// Keep both P connections open while replacing only the pathname listener.
 	if err := os.WriteFile(peerP.release, []byte("release"), 0o600); err != nil {
 		t.Fatalf("request peer P listener release: %v", err)
@@ -139,16 +157,7 @@ func TestEndpointPeerWitnessRejectsSamePathReplacementAndSyntheticPIDReuse(t *te
 	}
 	// The route pathname is gone, but the already-established shared P
 	// connection and its peer process remain live.
-	if err := firstConn.SetDeadline(time.Now().Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := firstConn.Write([]byte("p")); err != nil {
-		t.Fatalf("shared P connection closed with listener: %v", err)
-	}
-	var echoed [1]byte
-	if _, err := io.ReadFull(firstConn, echoed[:]); err != nil || echoed[0] != 'p' {
-		t.Fatalf("shared P connection is not live: echo=%q err=%v", echoed, err)
-	}
+	echo("after the listener closed")
 	start("q")
 	_, replacement := dial()
 	if SamePeerIdentity(first, replacement) {

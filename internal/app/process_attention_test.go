@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -46,6 +47,9 @@ func TestProcessAttentionWriterCrashHelper(t *testing.T) {
 	}
 	fmt.Println("locked")
 	_, _ = os.Stdin.Read(make([]byte, 1))
+	// A collected file is closed, which releases the lock while this process
+	// still runs.
+	runtime.KeepAlive(f)
 	os.Exit(0) // deliberately bypasses deferred unlock and close
 }
 
