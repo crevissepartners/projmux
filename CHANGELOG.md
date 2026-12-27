@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.19.6](https://github.com/crevissepartners/projmux/compare/v0.19.5...v0.19.6) (2026-12-27)
+
+
+### Features
+
+* **agent:** add the small program that waits for an idle Claude Agent ([#1907](https://github.com/crevissepartners/projmux/issues/1907)) ([668a97b](https://github.com/crevissepartners/projmux/commit/668a97ba497b048f22acfeef071cd4939c403ed5))
+* **agent:** hand an idle Claude helper's sockets to a small program ([dae3a52](https://github.com/crevissepartners/projmux/commit/dae3a52d8b9828b39a3d0b6ba6201b5eb086cdea))
+* **agent:** hand an idle Claude helper's sockets to a small program ([a54f8ec](https://github.com/crevissepartners/projmux/commit/a54f8ec42667f54e87537d0e71bcbe6fcd5454e6))
+* **agent:** let a small program hold an idle Claude helper (experimental) ([#1906](https://github.com/crevissepartners/projmux/issues/1906)) ([a54f8ec](https://github.com/crevissepartners/projmux/commit/a54f8ec42667f54e87537d0e71bcbe6fcd5454e6))
+* **agent:** serve and end a Claude registration from another process ([#1902](https://github.com/crevissepartners/projmux/issues/1902)) ([9ae5252](https://github.com/crevissepartners/projmux/commit/9ae5252a29048ed4ca565436a03480c17b86483a))
+* **install:** ship the experimental small idle helper on Linux ([#1903](https://github.com/crevissepartners/projmux/issues/1903)) ([dae3a52](https://github.com/crevissepartners/projmux/commit/dae3a52d8b9828b39a3d0b6ba6201b5eb086cdea))
+
+
+### Bug Fixes
+
+* **agent:** keep held messages when waking an Agent fails ([#1908](https://github.com/crevissepartners/projmux/issues/1908)) ([d3a2931](https://github.com/crevissepartners/projmux/commit/d3a29319d60220c5acc7dbbf8663d136ca5ca10d))
+
 ## [0.19.5](https://github.com/crevissepartners/projmux/compare/v0.19.4...v0.19.5) (2026-12-27)
 
 
