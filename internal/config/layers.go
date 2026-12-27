@@ -127,6 +127,7 @@ var settingItems = []SettingItem{
 	declareFile(AgentApprovalAnsweringFileName, LayerCentral, ""),
 	declareFile(AgentDefaultHostFileName, LayerCentral, ""),
 	declareFile(AgentIdleSleepFileName, LayerCentral, ""),
+	declareFile(ExperimentalClaudeIdleHelperFileName, LayerCentral, ""),
 	declareFile(ProviderAccountsFileName, LayerCentral, ""),
 	declareFile(AIHookActionsFileName, LayerCentral, ""),
 	declareFile(AISemanticPoliciesFileName, LayerCentral, ""),

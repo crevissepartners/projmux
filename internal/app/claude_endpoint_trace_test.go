@@ -192,6 +192,16 @@ func TestClaudeRegistrationSweepTagsEveryRefusal(t *testing.T) {
 	if len(failures) > 0 {
 		t.Fatalf("untagged registration returns:\n%s", strings.Join(failures, "\n"))
 	}
+	// The hand-over to the idle helper records its own reasons.
+	handOver, err := os.ReadFile("claude_idle_helper.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range constants {
+		if bytes.Contains(handOver, []byte("return diagnostics."+name+"\n")) {
+			used[name] = true
+		}
+	}
 	usedValues := map[string]bool{}
 	for name := range used {
 		usedValues[constants[name]] = true
