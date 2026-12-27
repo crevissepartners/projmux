@@ -20,6 +20,18 @@ static_build() {
     cargo build --release --locked --manifest-path "$manifest" --target "$target"
 }
 
+# release_target is the musl target of a GOARCH.
+release_target() {
+  case "$1" in
+    amd64) echo x86_64-unknown-linux-musl ;;
+    arm64) echo aarch64-unknown-linux-musl ;;
+    *)
+      echo "no small idle helper for GOARCH $1" >&2
+      return 1
+      ;;
+  esac
+}
+
 case "${1:-}" in
   build)
     out="$2"
@@ -35,6 +47,26 @@ case "${1:-}" in
       echo ">> the experimental small Claude idle helper did not build and is left out; projmux does not need it"
     fi
     ;;
+  install)
+    # Beside projmux and before it. A source install does without it: projmux
+    # that finds none, or one of another version, keeps its ordinary helper.
+    built="$2"
+    installed="$3/projmux-idle-helper"
+    [[ -f "$built" ]] || exit 0
+    tmpfile="$installed.tmp.$$"
+    if cp "$built" "$tmpfile" && chmod 0755 "$tmpfile" && mv -f "$tmpfile" "$installed"; then
+      echo ">> atomically replaced $installed"
+    else
+      rm -f "$tmpfile"
+      echo ">> the experimental small Claude idle helper was not installed; projmux does not need it" >&2
+    fi
+    ;;
+  release)
+    # The program as it ships. Unlike a source build, a release without it fails.
+    target="$(release_target "$2")"
+    static_build "$target"
+    install -m 0755 "$CARGO_TARGET_DIR/$target/release/projmux-idle-helper" "$3"
+    ;;
   toolchain)
     rustup toolchain install "$RUST_TOOLCHAIN_PIN" --profile minimal --component rustfmt --component clippy \
       --target "$(IFS=,; echo "${TARGETS[*]}")"
@@ -44,15 +76,15 @@ case "${1:-}" in
     cargo fmt --manifest-path "$manifest" --check
     cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
     cargo test --locked --manifest-path "$manifest"
-    for target in "${TARGETS[@]}"; do
-      static_build "$target"
+    for arch in amd64 arm64; do
+      "$0" release "$arch" "$CARGO_TARGET_DIR/projmux-idle-helper-$arch"
     done
     # As it is released, and with every process fixture's helper handing over.
     PROJMUX_TEST_IDLE_HELPER="$CARGO_TARGET_DIR/$(uname -m)-unknown-linux-musl/release/projmux-idle-helper" \
       "${GO:-go}" test "$root/internal/app" -count=1 -run '^Test(ClaudeProcess|ProcessClaude|ClaudeIdle|ClaudeRelay|HostLost)'
     ;;
   *)
-    echo "usage: scripts/idle-helper.sh build OUT | toolchain | test" >&2
+    echo "usage: scripts/idle-helper.sh build OUT | install BUILT DIR | release GOARCH OUT | toolchain | test" >&2
     exit 2
     ;;
 esac

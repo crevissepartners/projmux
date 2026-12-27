@@ -218,6 +218,10 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up the pinned Rust toolchain
+        if: matrix.goos == 'linux'
+        run: scripts/idle-helper.sh toolchain
+
       - name: Build archive
         env:
           GOOS: ${{ matrix.goos }}
@@ -231,6 +235,10 @@ jobs:
             -ldflags "-s -w -X github.com/crevissepartners/projmux/internal/version.current=${version}" \
             -o "dist/${name}/projmux" ./cmd/projmux
           cp README.md README-ko.md LICENSE THIRD_PARTY_NOTICES "dist/${name}/"
+          if [[ "$GOOS" == linux ]]; then
+            scripts/idle-helper.sh release "$GOARCH" "dist/${name}/projmux-idle-helper"
+            cp rust/projmux-idle-helper/THIRD_PARTY_NOTICES.idle-helper "dist/${name}/"
+          fi
           tar -C dist -czf "dist/${name}.tar.gz" "${name}"
 
       - name: Upload artifact
