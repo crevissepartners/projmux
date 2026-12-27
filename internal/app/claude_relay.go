@@ -9,8 +9,8 @@ package app
 // projmux again to clear it.
 //
 // The worker reads and writes one JSON frame a line. The holder sends init
-// first, then req, host, and judge. The worker sends ready, mark, undo, host,
-// resp, and verdict. Its stdin closing ends the worker.
+// first, then req, host, and judge. The worker sends ready, took, mark, undo,
+// host, resp, and verdict. Its stdin closing ends the worker.
 //
 // A worker can end at any instruction. What it leaves is settled by what it had
 // sent: a worker that was never ready took no request, a request with no mark wrote nothing and may be refused, a marked one
@@ -87,10 +87,12 @@ func parseClaudeRelayHandoff(data string, holder int) (claudeRelayHandoff, error
 
 type claudeRelayFrame struct {
 	T string `json:"t"`
-	// ID pairs a req with its resp, and a host with its answer.
+	// ID pairs a req with its took and resp, and a host with its answer.
 	ID uint64 `json:"id,omitempty"`
 	// Data is the hand-off of an init, the request or response bytes of a req or
-	// resp, the host message or its answer, or the name of a mark.
+	// resp, the host message or its answer, or the name of a mark. A took names
+	// the mark its request may get, and the Ref of its message: the worker alone
+	// reads what a request says.
 	Data string `json:"data,omitempty"`
 	// Ref is the message whose reservation Undo ends. A host frame with no Undo
 	// has ended it.
@@ -266,6 +268,15 @@ func (w *claudeRelayWorker) sendLocked(frame claudeRelayFrame) {
 func (w *claudeRelayWorker) request(frame claudeRelayFrame) {
 	var request claudeCoordinationRequest
 	readErr := localipc.ReadJSON(strings.NewReader(frame.Data), &request)
+	took := claudeRelayFrame{T: "took", ID: frame.ID}
+	switch {
+	case readErr != nil:
+	case request.Operation == "submit" && request.Envelope != nil:
+		took.Data, took.Ref = claudeRelaySubmitMark+request.Envelope.MessageRef, request.Envelope.MessageRef
+	case request.Operation == "explicit-reply" && request.ReplyEnvelope != nil:
+		took.Data = claudeRelayReplyMark + request.ReplyEnvelope.ReplyTo
+	}
+	w.send(took)
 	response := w.handler.answer(request, readErr, func() (coremetadata.ProcessIdentity, int, error) {
 		if frame.Peer == nil {
 			return coremetadata.ProcessIdentity{}, 0, errors.New("peer unavailable")

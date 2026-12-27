@@ -105,6 +105,24 @@ func claudeIdleHelperPath() string {
 	return filepath.Join(filepath.Dir(executable), claudeIdleHelperProgram)
 }
 
+// The helper's main goroutine stays on the process's first thread until the
+// hand-over is settled. When another thread replaces the image, Linux shows the
+// process as a zombie for a moment, and whoever looks then has proof that the
+// registered helper is gone. Only a lock taken during initialization reaches
+// the first thread.
+func init() {
+	if runtime.GOOS == "linux" && len(os.Args) > 2 && os.Args[1] == "internal" && os.Args[2] == claudeEndpointHelperRoute {
+		runtime.LockOSThread()
+	}
+}
+
+// onFirstThread reports whether the caller runs on the process's first thread.
+func onFirstThread() bool {
+	thread, err := os.Readlink("/proc/thread-self")
+	pid := strconv.Itoa(os.Getpid())
+	return err == nil && thread == pid+"/task/"+pid
+}
+
 // handOverClaudeRegistration replaces this process with program, which then owns
 // both listeners and this pid. It returns only when that did not happen, and
 // then nothing has changed.
@@ -115,7 +133,8 @@ func handOverClaudeRegistration(program string, served *claudeServedRegistration
 	}
 	// An install may replace the program at any time. The one that is checked is
 	// the one that runs, so both go through this open file.
-	opened, err := os.Open(program) // #nosec G304 -- program is the fixed name beside this very executable.
+	// Opening anything but a file, which is refused next, must not wait.
+	opened, err := os.OpenFile(program, os.O_RDONLY|syscall.O_NONBLOCK, 0) // #nosec G304 -- program is the fixed name beside this very executable.
 	if err != nil {
 		return diagnostics.ClaudeRegistrationIdleHelperMissing
 	}

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -497,8 +498,12 @@ func runClaudeEndpointHelper(args []string, recorder *diagnostics.ClaudeRegistra
 					if closer, ok := ack.(io.Closer); ok {
 						_ = closer.Close()
 					}
+					reason := diagnostics.ClaudeRegistrationIdleHelperNotStarted
+					if onFirstThread() {
+						reason = handOverClaudeRegistration(program, served, lease, coordination)
+					}
 					recorder.Record(diagnostics.ClaudeRegistrationRecord{Source: diagnostics.ClaudeRegistrationSourceHelper,
-						Reason: handOverClaudeRegistration(program, served, lease, coordination), Duration: time.Since(started),
+						Reason: reason, Duration: time.Since(started),
 						AgentUID: bootstrap.AgentUID, PaneUID: bootstrap.PaneUID})
 				}
 			}
@@ -888,6 +893,7 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 	// a registration by pid.
 	handOver := idle.handOver != nil && bootstrap.ProcessProof != nil && replyTool == nil
 	if !handOver {
+		runtime.UnlockOSThread()
 		serveCoordination()
 	}
 	if !current() {
@@ -903,6 +909,7 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 	}
 	if handOver {
 		idle.handOver(served, listener, coordinationListener.Unix)
+		runtime.UnlockOSThread()
 		serveCoordination()
 	}
 	holds := &claudeLeaseHolds{}

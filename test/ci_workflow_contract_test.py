@@ -953,6 +953,17 @@ class CIWorkflowContractTest(unittest.TestCase):
         self.assertIn("      - process-host-cli\n", aggregate)
         self.assertIn("--required process-host-cli ", aggregate)
 
+    def test_idle_helper_job_runs_the_make_target_and_gates_test(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job = workflow_job(workflow, "idle-helper")
+        self.assertNotIn("continue-on-error:", job)
+        self.assertNotRegex(job, r"(?m)^\s+if:")
+        command = step_script(workflow_step(job, "Check the program and run the process fixtures through it"))
+        self.assertEqual(command, "make test-idle-helper")
+        aggregate = workflow_job(workflow, "test")
+        self.assertIn("      - idle-helper\n", aggregate)
+        self.assertIn("--required idle-helper ", aggregate)
+
     def test_required_unit_job_runs_pinned_deadcode_without_bypass(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         assert_unit_children(workflow)

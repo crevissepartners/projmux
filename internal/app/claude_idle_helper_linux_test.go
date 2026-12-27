@@ -114,6 +114,10 @@ func TestClaudeIdleHandOverRefusals(t *testing.T) {
 		return path
 	}
 	good := script("good", "echo projmux-idle-helper 1\n", 0o700)
+	fifo := filepath.Join(dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	tooLarge := f.served()
 	tooLarge.bootstrap.PriorRegistrationGeneration = strings.Repeat("x", 1<<20)
 	gone := f.served()
@@ -125,6 +129,7 @@ func TestClaudeIdleHandOverRefusals(t *testing.T) {
 	}{
 		{"no program", filepath.Join(dir, "none"), f.served(), diagnostics.ClaudeRegistrationIdleHelperMissing},
 		{"a directory", dir, f.served(), diagnostics.ClaudeRegistrationIdleHelperMissing},
+		{"a pipe", fifo, f.served(), diagnostics.ClaudeRegistrationIdleHelperMissing},
 		{"not executable", script("plain", "", 0o600), f.served(), diagnostics.ClaudeRegistrationIdleHelperMissing},
 		{"another version", script("other", "echo projmux-idle-helper 2\n", 0o700), f.served(), diagnostics.ClaudeRegistrationIdleHelperIncompatible},
 		{"a failing program", script("failing", "echo projmux-idle-helper 1\nexit 1\n", 0o700), f.served(), diagnostics.ClaudeRegistrationIdleHelperIncompatible},
