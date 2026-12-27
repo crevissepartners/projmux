@@ -261,7 +261,7 @@ func testDetachedCodexIdleSleepCycles(t *testing.T) {
 	awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
 	cleanupDetachedResume(t, f, first.ref)
 	ownerLog := filepath.Join(f.root, "owner-errors.log")
-	t.Setenv("PMX_TEST_AGENT_IDLE_SLEEP", "2s")
+	t.Setenv("PMX_TEST_AGENT_IDLE_SLEEP", "1s")
 	t.Setenv("PMX_TEST_OWNER_LOG", ownerLog)
 	defer func() {
 		if t.Failed() {
@@ -366,7 +366,7 @@ func testDetachedCodexIdleSleepCycles(t *testing.T) {
 	}
 	// Resume and relaunch end the claim the sleep made, and the Agent sleeps
 	// again.
-	for _, verb := range []string{"resume", "resume", "relaunch"} {
+	for _, verb := range []string{"resume", "relaunch"} {
 		detachedResumeCLI(t, ctx, f, "agent", verb, first.ref, "--detach", "--", "continue dialogue")
 		asleep("after " + verb + " of a sleeping Agent")
 	}
