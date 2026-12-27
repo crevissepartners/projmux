@@ -912,6 +912,15 @@ func (c *Command) runGitHubReleaseApply(noApply bool, stdout, stderr io.Writer) 
 			return c.updateApplyStageError(preApply, err)
 		}
 	}
+	// The experimental idle helper goes first, and projmux does without it: a
+	// projmux that finds none, or one of another version, keeps its own helper.
+	if helper := idleHelperBeside(extracted); fileExists(helper) {
+		if err := c.atomicReplaceRelease(helper, idleHelperBeside(target)); err != nil {
+			if _, err := fmt.Fprintf(stderr, "warning: the experimental %s was not replaced: %v\n", idleHelperProgram, err); err != nil {
+				return err
+			}
+		}
+	}
 	if err := c.atomicReplaceRelease(extracted, target); err != nil {
 		return fmt.Errorf("update binary publication failed; update not successful; recovery: run `%s`: %w",
 			updateApplyRecoveryCommand(c.AppSocket), err)
@@ -1658,7 +1667,22 @@ func releaseArchiveVersion(tag string) string {
 	return version
 }
 
-func extractProjmuxBinaryWithLimits(archive []byte, dst string, limits updateArchiveLimits) (resultErr error) {
+// idleHelperProgram is the experimental program the Linux archives carry
+// beside projmux.
+const idleHelperProgram = "projmux-idle-helper"
+
+func idleHelperBeside(binary string) string {
+	return filepath.Join(filepath.Dir(binary), idleHelperProgram)
+}
+
+func fileExists(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// extractProjmuxBinaryWithLimits writes the archive's projmux to binary and, when
+// the archive has one, its idle helper beside it.
+func extractProjmuxBinaryWithLimits(archive []byte, binary string, limits updateArchiveLimits) (resultErr error) {
 	gz, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
 		return fmt.Errorf("open gzip stream: %w", err)
@@ -1673,11 +1697,13 @@ func extractProjmuxBinaryWithLimits(archive []byte, dst string, limits updateArc
 	var (
 		entryCount       int
 		totalRegularSize int64
-		found            bool
 	)
+	written := map[string]bool{}
 	defer func() {
 		if resultErr != nil {
-			_ = os.Remove(dst)
+			for path := range written {
+				_ = os.Remove(path)
+			}
 		}
 	}()
 	for {
@@ -1702,16 +1728,22 @@ func extractProjmuxBinaryWithLimits(archive []byte, dst string, limits updateArc
 			return fmt.Errorf("release archive regular file bytes exceed total limit %d", limits.totalRegularBytes)
 		}
 		totalRegularSize += header.Size
-		if filepath.Base(header.Name) != "projmux" {
+		dst := binary
+		switch name := filepath.Base(header.Name); name {
+		case "projmux":
+		case idleHelperProgram:
+			dst = idleHelperBeside(binary)
+		default:
 			continue
 		}
-		if found {
-			return errors.New("release archive contained multiple projmux binaries")
+		if written[dst] {
+			return fmt.Errorf("release archive contained multiple %s binaries", filepath.Base(header.Name))
 		}
 		out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
 		if err != nil {
 			return fmt.Errorf("create extracted binary: %w", err)
 		}
+		written[dst] = true
 		if _, err := io.Copy(out, tr); err != nil {
 			_ = out.Close()
 			return fmt.Errorf("write extracted binary: %w", err)
@@ -1719,12 +1751,11 @@ func extractProjmuxBinaryWithLimits(archive []byte, dst string, limits updateArc
 		if err := out.Close(); err != nil {
 			return fmt.Errorf("close extracted binary: %w", err)
 		}
-		found = true
 	}
 	if _, err := io.Copy(io.Discard, expanded); err != nil {
 		return fmt.Errorf("read trailing archive data: %w", err)
 	}
-	if !found {
+	if !written[binary] {
 		return errors.New("release archive did not contain a projmux binary")
 	}
 	return nil

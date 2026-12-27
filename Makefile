@@ -46,7 +46,7 @@ build:
 	  $(GO) build $$vcs_flag -o $(PROJMUX_BIN) ./cmd/projmux
 	@echo ">> built $(PROJMUX_BIN)"
 
-install: build
+install: build idle-helper
 	@mkdir -p $(INSTALL_DIR)
 	@echo ">> checking live process owners before binary publication..."
 	@$(PROJMUX_BIN) internal install-preflight || { \
@@ -58,6 +58,7 @@ install: build
 	  echo "install pre-publication convergence failed; binary publication not started; recovery: run \`projmux config apply --socket $(PROJMUX_INSTALL_SOCKET)\`" >&2; \
 	  exit 1; \
 	}
+	@$(IDLE_HELPER_SCRIPT) install "$(IDLE_HELPER_BIN)" "$(INSTALL_DIR)"
 	@tmpfile="$(INSTALL_BIN).tmp.$$$$"; \
 	  cp $(PROJMUX_BIN) "$$tmpfile" && \
 	  chmod 0755 "$$tmpfile" && \
@@ -167,10 +168,11 @@ test-process-host-cli:
 # The experimental small Claude idle helper (Linux only). The first target is a
 # part of the build that Rust is not required for; see the script.
 IDLE_HELPER_BIN ?= $(BUILD_DIR)/projmux-idle-helper
+IDLE_HELPER_SCRIPT := $(dir $(lastword $(MAKEFILE_LIST)))scripts/idle-helper.sh
 
 .PHONY: idle-helper test-idle-helper
 idle-helper:
-	@scripts/idle-helper.sh build "$(IDLE_HELPER_BIN)"
+	@$(IDLE_HELPER_SCRIPT) build "$(IDLE_HELPER_BIN)"
 
 # Check the program, then run the process fixtures of the ordinary helper with
 # the program in its place.
