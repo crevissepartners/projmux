@@ -427,25 +427,43 @@ func recordNestedOwner(t *testing.T, registryPath string) {
 	_, _ = io.Copy(io.Discard, os.Stdin)
 }
 
-// A sandbox can show its processes a boot ID of its own, so a recorded one that
-// differs is no proof of a reboot. An owner that said it was visible is retired
-// after a real one.
-func TestRetireLostProcessHostNeedsVisibilityAcrossBoots(t *testing.T) {
+// A sandbox in the outermost PID namespace can still show its processes a boot
+// ID of its own. The same live processes then read under another boot, which is
+// no loss. After a real reboot their PIDs are free, or belong to processes that
+// started at another time.
+func TestRetireLostProcessHostTellsReuseFromAnotherBootID(t *testing.T) {
 	requireAllProcessesVisible(t)
-	store, b, activation := hostLostStore(t, aiModeClaude)
-	activation.HostProcess.Start, activation.Child.Start = "linux:another-boot:1", "linux:another-boot:2"
-	changeLostHost(t, store, func(reg *coremetadata.Registry) {
-		pane, _ := reg.Pane(b.Pane)
-		*pane.Status.Activation.Process = activation
-	})
-	if retired, err := retireLostProcessHosts(context.Background(), store.Path()); err != nil || len(retired) != 0 {
-		t.Fatalf("without evidence: retired %v: %v", retired, err)
-	}
-	if err := mutationruntime.RecordVisibleProcessOwner(store.Path(), activation); err != nil {
-		t.Fatal(err)
-	}
-	if retired, err := retireLostProcessHosts(context.Background(), store.Path()); err != nil || !slices.Equal(retired, []string{b.Agent}) {
-		t.Fatalf("with evidence: retired %v: %v", retired, err)
+	for name, tc := range map[string]struct {
+		start   func(recorded string) string
+		retired bool
+	}{
+		"only the boot differs": {func(recorded string) string { return "linux:another-boot:" + recorded }, false},
+		"reused after a reboot": {func(string) string { return "linux:another-boot:7" }, true},
+		"reused in this boot":   {func(string) string { return "linux:boot:7" }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, b, activation := hostLostStore(t, aiModeClaude)
+			activation.HostProcess.Start, activation.Child.Start = "linux:boot:101", "linux:boot:102"
+			changeLostHost(t, store, func(reg *coremetadata.Registry) {
+				pane, _ := reg.Pane(b.Pane)
+				*pane.Status.Activation.Process = activation
+			})
+			if err := mutationruntime.RecordVisibleProcessOwner(store.Path(), activation); err != nil {
+				t.Fatal(err)
+			}
+			read := func(pid int) (coremetadata.ProcessIdentity, int, error) {
+				identity, ticks := activation.HostProcess, "101"
+				if pid == activation.Child.PID {
+					identity, ticks = activation.Child, "102"
+				}
+				identity.Start = tc.start(ticks)
+				return identity, 0, nil
+			}
+			retired, err := mutationruntime.LostProcessHostRetirer{Load: store.LoadReadOnly, Update: store.UpdateConvergentContext, Mutator: intmetadata.DefaultMutator(), RegistryPath: store.Path(), ReadIdentity: read}.Retire(context.Background())
+			if err != nil || slices.Contains(retired, b.Agent) != tc.retired {
+				t.Fatalf("retired %v: %v", retired, err)
+			}
+		})
 	}
 }
 

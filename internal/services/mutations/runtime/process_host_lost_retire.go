@@ -48,7 +48,7 @@ func (r LostProcessHostRetirer) Retire(ctx context.Context) ([]string, error) {
 			continue
 		}
 		activation, _, current := registry.CurrentProcessActivation(pane.Status.Activation.Process.Binding)
-		if current && ProcessActivationAbsent(activation, read) && processAbsenceProvable(r.RegistryPath, activation) {
+		if current && processActivationGone(activation, read) && processAbsenceProvable(r.RegistryPath, activation) {
 			lost = append(lost, activation)
 		}
 	}
@@ -102,7 +102,7 @@ func (r LostProcessHostRetirer) retire(ctx context.Context, activation coremetad
 		}
 		// Another process may have retired or replaced this generation.
 		current, _, ok := working.CurrentProcessActivation(activation.Binding)
-		if !ok || current != activation || !ProcessActivationAbsent(current, read) {
+		if !ok || current != activation || !processActivationGone(current, read) {
 			return nil
 		}
 		pane, _ := working.Pane(activation.Binding.PaneUID)

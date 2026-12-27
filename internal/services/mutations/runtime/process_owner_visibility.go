@@ -1,6 +1,9 @@
 package runtime
 
 import (
+	"errors"
+	"strings"
+
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 )
@@ -30,10 +33,36 @@ func RecordVisibleProcessOwner(registryPath string, activation coremetadata.Proc
 // processAbsenceProvable reports whether not finding activation's PIDs means
 // that its processes are gone. The PIDs of an owner in a nested PID namespace
 // name other processes, or none, outside it, so they prove something only when
-// the owner is recorded as visible. A boot ID that differs from this one proves
-// nothing either: a sandbox can show its processes one of its own.
+// the owner is recorded as visible.
 func processAbsenceProvable(registryPath string, activation coremetadata.ProcessActivation) bool {
 	var owner visibleProcessOwner
 	found, err := ReadDeferredState(visibleProcessOwnerPath(registryPath, activation.Binding.AgentUID), &owner)
 	return err == nil && found && owner.Version == 1 && owner.Activation == activation
+}
+
+// processActivationGone is stricter than ProcessActivationAbsent, which takes
+// any other identity under a recorded PID as proof. Here a live PID counts as
+// reused only when its start time differs.
+func processActivationGone(activation coremetadata.ProcessActivation, read ProcessIdentityReader) bool {
+	return ProcessActivationAbsent(activation, read) && processGone(activation.HostProcess, read) && processGone(activation.Child, read)
+}
+
+func processGone(recorded coremetadata.ProcessIdentity, read ProcessIdentityReader) bool {
+	current, _, err := read(recorded.PID)
+	if err != nil {
+		return errors.Is(err, localipc.ErrProcessAbsent)
+	}
+	return current.Valid() && startWithoutBoot(current) != startWithoutBoot(recorded)
+}
+
+// startWithoutBoot leaves the boot ID out of a Linux identity's start. A sandbox
+// can show its processes a boot ID of its own, so one live process may be
+// recorded under one boot and read under another.
+func startWithoutBoot(identity coremetadata.ProcessIdentity) string {
+	if rest, ok := strings.CutPrefix(identity.Start, "linux:"); ok {
+		if _, ticks, found := strings.Cut(rest, ":"); found {
+			return ticks
+		}
+	}
+	return identity.Start
 }
