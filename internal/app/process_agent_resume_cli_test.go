@@ -1314,8 +1314,39 @@ func TestDeferredCodexUserInputActualCLI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if slow, peer := bytes.Count(wire, []byte(`"text":"slow"`))+bytes.Count(wire, []byte(`"text": "slow"`)), bytes.Count(wire, []byte("behind-input")); slow != 1 || peer != 1 {
-			t.Fatalf("first input sent %d times, held message %d times", slow, peer)
+		var turns []string
+		for line := range bytes.SplitSeq(bytes.TrimSpace(wire), []byte("\n")) {
+			var frame struct {
+				Method string `json:"method"`
+				Params struct {
+					Input []struct {
+						Text string `json:"text"`
+					} `json:"input"`
+				} `json:"params"`
+			}
+			if err := json.Unmarshal(line, &frame); err != nil {
+				t.Fatal(err)
+			}
+			if frame.Method == "turn/start" && len(frame.Params.Input) == 1 {
+				turns = append(turns, frame.Params.Input[0].Text)
+			}
+		}
+		// The woken Agent gets the input first, then the held message, once each.
+		// The source's own turn is in the same trace and is not counted.
+		input1, held := 0, 0
+		for _, text := range turns {
+			switch {
+			case text == "slow":
+				input1++
+			case strings.Contains(text, `"messageRef":"behind-input"`):
+				held++
+				if input1 != 1 {
+					t.Fatalf("held message ran before the first input: %q", turns)
+				}
+			}
+		}
+		if input1 != 1 || held != 1 {
+			t.Fatalf("first input sent %d times, held message %d times: %q", input1, held, turns)
 		}
 	})
 }
