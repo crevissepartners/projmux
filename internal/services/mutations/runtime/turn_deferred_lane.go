@@ -15,9 +15,9 @@ const (
 	// DeferredFirstInputOrdinary is every turn delivery the claim does not
 	// divert: the caller goes on to TurnService.Execute.
 	DeferredFirstInputOrdinary DeferredFirstInputLane = "ordinary"
-	// DeferredFirstInputDeferred is a Claude start for a resumable Agent whose
-	// deferred claim is live: the command's deferred first-input lane, which
-	// starts a provider lifetime.
+	// DeferredFirstInputDeferred is a Claude or Codex start for a resumable
+	// Agent whose deferred claim is live: the command's deferred first-input
+	// lane, which starts a provider lifetime.
 	DeferredFirstInputDeferred DeferredFirstInputLane = "deferred"
 )
 
@@ -49,8 +49,8 @@ type DeferredFirstInputVerdict struct {
 	Claim DeferredClaimRecord
 }
 
-// DeferredClaimStartsFirstInput reports whether a read claim diverts a Claude
-// start into the deferred first-input lane: no stop request and a live claimant.
+// DeferredClaimStartsFirstInput reports whether a read claim diverts a Claude or
+// Codex start into the deferred first-input lane: no stop request and a live claimant.
 func DeferredClaimStartsFirstInput(claim DeferredClaimRecord) bool {
 	return !claim.StopRequested && DeferredClaimLive(claim)
 }

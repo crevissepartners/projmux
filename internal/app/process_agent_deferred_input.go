@@ -41,7 +41,7 @@ func (c *agentCommand) reclaimDeferredInput(claim deferredClaimRecord) error {
 		input.Settle(false, true, "", "provider-handoff-outcome-unknown")
 	} else if !input.Deadline.After(c.messageClock()) {
 		input.Settle(false, false, "", "deadline-expired")
-	} else if input.Binding != claim.Binding || input.Session != claim.Session || input.Recipe != deferredLaunchDigest(launch) {
+	} else if input.Binding != claim.Binding || input.Session != claim.Conversation() || input.Recipe != deferredLaunchDigest(launch) {
 		input.Settle(false, false, "", "stale-binding")
 	} else {
 		input.Nonce, input.Process = claim.Nonce, claim.Process
@@ -70,7 +70,7 @@ func (c *agentCommand) admitDeferredInput(claim *deferredProcessClaim) error {
 		return err
 	}
 	if claim.inputOperation != "" {
-		if input.Operation != claim.inputOperation || input.Phase != "inflight" || input.Nonce != claim.record.Nonce || input.Process != claim.record.Process || input.Binding != claim.record.Binding || input.Session != claim.record.Session || !input.Deadline.After(c.messageClock()) {
+		if input.Operation != claim.inputOperation || input.Phase != "inflight" || input.Nonce != claim.record.Nonce || input.Process != claim.record.Process || input.Binding != claim.record.Binding || input.Session != claim.record.Conversation() || !input.Deadline.After(c.messageClock()) {
 			return deferredRefused("first user input authority expired or changed")
 		}
 		return nil

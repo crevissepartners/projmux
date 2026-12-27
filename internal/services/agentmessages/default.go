@@ -155,7 +155,9 @@ func probeError(outcome claude.ProbeOutcome, probe string) error {
 }
 
 func (s Service) DeliverOrHold(ctx context.Context, r store.Record, a metadata.Agent, route metadata.AgentRouteRef, e message.Envelope, push func(context.Context, store.Record, metadata.Agent, metadata.AgentRouteRef, message.Envelope) (store.Record, error), release func() error) (store.Record, error) {
-	if a.Spec.Provider != "claude" && a.Spec.Provider != "codex" {
+	// Only a process Codex can be put to sleep: a tmux Codex takes no lock.
+	_, processCodex := route.Authority().(metadata.CodexProcessRouteEvidence)
+	if a.Spec.Provider != "claude" && (a.Spec.Provider != "codex" || !processCodex) {
 		return push(ctx, r, a, route, e)
 	}
 	if locker, ok := s.Store.(interface {

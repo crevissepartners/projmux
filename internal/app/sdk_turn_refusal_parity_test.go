@@ -311,15 +311,15 @@ func TestSDKTurnBornClaudeClaimMatchesCLI(t *testing.T) {
 	}
 }
 
-// Only a Claude start with a live claim enters the CLI's deferred first-input
-// lane. Every other child-free combination must refuse with the CLI's bytes and
+// Only a Claude or Codex start with a live claim enters the CLI's deferred
+// first-input lane. Every other child-free combination must refuse with the CLI's bytes and
 // must not run tmux or change any state file.
 func TestSDKTurnChildFreeClaimMatchesCLI(t *testing.T) {
 	for _, provider := range []string{"codex", "claude"} {
 		for _, detached := range []bool{false, true} {
 			for _, state := range []string{"none", "live", "dead", "stop-requested", "damaged"} {
 				for _, action := range []string{"start", "steer", "deliver", "interrupt"} {
-					lane := provider == "claude" && action == "start" && state == "live"
+					lane := action == "start" && state == "live"
 					name := provider + "/" + state + "/" + action
 					if detached {
 						name = "detached-pane/" + name

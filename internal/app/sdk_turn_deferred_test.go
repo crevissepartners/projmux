@@ -79,6 +79,28 @@ func TestSDKStartTurnDeferredRefusalsLeaveNoTrace(t *testing.T) {
 	}
 }
 
+// An opted-in start records the input for the waiting claim's conversation,
+// for either provider.
+func TestSDKStartTurnDeferredRecordsTheConversation(t *testing.T) {
+	for _, provider := range []string{"claude", "codex"} {
+		t.Run(provider, func(t *testing.T) {
+			f := newTurnClaimFixture(t, provider, false)
+			f.waitingClaim(t, "live")
+			// Nothing takes the input, so the caller's own deadline ends the wait.
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			result, err := f.handOver(ctx, nil)
+			if !errors.Is(err, context.DeadlineExceeded) || result.Accepted || result.OutcomeUnknown {
+				t.Fatalf("unclaimed wait %+v %v", result, err)
+			}
+			input, err := f.cmd.readDeferredInput(f.uid)
+			if err != nil || input == nil || input.Session != "conversation" || input.Phase != "settled" {
+				t.Fatalf("recorded input %+v %v", input, err)
+			}
+		})
+	}
+}
+
 func TestSDKStartTurnDeferredEarlierInputWins(t *testing.T) {
 	for _, first := range []string{"user", "peer"} {
 		t.Run(first, func(t *testing.T) {

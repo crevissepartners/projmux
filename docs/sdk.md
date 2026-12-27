@@ -1224,7 +1224,7 @@ inherited `TMUX` is never read.
 Claude tmux input and Claude steer/deliver remain unsupported.
 
 A child-free deferred claim changes only one call: `StartTurn` on a resumable
-Claude process Agent whose claim is live and not stopping. The CLI hands that
+Claude or Codex process Agent whose claim is live and not stopping. The CLI hands that
 first input to the waiting claimant. The SDK does so only with
 `TurnRequest.AllowDeferredFirstInput`; without it the call is refused before
 effects with `CodeTurnDeferredUnsupported`. Every other call ignores the claim

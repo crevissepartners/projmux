@@ -5,8 +5,8 @@ package core
 // observed process or tmux activation; no ambient actor or active Pane is used.
 //
 // AllowDeferredFirstInput matters to StartTurn only. It lets the call hand a
-// first input to the claimant of a waiting child-free Claude claim, which then
-// starts a provider. When false, StartTurn refuses such a claim before effects.
+// first input to the claimant of a waiting child-free Claude or Codex claim,
+// which then starts a provider. When false, StartTurn refuses such a claim before effects.
 // SteerTurn, DeliverTurn and InterruptTurn ignore it.
 type TurnRequest struct {
 	Ref, Project, Window string

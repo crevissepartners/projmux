@@ -13,6 +13,7 @@ import (
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	store "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 )
 
 // transitionSend drives ExecuteSend against headless Claude Agents whose live
@@ -217,40 +218,108 @@ func TestGivingUpOnTheDispatchLockLeavesAHeldRecord(t *testing.T) {
 	}
 }
 
-// A Codex send goes through the dispatch lock too: nothing is pushed for a
-// record the owner took over, or while the owner still holds the lock.
+// processCodexRoute is a live process Codex Agent with the route a sender
+// resolves for it.
+func processCodexRoute(t *testing.T) (metadata.Agent, metadata.AgentRouteRef) {
+	t.Helper()
+	mutator := intmetadata.DefaultMutator()
+	registry := metadata.NewRegistry()
+	root := t.TempDir()
+	project, err := mutator.RegisterProject(&registry, metadata.RegisterProjectOptions{Root: root, OperationID: "create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := project.Windows[0].Metadata.UID
+	agent, err := mutator.CreateAgent(&registry, window, metadata.CreateAgentOptions{Name: "codex-target", Provider: "codex", OperationID: "create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := mutator.AttachAgentPane(&registry, agent.Metadata.UID, metadata.BootstrapPane{Name: "codex-pane", Command: "codex", CWD: root}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := metadata.ProcessBinding{HostInstanceID: "host", ProjectUID: project.Project.Metadata.UID, WindowUID: window, AgentUID: agent.Metadata.UID, PaneUID: pane.Metadata.UID, Generation: "generation", OperationID: "connection"}
+	if err := mutator.ReserveProcessBinding(&registry, binding); err != nil {
+		t.Fatal(err)
+	}
+	child := metadata.ProcessIdentity{PID: 100, OwnerUID: 1000, Start: "test:child"}
+	host := metadata.ProcessIdentity{PID: 99, OwnerUID: 1000, Start: "test:host"}
+	activation := metadata.ProcessActivation{Binding: binding, Child: child, HostProcess: host}
+	if err := mutator.RecordProcessChild(&registry, activation); err != nil {
+		t.Fatal(err)
+	}
+	if err := mutator.RecordProcessActivation(&registry, activation, "thread"); err != nil {
+		t.Fatal(err)
+	}
+	evidence := metadata.CodexProcessRouteEvidence{HostInstance: binding.HostInstanceID, PaneUID: binding.PaneUID, Generation: binding.Generation, ThreadID: "thread", Connection: binding.OperationID, Process: child, HostProcess: host}
+	route, reason := metadata.ResolveProcessCodexRoute(registry, agent.Metadata.UID, evidence, func(metadata.CodexProcessRouteEvidence) bool { return true })
+	if reason != "" {
+		t.Fatal(reason)
+	}
+	running, found := registry.Agent(agent.Metadata.UID)
+	if !found {
+		t.Fatal("agent missing")
+	}
+	return *running, route
+}
+
+// A process Codex send goes through the dispatch lock too: nothing is pushed
+// for a record the owner took over, or while the owner still holds the lock. A
+// tmux Codex send never sleeps and takes no lock.
 func TestCodexSendDoesNotPushIntoASleepingTarget(t *testing.T) {
-	for _, mode := range []string{"held by the owner", "owner holds the lock"} {
-		t.Run(mode, func(t *testing.T) {
-			s, r := receiptFixture(t)
-			disk := s.Store.(interface {
-				HoldUnsubmitted(message.Route, string, time.Time) error
-				LockTargetDispatch(string, time.Duration) (func(), error)
-			})
-			target := metadata.Agent{Metadata: metadata.ObjectMeta{UID: r.Envelope.Target.AgentUID}}
-			target.Spec.Provider = "codex"
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			if mode == "owner holds the lock" {
+	for _, tc := range []struct {
+		name                string
+		tmux, held, locked  bool
+		wantPushes          int
+		wantState           message.State
+		wantReason          string
+		wantDeadlineRefusal bool
+	}{
+		{name: "process with a free lock", wantPushes: 1, wantState: message.StateAccepted},
+		{name: "process record the owner already holds", held: true, wantState: message.StateHeld, wantReason: "target-awaiting-resume"},
+		{name: "process record while the owner holds the lock", locked: true, wantState: message.StateFailed, wantReason: "provider-prewrite-refused", wantDeadlineRefusal: true},
+		{name: "tmux takes no lock", tmux: true, locked: true, wantPushes: 1, wantState: message.StateAccepted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target, route := processCodexRoute(t)
+			if tc.tmux {
+				route = metadata.AgentRouteRef{}
+			}
+			now := time.Now().UTC()
+			envelope := message.Envelope{Version: message.Version, MessageRef: "message-codex", ConversationRef: "conversation-codex", Authority: message.PeerAuthority(), Payload: "untrusted peer text", AcceptedAt: now, Deadline: now.Add(time.Minute),
+				Source: message.Route{AgentUID: "agent-source", PaneUID: "pane-source", ActivationGeneration: "gen-source", Provider: "codex", Incarnation: "route-source"},
+				Target: message.Route{AgentUID: target.Metadata.UID, PaneUID: "pane-target", ActivationGeneration: "gen-target", Provider: "codex", Incarnation: "route-target"}}
+			disk := store.NewStore(t.TempDir())
+			r, _, err := disk.PutAccepted(envelope, "codex-inbox")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := Service{Store: disk, Now: func() time.Time { return now }}
+			if tc.locked {
 				unlock, err := disk.LockTargetDispatch(target.Metadata.UID, time.Second)
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer unlock()
-				ctx, cancel = context.WithTimeout(context.Background(), 20*time.Millisecond)
-				defer cancel()
 			}
-			if err := disk.HoldUnsubmitted(r.Envelope.Target, "target-awaiting-resume", s.clock()); err != nil {
-				t.Fatal(err)
+			if tc.held {
+				if err := disk.HoldUnsubmitted(envelope.Target, "target-awaiting-resume", now); err != nil {
+					t.Fatal(err)
+				}
 			}
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
 			pushes := 0
 			push := func(context.Context, store.Record, metadata.Agent, metadata.AgentRouteRef, message.Envelope) (store.Record, error) {
 				pushes++
 				return r, nil
 			}
-			got, err := s.DeliverOrHold(ctx, r, target, metadata.AgentRouteRef{}, r.Envelope, push, func() error { return nil })
-			if pushes != 0 || got.Delivery.State != message.StateHeld || (err != nil && !errors.Is(err, context.DeadlineExceeded)) {
+			got, err := s.DeliverOrHold(ctx, r, target, route, envelope, push, func() error { return nil })
+			if pushes != tc.wantPushes || got.Delivery.State != tc.wantState || got.Delivery.Reason != tc.wantReason {
 				t.Fatalf("pushes %d, returned %+v, %v", pushes, got.Delivery, err)
+			}
+			if tc.wantDeadlineRefusal != errors.Is(err, context.DeadlineExceeded) || (!tc.wantDeadlineRefusal && err != nil) {
+				t.Fatalf("err = %v", err)
 			}
 		})
 	}
