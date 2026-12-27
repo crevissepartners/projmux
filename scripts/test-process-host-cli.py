@@ -62,6 +62,10 @@ FILES = (
 # This real-tmux test has its own unit/integration gate and opt-in variable.
 EXCLUDED_FILES = {"internal/app/cli_window_rename_display_real_tmux_test.go"}
 
+# The sorted inventory is dealt into this many batches, one test at a time, so
+# a new or renamed test lands in a batch without a hand-kept list.
+BATCHES = 3
+
 
 def check_fixture_files(root: Path) -> None:
     discovered = {str(path.relative_to(root))
@@ -346,7 +350,7 @@ def main() -> None:
         print("process CLI precompile: " + json.dumps({
             "seconds": round(compile_seconds, 3),
             "test_binary_sha256": hashlib.sha256(test_binary.read_bytes()).hexdigest()}), flush=True)
-        batches = [expected[::2], expected[1::2]]
+        batches = [expected[index::BATCHES] for index in range(BATCHES)]
         flattened = [name for batch in batches for name in batch]
         if len(flattened) != len(set(flattened)) or sorted(flattened) != expected:
             raise ValueError("process CLI batch inventory mismatch")
