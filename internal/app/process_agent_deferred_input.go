@@ -120,7 +120,11 @@ func (claim *deferredProcessClaim) resumeDeferredInput(ctx context.Context) (pro
 		return processAgentResumeResult{}, false, err
 	}
 	claim.inputOperation = input.Operation
-	defer func() { claim.inputOperation = "" }()
+	// Only a Codex claim has no ordinary release for what its handover leaves.
+	if claim.record.Provider == aiModeCodex {
+		claim.lifetime = ctx
+	}
+	defer func() { claim.inputOperation, claim.lifetime = "", nil }()
 	bounded, cancel := context.WithDeadline(ctx, input.Deadline)
 	defer cancel()
 	result, err := claim.resume(bounded, processResumeFirstFrame{Kind: "user", Text: input.Text}, nil)

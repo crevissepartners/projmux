@@ -21,11 +21,14 @@ type deferredClaimRecord = mutationruntime.DeferredClaimRecord
 type deferredProcessClaim struct {
 	mu             sync.Mutex
 	inputOperation string
-	launchDigest   string
-	command        *agentCommand
-	options        processAgentResumeOptions
-	record         deferredClaimRecord
-	path           string
+	// lifetime, while set, is the owner's context for the handover that follows
+	// a first input: that input's time limit does not bound what was held.
+	lifetime     context.Context
+	launchDigest string
+	command      *agentCommand
+	options      processAgentResumeOptions
+	record       deferredClaimRecord
+	path         string
 	// slept marks, in memory only, a claim an idle owner put itself to sleep
 	// behind: it also holds late records of its retired route.
 	slept bool

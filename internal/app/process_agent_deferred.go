@@ -234,6 +234,9 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 		}
 		return result, err
 	}
+	if claim.lifetime != nil {
+		ctx = claim.lifetime
+	}
 	return claim.handover(ctx, first, result)
 }
 

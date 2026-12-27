@@ -123,7 +123,9 @@ as notifications until answered.
 
 A Codex Agent that waits after `agent resume --wait-for-peer` also takes `agent
 turn start`: the text resumes its conversation once, as your own text, so a
-`/goal <objective>` input registers that goal.
+`/goal <objective>` input registers that goal. A message held behind it follows
+when that turn ends, within the message's own deadline; the input's 30-second
+limit covers only starting the provider and taking the text.
 
 A Codex Agent runs one turn at a time. A turn start while another turn or
 message is still in progress is refused with `process admission capacity
