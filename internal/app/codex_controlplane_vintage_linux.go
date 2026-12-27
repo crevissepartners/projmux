@@ -44,12 +44,12 @@ func defaultCodexProcessImages() ([]codexProcessImage, bool) {
 		if err != nil || strings.TrimSpace(exe) == "" {
 			continue
 		}
-		images = append(images, codexProcessImage{
+		images = append(images, claudeIdleHelperImage(codexProcessImage{
 			PID:       pid,
 			Exe:       exe,
 			Cmdline:   readProcCmdline(entry.Name()),
 			StartedAt: readProcStartedAt(entry.Name()),
-		})
+		}))
 	}
 	return images, true
 }

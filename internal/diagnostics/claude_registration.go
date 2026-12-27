@@ -95,6 +95,14 @@ const (
 	ClaudeRegistrationStaleBeforeAck         ClaudeRegistrationReason = "stale-before-ack"
 )
 
+// Why a Ready helper that was to hand its sockets to the small idle helper
+// keeps serving them itself.
+const (
+	ClaudeRegistrationIdleHelperMissing      ClaudeRegistrationReason = "idle-helper-missing"
+	ClaudeRegistrationIdleHelperIncompatible ClaudeRegistrationReason = "idle-helper-incompatible"
+	ClaudeRegistrationIdleHelperNotStarted   ClaudeRegistrationReason = "idle-helper-not-started"
+)
+
 // Ready, and the ends of a helper's lifetime after Ready.
 const (
 	ClaudeRegistrationReady             ClaudeRegistrationReason = "ready"
@@ -114,6 +122,9 @@ const (
 	claudeRegistrationAdmitted
 	// claudeRegistrationEnded: a Ready helper stopped serving; info/success.
 	claudeRegistrationEnded
+	// claudeRegistrationKept: a Ready helper kept serving where the idle helper
+	// was asked for; info/success.
+	claudeRegistrationKept
 	// claudeRegistrationOutside: the attempt never concerned a managed
 	// activation. The recorder drops it and the validator rejects it, so it
 	// is never journaled at any level.
@@ -180,6 +191,9 @@ var claudeRegistrationReasonTable = [...]claudeRegistrationReasonSpec{
 	{ClaudeRegistrationReplyToolGate, claudeRegistrationFromHelper, claudeRegistrationRefused},
 	{ClaudeRegistrationStaleBeforeAck, claudeRegistrationFromHelper, claudeRegistrationRefused},
 	{ClaudeRegistrationReady, claudeRegistrationFromHelper, claudeRegistrationAdmitted},
+	{ClaudeRegistrationIdleHelperMissing, claudeRegistrationFromHelper, claudeRegistrationKept},
+	{ClaudeRegistrationIdleHelperIncompatible, claudeRegistrationFromHelper, claudeRegistrationKept},
+	{ClaudeRegistrationIdleHelperNotStarted, claudeRegistrationFromHelper, claudeRegistrationKept},
 	{ClaudeRegistrationEndedContextDone, claudeRegistrationFromHelper, claudeRegistrationEnded},
 	{ClaudeRegistrationEndedNotCurrent, claudeRegistrationFromHelper, claudeRegistrationEnded},
 	{ClaudeRegistrationEndedAcceptFailed, claudeRegistrationFromHelper, claudeRegistrationEnded},
