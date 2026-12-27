@@ -1,0 +1,22 @@
+[package]
+name = "projmux-idle-helper"
+version = "0.0.0"
+edition = "2021"
+description = "Holds an idle Claude Agent's sockets for projmux"
+license = "MIT"
+publish = false
+
+# The version it speaks is VERSION in src/main.rs, not this package's.
+[dependencies]
+libc = "=0.2.192"
+serde_json = "=1.0.157"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[lints.rust]
+warnings = "deny"
