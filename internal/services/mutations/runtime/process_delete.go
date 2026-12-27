@@ -193,7 +193,8 @@ func (d *ProcessAgentDeleter) Classify(registry coremetadata.Registry, agentUID 
 			}
 			return target, processDeleteUnobservedFailure(target, err)
 		}
-		if claim.Nonce != "" {
+		// A claimant proven gone protects nothing: its file goes with the Agent.
+		if claim.Nonce != "" && !deferredClaimantGone(d.RegistryPath, claim, d.identityReader()) {
 			if !DeferredClaimMatches(claim, registry, agentUID) || !claim.Detached {
 				return target, processDeleteEvidenceFailure(target, fmt.Errorf("expected claim binding %+v, observed %+v: %w", pane.Status.ProcessSession.Binding, claim.Binding, processhost.ErrStale))
 			}
@@ -366,17 +367,34 @@ type ProcessStopHold struct {
 }
 
 // RemoveLaunches drops the frozen reservation launch of every deleted process
-// Agent once the Registry no longer names it, under the guard still held. A
-// failed removal is returned as a notice, not undone: the leftover file names
-// no Agent and cannot start anything.
+// Agent, and the claim file of a dead claimant, once the Registry no longer
+// names it, under the guard still held. A failed removal is returned as a
+// notice, not undone: the leftover file names no Agent and cannot start anything.
 func (h *ProcessStopHold) RemoveLaunches() []string {
 	var notices []string
 	for _, target := range h.Targets {
 		if err := RemoveCreatedLaunch(h.deleter.RegistryPath, target.Agent); err != nil {
 			notices = append(notices, fmt.Sprintf("reservation launch of agent uid:%s was not removed: %v", target.Agent, err))
 		}
+		if err := h.deleter.removeDeletedClaim(target.Agent); err != nil {
+			notices = append(notices, fmt.Sprintf("claim file of agent uid:%s was not removed: %v", target.Agent, err))
+		}
 	}
 	return notices
+}
+
+// removeDeletedClaim removes the claim file a dead claimant left for a deleted
+// Agent. The caller holds the claim guard.
+func (d *ProcessAgentDeleter) removeDeletedClaim(uid string) error {
+	path := DeferredClaimPath(d.RegistryPath, uid)
+	claim, err := ReadDeferredClaim(path)
+	if err != nil {
+		return err
+	}
+	if !deferredClaimantGone(d.RegistryPath, claim, d.identityReader()) {
+		return nil
+	}
+	return os.Remove(path)
 }
 
 // Stopped reports how many Agents this hold stopped through their owner hosts.

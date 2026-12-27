@@ -15,6 +15,11 @@ import (
 const ProcessAgentStopTimeout = 10 * time.Second
 const ProcessAgentStopPoll = 20 * time.Millisecond
 
+// ProcessStopRecordTimeout bounds what is left once the provider has ended: its
+// Wait and the stop mark each wait for the Registry lock, whose own limit is 30
+// seconds. A deadline the caller set still ends it earlier.
+const ProcessStopRecordTimeout = 30 * time.Second
+
 type ProcessStopFailure struct {
 	Code  string
 	Cause error
@@ -38,9 +43,15 @@ type ProcessAgentStopper struct {
 	ClaimStopAdmission func(coremetadata.Registry, func() error) error
 	ClaimReleased      bool
 	Termination        *coremetadata.TerminationEvidence
-	Load               func() (coremetadata.Registry, error)
-	ReadIdentity       ProcessIdentityReader
-	CallStop           func(context.Context, coremetadata.Registry, coremetadata.Agent) error
+	// StopRequestUnrecorded is why a Stop that succeeded could not leave its
+	// explicit request mark on the retired generation.
+	StopRequestUnrecorded error
+	// RetirementContext, when set, replaces the Stop's context as the caller
+	// whose deadline bounds what follows the end of the provider.
+	RetirementContext context.Context
+	Load              func() (coremetadata.Registry, error)
+	ReadIdentity      ProcessIdentityReader
+	CallStop          func(context.Context, coremetadata.Registry, coremetadata.Agent) error
 }
 
 func (s *ProcessAgentStopper) identityReader() ProcessIdentityReader {
@@ -93,21 +104,24 @@ func (s *ProcessAgentStopper) StopExplicit(ctx context.Context, reg coremetadata
 }
 
 func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Registry, agent coremetadata.Agent, pane coremetadata.Pane, explicit bool) error {
+	return s.stopWithin(ctx, ProcessAgentStopTimeout, reg, agent, pane, explicit)
+}
+
+func (s *ProcessAgentStopper) stopWithin(ctx context.Context, timeout time.Duration, reg coremetadata.Registry, agent coremetadata.Agent, pane coremetadata.Pane, explicit bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if pane.Status.ProcessSession == nil || !processBindingOwnedBy(pane.Status.ProcessSession.Binding, agent, pane) {
 		return processhost.ErrStale
 	}
-	s.ClaimReleased = false
+	s.ClaimReleased, s.StopRequestUnrecorded = false, nil
 	s.Termination = pane.Status.LastTermination.Clone()
 	admission := ctx
-	timeout := ProcessAgentStopTimeout
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < timeout {
 		timeout = time.Until(deadline)
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-	defer cancel()
+	defer func() { cancel() }()
 	latest, err := s.Load()
 	if err != nil {
 		return err
@@ -146,7 +160,7 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 			s.Termination = pane.Status.LastTermination.Clone()
 		}
 		if err == nil && explicit {
-			return s.recordStopRequested(ctx, pane)
+			return s.markStopRequested(admission, pane)
 		}
 		return err
 	}
@@ -177,18 +191,40 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 			// closes its control socket with its Wait. Once that Wait is
 			// recorded, stop what it left instead.
 			if later, a, p, ok := s.leftBySleep(ctx, agent.Metadata.UID, pane); ok {
-				return s.stopExact(admission, later, a, p, explicit)
+				return s.stopWithin(admission, timeout, later, a, p, explicit)
 			}
 			return err
 		}
 	}
-	witnessed := false
+	witnessed, extended, ownerGone := false, false, false
+	// Once the provider has ended, only its owner's Registry write is awaited,
+	// and that write may wait for the lock longer than a Stop may take. When the
+	// owner is gone too, one more read sees whatever it wrote.
+	expired := func() bool {
+		if ctx.Err() == nil {
+			last := ownerGone
+			ownerGone = extended && ProcessIdentityAbsent(activation.HostProcess, s.identityReader())
+			return last
+		}
+		if extended {
+			return true
+		}
+		later, stop := s.afterProvider(admission)
+		if later.Err() != nil || !ProcessIdentityAbsent(activation.Child, s.identityReader()) {
+			stop()
+			return true
+		}
+		extended = true
+		cancel()
+		ctx, cancel = later, stop
+		return false
+	}
 
 	ticker := time.NewTicker(ProcessAgentStopPoll)
 	defer ticker.Stop()
 	for {
-		if err := ctx.Err(); err != nil {
-			return retirementUnconfirmed(agent.Metadata.UID, pane.Metadata.UID, err)
+		if expired() {
+			return retirementUnconfirmed(agent.Metadata.UID, pane.Metadata.UID, context.DeadlineExceeded)
 		}
 		latest, err := s.Load()
 		if err != nil {
@@ -205,7 +241,7 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 		if target.Status.Phase == coremetadata.PhaseOffline {
 			record, err := ReadDeferredClaim(DeferredClaimPath(s.RegistryPath, agent.Metadata.UID))
 			if err == nil && record.Detached && DeferredClaimLive(record) && DeferredClaimMatches(record, latest, agent.Metadata.UID) {
-				return s.stopExact(admission, latest, target.Clone(), current.Clone(), explicit)
+				return s.stopWithin(admission, timeout, latest, target.Clone(), current.Clone(), explicit)
 			}
 		}
 		if target.Status.Phase == coremetadata.PhaseOffline && coremetadata.MatchesProcessWait(current.Status.ProcessSession.Binding, current.Status.LastTermination) && coremetadata.SameProcessWait(current.Status.LastTermination, target.Status.LastTermination) {
@@ -216,17 +252,21 @@ func (s *ProcessAgentStopper) stopExact(ctx context.Context, reg coremetadata.Re
 				witnessed = true
 			}
 			if ProcessActivationAbsent(activation, s.identityReader()) {
-				if err := ctx.Err(); err != nil {
-					return retirementUnconfirmed(agent.Metadata.UID, pane.Metadata.UID, err)
+				// Success is not claimed after the deadline the caller set.
+				if deadline, ok := s.caller(admission).Deadline(); ok && !time.Now().Before(deadline) {
+					return retirementUnconfirmed(agent.Metadata.UID, pane.Metadata.UID, context.DeadlineExceeded)
 				}
 				if explicit && requested {
-					return s.recordStopRequested(ctx, current.Clone())
+					return s.markStopRequested(admission, current.Clone())
 				}
 				return nil
 			}
 		}
 		select {
 		case <-ctx.Done():
+			if !expired() {
+				continue
+			}
 			return stopFailure("agent-stop-wait-unconfirmed", fmt.Errorf("agent-stop-wait-unconfirmed: agent uid:%s pane uid:%s; inspect with projmux describe agent uid:%s: %w", agent.Metadata.UID, pane.Metadata.UID, agent.Metadata.UID, ctx.Err()))
 		case <-ticker.C:
 		}

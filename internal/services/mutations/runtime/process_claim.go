@@ -33,6 +33,10 @@ type DeferredClaimRecord struct {
 	// failed: what it then held does not wake it again, so a person's input may
 	// go ahead of a held message.
 	Parked bool `json:",omitempty"`
+	// Visible says that Process was read in the outermost PID namespace. The
+	// PID of any other claimant may name another process, or none, there, so not
+	// finding it proves nothing. Claims of older versions leave it out.
+	Visible bool `json:",omitempty"`
 }
 
 // Conversation is the provider's key for the claimed conversation: a Codex
@@ -129,6 +133,15 @@ func WriteDeferredClaim(path string, record DeferredClaimRecord) error {
 // DeferredClaimMatches results, so one observation answers every part.
 func DeferredClaimWaiting(record DeferredClaimRecord, provider string, live, match bool) bool {
 	return record.Nonce != "" && record.Provider == provider && !record.StopRequested && record.Inflight == "" && live && match
+}
+
+// deferredClaimantGone reports whether the claimant is proven to have ended. A
+// claimant that merely cannot be confirmed, which DeferredClaimLive also calls
+// not live, still protects its Agent.
+func deferredClaimantGone(registryPath string, record DeferredClaimRecord, read ProcessIdentityReader) bool {
+	return record.Nonce != "" && localipc.SeesAllProcesses() &&
+		(record.Visible || visibleProcessOwnerIs(registryPath, record.Agent, record.Process)) &&
+		ProcessIdentityAbsent(record.Process, read) && processGone(record.Process, read)
 }
 
 func DeferredClaimLive(record DeferredClaimRecord) bool {

@@ -695,6 +695,23 @@ claim ownership is confirmed. Caller EOF does not release a detached claim.
 `agent stop <agent-ref>` releases it without a child or new Wait record. Once
 the first peer wakes the provider, Stop uses actual provider Wait instead.
 
+A claimant that was killed leaves its claim file behind. Once the kernel proves
+that exact process gone, stop and delete go on and remove the file. Stop keeps it
+when it names a message that may have reached the provider; delete removes it
+with the Agent. Resume and relaunch replace the claim of any claimant they cannot
+confirm to be running.
+
+Stop and delete still refuse when nothing is proven: the command or the claimant
+runs in a nested PID namespace, a live process with the recorded PID differs only
+in its boot ID, or an older version wrote the claim and no record says that its
+process was visible. If that claimant is known to be gone, replace its claim with
+`agent resume <agent-ref> --wait-for-peer --detach`, then stop or delete the Agent.
+
+`unregister project` also ends the detached claimants of the Agents it removed.
+It leaves a running provider and a foreground `--wait-for-peer` command alone. A
+claimant not confirmed ended within ten seconds, or the earlier deadline of an SDK
+caller, is reported as a warning.
+
 An `Offline` Agent with such a claim is asleep, not stopped. The claim must be
 live, match the Registry, name the Agent's provider, hold no selected input and
 carry no stop request. `get agents` then prints `sleeping` in the `STATUS`
@@ -910,8 +927,9 @@ detached claim stop can carry the mark without creating a new Wait or terminatio
 record; project stop retains its existing refusal of child-free claims.
 
 The mark is written only after actual retirement/release, on the same binding.
-A final recording failure is returned even if the process has already stopped;
-inspect the current Agent/Pane before recovery. Failed or stale stops, natural
+The Agent is stopped whether or not the mark is written: when only the mark
+cannot be recorded, the Stop still succeeds without it, and `agent stop` and
+`stop project` say so on stderr. A newer generation in its place is still refused as stale. Failed or stale stops, natural
 exits, internal delete/relaunch cleanup, and an ineffectual stop of an already
 Offline natural exit do not add it. Repeated stops preserve an existing mark.
 Resume candidates retain it and remain eligible: explicit resume is still allowed.

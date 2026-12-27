@@ -12,6 +12,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/services/mutations"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"github.com/crevissepartners/projmux/internal/services/resources"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
@@ -83,6 +84,9 @@ func (c *Client) UnregisterProject(ctx context.Context, req core.UnregisterReque
 			return err
 		},
 		StateDir: func() (string, error) { return c.paths.StateDir, nil }, Via: mutations.DeletionViaSDK, Warnings: &warnings,
+		EndSleepers: func(removed metadata.Registry, agentUIDs []string) error {
+			return mutationruntime.EndUnregisteredSleepers(ctx, store.PathFor(c.paths.StateDir), removed, agentUIDs)
+		},
 	})
 	out.Committed, out.OperationID, out.Notice = result.Committed, result.OperationID, strings.TrimSuffix(warnings.String(), "\n")
 	if result.Committed {

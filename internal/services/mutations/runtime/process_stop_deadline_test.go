@@ -137,12 +137,14 @@ func TestStopRequestedFinalLockDeadlineAndAdmittedCancellation(t *testing.T) {
 					})
 				}
 				started := time.Now()
+				var unrecorded error
 				if entry == "agent" {
 					s := ProcessAgentStopper{RegistryPath: storage.Path(), Load: storage.LoadReadOnly, CallStop: callStop, Update: update}
 					err = s.StopExplicit(ctx, reg, agent, pane)
+					unrecorded = s.StopRequestUnrecorded
 				} else {
 					s := ProjectProcessStopExecutor{RegistryPath: storage.Path(), Load: storage.LoadReadOnly, CallStop: callStop, Update: update}
-					_, err = s.Stop(ctx, binding.ProjectUID)
+					_, err = s.Stop(ObserveProjectStopUnrecorded(ctx, func(err error) { unrecorded = err }), binding.ProjectUID)
 				}
 				if time.Since(started) > 5*time.Second {
 					t.Fatal("final lock exceeded the admitted stop deadline watchdog")
@@ -151,8 +153,9 @@ func TestStopRequestedFinalLockDeadlineAndAdmittedCancellation(t *testing.T) {
 					t.Fatalf("final writer was not reached: %v", err)
 				}
 				if mode == "deadline" {
-					if !errors.Is(err, context.DeadlineExceeded) || callbackCalls.Load() != 0 {
-						t.Fatalf("held final lock: calls=%d err=%v", callbackCalls.Load(), err)
+					// The Agent is stopped, so only the missing mark is reported.
+					if err != nil || !errors.Is(unrecorded, context.DeadlineExceeded) || callbackCalls.Load() != 0 {
+						t.Fatalf("held final lock: calls=%d err=%v unrecorded=%v", callbackCalls.Load(), err, unrecorded)
 					}
 				} else if err != nil || callbackCalls.Load() != 1 {
 					t.Fatalf("admitted cancellation reached writer: calls=%d err=%v", callbackCalls.Load(), err)

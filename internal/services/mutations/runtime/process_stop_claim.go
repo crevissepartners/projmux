@@ -72,7 +72,8 @@ func (s *ProcessAgentStopper) stopDetachedClaim(ctx, admission context.Context, 
 	if !pane.Status.Activation.IsZero() {
 		*pane = current.Clone()
 	}
-	if !DeferredClaimLive(record) {
+	gone := deferredClaimantGone(s.RegistryPath, record, localipc.Process)
+	if !gone && !DeferredClaimLive(record) {
 		unlock()
 		return true, stopFailure("agent-stop-claim-release-unconfirmed", errors.New("agent-stop-claim-release-unconfirmed: exact claimant unavailable; inspect the Agent before retrying"))
 	}
@@ -80,14 +81,19 @@ func (s *ProcessAgentStopper) stopDetachedClaim(ctx, admission context.Context, 
 		unlock()
 		return true, processhost.ErrStale
 	}
-	identity, _, err := localipc.Process(record.Process.PID)
-	if err != nil || identity != record.Process {
-		unlock()
-		return true, processhost.ErrStale
-	}
 	if err := admission.Err(); err != nil {
 		unlock()
 		return true, err
+	}
+	// The claimant is gone and nothing else can start a child behind its claim:
+	// the Agent is stopped, and only the file is left.
+	if gone {
+		defer unlock()
+		release := func() error { return removeDeadClaim(path, record) }
+		if s.ClaimStopAdmission != nil {
+			return true, s.ClaimStopAdmission(reg, release)
+		}
+		return true, release()
 	}
 	apply := func() error {
 		if err := admission.Err(); err != nil {
@@ -119,20 +125,27 @@ func (s *ProcessAgentStopper) stopDetachedClaim(ctx, admission context.Context, 
 		if err != nil {
 			return true, err
 		}
-		reg, err = s.Load()
-		if err != nil {
+		if err := s.claimedGeneration(agent, pane); err != nil {
 			return true, err
-		}
-		p, ok := reg.Pane(pane.Metadata.UID)
-		a, exists := reg.Agent(agent.Metadata.UID)
-		if !ok || !exists || !reflect.DeepEqual(p.Status.ProcessSession, pane.Status.ProcessSession) || !p.Status.Activation.IsZero() || a.Status.PaneRef != pane.Metadata.UID {
-			return true, processhost.ErrStale
 		}
 		if latest.Nonce != "" && latest.Nonce != record.Nonce {
 			return true, processhost.ErrStale
 		}
-		if ProcessIdentityAbsent(record.Process, localipc.Process) && latest.Nonce == "" {
+		if latest.Nonce == "" && ProcessIdentityAbsent(record.Process, localipc.Process) {
 			return true, nil
+		}
+		if latest.Nonce != "" && deferredClaimantGone(s.RegistryPath, latest, localipc.Process) {
+			// The claimant ended without closing its claim. Reservation takes
+			// the same guard, so no new generation starts in between.
+			unlock, err := LockDeferredClaimContext(ctx, path)
+			if err != nil {
+				return true, err
+			}
+			defer unlock()
+			if err := s.claimedGeneration(agent, pane); err != nil {
+				return true, err
+			}
+			return true, removeDeadClaim(path, latest)
 		}
 		select {
 		case <-ctx.Done():
@@ -140,6 +153,42 @@ func (s *ProcessAgentStopper) stopDetachedClaim(ctx, admission context.Context, 
 		case <-ticker.C:
 		}
 	}
+}
+
+// claimedGeneration reports ErrStale unless the Agent still holds the child-free
+// generation of pane.
+func (s *ProcessAgentStopper) claimedGeneration(agent coremetadata.Agent, pane *coremetadata.Pane) error {
+	reg, err := s.Load()
+	if err != nil {
+		return err
+	}
+	p, ok := reg.Pane(pane.Metadata.UID)
+	a, exists := reg.Agent(agent.Metadata.UID)
+	if !ok || !exists || !reflect.DeepEqual(p.Status.ProcessSession, pane.Status.ProcessSession) || !p.Status.Activation.IsZero() || a.Status.PaneRef != pane.Metadata.UID {
+		return processhost.ErrStale
+	}
+	return nil
+}
+
+// removeDeadClaim drops the claim file its dead claimant left behind. A file
+// that names a selected message stays: it is the only record that the message
+// may have reached a provider, and the next claim or a delete settles it. The
+// caller holds the claim guard and has proven the claimant absent.
+func removeDeadClaim(path string, record DeferredClaimRecord) error {
+	if record.Inflight != "" {
+		return nil
+	}
+	current, err := ReadDeferredClaim(path)
+	if err != nil {
+		return err
+	}
+	if current.Nonce == "" {
+		return nil
+	}
+	if current != record {
+		return processhost.ErrStale
+	}
+	return os.Remove(path)
 }
 
 func DeferredClaimMatches(record DeferredClaimRecord, reg coremetadata.Registry, uid string) bool {

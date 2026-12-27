@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/cli"
@@ -23,6 +25,9 @@ func (c *projectLifecycleCommand) recordingProjectStop(stop projectProcessStoppe
 		var settle func([]cli.ReceiptResource)
 		ctx = mutationruntime.ObserveProjectStopTargets(ctx, func(registry coremetadata.Registry, targets []mutationruntime.ProjectProcessStopTarget) {
 			settle = c.requestProjectStop(store, registry.Clone(), targets, stderr)
+		})
+		ctx = mutationruntime.ObserveProjectStopUnrecorded(ctx, func(err error) {
+			_, _ = fmt.Fprintf(stderr, "agents are stopped, but the explicit stop mark was not recorded: %s\n", strings.ReplaceAll(err.Error(), "\n", "; "))
 		})
 		stopped, err := stop(ctx, store, projectUID)
 		if settle != nil {

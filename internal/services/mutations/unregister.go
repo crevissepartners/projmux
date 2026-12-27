@@ -19,7 +19,11 @@ type UnregisterOptions struct {
 	NewOperationID func() (string, error)
 	Via            DeletionVia
 	Operation      string
-	Warnings       io.Writer
+	// EndSleepers ends, after the commit, the processes that kept the removed
+	// Agents asleep. removed is the Registry that still named them. A failure
+	// is a warning: the Projects are already unregistered.
+	EndSleepers func(removed coremetadata.Registry, agentUIDs []string) error
+	Warnings    io.Writer
 }
 type UnregisterResult struct {
 	Plan        DeletePlan
@@ -49,6 +53,8 @@ func Unregister(ctx context.Context, plan DeletePlan, resolution selector.Resolu
 	oldUIDs := resolution.UIDs()
 	var actor DeletionActor
 	var affected []DeletionAffected
+	var removed coremetadata.Registry
+	var removedAgents []string
 	err := opts.Mutate(coremetadata.KindProject, oldUIDs, func(working *coremetadata.Registry, mutator coremetadata.Mutator) error {
 		if err := ValidateDeleteProtection(*working, BuildDeletePlan(*working, coremetadata.KindProject, resolution)); err != nil {
 			return err
@@ -82,6 +88,7 @@ func Unregister(ctx context.Context, plan DeletePlan, resolution selector.Resolu
 			return err
 		}
 		affected = DeletionAffectedBetween(*working, candidate)
+		removed, removedAgents = working.Clone(), agentsMissingFrom(*working, candidate)
 		*working = candidate
 		return nil
 	})
@@ -104,8 +111,24 @@ func Unregister(ctx context.Context, plan DeletePlan, resolution selector.Resolu
 	if operation == "" {
 		operation = DeletionOperationUnregisterProject
 	}
+	if opts.EndSleepers != nil {
+		if err := opts.EndSleepers(removed, removedAgents); err != nil && opts.Warnings != nil {
+			_, _ = fmt.Fprintln(opts.Warnings, err)
+		}
+	}
 	RecordDeletion(opts.StateDir, NewDeletionRecord(operation, out.OperationID, opts.Via, actor, DeletionTargetsOf(plan), affected), opts.Warnings)
 	return out, nil
+}
+
+// agentsMissingFrom lists the Agents of before that after no longer has.
+func agentsMissingFrom(before, after coremetadata.Registry) []string {
+	var out []string
+	for _, agent := range before.Agents {
+		if _, kept := after.Agent(agent.Metadata.UID); !kept {
+			out = append(out, agent.Metadata.UID)
+		}
+	}
+	return out
 }
 
 func ProjectUnregisterReceipt(plan DeletePlan) receipt.OperationReceipt {

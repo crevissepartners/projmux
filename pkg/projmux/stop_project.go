@@ -33,7 +33,8 @@ const (
 // include confirmed Agent stops in Receipt. Child-free claims remain refused.
 // Cancellation prevents admission; admitted Stop and compensation finish
 // independently, with process retirement bounded by the earlier caller deadline
-// or ten seconds. A process-only Project needs no live tmux server.
+// or ten seconds, and up to thirty more seconds for the owner of an ended
+// provider to record its Wait. A process-only Project needs no live tmux server.
 func (c *Client) StopProject(ctx context.Context, req core.StopProjectRequest) (core.StopProjectResult, error) {
 	return c.stopProjectWithRunner(ctx, req, tmux.ExecRunner{})
 }

@@ -1495,7 +1495,8 @@ refusals happen before anything is materialized.
 declares exactly one runtime outcome, and reporting `runtime=stopped` for a
 session that was never running would be false. `unregister project` is the
 inverse -- it removes the Registry graph and deliberately leaves the running
-session, the root, and Git/worktrees exactly as they were.
+session, the root, and Git/worktrees exactly as they were. The one process it
+ends is a detached owner that only kept a removed Agent asleep.
 
 `delete project` is a deprecated alias of `unregister project`. It keeps its
 exact behavior and its exact stdout; it adds one deprecation line on stderr and
