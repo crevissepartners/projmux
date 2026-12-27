@@ -5,6 +5,15 @@ import (
 	"testing"
 )
 
+// release frees the dispatch lock a stop kept, for a test that joined a watch
+// without the owner that would take the lock over; it may be called twice.
+func (w *processIdleWatch) release() {
+	if w.unlock != nil {
+		w.unlock()
+		w.unlock = nil
+	}
+}
+
 // An owner keeps a processAsleep for as long as its Agent sleeps, after a
 // clean stop or a forced one. Nothing in it may reach the retired Handle.
 func TestProcessAsleepCannotReachTheRetiredHandle(t *testing.T) {

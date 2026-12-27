@@ -654,9 +654,11 @@ deadline, and [`agent resume --wait-for-peer`](#waiting-to-resume-on-a-peer-mess
 delivers each once. When those cannot even be addressed for that claim, the
 owner stops the provider and then keeps its own claim, trying again up to every
 30 seconds until they are addressed, their deadlines pass, `agent stop` or
-`delete` is asked, or the owner ends; an `agent resume` of a sleeping Agent ends
-that claim as it ends any other. If the owner dies while the store still cannot
-be written, those messages end as stale. A failed takeover step is recorded as `sleep.handover-failed`
+`delete` is asked, or the owner ends. Until then `agent resume` and
+`agent relaunch` are refused; to start the Agent at once, run `agent stop` first,
+which leaves those messages to their deadlines. Input from a person sent
+meanwhile is not run and ends as `busy`. If the owner dies while the store
+still cannot be written, those messages end as stale. A failed takeover step is recorded as `sleep.handover-failed`
 with the step's name in `disposition`. A failure while the waiting messages are
 then handed over to the ordinary release, or while that release is started, gets
 no record of its own.

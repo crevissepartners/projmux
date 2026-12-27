@@ -198,14 +198,6 @@ func (w *processIdleWatch) join() bool {
 	return w.stopped
 }
 
-// release frees the dispatch lock a stop kept; it may be called twice.
-func (w *processIdleWatch) release() {
-	if w.unlock != nil {
-		w.unlock()
-		w.unlock = nil
-	}
-}
-
 // processAsleep is what an owner keeps of a generation it put to sleep. It
 // holds no Handle and no watch, which has one, so the retired generation's
 // buffers are not kept while the owner waits.

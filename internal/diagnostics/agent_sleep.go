@@ -16,7 +16,7 @@ var agentSleepResults = map[string]string{"sleep.asleep": "success", "sleep.woke
 // provider a waiting claim woke. Its disposition names the step.
 const agentSleepHandoverCode = "sleep.handover-failed"
 
-var agentSleepHandoverSteps = stringSet("deliver", "clear-inflight", "synchronization", "settle-input", "hold-late", "release-lock", "observe", "record-snapshot", "read-registry", "session-snapshot", "target-route", "held-release", "close-claim")
+var agentSleepHandoverSteps = stringSet("deliver", "clear-inflight", "synchronization", "settle-input", "hold-late", "release-lock", "observe", "record-snapshot", "read-registry", "session-snapshot", "target-route", "address-held", "held-release", "close-claim")
 
 // agentSleepForced marks a sleep whose provider only a kill ended.
 const agentSleepForced = "forced-stop"

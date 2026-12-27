@@ -13,6 +13,8 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
 // stuckStore fails the address write of chosen messages and a number of lists.
@@ -122,7 +124,9 @@ func (f *handoverFixture) carrying(ctx context.Context) (*stuckStore, chan error
 	f.later()
 	store := &stuckStore{Store: f.store, stuck: map[string]bool{"waiting-peer": true, "later-peer": true}}
 	f.c.messageStore = store
-	f.claim.carryWait = 10 * time.Millisecond
+	if f.claim.carryWait == 0 {
+		f.claim.carryWait = 10 * time.Millisecond
+	}
 	f.recordRun(f.result.Binding.Generation, "thread")
 	f.failAt("synchronization", errors.New("attention store is broken"))
 	first, result := f.first, f.result
@@ -149,6 +153,35 @@ func (f *handoverFixture) carrying(ctx context.Context) (*stuckStore, chan error
 	}
 }
 
+// stoppedByItsOwner records the end of the woken provider as its owner does,
+// which makes the owner's claim read as that of a sleeping Agent.
+func (f *handoverFixture) stoppedByItsOwner() {
+	f.t.Helper()
+	loaded, err := f.c.loadRegistry()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	registry := loaded.Clone()
+	record, err := readDeferredClaim(f.claim.path)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	b, code := record.Binding, 0
+	ending := &coremetadata.TerminationEvidence{Source: coremetadata.TerminationSourceSupervisor, Classification: coremetadata.TerminationNormal, ObservedAt: time.Now(), AgentUID: b.AgentUID, PaneUID: b.PaneUID, Generation: b.Generation, OperationID: b.OperationID, ExitCode: &code}
+	for i := range registry.Panes {
+		if session := registry.Panes[i].Status.ProcessSession; session != nil {
+			registry.Panes[i].Status.LastTermination = ending.Clone()
+		}
+	}
+	child := record.Process
+	child.Start += "-provider"
+	if err := mutationruntime.WriteProcessRetirement(f.c.messagePaths.registryPath, coremetadata.ProcessActivation{Binding: b, HostProcess: record.Process, Child: child}, ending); err != nil {
+		f.t.Fatal(err)
+	}
+	f.c.loadRegistry = func() (coremetadata.Registry, error) { return registry.Clone(), nil }
+	f.c.messagePaths.loadRegistry = f.c.loadRegistry
+}
+
 func (f *handoverFixture) ended(done chan error) {
 	f.t.Helper()
 	select {
@@ -165,7 +198,29 @@ func (f *handoverFixture) ended(done chan error) {
 // when the store recovers, so the next claim sends it once.
 func TestProcessWakeHandoverAddressesWhatCodexHeldOnceTheStoreRecovers(t *testing.T) {
 	f := newHandoverFixture(t, aiModeCodex)
+	// The claim of an owner that had put its Agent to sleep.
+	f.claim.record.Detached = true
+	if err := writeDeferredClaim(f.claim.path, f.claim.record); err != nil {
+		t.Fatal(err)
+	}
 	store, done := f.carrying(context.Background())
+	// Resume, relaunch and a move to another host all end a sleep this way,
+	// and are refused while a message is still to take.
+	f.stoppedByItsOwner()
+	before, err := readDeferredClaim(f.claim.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := f.record("waiting-peer")
+	if ended, err := f.c.endSleepClaim(context.Background(), before.Agent, nil); ended || !errors.Is(err, processhost.ErrBusy) {
+		t.Fatalf("a resume ended the waiting owner's claim: %v, %v", ended, err)
+	}
+	if after, err := readDeferredClaim(f.claim.path); err != nil || after != before {
+		t.Fatalf("claim: %+v, %v", after, err)
+	}
+	if got := f.record("waiting-peer"); got.Delivery != held.Delivery || got.Envelope.Target != held.Envelope.Target {
+		t.Fatalf("waiting peer: %+v", got.Delivery)
+	}
 	// The owner stays the claimant: nobody else judges the old address, and
 	// stop and delete find a claim of the recorded generation.
 	if _, err := f.c.claimDeferredProcessAgent(context.Background(), f.claim.options); err == nil {
@@ -200,16 +255,20 @@ func TestProcessWakeHandoverAddressesWhatCodexHeldOnceTheStoreRecovers(t *testin
 // The wait to write ends when a stop is asked, when the owner ends, and when
 // nothing left can still be delivered. The claim is then closed as usual.
 func TestProcessWakeHandoverStopsWaitingToAddress(t *testing.T) {
-	for _, how := range []string{"stop asked", "owner ends", "deadlines pass"} {
+	for _, how := range []string{"stop asked", "stop asked between distant tries", "owner ends", "deadlines pass"} {
 		t.Run(how, func(t *testing.T) {
 			f := newHandoverFixture(t, aiModeCodex)
 			var later atomic.Int64
 			f.c.messageNow = func() time.Time { return time.Now().Add(time.Duration(later.Load())) }
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
+			// A delete signals nobody: its stop is found before the next try.
+			if how == "stop asked between distant tries" {
+				f.claim.carryWait = time.Hour
+			}
 			_, done := f.carrying(ctx)
 			switch how {
-			case "stop asked":
+			case "stop asked", "stop asked between distant tries":
 				// What stop and delete write into the claim of a detached owner.
 				unlock, err := lockDeferredClaim(f.claim.path)
 				if err != nil {

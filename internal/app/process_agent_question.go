@@ -240,6 +240,10 @@ func (c *codexProcessControl) exactQuestions(ctx context.Context, r processQuest
 	if err != nil {
 		return nil, err
 	}
+	// The stop can begin between the route check and this read.
+	if r.isList() && snap.GoingToSleep() {
+		return []ExactProcessQuestion{}, nil
+	}
 	if err = captureExactQuestions(aiModeCodex, c.endpoint.binding, snap, &c.records, &c.nativeQuestions, c.questionAnswering, c.questions, c.questionWindow, c.now); err != nil {
 		return nil, err
 	}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
+	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"github.com/crevissepartners/projmux/internal/services/agentmessages"
@@ -485,6 +486,8 @@ func (claim *deferredProcessClaim) address(left *carryLeft) error {
 const (
 	carryFirstWait = time.Second
 	carryMaxWait   = 30 * time.Second
+	// carryStopPoll is as often as a sleeping claim looks for a stop.
+	carryStopPoll = 500 * time.Millisecond
 )
 
 // carryOn keeps the claim of a stopped Codex wake while its holds cannot be
@@ -498,7 +501,11 @@ func (claim *deferredProcessClaim) carryOn(ctx context.Context, result processAg
 	if wait <= 0 {
 		wait = carryFirstWait
 	}
+	woken := metadataProcessBinding(result.Binding)
+	// However this ends, nothing here runs what a person sent meanwhile.
+	defer claim.refuseInput()
 	for ctx.Err() == nil {
+		claim.refuseInput()
 		ended, err := claim.claimWoken(result)
 		if ended || (err == nil && claim.address(left) == nil) {
 			return
@@ -506,13 +513,56 @@ func (claim *deferredProcessClaim) carryOn(ctx context.Context, result processAg
 		if !left.until.IsZero() && !left.until.After(claim.command.messageClock()) {
 			return
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
+		// A delete writes its stop into the claim and signals nobody, so the
+		// claim is read while the next try waits.
+		for next := time.Now().Add(wait); time.Now().Before(next); {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(min(carryStopPoll, time.Until(next))):
+			}
+			if claim.stopAsked(woken) {
+				return
+			}
+			claim.refuseInput()
 		}
 		wait = min(2*wait, carryMaxWait)
 	}
+}
+
+// refuseInput ends a person's input that waits on a claim which only writes
+// addresses now: the one that woke this run, and any sent since. What cannot be
+// written is tried again at the next look, and closing the claim ends it.
+func (claim *deferredProcessClaim) refuseInput() {
+	c := claim.command
+	_ = c.settleDeferredInput(claim, false, true, "", processResumeRefused)
+	unlock, err := lockDeferredClaim(claim.path)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	input, err := c.readDeferredInput(claim.record.Agent)
+	if err != nil || input == nil || input.Phase != "pending" || input.Nonce != claim.record.Nonce || input.Process != claim.record.Process {
+		return
+	}
+	input.Settle(false, false, "", "busy")
+	_ = c.writeDeferredInput(input)
+}
+
+// owns reports whether a claim record is still this claimant's. The file may
+// already name the woken generation when the write that moved it failed after
+// the rename.
+func (claim *deferredProcessClaim) owns(record deferredClaimRecord, woken coremetadata.ProcessBinding) bool {
+	moved := claim.record
+	moved.Binding = woken
+	return deferredClaimIdentityEqual(record, claim.record) || deferredClaimIdentityEqual(record, moved)
+}
+
+// stopAsked reports a stop written into the claim, or a claim file that is now
+// another claimant's. A file that cannot be read says neither.
+func (claim *deferredProcessClaim) stopAsked(woken coremetadata.ProcessBinding) bool {
+	record, err := readDeferredClaim(claim.path)
+	return err == nil && (record.StopRequested || !claim.owns(record, woken))
 }
 
 // claimWoken writes the woken generation into the claim file. ended reports
@@ -527,15 +577,20 @@ func (claim *deferredProcessClaim) claimWoken(result processAgentResumeResult) (
 	if err != nil {
 		return false, err
 	}
-	if !deferredClaimIdentityEqual(record, claim.record) || record.StopRequested {
+	woken := metadataProcessBinding(result.Binding)
+	if !claim.owns(record, woken) || record.StopRequested {
 		return true, nil
 	}
-	woken := metadataProcessBinding(result.Binding)
-	if record.Binding == woken {
+	// Written again while memory still names the retired generation, so that a
+	// write of unknown outcome is synced.
+	if record.Binding == woken && claim.record.Binding == woken {
 		return false, nil
 	}
 	record.Binding = woken
-	if err = writeDeferredClaim(claim.path, record); err != nil {
+	if err = writeDeferredClaim(claim.path, record); err == nil {
+		err = claim.faultAt("claim-synced")
+	}
+	if err != nil {
 		return false, err
 	}
 	claim.record.Binding = woken

@@ -18,6 +18,10 @@ func TestRecordAgentSleepHandoverNamesOnlyAKnownStep(t *testing.T) {
 	if got := events[0]; got.Event != "agent.sleep" || got.Code != "sleep.handover-failed" || got.Result != "error" || got.Disposition != "target-route" || got.Message != "" {
 		t.Fatalf("event = %+v", got)
 	}
+	r.RecordAgentSleepHandover("address-held", "agent-fixture", "pane-fixture")
+	if events, err = store.Read(); err != nil || len(events) != 2 || events[1].Disposition != "address-held" {
+		t.Fatalf("events = %+v, %v", events, err)
+	}
 }
 
 func TestRecordAgentSleepKeepsOnlyIdentityAndOutcome(t *testing.T) {
