@@ -7,7 +7,7 @@
       "finding_count": 119,
       "fingerprint_count": 100,
       "finding_identity_sha256": "4181f8252b63721b20e79c30d4e6dca8e3c651763d717533ab5b93792f0ea191",
-      "baseline_sha256": "7dac00c45e462b81cd98480c0f6634dfec2279e5eb9140120408c279543ef542"
+      "baseline_sha256": "c6ca9494e1e99563f7fa84ac40561cf5bb1640ef46e42cdc027198f165bbc984"
     },
     "staticcheck": {
       "finding_count": 24,

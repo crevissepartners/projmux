@@ -51,7 +51,7 @@
     {
       "rule": "G302",
       "scope": "internal/services/skills/write.go skill folder and internal/services/keybinding/keymap_migration.go keymap backup",
-      "reason": "0755 is the mode of a directory, not of a file; the backup gets the 0644 of the keymap it copies, which holds no secret, and is opened O_EXCL"
+      "reason": "0755 is the mode of a directory, not of a file; the backup is created O_EXCL with defaultKeymapFileMode, 0644 before umask, whatever mode the original has; a keymap holds key bindings, not secrets"
     }
   ],
   "entries": [
