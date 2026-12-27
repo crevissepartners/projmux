@@ -3,6 +3,10 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -97,5 +101,94 @@ func TestPublicResumeAgentHostLostPolicyCLI(t *testing.T) {
 			_, err = client.ResumeAgent(ctx, hostLostPolicyRequest(provider, first.ref, core.ResumeHostLostRequire))
 			requireHostLostPolicyRefused(t, err, "process-resume-owned", f, before, "require while an owner is alive")
 		})
+	}
+}
+
+// A resume whose provider answers for another conversation is refused. The
+// refused generation is then the Pane's newest while the attention row still
+// names the one before it; the same Agent must stay resumable all the same.
+func TestProcessClaudeResumeAfterRefusedResumeCLI(t *testing.T) {
+	copiedCLI(t, "PMX_TEST_CLI")
+	const refused = "provider did not accept recorded session"
+	for _, source := range []string{"host-lost", "stopped"} {
+		for _, route := range []string{"sdk", "detach", "foreground"} {
+			t.Run(source+"/"+route, func(t *testing.T) {
+				f := hostLostCLIProviderFixture(t, aiModeClaude)
+				path, wrongSession := filepath.Join(f.root, "provider.py"), filepath.Join(f.root, "wrong-session")
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				script := patchFixture(t, string(raw),
+					"  emit({'type':'system','subtype':'init','session_id':'process-session'})\n  if prompt",
+					"  emit({'type':'system','subtype':'init','session_id':'other-session' if os.path.exists(os.path.join(os.environ['PMX_TEST_PROCESS_ROOT'],'wrong-session')) else 'process-session'})\n  if prompt")
+				if err = os.WriteFile(path, []byte(script), 0600); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+				defer cancel()
+				var ref string
+				var old m.ProcessSessionRecord
+				if source == "host-lost" {
+					ref, _, old = recordedLostHostCLI(t, ctx, f, aiModeClaude)
+				} else {
+					first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeClaude, "--profile", "none", "--", "first dialogue"))
+					awaitDetachedInitialConversation(t, ctx, f, first.ref)
+					first.shutdown(t)
+					ref = first.ref
+					old = awaitProcessResumeRecord(t, ctx, f, ref, func(r *m.ProcessSessionRecord) bool { return r.ResumeState == m.ProcessResumable })
+				}
+				cleanupDetachedResume(t, f, ref)
+				client := hostLostPolicyClient(t, f)
+				resume := func() error {
+					if route == "sdk" {
+						_, err := client.ResumeAgent(ctx, core.ResumeAgentRequest{Ref: ref, Detach: true, Prompt: "continue dialogue"})
+						return err
+					}
+					args := []string{"agent", "resume", ref}
+					if route == "detach" {
+						args = append(args, "--detach")
+					}
+					out, err := exec.CommandContext(ctx, f.binary, append(args, "--", "continue dialogue")...).CombinedOutput()
+					if err != nil {
+						return fmt.Errorf("%w: %s", err, out)
+					}
+					return nil
+				}
+				if err = os.WriteFile(wrongSession, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+				last := old.Binding.Generation
+				// The second refusal starts from the generation the first left.
+				for _, attempt := range []string{"first", "second"} {
+					if err = resume(); err == nil || !strings.Contains(err.Error(), refused) {
+						t.Fatalf("%s resume: want %q, got %v", attempt, refused, err)
+					}
+					// A detached refusal returns before its generation is retired.
+					failed := awaitProcessResumeRecord(t, ctx, f, ref, func(r *m.ProcessSessionRecord) bool {
+						return r.Binding.Generation != last && r.ResumeState == m.ProcessResumable
+					})
+					if failed.SessionID != old.SessionID {
+						t.Fatalf("%s refused resume replaced the recorded conversation: %q", attempt, failed.SessionID)
+					}
+					last = failed.Binding.Generation
+				}
+				if err = os.Remove(wrongSession); err != nil {
+					t.Fatal(err)
+				}
+				if route == "foreground" {
+					run := startResumeCLIInvocation(t, ctx, f, []string{"agent", "resume", ref, "--", "continue dialogue"})
+					defer run.shutdown(t)
+				} else if err = resume(); err != nil {
+					t.Fatalf("resume after refused resumes: %v", err)
+				}
+				next := awaitProcessResumeRecord(t, ctx, f, ref, func(r *m.ProcessSessionRecord) bool {
+					return r.Binding.Generation != last && r.ConnectionID != ""
+				})
+				if next.Binding.AgentUID != old.Binding.AgentUID || next.Binding.PaneUID != old.Binding.PaneUID || next.SessionID != old.SessionID {
+					t.Fatalf("the Agent or its conversation was replaced: %+v", next)
+				}
+			})
+		}
 	}
 }
