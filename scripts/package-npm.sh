@@ -44,7 +44,9 @@ Builds Go binaries for npm platform packages and stages:
 
 Use --pack to run npm pack in each staged package directory.
 Use --release-dir to stage the platform binaries from release tarballs named
-projmux_VERSION_GOOS_GOARCH.tar.gz instead of rebuilding them.
+projmux_VERSION_GOOS_GOARCH.tar.gz instead of rebuilding them. Only then do the
+linux packages carry the experimental projmux-idle-helper: this script builds
+no Rust.
 USAGE
       exit 0
       ;;
@@ -198,6 +200,11 @@ stage_platform() {
       return 1
     fi
     tar -xOzf "$archive" "${archive_name}/projmux" > "$dir/bin/projmux"
+    if [[ "$goos" == "linux" ]]; then
+      tar -xOzf "$archive" "${archive_name}/projmux-idle-helper" > "$dir/bin/projmux-idle-helper"
+      chmod 0755 "$dir/bin/projmux-idle-helper"
+      tar -xOzf "$archive" "${archive_name}/THIRD_PARTY_NOTICES.idle-helper" > "$dir/THIRD_PARTY_NOTICES.idle-helper"
+    fi
   else
     local cgo=0
     if [[ "$goos" == "darwin" ]]; then
@@ -206,6 +213,8 @@ stage_platform() {
         return 1
       fi
       cgo=1
+    else
+      cp "$root/rust/projmux-idle-helper/THIRD_PARTY_NOTICES.idle-helper" "$dir/"
     fi
     GOOS="$goos" GOARCH="$goarch" CGO_ENABLED="$cgo" \
       go build -trimpath \

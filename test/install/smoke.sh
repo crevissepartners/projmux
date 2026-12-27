@@ -249,6 +249,52 @@ smoke_assert_file_lacks "$installed_tmux_conf" "'$installed' status"
 smoke_assert_file_lacks "$installed_tmux_conf" "'$installed' statusbar"
 smoke_assert_file_lacks "$installed_tmux_conf" "'$installed' tmux"
 
+# The test image has no Rust. The install says what it left out, and projmux is
+# installed all the same. With a cargo that builds, the program goes beside it;
+# with one that fails, the installed program and the install stay as they are.
+if command -v cargo >/dev/null 2>&1; then
+  echo "the install smoke image must have no Rust toolchain" >&2
+  exit 1
+fi
+smoke_assert_file_contains "$PROJMUX_SMOKE_WORKDIR/make-install.out" "no Rust toolchain: the experimental small Claude idle helper is left out"
+if [[ -e "$install_dir/projmux-idle-helper" ]]; then
+  echo "an idle helper was installed without a Rust toolchain" >&2
+  exit 1
+fi
+cargo_dir="$PROJMUX_SMOKE_WORKDIR/cargo-bin"
+mkdir -p "$cargo_dir"
+cat >"$cargo_dir/cargo" <<'FAKE_CARGO'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ ! -e "$(dirname "$0")/fails" ]] || exit 101
+if [[ "$1" == "-vV" ]]; then
+  echo "host: stand-in-host"
+  exit 0
+fi
+# As cargo does, which also takes a target from its environment.
+target="${CARGO_BUILD_TARGET:-}"
+while (($#)); do
+  if [[ "$1" == "--target" ]]; then target="$2"; fi
+  shift
+done
+mkdir -p "$CARGO_TARGET_DIR/$target/release"
+echo "stand-in helper for $target" >"$CARGO_TARGET_DIR/$target/release/projmux-idle-helper"
+FAKE_CARGO
+chmod 0755 "$cargo_dir/cargo"
+install_idle_helper() {
+  CARGO_BUILD_TARGET=another-host CARGO_TARGET_DIR="$PROJMUX_SMOKE_WORKDIR/cargo-target" PATH="$cargo_dir:$PATH" \
+    scripts/idle-helper.sh build "$build_dir/projmux-idle-helper"
+  scripts/idle-helper.sh install "$build_dir/projmux-idle-helper" "$install_dir"
+}
+install_idle_helper
+if [[ "$(cat "$install_dir/projmux-idle-helper")" != "stand-in helper for stand-in-host" || ! -x "$install_dir/projmux-idle-helper" ]]; then
+  echo "the built idle helper was not installed beside projmux" >&2
+  exit 1
+fi
+: >"$cargo_dir/fails"
+smoke_assert_output_contains "$(install_idle_helper 2>&1)" "did not build and is left out"
+rm "$install_dir/projmux-idle-helper"
+
 app_flag="$(tmux -L "$PROJMUX_SMOKE_TMUX_SOCKET" show-options -gqv @projmux_app)"
 if [[ "$app_flag" != "1" ]]; then
   echo "expected installed tmux apply to set @projmux_app=1, got: $app_flag" >&2
