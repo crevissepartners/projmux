@@ -286,8 +286,9 @@ at both ends; held behind it, its source moves to the new generation together
 with the target when released. The same live claim is required. The waiting Agent's
 sends to other Agents and its `--reply-to` sends keep their source refusal.
 
-Provider refusal or supervisor spawn failure records `failed` with
-`process-resume-refused` and preserves the resumable conversation. Deadline
+Provider refusal or supervisor spawn failure before the provider was given the
+message keeps it held and preserves the resumable conversation; the next claim
+delivers it, addressed to the last generation of that conversation. Deadline
 expiry records `expired`. Undispatched holds survive claimant SIGKILL and a new
 claimant can wake them. A durable inflight witness left by a crashed claimant
 is failed with `provider-handoff-outcome-unknown` and `outcomeUnknown=true`,
