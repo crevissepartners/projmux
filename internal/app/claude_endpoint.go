@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -497,10 +498,17 @@ func runClaudeEndpointHelper(args []string, recorder *diagnostics.ClaudeRegistra
 					if closer, ok := ack.(io.Closer); ok {
 						_ = closer.Close()
 					}
+					reason := diagnostics.ClaudeRegistrationIdleHelperNotStarted
+					if onFirstThread() {
+						reason = handOverClaudeRegistration(program, served, lease, coordination)
+					}
+					runtime.UnlockOSThread()
 					recorder.Record(diagnostics.ClaudeRegistrationRecord{Source: diagnostics.ClaudeRegistrationSourceHelper,
-						Reason: handOverClaudeRegistration(program, served, lease, coordination), Duration: time.Since(started),
+						Reason: reason, Duration: time.Since(started),
 						AgentUID: bootstrap.AgentUID, PaneUID: bootstrap.PaneUID})
 				}
+			} else {
+				runtime.UnlockOSThread()
 			}
 			return serveClaudeRegistration(context.Background(), bootstrap, ack, idle)
 		},
