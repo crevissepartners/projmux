@@ -419,6 +419,8 @@ process has a current registration and fresh exact-version qualification.
 `agent capabilities uid:<agent> -o json` reports source registration readiness
 separately from target `runtimeEligibility.coordination` and includes the exact
 recovery action and non-secret route incarnation.
+For a Running process Agent it asks that Agent's live host, with the same checks
+a message send makes, so a session that receives messages reads as available.
 
 The only selectorless required E2E is offline scenario `L20`. It uses one
 synthetic auth+frozen-frame fixture, official-hook-shaped Stop input, semantic

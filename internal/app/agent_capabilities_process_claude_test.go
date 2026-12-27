@@ -1,0 +1,98 @@
+package app
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/crevissepartners/projmux/internal/aiprovider"
+	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/services/agentcatalog"
+)
+
+// TestAgentCapabilitiesProcessClaudeFollowsItsLiveHost reads one real process
+// Claude host twice: while it answers and after it is gone. The Registry given
+// to both reads is the same one, so only the live host changes the answer. The
+// CLI and the SDK probes must agree, because both answer the same question.
+func TestAgentCapabilitiesProcessClaudeFollowsItsLiveHost(t *testing.T) {
+	f := newProcessClaudeFixture(t, processClaudeLeaseReadyProvider)
+	f.proof(t, func() bool { return processClaudeLeaseHookWaitComplete(f.root) })
+	registry, err := f.store.LoadDegradedReadOnly()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, ok := registry.Agent(f.binding.Agent)
+	if !ok {
+		t.Fatal("fixture Agent missing")
+	}
+	probes := map[string]agentcatalog.Probes{"cli": capabilityProbes(), "sdk": agentcatalog.DefaultProbes()}
+	check := func(t *testing.T, want bool) {
+		t.Helper()
+		for name, probe := range probes {
+			projection := probe.Project(registry, *agent, aiprovider.Claude, f.path)
+			coordination := projection.Runtime.Coordination
+			if coordination == nil || coordination.Eligible != want {
+				t.Errorf("%s coordination = %#v, want eligible=%t", name, coordination, want)
+				continue
+			}
+			if want != (coordination.Recovery == "") {
+				t.Errorf("%s recovery with eligible=%t: %q", name, want, coordination.Recovery)
+			}
+			assertNoReplyOnlyRestart(t, coordination.Recovery)
+			messages := 0
+			for _, entry := range projection.Capabilities {
+				if entry.Action != "message.send" && entry.Action != "message.status" {
+					continue
+				}
+				messages++
+				if entry.Available == nil || *entry.Available != want {
+					t.Errorf("%s %s = %#v, want available=%t", name, entry.Action, entry, want)
+				}
+			}
+			if messages != 2 {
+				t.Errorf("%s projected %d message actions", name, messages)
+			}
+		}
+	}
+	check(t, true)
+	if t.Failed() {
+		return
+	}
+	if err := f.handle.Stop(f.binding); err != nil {
+		t.Fatal(err)
+	}
+	check(t, false)
+}
+
+// assertNoReplyOnlyRestart holds every recovery to the decision that the
+// reply-only mode is not something to restart a session for.
+func assertNoReplyOnlyRestart(t *testing.T, recovery string) {
+	t.Helper()
+	for _, refused := range []string{"--dialogue-reply-only", "let the existing Claude session exit"} {
+		if strings.Contains(recovery, refused) {
+			t.Errorf("recovery names %q: %q", refused, recovery)
+		}
+	}
+}
+
+// TestAgentCapabilitiesStoppedClaudeNamesResumeAndNoReplyOnlyRestart covers the
+// route reasons that are not a missing registration.
+func TestAgentCapabilitiesStoppedClaudeNamesResumeAndNoReplyOnlyRestart(t *testing.T) {
+	registry, agent := claudeShapeFixture(t, true, true, false)
+	stored, _ := registry.Agent(agent.Metadata.UID)
+	stored.Status.Phase = coremetadata.PhaseOffline
+	stored.Status.SessionRef = &coremetadata.AgentSessionRef{Provider: aiModeClaude, Claude: &coremetadata.ClaudeSessionRef{SessionID: "claude-session"}}
+	projection := projectClaudeCoordinationEligibilityAt(registry, *stored, "/nonexistent/registry.json")
+	if projection.Eligible || !strings.Contains(projection.Recovery, "projmux agent resume uid:"+agent.Metadata.UID) {
+		t.Fatalf("stopped Agent projection = %#v", projection)
+	}
+	assertNoReplyOnlyRestart(t, projection.Recovery)
+
+	stored.Status.Phase = coremetadata.PhaseRunning
+	pane, _ := registry.Pane(stored.Status.PaneRef)
+	pane.Status.Activation.RuntimeID = ""
+	projection = projectClaudeCoordinationEligibilityAt(registry, *stored, "/nonexistent/registry.json")
+	if projection.Eligible || projection.Recovery == "" || strings.Contains(projection.Recovery, "agent resume") {
+		t.Fatalf("Running Agent with an incomplete tmux activation = %#v", projection)
+	}
+	assertNoReplyOnlyRestart(t, projection.Recovery)
+}
