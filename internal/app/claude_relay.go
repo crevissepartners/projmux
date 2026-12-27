@@ -197,12 +197,9 @@ func (w *claudeRelayWorker) build(handoff claudeRelayHandoff, handoffRoute func(
 		providerIdentity: handoff.ProviderIdentity, resolveRoute: processClaudeRouteResolver(bootstrap.RegistryPath, *bootstrap.ProcessProof)}
 	broker.resolveRoute = w.served.resolveRoute
 	broker.handoffRoute = handoffRoute
-	if err := w.resolve(); err != nil {
+	if err := w.start(); err != nil {
 		if claudeRegistrationEvidence(err) == "" {
-			err = w.served.identityState()
-		}
-		if claudeRegistrationEvidence(err) == "" {
-			return errors.New("claude endpoint worker cannot judge its registration")
+			return err
 		}
 		w.over = err
 	}
@@ -212,6 +209,21 @@ func (w *claudeRelayWorker) build(handoff claudeRelayHandoff, handoffRoute func(
 	w.handler = &claudeCoordinationHandler{hub: newClaudeCoordinationHub(), route: w.served.route, broker: claudeRelayBroker{broker, w}, poster: poster,
 		current: func() bool { return w.over == nil && w.served.current() }}
 	return nil
+}
+
+// start resolves the registration, or says what is known instead. What is proved
+// without the host goes first: a host that does not answer must not hide it.
+func (w *claudeRelayWorker) start() error {
+	if err := w.served.localState(); claudeRegistrationEvidence(err) != "" {
+		return err
+	}
+	err := w.resolve()
+	if err != nil && claudeRegistrationEvidence(err) == "" {
+		if proof := w.served.identityState(); claudeRegistrationEvidence(proof) != "" {
+			return proof
+		}
+	}
+	return err
 }
 
 // resolve reads the route this registration was admitted with. The target it is
@@ -277,12 +289,12 @@ func (w *claudeRelayWorker) request(frame claudeRelayFrame) {
 // judge says whether the registration is over, as the helper's own idle check
 // does: only a proof ends it.
 func (w *claudeRelayWorker) judge() {
-	err := w.served.identityState()
+	err := w.over
+	if err == nil {
+		err = w.served.identityState()
+	}
 	if claudeRegistrationEvidence(err) == "" {
-		later := w.over
-		if later == nil {
-			later = w.served.registryState(w.served.store.LoadDegradedReadOnlyReused)
-		}
+		later := w.served.registryState(w.served.store.LoadDegradedReadOnlyReused)
 		if err == nil || claudeRegistrationEvidence(later) != "" {
 			err = later
 		}

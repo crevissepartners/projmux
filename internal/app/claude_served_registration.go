@@ -27,8 +27,21 @@ type claudeServedRegistration struct {
 // hidden behind a check that could not answer. The local ones go first: they
 // are proofs without asking the host.
 func (r *claudeServedRegistration) identityState() error {
+	unknown := r.localState()
+	if claudeRegistrationEvidence(unknown) != "" || r.bootstrap.ProcessProof == nil {
+		return unknown
+	}
+	if err := checkClaudeProcessHost(*r.bootstrap.ProcessProof, false); claudeRegistrationEvidence(err) != "" || unknown == nil {
+		return err
+	}
+	return unknown
+}
+
+// localState is what identityState can tell without the host.
+func (r *claudeServedRegistration) localState() error {
 	bootstrap := r.bootstrap
-	checks := []func() error{
+	var unknown error
+	for _, check := range []func() error{
 		func() error {
 			return checkClaudeRegisteredProcess(bootstrap.Registration.Authority.Process, diagnostics.ClaudeRegistrationEvidenceProviderProcess)
 		},
@@ -44,12 +57,7 @@ func (r *claudeServedRegistration) identityState() error {
 			observed, err := claudeadapter.InspectSocket(bootstrap.Socket)
 			return checkClaudeRegisteredSocket(bootstrap.Socket, observed == r.providerIdentity, err, diagnostics.ClaudeRegistrationEvidenceMessagingSocket)
 		},
-	}
-	if bootstrap.ProcessProof != nil {
-		checks = append(checks, func() error { return checkClaudeProcessHost(*bootstrap.ProcessProof, false) })
-	}
-	var unknown error
-	for _, check := range checks {
+	} {
 		err := check()
 		if claudeRegistrationEvidence(err) != "" {
 			return err

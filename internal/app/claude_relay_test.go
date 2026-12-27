@@ -457,6 +457,27 @@ func TestClaudeRelayWorkerEndsWhenItCannotJudge(t *testing.T) {
 	}
 }
 
+// What ended the registration here is told at once, also while the host hangs:
+// the holder does not wait long for a worker.
+func TestClaudeRelayWorkerTellsALocalProofWithoutTheHost(t *testing.T) {
+	t.Parallel()
+	f := newClaudeRelayFixture(t)
+	f.owner.mu.Lock()
+	defer f.owner.mu.Unlock()
+	if err := os.Remove(f.handoff.LeasePath); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	h := f.worker(t, "", nil, "")
+	h.send(claudeRelayFrame{T: "judge"})
+	if got := h.next(); got.Verdict != claudeRelayVerdictEnded || got.Evidence != diagnostics.ClaudeRegistrationEvidenceLeaseSocket {
+		t.Fatalf("verdict = %+v", got)
+	}
+	if took := time.Since(began); took > time.Second {
+		t.Fatalf("the verdict took %s", took)
+	}
+}
+
 // A hand-off serves and ends only the process it was made for.
 func TestClaudeRelayRefusesAnotherHandoff(t *testing.T) {
 	t.Parallel()
