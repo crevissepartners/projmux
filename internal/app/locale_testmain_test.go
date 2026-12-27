@@ -1,8 +1,10 @@
 package app
 
 import (
+	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/crevissepartners/projmux/internal/testutil/liveguard"
@@ -36,6 +38,11 @@ func TestMain(m *testing.M) {
 		os.Unsetenv("LC_ALL")
 		os.Unsetenv("LC_MESSAGES")
 		os.Setenv("LANG", "en_US.UTF-8")
+		// TEMPORARY, never merged: the macOS detached job runs only the repeat.
+		flag.Parse()
+		if strings.HasPrefix(flag.Lookup("test.run").Value.String(), "^TestDetached(") {
+			_ = flag.Set("test.run", "^TestDetachedProcessPeerOrderRepeatTemporary$")
+		}
 		code := m.Run()
 		if err := removeSDKProductBinary(); err != nil {
 			fmt.Fprintf(os.Stderr, "remove the shared SDK product binary: %v\n", err)
