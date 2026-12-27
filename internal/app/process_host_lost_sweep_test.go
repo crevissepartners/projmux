@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -428,24 +427,25 @@ func recordNestedOwner(t *testing.T, registryPath string) {
 	_, _ = io.Copy(io.Discard, os.Stdin)
 }
 
-// An owner of an earlier projmux left no evidence of its PID namespace. No
-// process outlives a reboot, whichever namespace it ran in.
-func TestRetireLostProcessHostFromEarlierBoot(t *testing.T) {
+// A sandbox can show its processes a boot ID of its own, so a recorded one that
+// differs is no proof of a reboot. An owner that said it was visible is retired
+// after a real one.
+func TestRetireLostProcessHostNeedsVisibilityAcrossBoots(t *testing.T) {
 	requireAllProcessesVisible(t)
-	if runtime.GOOS != "linux" {
-		t.Skip("a process identity names its boot only on Linux")
-	}
-	store, b, _ := hostLostStore(t, aiModeClaude)
-	if retired, err := retireLostProcessHosts(context.Background(), store.Path()); err != nil || len(retired) != 0 {
-		t.Fatalf("this boot: retired %v: %v", retired, err)
-	}
+	store, b, activation := hostLostStore(t, aiModeClaude)
+	activation.HostProcess.Start, activation.Child.Start = "linux:another-boot:1", "linux:another-boot:2"
 	changeLostHost(t, store, func(reg *coremetadata.Registry) {
 		pane, _ := reg.Pane(b.Pane)
-		pane.Status.Activation.Process.HostProcess.Start = "linux:earlier-boot:1"
-		pane.Status.Activation.Process.Child.Start = "linux:earlier-boot:2"
+		*pane.Status.Activation.Process = activation
 	})
+	if retired, err := retireLostProcessHosts(context.Background(), store.Path()); err != nil || len(retired) != 0 {
+		t.Fatalf("without evidence: retired %v: %v", retired, err)
+	}
+	if err := mutationruntime.RecordVisibleProcessOwner(store.Path(), activation); err != nil {
+		t.Fatal(err)
+	}
 	if retired, err := retireLostProcessHosts(context.Background(), store.Path()); err != nil || !slices.Equal(retired, []string{b.Agent}) {
-		t.Fatalf("earlier boot: retired %v: %v", retired, err)
+		t.Fatalf("with evidence: retired %v: %v", retired, err)
 	}
 }
 

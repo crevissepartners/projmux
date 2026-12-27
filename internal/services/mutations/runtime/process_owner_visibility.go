@@ -30,11 +30,9 @@ func RecordVisibleProcessOwner(registryPath string, activation coremetadata.Proc
 // processAbsenceProvable reports whether not finding activation's PIDs means
 // that its processes are gone. The PIDs of an owner in a nested PID namespace
 // name other processes, or none, outside it, so they prove something only when
-// the owner is recorded as visible. Nothing survives a reboot either way.
+// the owner is recorded as visible. A boot ID that differs from this one proves
+// nothing either: a sandbox can show its processes one of its own.
 func processAbsenceProvable(registryPath string, activation coremetadata.ProcessActivation) bool {
-	if localipc.FromEarlierBoot(activation.HostProcess) && localipc.FromEarlierBoot(activation.Child) {
-		return true
-	}
 	var owner visibleProcessOwner
 	found, err := ReadDeferredState(visibleProcessOwnerPath(registryPath, activation.Binding.AgentUID), &owner)
 	return err == nil && found && owner.Version == 1 && owner.Activation == activation

@@ -41,9 +41,6 @@ func Process(pid int) (coremetadata.ProcessIdentity, int, error) {
 // everyone. Darwin has no PID namespaces.
 func SeesAllProcesses() bool { return true }
 
-// FromEarlierBoot is always false: a Darwin identity does not name its boot.
-func FromEarlierBoot(coremetadata.ProcessIdentity) bool { return false }
-
 // ProcessName reads the kernel's short process name (p_comm) of pid. A process
 // can rename itself, so the name is a hint for an early refusal, never an
 // identity.
