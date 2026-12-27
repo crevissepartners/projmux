@@ -42,6 +42,7 @@ func (claim *deferredProcessClaim) held() ([]messagestore.Record, error) {
 // WaitPeer checks once immediately, then sleeps on a ticker. It owns no
 // detached worker, provider process or broker while waiting.
 func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentResumeResult, error) {
+	defer startLostHostSweep(ctx, claim.command.messagePaths.registryPath, processGenerationSchedule{})()
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	for {

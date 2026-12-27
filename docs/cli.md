@@ -503,6 +503,8 @@ Process Agents only; tmux targets are refused before a write with agent-mark-off
 
 Success clears the activation, records status.lastTermination source=reconcile classification=unknown without exit status, sets the Agent Offline and processSession.resumeState=resumable, and keeps the Agent UID, Pane UID, and conversation. No provider Wait evidence is created and the result is never a stop. A target already marked this way is a no-op (already offline). agent resume continues the same conversation.
 
+This also happens by itself: the start of the tmux app, and every running or waiting process owner of the same state directory, 30 seconds after it starts and then every 1 to 2 minutes, makes Agents whose host is gone Offline. When the lost owner had already journaled its provider's Wait, that Wait is recorded instead of unknown, and an Agent without a recorded conversation becomes Offline without becoming resumable. An owner inside a nested PID namespace never does this, and the Agent of an owner that ran in one, or that an older projmux started, is left as it is, because its recorded PIDs prove nothing to others; agent mark-offline still works on it. While no owner and no app has run since the loss, the stored phase stays Running and the status reads unknown.
+
 Other refusals: agent-mark-offline-not-host-lost (no recorded process host, for example already retired after Wait or pending), agent-mark-offline-conversation-unavailable (no resumable conversation recorded for the current generation), and agent-mark-offline-stale (the generation changed while it was read). The receipt operation is agent.mark-offline with every effect axis unchanged; -o receipt prints it and -o none prints nothing.
 
 Output modes (`-o`): `receipt`, `none`
@@ -553,7 +555,7 @@ A waiting claim prints agent uid:<agent> pane uid:<pane> runtime=process foregro
 
 Only one exact live claimant can own a deferred Agent. A second claim or ordinary resume is refused with process-resume-owned. A killed claimant is replaced on the next claim attempt, preserving undispatched messages until their deadlines; a potentially dispatched frame is failed with outcomeUnknown and never automatically resent.
 
-Previous interrupted turns and expired controls remain in processSession.history. A killed owner without durable Wait evidence remains unknown and cannot resume; automatic revival is unavailable. Process Claude and Codex can change their launch configuration through agent relaunch.
+Previous interrupted turns and expired controls remain in processSession.history. A killed owner without durable Wait evidence reads unknown and refuses a claim until its Agent is made Offline, by agent mark-offline or by the next look of a running process owner; nothing revives it automatically. Process Claude and Codex can change their launch configuration through agent relaunch.
 
 The preceding killed-owner refusal has one exception: explicit CLI agent resume can recover a current process conversation when the kernel proves both its recorded owner and provider identities absent. It rechecks both inside the reservation transaction, records reconcile/unknown without exit status, and warns that the last turn may have been truncated. Either identity alive or unreadable, or a retired unknown record without identities, keeps the existing refusal. Automatic reattachment and deferred claims do not use this recovery.
 

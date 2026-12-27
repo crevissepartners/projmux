@@ -17,6 +17,26 @@ func Process(pid int) (coremetadata.ProcessIdentity, int, error) {
 	return readLinuxProcess(pid, os.ReadFile)
 }
 
+// The kernel's fixed names of the outermost PID and time namespaces.
+const (
+	initialPIDNamespace  = "pid:[4026531836]"
+	initialTimeNamespace = "time:[4026531834]"
+)
+
+// SeesAllProcesses reports whether an absent PID means the process is gone for
+// everyone. Inside a nested PID namespace, a live process outside it has no
+// /proc entry and reads as ErrProcessAbsent. Inside a nested time namespace,
+// start times read shifted, so a live process looks like another one.
+func SeesAllProcesses() bool {
+	namespace, err := os.Readlink("/proc/self/ns/pid")
+	if err != nil || namespace != initialPIDNamespace {
+		return false
+	}
+	namespace, err = os.Readlink("/proc/self/ns/time")
+	// A kernel without time namespaces has no such entry.
+	return errors.Is(err, os.ErrNotExist) || (err == nil && namespace == initialTimeNamespace)
+}
+
 type linuxProcessStat struct {
 	state, start string
 	parent       int

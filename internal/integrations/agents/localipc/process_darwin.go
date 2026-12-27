@@ -37,6 +37,10 @@ func Process(pid int) (coremetadata.ProcessIdentity, int, error) {
 		Start: "darwin:" + strconv.FormatInt(start.Sec, 10) + ":" + strconv.FormatInt(int64(start.Usec), 10)}, int(info.Eproc.Ppid), nil
 }
 
+// SeesAllProcesses reports whether an absent PID means the process is gone for
+// everyone. Darwin has no PID namespaces.
+func SeesAllProcesses() bool { return true }
+
 // ProcessName reads the kernel's short process name (p_comm) of pid. A process
 // can rename itself, so the name is a hint for an early refusal, never an
 // identity.

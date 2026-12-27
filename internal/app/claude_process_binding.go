@@ -747,10 +747,7 @@ func (s *claudeProcessService) recordChildIdentity(read func(int) (coremetadata.
 	}
 	b := s.binding
 	activation := coremetadata.ProcessActivation{Binding: metadataProcessBinding(b), HostProcess: s.ownedHostProcess, Child: child}
-	_, _, err = intmetadata.NewStore(s.registryPath).UpdateConvergent(func(reg *coremetadata.Registry) error {
-		return intmetadata.DefaultMutator().RecordProcessChild(reg, activation)
-	})
-	return err
+	return recordProcessChild(context.Background(), s.registryPath, activation)
 }
 
 func (s *claudeProcessService) rollback(ctx context.Context) error {
