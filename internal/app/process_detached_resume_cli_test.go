@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,7 +21,6 @@ import (
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/notify"
-	"github.com/crevissepartners/projmux/internal/diagnostics"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/aisessions"
@@ -1648,7 +1646,7 @@ func TestDetachedPeerFailureEvidenceMatchesItsOwnRef(t *testing.T) {
 // terminal assertion, before its Fatal and resource cleanup. It cannot restore
 // primary-time state or identify the writer of a later durable record. ref is
 // the failed peer message; the receipt check and the durable Get both use it.
-func logDetachedPeerPrewriteFailure(t *testing.T, f processCreateCLI, primary []byte, ref, source, target, pane string) {
+func logDetachedPeerPrewriteFailure(t testing.TB, f processCreateCLI, primary []byte, ref, source, target, pane string) {
 	t.Helper()
 	type getEvidence struct {
 		Started, Finished                                                                   time.Time
@@ -1669,6 +1667,7 @@ func logDetachedPeerPrewriteFailure(t *testing.T, f processCreateCLI, primary []
 		Get                        getEvidence
 		Journal                    string
 		Records, Matched           int
+		Skipped                    map[string]int `json:",omitempty"`
 		Events                     []eventEvidence
 	}
 	result := evidence{Phase: "post-primary-pre-cleanup", Ref: "refused", PrimaryAt: time.Now(), Journal: "read-unconfirmed"}
@@ -1734,7 +1733,8 @@ func logDetachedPeerPrewriteFailure(t *testing.T, f processCreateCLI, primary []
 			raw, err = json.Marshal(struct {
 				Journal          string
 				Records, Matched int
-			}{"truncated-unconfirmed", result.Records, result.Matched})
+				Skipped          map[string]int `json:",omitempty"`
+			}{"truncated-unconfirmed", result.Records, result.Matched, result.Skipped})
 		}
 		if err != nil || len(prefix)+len(raw) > 8*1024-512 {
 			t.Log("detached prewrite evidence: truncated-unconfirmed")
@@ -1769,99 +1769,12 @@ func logDetachedPeerPrewriteFailure(t *testing.T, f processCreateCLI, primary []
 		result.Journal = "empty"
 		return
 	}
-	if data[len(data)-1] != '\n' {
-		result.Journal = "schema-unconfirmed"
-		return
-	}
-	// The same closed recorder pairs as logClaudeFailureRegistration. Keep
-	// that helper and the SDK reader unchanged; no product schema extension.
-	registrationPairs := map[string]bool{
-		"hook:hook-arguments-present":         true,
-		"hook:registry-path-invalid":          true,
-		"hook:registry-unreadable":            true,
-		"helper:registry-unreadable":          true,
-		"hook:hook-input-unreadable":          true,
-		"hook:payload-not-session-start":      true,
-		"hook:pane-binding-mismatch":          true,
-		"hook:agent-mismatch":                 true,
-		"hook:provider-process-mismatch":      true,
-		"hook:messaging-credential-invalid":   true,
-		"hook:session-id-embeds-credential":   true,
-		"hook:messaging-socket-unavailable":   true,
-		"helper:messaging-socket-unavailable": true,
-		"hook:nonce-unavailable":              true,
-		"hook:authority-invalid":              true,
-		"helper:authority-invalid":            true,
-		"hook:hook-identity-unavailable":      true,
-		"hook:reply-tool-policy-unavailable":  true,
-		"hook:helper-executable-unavailable":  true,
-		"hook:helper-bootstrap-unavailable":   true,
-		"hook:helper-ack-pipe-unavailable":    true,
-		"hook:helper-start-failed":            true,
-		"hook:helper-admission-unconfirmed":   true,
-		"helper:helper-arguments-invalid":     true,
-		"helper:helper-ack-missing":           true,
-		"helper:helper-ack-not-pipe":          true,
-		"helper:helper-input-unreadable":      true,
-		"helper:producer-mismatch":            true,
-		"helper:bootstrap-invalid":            true,
-		"helper:helper-identity-unavailable":  true,
-		"helper:lease-unavailable":            true,
-		"helper:coordination-unavailable":     true,
-		"helper:lease-owner-unavailable":      true,
-		"helper:provider-process-gone":        true,
-		"helper:claim-refused-activation":     true,
-		"helper:claim-refused-competing":      true,
-		"helper:claim-refused-newer":          true,
-		"helper:lock-timeout":                 true,
-		"helper:lock-acquire-failed":          true,
-		"helper:registry-degraded":            true,
-		"helper:registry-write-failed":        true,
-		"helper:route-mismatch":               true,
-		"helper:dialogue-broker-unavailable":  true,
-		"helper:reply-tool-gate-unavailable":  true,
-		"helper:stale-before-ack":             true,
-		"helper:ready":                        true,
-		"helper:ended-context-done":           true,
-		"helper:ended-not-current":            true,
-		"helper:ended-accept-failed":          true,
-	}
-	knownKeys := map[string]bool{}
-	eventType := reflect.TypeFor[diagnostics.Event]()
-	for i := 0; i < eventType.NumField(); i++ {
-		key, _, _ := strings.Cut(eventType.Field(i).Tag.Get("json"), ",")
-		if key != "" && key != "-" {
-			knownKeys[key] = true
-		}
-	}
+	// A line the product's decoder refuses is counted by reason and the other
+	// rows stay, so one unreadable line cannot hide the refusing step.
+	events, skipped := claudeEvidenceRecords(data)
+	result.Records, result.Skipped = len(events), skipped
 	var rows []eventEvidence
-	for line := range bytes.SplitSeq(bytes.TrimSuffix(data, []byte("\n")), []byte("\n")) {
-		fields := json.NewDecoder(bytes.NewReader(line))
-		opening, err := fields.Token()
-		if err != nil || opening != json.Delim('{') {
-			result.Journal = "schema-unconfirmed"
-			return
-		}
-		keys := map[string]bool{}
-		for fields.More() {
-			key, err := fields.Token()
-			name, named := key.(string)
-			var value json.RawMessage
-			if err != nil || !named || !knownKeys[name] || keys[name] || fields.Decode(&value) != nil || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-				result.Journal = "schema-unconfirmed"
-				return
-			}
-			keys[name] = true
-		}
-		ending, err := fields.Token()
-		var event diagnostics.Event
-		decoder := json.NewDecoder(bytes.NewReader(line))
-		decoder.DisallowUnknownFields()
-		if err != nil || ending != json.Delim('}') || fields.Decode(new(any)) != io.EOF || decoder.Decode(&event) != nil || decoder.Decode(new(any)) != io.EOF {
-			result.Journal = "schema-unconfirmed"
-			return
-		}
-		result.Records++
+	for _, event := range events {
 		handoff := event.Event == "agent.message.claude-handoff-route" && (event.AgentUID == source || event.AgentUID == target)
 		// The source's own helper records sit in the same journal already read;
 		// the source pane is not known here, so only the target matches a pane.
@@ -1870,56 +1783,7 @@ func logDetachedPeerPrewriteFailure(t *testing.T, f processCreateCLI, primary []
 		if !handoff && !registration {
 			continue
 		}
-		shape := true
-		for _, key := range []string{"at", "level", "component", "event", "result", "duration_ms", "run_id", "version", "mux_backend", "source", "code", "agent_uid"} {
-			shape = shape && keys[key]
-		}
-		for key := range keys {
-			switch key {
-			case "at", "level", "component", "event", "result", "duration_ms", "run_id", "version", "mux_backend", "source", "code", "agent_uid", "pane_uid", "kind":
-			case "classification":
-				shape = shape && (handoff || detachedRegistrationClassified(event.Source, event.Code, event.Classification))
-			default:
-				shape = false
-			}
-		}
-		at, atErr := time.Parse(time.RFC3339Nano, event.At)
-		shape = shape && atErr == nil && event.Component == "agent"
-		if handoff {
-			shape = shape && !keys["pane_uid"] && event.PaneUID == "" && keys["kind"] && event.Level == "error" && event.Result == "error" && event.Kind == "runtime" && event.DurationMS == 0
-			shape = shape && (event.Code == "claude.handoff.source-route-unproven" || event.Code == "claude.handoff.target-route-unproven")
-			switch event.Source {
-			case "tmux-claude", "tmux-codex", "process-claude", "process-codex", "unknown":
-			default:
-				shape = false
-			}
-			switch diagnostics.ClaudeHandoffRouteStage(event.Classification) {
-			case "", diagnostics.ClaudeHandoffStageRouteUnresolved, diagnostics.ClaudeHandoffStageRouteFenceMismatch,
-				diagnostics.ClaudeHandoffStageCodexAuthorityUnproven, diagnostics.ClaudeHandoffStageProviderProcessMismatch,
-				diagnostics.ClaudeHandoffStageLeaseHelperProcessMismatch, diagnostics.ClaudeHandoffStageLeaseAuthorityInvalid,
-				diagnostics.ClaudeHandoffStageLeaseProcessMismatch, diagnostics.ClaudeHandoffStageLeaseSocketUnavailable,
-				diagnostics.ClaudeHandoffStageLeaseDialStale, diagnostics.ClaudeHandoffStageLeaseDialUnanswered,
-				diagnostics.ClaudeHandoffStageLeasePeerMismatch, diagnostics.ClaudeHandoffStageLeaseReadinessStale,
-				diagnostics.ClaudeHandoffStageLeaseReadinessUnanswered, diagnostics.ClaudeHandoffStageLeaseNotReady,
-				diagnostics.ClaudeHandoffStageLeaseTargetInvalid, diagnostics.ClaudeHandoffStageLeaseProbeStale,
-				diagnostics.ClaudeHandoffStageLeaseProbeUnanswered, diagnostics.ClaudeHandoffStageLeaseProbeNotReady,
-				diagnostics.ClaudeHandoffStageLeaseUnclassified:
-			default:
-				shape = false
-			}
-		} else {
-			reason, prefix := strings.CutPrefix(event.Code, "claude.registration.")
-			shape = shape && prefix && registrationPairs[event.Source+":"+reason] && keys["pane_uid"] && event.DurationMS >= 0
-			if diagnostics.ClaudeRegistrationReason(reason).Refusal() {
-				shape = shape && keys["kind"] && event.Level == "error" && event.Result == "error" && event.Kind == "runtime"
-			} else {
-				shape = shape && !keys["kind"] && event.Level == "info" && event.Result == "success" && event.Kind == ""
-			}
-		}
-		if !shape {
-			result.Journal = "schema-unconfirmed"
-			return
-		}
+		at, _ := time.Parse(time.RFC3339Nano, event.At) // The decoder admitted it.
 		result.Matched++
 		if result.Matched <= 16 {
 			phase := "timestamp-before-primary"
@@ -1936,6 +1800,9 @@ func logDetachedPeerPrewriteFailure(t *testing.T, f processCreateCLI, primary []
 		}
 	}
 	result.Journal, result.Events = "complete", rows
+	if len(skipped) != 0 {
+		result.Journal = "partial"
+	}
 }
 
 // A sleeping Agent's own notices wake it and keep their place among a peer's
