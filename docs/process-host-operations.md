@@ -689,9 +689,10 @@ stays `Offline`, and structured output is unchanged.
 holds a `Pending` or `Running` process Agent, so a waking or working Agent keeps
 its Project even when the root is gone. Phase alone decides for `Pending` and
 `Running`, and the Project is listed as `kept ... agent=pending` or
-`kept ... agent=running`. A lost host leaves its Agent recorded as `Running`;
-`agent mark-offline` retires such a record, and `unregister project` removes a
-Project by name. A Project holding a claim file that cannot be read is listed as
+`kept ... agent=running`. A lost host, for example after a reboot, leaves its
+Agent recorded as `Running` until a running process owner or the start of the
+tmux app finds it and makes it `Offline`; `agent mark-offline` does so at once,
+and `unregister project` removes a Project by name. A Project holding a claim file that cannot be read is listed as
 `kept ... claim=unreadable`. For an `Offline` Agent, a dead claimant, a stop
 request, or a claim that no longer matches protects nothing. The selection is
 judged again under lock before deleting, and a Project that became kept refuses

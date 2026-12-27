@@ -17,6 +17,17 @@ func Process(pid int) (coremetadata.ProcessIdentity, int, error) {
 	return readLinuxProcess(pid, os.ReadFile)
 }
 
+// initialPIDNamespace is the kernel's fixed name of the outermost PID namespace.
+const initialPIDNamespace = "pid:[4026531836]"
+
+// SeesAllProcesses reports whether an absent PID means the process is gone for
+// everyone. Inside a nested PID namespace, a live process outside it has no
+// /proc entry and reads as ErrProcessAbsent.
+func SeesAllProcesses() bool {
+	namespace, err := os.Readlink("/proc/self/ns/pid")
+	return err == nil && namespace == initialPIDNamespace
+}
+
 type linuxProcessStat struct {
 	state, start string
 	parent       int

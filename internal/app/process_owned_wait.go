@@ -159,6 +159,8 @@ type processOwnedWait struct {
 	endedElsewhere bool
 	// fail maps a failed end; nil returns the joined error unchanged.
 	fail func(error) error
+	// sweeps spaces the looks for Agents of a lost host; zero is the default.
+	sweeps processGenerationSchedule
 }
 
 // run starts trigger with end, then owns the Wait until ctx ends or the child
@@ -193,6 +195,7 @@ func (w processOwnedWait) runGeneration(ctx context.Context, end context.CancelF
 			trigger(end)
 		}
 	}
+	defer startLostHostSweep(ctx, w.owner.registryPath, w.sweeps)()
 	sleeper, watch := w.startWatch(ctx)
 	synchronize := processSnapshotSynchronizer(w.changed, func(snapshot processhost.Snapshot) error {
 		if len(snapshot.Pending) > 0 {
