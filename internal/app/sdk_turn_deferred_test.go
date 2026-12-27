@@ -116,52 +116,56 @@ func TestSDKStartTurnDeferredRecordsTheConversation(t *testing.T) {
 // The claimant reads the person's input and the held messages one after the
 // other. An input recorded between those reads still starts the provider, ahead
 // of a message accepted after it.
-func TestDeferredCodexInputRecordedBetweenTheClaimantsReadsGoesFirst(t *testing.T) {
-	f := newTurnClaimFixture(t, "codex", false)
-	// No provider may start: nothing but the fixture's tools is on the path.
-	t.Setenv("PATH", filepath.Dir(f.tmux))
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CODEX_HOME", t.TempDir())
-	f.waitingClaim(t, "live")
-	record, err := readDeferredClaim(f.cmd.deferredClaimPath(f.uid))
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := messagestore.NewStore(f.paths.StateDir)
-	claim := &deferredProcessClaim{command: f.cmd, record: record, path: f.cmd.deferredClaimPath(f.uid)}
-	claim.fault = func(step string) error {
-		if step != "held-read" {
-			return nil
-		}
-		claim.fault = nil
-		unlock, err := lockDeferredClaim(claim.path)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-		if _, handled, err := f.cmd.acceptDeferredUserTurn(f.uid, "first"); err != nil || !handled {
-			return errors.Join(errors.New("input not accepted"), err)
-		}
-		now := time.Now().UTC()
-		route := deferredMessageRoute(record)
-		source := route
-		source.AgentUID, source.PaneUID = "source-agent", "source-pane"
-		_, _, err = store.PutDeferred(coremessage.Envelope{Version: coremessage.Version, MessageRef: "later-peer", ConversationRef: "later-conversation", Source: source, Target: route, Authority: coremessage.PeerAuthority(), Payload: "later", AcceptedAt: now, Deadline: now.Add(time.Minute)}, "codex-inbox")
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	// The fixture has no provider to start, so the wake itself fails.
-	if _, err = claim.WaitPeer(ctx); err == nil {
-		t.Fatal("a provider started in the fixture")
-	}
-	input, err := f.cmd.readDeferredInput(f.uid)
-	if err != nil || input == nil || input.Phase != "settled" || input.Reason == "busy" {
-		t.Fatalf("the earlier input gave way to the later message: %+v %v", input, err)
-	}
-	peer, found, err := store.Get("later-peer")
-	if err != nil || !found || peer.Delivery.State != coremessage.StateHeld {
-		t.Fatalf("later message %+v %v", peer.Delivery, err)
+func TestDeferredInputRecordedBetweenTheClaimantsReadsGoesFirst(t *testing.T) {
+	for _, tc := range []struct{ provider, adapter string }{{"claude", "claude-coordination"}, {"codex", "codex-inbox"}} {
+		t.Run(tc.provider, func(t *testing.T) {
+			f := newTurnClaimFixture(t, tc.provider, false)
+			// No provider may start: nothing but the fixture's tools is on the path.
+			t.Setenv("PATH", filepath.Dir(f.tmux))
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("CODEX_HOME", t.TempDir())
+			f.waitingClaim(t, "live")
+			record, err := readDeferredClaim(f.cmd.deferredClaimPath(f.uid))
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := messagestore.NewStore(f.paths.StateDir)
+			claim := &deferredProcessClaim{command: f.cmd, record: record, path: f.cmd.deferredClaimPath(f.uid)}
+			claim.fault = func(step string) error {
+				if step != "held-read" {
+					return nil
+				}
+				claim.fault = nil
+				unlock, err := lockDeferredClaim(claim.path)
+				if err != nil {
+					return err
+				}
+				defer unlock()
+				if _, handled, err := f.cmd.acceptDeferredUserTurn(f.uid, "first"); err != nil || !handled {
+					return errors.Join(errors.New("input not accepted"), err)
+				}
+				now := time.Now().UTC()
+				route := deferredMessageRoute(record)
+				source := route
+				source.AgentUID, source.PaneUID = "source-agent", "source-pane"
+				_, _, err = store.PutDeferred(coremessage.Envelope{Version: coremessage.Version, MessageRef: "later-peer", ConversationRef: "later-conversation", Source: source, Target: route, Authority: coremessage.PeerAuthority(), Payload: "later", AcceptedAt: now, Deadline: now.Add(time.Minute)}, tc.adapter)
+				return err
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			// The fixture has no provider to start, so the wake itself fails.
+			if _, err = claim.WaitPeer(ctx); err == nil {
+				t.Fatal("a provider started in the fixture")
+			}
+			input, err := f.cmd.readDeferredInput(f.uid)
+			if err != nil || input == nil || input.Phase != "settled" || input.Reason == "busy" {
+				t.Fatalf("the earlier input gave way to the later message: %+v %v", input, err)
+			}
+			peer, found, err := store.Get("later-peer")
+			if err != nil || !found || peer.Delivery.State != coremessage.StateHeld {
+				t.Fatalf("later message %+v %v", peer.Delivery, err)
+			}
+		})
 	}
 }
 

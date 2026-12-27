@@ -79,12 +79,9 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 				return processAgentResumeResult{}, err
 			}
 			// A person's input recorded since the read above was accepted before
-			// this message, and none can be recorded behind a held one. Claude
-			// keeps its single read.
-			if claim.record.Provider == aiModeCodex {
-				if result, handled, err := claim.resumeDeferredInput(ctx); handled || err != nil {
-					return result, err
-				}
+			// this message, and none can be recorded behind a held one.
+			if result, handled, err := claim.resumeDeferredInput(ctx); handled || err != nil {
+				return result, err
 			}
 			return claim.Resume(ctx, processResumeFirstFrame{Kind: "peer", Text: text})
 		}

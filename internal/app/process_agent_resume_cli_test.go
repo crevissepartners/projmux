@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -1190,6 +1191,9 @@ func TestDeferredClaimUserFirstFrameGoPathActualCLI(t *testing.T) {
 			}
 		})
 	}
+	t.Run("claude held peers behind a turn that outlasts the input", func(t *testing.T) {
+		testDeferredHeldPeersBehindALongFirstTurn(t, aiModeClaude)
+	})
 }
 
 // A person's input to a waiting Codex Agent starts it once, as that person's
@@ -1247,108 +1251,128 @@ func TestDeferredCodexUserInputActualCLI(t *testing.T) {
 			}
 		})
 	}
-	// The input's time limit covers the provider start and that input only: a
-	// message held behind it is still delivered once after a longer first turn.
-	t.Run("held peer behind a turn that outlasts the input", func(t *testing.T) {
-		f := deferredResumeCLIFixture(t, aiModeCodex)
-		provider := filepath.Join(f.root, "codex-provider.py")
-		raw, err := os.ReadFile(provider)
-		if err != nil {
-			t.Fatal(err)
-		}
-		script := patchFixture(t, string(raw), "elif prompt!='hold':complete()", "elif prompt=='slow':__import__('time').sleep(10);complete()\n  elif prompt!='hold':complete()")
-		if err = os.WriteFile(provider, []byte(script), 0600); err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeCodex, "--profile", "none", "--model", "stub-model", "--effort", "low", "--", "first task"))
-		awaitProcessConversationConfirmed(t, ctx, f, first.ref)
-		first.shutdown(t)
-		source := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeCodex, "--profile", "none", "--model", "stub-model", "--effort", "low", "--name", "source", "--", "source task"))
-		awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
-		claim := startDeferredCLIClaim(t, ctx, f, first.ref)
-		deferredPauseClaimant(t, ctx, f, first.ref, claim)
+	t.Run("held peers behind a turn that outlasts the input", func(t *testing.T) {
+		testDeferredHeldPeersBehindALongFirstTurn(t, aiModeCodex)
+	})
+}
 
-		// Recorded here rather than by `agent turn start`, so that only a few
-		// seconds of the input's time limit are left.
-		uid := strings.TrimPrefix(first.ref, "uid:")
-		claimPath := mutationruntime.DeferredClaimPath(f.store.Path(), uid)
-		unlock, err := lockDeferredClaim(claimPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		record, err := readDeferredClaim(claimPath)
-		if err == nil {
-			_, err = mutationruntime.DeferredUserAdmission{
-				RegistryPath: f.store.Path(),
-				Load:         f.store.LoadReadOnly,
-				Now:          func() time.Time { return time.Now().Add(8*time.Second - deferredUserDeadline) },
-				NewOperation: newCreateOperationID,
-				HeldPeer:     func(deferredClaimRecord) error { return nil },
-			}.Accept(uid, "slow", record)
-		}
-		unlock()
-		if err != nil {
-			t.Fatal(err)
-		}
+// The input's time limit covers the provider start and that input only: the
+// messages held behind it are still delivered after a longer first turn, once
+// each and in the order they were accepted.
+func testDeferredHeldPeersBehindALongFirstTurn(t *testing.T, provider string) {
+	f := deferredResumeCLIFixture(t, provider)
+	// Both fixtures append what the provider is given, in order, to one file.
+	given := f.trace
+	name, anchor, slow := "codex-provider.py", "elif prompt!='hold':complete()", "elif prompt=='slow':__import__('time').sleep(10);complete()\n  elif prompt!='hold':complete()"
+	if provider == aiModeClaude {
+		// Claude gets a peer on its own socket, so the end of the slow turn is
+		// written next to the peers.
+		given = filepath.Join(f.root, "messages.jsonl")
+		name, anchor, slow = "provider.py", "elif prompt=='interrupt':", "elif prompt=='slow':\n   __import__('time').sleep(10)\n   open("+fmt.Sprintf("%q", given)+",'a').write('\"slow\"\\n')\n   emit({'type':'result','subtype':'success','session_id':'process-session'})\n  elif prompt=='interrupt':"
+	}
+	script := filepath.Join(f.root, name)
+	raw, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(script, []byte(patchFixture(t, string(raw), anchor, slow)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", provider, "--profile", "none", "--model", "stub-model", "--effort", "low", "--", "first task"))
+	awaitProcessConversationConfirmed(t, ctx, f, first.ref)
+	first.shutdown(t)
+	source := startResumeCLIInvocation(t, ctx, f, f.args("--provider", provider, "--profile", "none", "--model", "stub-model", "--effort", "low", "--name", "source", "--", "source task"))
+	awaitProcessResumeRecord(t, ctx, f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
+	claim := startDeferredCLIClaim(t, ctx, f, first.ref)
+	deferredPauseClaimant(t, ctx, f, first.ref, claim)
+
+	// Recorded here rather than by `agent turn start`, so that only a few
+	// seconds of the input's time limit are left.
+	uid := strings.TrimPrefix(first.ref, "uid:")
+	claimPath := mutationruntime.DeferredClaimPath(f.store.Path(), uid)
+	unlock, err := lockDeferredClaim(claimPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := readDeferredClaim(claimPath)
+	if err == nil {
+		_, err = mutationruntime.DeferredUserAdmission{
+			RegistryPath: f.store.Path(),
+			Load:         f.store.LoadReadOnly,
+			Now:          func() time.Time { return time.Now().Add(8*time.Second - deferredUserDeadline) },
+			NewOperation: newCreateOperationID,
+			HeldPeer:     func(deferredClaimRecord) error { return nil },
+		}.Accept(uid, "slow", record)
+	}
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := []string{"behind-input", "behind-peer"}
+	for _, ref := range refs {
 		var out []byte
 		processCLIUntil(t, ctx, func() bool {
-			out, err = exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", "behind-input", "--ttl", "5m", "--", "peer task").CombinedOutput()
+			out, err = exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", ref, "--ttl", "5m", "--", "peer task").CombinedOutput()
 			return !bytes.Contains(out, []byte("source Agent is not eligible"))
 		})
 		if err != nil || !bytes.Contains(out, []byte("held\ttarget-awaiting-resume")) {
 			t.Fatalf("held send %v %s", err, out)
 		}
-		if err = claim.cmd.Process.Signal(syscall.SIGCONT); err != nil {
+	}
+	if err = claim.cmd.Process.Signal(syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range refs {
+		deferredCLIStatus(t, ctx, f, ref, "delivered")
+	}
+	input, err := mutationruntime.ReadDeferredInput(f.store.Path(), uid)
+	if err != nil || input == nil || !input.Success {
+		t.Fatalf("first input %+v %v", input, err)
+	}
+	claim.finish(t)
+	source.shutdown(t)
+	wire, err := os.ReadFile(given)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The source's own turn is in the Codex trace too and is not counted.
+	var order []string
+	for line := range bytes.SplitSeq(bytes.TrimSpace(wire), []byte("\n")) {
+		var frame struct {
+			Method string `json:"method"`
+			Params struct {
+				Input []struct {
+					Text string `json:"text"`
+				} `json:"input"`
+			} `json:"params"`
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		}
+		text := ""
+		if string(line) == `"slow"` {
+			text = "slow"
+		} else if err := json.Unmarshal(line, &frame); err != nil {
 			t.Fatal(err)
+		} else if frame.Method == "turn/start" && len(frame.Params.Input) == 1 {
+			text = frame.Params.Input[0].Text
+		} else {
+			text = frame.Message.Content
 		}
-		deferredCLIStatus(t, ctx, f, "behind-input", "delivered")
-		input, err := mutationruntime.ReadDeferredInput(f.store.Path(), uid)
-		if err != nil || input == nil || !input.Success {
-			t.Fatalf("first input %+v %v", input, err)
+		if text == "slow" {
+			order = append(order, text)
 		}
-		claim.finish(t)
-		source.shutdown(t)
-		wire, err := os.ReadFile(f.trace)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var turns []string
-		for line := range bytes.SplitSeq(bytes.TrimSpace(wire), []byte("\n")) {
-			var frame struct {
-				Method string `json:"method"`
-				Params struct {
-					Input []struct {
-						Text string `json:"text"`
-					} `json:"input"`
-				} `json:"params"`
-			}
-			if err := json.Unmarshal(line, &frame); err != nil {
-				t.Fatal(err)
-			}
-			if frame.Method == "turn/start" && len(frame.Params.Input) == 1 {
-				turns = append(turns, frame.Params.Input[0].Text)
+		for _, ref := range refs {
+			if strings.Contains(text, `"messageRef":"`+ref+`"`) {
+				order = append(order, ref)
 			}
 		}
-		// The woken Agent gets the input first, then the held message, once each.
-		// The source's own turn is in the same trace and is not counted.
-		input1, held := 0, 0
-		for _, text := range turns {
-			switch {
-			case text == "slow":
-				input1++
-			case strings.Contains(text, `"messageRef":"behind-input"`):
-				held++
-				if input1 != 1 {
-					t.Fatalf("held message ran before the first input: %q", turns)
-				}
-			}
-		}
-		if input1 != 1 || held != 1 {
-			t.Fatalf("first input sent %d times, held message %d times: %q", input1, held, turns)
-		}
-	})
+	}
+	if want := append([]string{"slow"}, refs...); !slices.Equal(order, want) {
+		t.Fatalf("the provider was given %q, want %q", order, want)
+	}
 }
 
 func TestDeferredClaimIdleCPUActualCLI(t *testing.T) {
