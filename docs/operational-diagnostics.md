@@ -250,7 +250,7 @@ loop each write one record. A record carries only:
   below. A reason the table does not list, or does not allow for that source,
   drops the record.
 - `result`, `level`, and `kind`: a refusal before Ready is
-  `error`/`error`, `kind=runtime`. `ready` and the `ended-*` reasons are
+  `error`/`error`, `kind=runtime`. `ready`, `idle-helper-*` and the `ended-*` reasons are
   `info`/`success` with no kind: the registration ran, and the `ended-*`
   reason says how its lifetime ended.
 - `duration_ms`: from that process's route entry to the append.
@@ -317,6 +317,9 @@ are never recorded.
 | `reply-tool-gate-unavailable` | helper | the reply tool gate could not be built |
 | `stale-before-ack` | helper | the registration stopped being current before the acknowledgement |
 | `ready` | helper | the acknowledgement byte was written |
+| `idle-helper-missing` | helper | the [small idle helper](configuration.md#experimental-small-idle-helper-for-claude) is on but its program is not beside projmux; this helper keeps serving |
+| `idle-helper-incompatible` | helper | as above, but the program did not state this projmux's version of the exchange within 1s |
+| `idle-helper-not-started` | helper | as above, but the hand-over could not be prepared or the program not executed |
 | `ended-context-done` | helper | the serving loop's context ended |
 | `ended-not-current` | helper | a read proved to the serving loop that the registration is over |
 | `ended-accept-failed` | helper | the lease listener failed |
