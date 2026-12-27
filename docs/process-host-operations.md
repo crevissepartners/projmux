@@ -657,7 +657,9 @@ owner stops the provider and then keeps its own claim, trying again up to every
 `delete` is asked, or the owner ends. Until then `agent resume` and
 `agent relaunch` are refused; to start the Agent at once, run `agent stop` first,
 which leaves those messages to their deadlines. Input from a person sent
-meanwhile is not run and ends as `busy`. If the owner dies while the store
+meanwhile is not run and ends as `busy`. A peer message or own notice accepted
+meanwhile is held and wakes nothing by itself; `agent resume --wait-for-peer`
+takes it over. If the owner dies while the store
 still cannot be written, those messages end as stale. A failed takeover step is recorded as `sleep.handover-failed`
 with the step's name in `disposition`. A failure while the waiting messages are
 then handed over to the ordinary release, or while that release is started, gets

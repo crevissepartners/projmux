@@ -21,18 +21,24 @@ func TestProcessWakeHandoverKeepsAClaimItMayHaveMoved(t *testing.T) {
 	if left == nil {
 		t.Fatal("the hold was addressed at once")
 	}
-	failed := false
+	writes := 0
 	f.claim.fault = func(at string) error {
-		if at != "claim-synced" || failed {
+		if at != "claim-synced" {
 			return nil
 		}
-		failed = true
-		return errors.New("directory sync failed")
+		if writes++; writes == 1 {
+			return errors.New("directory sync failed")
+		}
+		return nil
 	}
 	store.heal()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	f.claim.carryOn(ctx, f.result, left)
+	// The write that failed, and the one that syncs it again.
+	if writes != 2 {
+		t.Fatalf("the claim was written %d times", writes)
+	}
 	if got := f.record("waiting-peer").Envelope.Target.ActivationGeneration; got != f.result.Binding.Generation {
 		t.Fatalf("the hold is addressed to %s", got)
 	}
