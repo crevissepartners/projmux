@@ -664,8 +664,10 @@ questions and approvals: without it the provider is stopped and one notification
 is pushed. Codex has no such release, so there any step that keeps failing stops
 the provider and one notification is pushed. The
 message it was already given is not sent again; the others stay held until their
-deadline, and [`agent resume --wait-for-peer`](#waiting-to-resume-on-a-peer-message)
-delivers each once. When those cannot even be addressed for that claim, the
+deadline. An Agent that idle sleep put to sleep then sleeps again, and the next
+new message or operator input delivers each once, as after any failed wake. A
+claim made by `agent resume --wait-for-peer` ends, and the
+[next such claim](#waiting-to-resume-on-a-peer-message) delivers each once. When those cannot even be addressed for that claim, the
 owner stops the provider and then keeps its own claim, trying again up to every
 30 seconds until they are addressed, their deadlines pass, `agent stop` or
 `delete` is asked, or the owner ends. Until then `agent resume` and

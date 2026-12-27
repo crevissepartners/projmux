@@ -357,7 +357,8 @@ func (a *processAsleep) claim(ctx context.Context, parked map[string]bool) (*def
 // sleepAgain replaces the claim whose wake failed by one that waits on the
 // generation the wake left. What was held when that wake began is delivered
 // with the next one but starts none, so nothing repeats a wake by itself. A nil
-// claim leaves the Agent offline: a stop was asked, or no claim can be made.
+// claim leaves the Agent offline: a stop was asked, the claim failed before it
+// woke anything, or no claim can be made.
 func (a *processAsleep) sleepAgain(ctx context.Context, claim *deferredProcessClaim, result processAgentResumeResult) (*deferredProcessClaim, error) {
 	agents, uid := a.sleeper.agents, a.binding.Agent
 	stopped := result.owner.stopRecorder.stopAsked() || claim.stopAsked(metadataProcessBinding(result.Binding))
@@ -366,6 +367,11 @@ func (a *processAsleep) sleepAgain(ctx context.Context, claim *deferredProcessCl
 	})
 	if stopped || !ok {
 		return nil, claim.Close()
+	}
+	// Without a wake that began, sleeping again would park messages that never
+	// had one, or fail the same way at once.
+	if !claim.woke {
+		return nil, a.failed(errors.Join(errors.New("the waiting claim ended before a wake began"), claim.Close()))
 	}
 	// A sender that meets no claim waits for this lock and then finds the next.
 	unlock, err := locker.LockTargetDispatchContext(ctx, uid, agentMessageReleaseLockWait)

@@ -1564,8 +1564,29 @@ func TestDeferredSupervisorSpawnFailureActualCLI(t *testing.T) {
 	if err = os.Rename(moved, f.binary); err != nil {
 		t.Fatal(err)
 	}
-	deferredCLIStatus(t, ctx, f, "deferred-spawn-failure", "failed")
+	receipt := deferredCLIStatus(t, ctx, f, "deferred-spawn-failure", "held")
+	if reason := receipt["delivery"].(map[string]any)["reason"]; reason != deferredHoldReason {
+		t.Fatalf("reason %v: %v", reason, receipt)
+	}
 	awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+	next := startDeferredCLIClaim(t, ctx, f, first.ref)
+	deferredCLIStatus(t, ctx, f, "deferred-spawn-failure", "delivered")
+	next.finish(t)
+	given, err := os.ReadFile(f.trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another Agent's message also names its ref in the reply instruction, so
+	// frames are counted.
+	frames := 0
+	for line := range bytes.SplitSeq(given, []byte("\n")) {
+		if bytes.Contains(line, []byte("deferred-spawn-failure")) {
+			frames++
+		}
+	}
+	if frames != 1 {
+		t.Fatalf("the message was given %d times: %s", frames, given)
+	}
 	source.shutdown(t)
 }
 

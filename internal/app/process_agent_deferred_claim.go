@@ -36,7 +36,8 @@ type deferredProcessClaim struct {
 	// parked names what was held when an earlier wake of this sleep failed. It
 	// is delivered with the next wake but starts none.
 	parked map[string]bool
-	// tried names what was held when the last wake began.
+	// woke is set once a wake began, and tried names what was held then.
+	woke  bool
 	tried map[string]bool
 	// carryWait is how long an owner waits before it first tries again to
 	// address the holds of a stopped wake; zero is the product's wait. Only a

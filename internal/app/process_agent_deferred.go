@@ -110,7 +110,12 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 			if result, handled, err := claim.resumeDeferredInput(ctx); handled || err != nil {
 				return result, err
 			}
-			return claim.Resume(ctx, processResumeFirstFrame{Kind: "peer", Text: text})
+			result, err := claim.Resume(ctx, processResumeFirstFrame{Kind: "peer", Text: text})
+			// The oldest one ended since it was chosen: nothing was tried, and the
+			// next round chooses again.
+			if !errors.Is(err, errOldestHeldChanged) {
+				return result, err
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -119,6 +124,10 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 		}
 	}
 }
+
+// errOldestHeldChanged refuses a peer frame that is not, or no longer, the
+// oldest message the claim holds.
+var errOldestHeldChanged = fmt.Errorf("%s: %w: peer frame is not the oldest claimed deferred envelope", processResumeRefused, processhost.ErrResumeRefused)
 
 // Resume is the in-process operator path. Its first frame stays a user frame;
 // queued peers follow through their ordinary provider delivery adapter.
@@ -145,7 +154,7 @@ func (claim *deferredProcessClaim) Resume(ctx context.Context, frame processResu
 			}
 			return claim.resume(ctx, frame, &record)
 		}
-		return processAgentResumeResult{}, fmt.Errorf("%s: %w: peer frame is not the oldest claimed deferred envelope", processResumeRefused, processhost.ErrResumeRefused)
+		return processAgentResumeResult{}, errOldestHeldChanged
 	}
 	return claim.resume(ctx, frame, nil)
 }
@@ -190,7 +199,7 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 		return processAgentResumeResult{}, err
 	}
 	c := claim.command
-	claim.tried = claim.heldRefs()
+	claim.woke, claim.tried = true, claim.heldRefs()
 	if first != nil {
 		text, err := deferredPeerText(*first)
 		if err != nil {
@@ -198,6 +207,9 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 		}
 		frame = processResumeFirstFrame{Kind: "peer", Text: text}
 		if err = claim.markInflight(first.Envelope.MessageRef); err != nil {
+			if !claim.stopAsked(claim.record.Binding) {
+				claim.pushWakeFailureNotice()
+			}
 			return processAgentResumeResult{}, err
 		}
 	}
