@@ -263,6 +263,25 @@ func (s *Store) repairPrivateDirs() {
 	bestEffortPrivateDir(logsDir)
 }
 
+// DecodeRecord decodes one journal line and admits it only when the closed
+// shape of its event family does. Every journal reader shares it, so a reader
+// keeps no vocabulary of its own.
+func DecodeRecord(line []byte, home string, policy *MutationLockPolicy) (Event, error) {
+	var event Event
+	if err := json.Unmarshal(line, &event); err != nil {
+		return Event{}, err
+	}
+	if event.Event == mutationLockSummaryEvent || event.Event == mutationLockWaitEvent {
+		// This content-free family also refuses unknown on-disk fields.
+		decoder := json.NewDecoder(bytes.NewReader(line))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&event); err != nil {
+			return Event{}, err
+		}
+	}
+	return sanitizeEvent(event, home, policy)
+}
+
 func decodeCompleteRecords(reader io.Reader, home string, policies ...*MutationLockPolicy) ReadResult {
 	var policy *MutationLockPolicy
 	if len(policies) > 0 {
@@ -274,22 +293,12 @@ func decodeCompleteRecords(reader io.Reader, home string, policies ...*MutationL
 		line, err := buffered.ReadBytes('\n')
 		if len(line) > 0 && line[len(line)-1] == '\n' {
 			line = bytes.TrimSpace(line)
-			var event Event
-			decodeErr := json.Unmarshal(line, &event)
-			if decodeErr == nil && (event.Event == mutationLockSummaryEvent || event.Event == mutationLockWaitEvent) {
-				// This content-free family also refuses unknown on-disk fields.
-				decoder := json.NewDecoder(bytes.NewReader(line))
-				decoder.DisallowUnknownFields()
-				decodeErr = decoder.Decode(&event)
-			}
-			if len(line) > 0 && decodeErr == nil {
-				if safe, validationErr := sanitizeEvent(event, home, policy); validationErr == nil {
+			if len(line) > 0 {
+				if safe, decodeErr := DecodeRecord(line, home, policy); decodeErr == nil {
 					result.Events = append(result.Events, safe)
 				} else {
 					result.Malformed++
 				}
-			} else if len(line) > 0 {
-				result.Malformed++
 			}
 		} else if len(line) > 0 {
 			result.Truncated = true

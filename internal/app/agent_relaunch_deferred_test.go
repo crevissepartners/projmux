@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +24,6 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/profile"
 	"github.com/crevissepartners/projmux/internal/core/selector"
-	"github.com/crevissepartners/projmux/internal/diagnostics"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
@@ -1558,7 +1556,7 @@ func logClaudeFailureBuffer(t *testing.T, phase string, data []byte) {
 	t.Logf("claude failure buffer phase=%s bytes=%d sha256=%x class=%s", phase, len(data), sha256.Sum256(data), class)
 }
 
-func logClaudeFailureRegistration(t *testing.T, path string, before os.FileInfo, agent, pane string, primaryAt, cleanupAt time.Time) {
+func logClaudeFailureRegistration(t testing.TB, path string, before os.FileInfo, agent, pane string, primaryAt, cleanupAt time.Time) {
 	t.Helper()
 	closed := func() {
 		t.Log("claude registration evidence state=closed-unconfirmed actor-pid=unproven best-effort=true")
@@ -1581,136 +1579,28 @@ func logClaudeFailureRegistration(t *testing.T, path string, before os.FileInfo,
 		closed()
 		return
 	}
-	if len(data) != 0 && data[len(data)-1] != '\n' {
-		closed()
-		return
-	}
-	// Closed recorder source/reason pairs, including refusals. No event text
-	// or unknown field value can become diagnostic output.
-	allowed := map[string]bool{
-		"hook:hook-arguments-present":         true,
-		"hook:registry-path-invalid":          true,
-		"hook:registry-unreadable":            true,
-		"helper:registry-unreadable":          true,
-		"hook:hook-input-unreadable":          true,
-		"hook:payload-not-session-start":      true,
-		"hook:pane-binding-mismatch":          true,
-		"hook:agent-mismatch":                 true,
-		"hook:provider-process-mismatch":      true,
-		"hook:messaging-credential-invalid":   true,
-		"hook:session-id-embeds-credential":   true,
-		"hook:messaging-socket-unavailable":   true,
-		"helper:messaging-socket-unavailable": true,
-		"hook:nonce-unavailable":              true,
-		"hook:authority-invalid":              true,
-		"helper:authority-invalid":            true,
-		"hook:hook-identity-unavailable":      true,
-		"hook:reply-tool-policy-unavailable":  true,
-		"hook:helper-executable-unavailable":  true,
-		"hook:helper-bootstrap-unavailable":   true,
-		"hook:helper-ack-pipe-unavailable":    true,
-		"hook:helper-start-failed":            true,
-		"hook:helper-admission-unconfirmed":   true,
-		"helper:helper-arguments-invalid":     true,
-		"helper:helper-ack-missing":           true,
-		"helper:helper-ack-not-pipe":          true,
-		"helper:helper-input-unreadable":      true,
-		"helper:producer-mismatch":            true,
-		"helper:bootstrap-invalid":            true,
-		"helper:helper-identity-unavailable":  true,
-		"helper:lease-unavailable":            true,
-		"helper:coordination-unavailable":     true,
-		"helper:lease-owner-unavailable":      true,
-		"helper:provider-process-gone":        true,
-		"helper:claim-refused-activation":     true,
-		"helper:claim-refused-competing":      true,
-		"helper:claim-refused-newer":          true,
-		"helper:lock-timeout":                 true,
-		"helper:lock-acquire-failed":          true,
-		"helper:registry-degraded":            true,
-		"helper:registry-write-failed":        true,
-		"helper:route-mismatch":               true,
-		"helper:dialogue-broker-unavailable":  true,
-		"helper:reply-tool-gate-unavailable":  true,
-		"helper:stale-before-ack":             true,
-		"helper:ready":                        true,
-		"helper:ended-context-done":           true,
-		"helper:ended-not-current":            true,
-		"helper:ended-accept-failed":          true,
-	}
 	type observation struct {
-		at                        time.Time
-		source, code, result, run string
+		at                               time.Time
+		source, code, proof, result, run string
 	}
 	var observations []observation
-	count := 0
-	for line := range bytes.SplitSeq(bytes.TrimSuffix(data, []byte("\n")), []byte("\n")) {
-		if len(data) == 0 {
-			break
-		}
-		// Validate complete objects and reject duplicate/null fields before
-		// decoding typed values. Parser errors and original values stay private.
-		keys := map[string]bool{}
-		fields := json.NewDecoder(bytes.NewReader(line))
-		opening, err := fields.Token()
-		if err != nil || opening != json.Delim('{') {
-			closed()
-			return
-		}
-		for fields.More() {
-			key, err := fields.Token()
-			name, named := key.(string)
-			var value json.RawMessage
-			if err != nil || !named || keys[name] || fields.Decode(&value) != nil || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-				closed()
-				return
-			}
-			keys[name] = true
-		}
-		ending, err := fields.Token()
-		if err != nil || ending != json.Delim('}') || fields.Decode(new(any)) != io.EOF {
-			closed()
-			return
-		}
-		var event diagnostics.Event
-		decoder := json.NewDecoder(bytes.NewReader(line))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&event) != nil || decoder.Decode(new(any)) != io.EOF {
-			closed()
-			return
-		}
-		count++
+	events, skipped := claudeEvidenceRecords(data)
+	for _, event := range events {
 		if event.Event != "agent.claude.registration" || event.AgentUID != agent || event.PaneUID != pane {
 			continue
 		}
-		for key := range keys {
-			switch key {
-			case "at", "level", "component", "event", "result", "duration_ms", "run_id", "version", "mux_backend", "source", "code", "agent_uid", "pane_uid", "kind":
-			default:
-				closed()
-				return
-			}
+		at, _ := time.Parse(time.RFC3339Nano, event.At) // The decoder admitted it.
+		proof := event.Classification
+		if proof == "" {
+			proof = "absent"
 		}
-		for _, key := range []string{"at", "level", "component", "event", "result", "duration_ms", "run_id", "version", "mux_backend", "source", "code", "agent_uid", "pane_uid"} {
-			if !keys[key] {
-				closed()
-				return
-			}
-		}
-		reason, prefix := strings.CutPrefix(event.Code, "claude.registration.")
-		at, err := time.Parse(time.RFC3339Nano, event.At)
-		refused := diagnostics.ClaudeRegistrationReason(reason).Refusal()
-		shape := event.Level == "info" && event.Result == "success" && event.Kind == ""
-		if refused {
-			shape = event.Level == "error" && event.Result == "error" && event.Kind == "runtime"
-		}
-		if !prefix || !allowed[event.Source+":"+reason] || err != nil || !shape || event.Component != "agent" || event.DurationMS < 0 || event.Command != "" || event.Subcommand != "" || event.Message != "" {
-			closed()
-			return
-		}
-		observations = append(observations, observation{at, event.Source, event.Code, event.Result, fmt.Sprintf("%x", sha256.Sum256([]byte(event.RunID)))})
+		observations = append(observations, observation{at, event.Source, event.Code, proof, event.Result, fmt.Sprintf("%x", sha256.Sum256([]byte(event.RunID)))})
 	}
-	t.Logf("claude registration evidence state=complete records=%d matched=%d actor-pid=unproven best-effort=true primary-at=%s cleanup-at=%s", count, len(observations), primaryAt.UTC().Format(time.RFC3339Nano), cleanupAt.UTC().Format(time.RFC3339Nano))
+	state := "complete"
+	if len(skipped) != 0 {
+		state = "partial"
+	}
+	t.Logf("claude registration evidence state=%s records=%d matched=%d skipped=%v actor-pid=unproven best-effort=true primary-at=%s cleanup-at=%s", state, len(events), len(observations), skipped, primaryAt.UTC().Format(time.RFC3339Nano), cleanupAt.UTC().Format(time.RFC3339Nano))
 	for _, event := range observations {
 		phase := "before-primary"
 		if !event.at.Before(primaryAt) {
@@ -1719,7 +1609,7 @@ func logClaudeFailureRegistration(t *testing.T, path string, before os.FileInfo,
 		if !cleanupAt.IsZero() && !event.at.Before(cleanupAt) {
 			phase = "cleanup-or-later"
 		}
-		t.Logf("claude registration evidence at=%s source=%s code=%s result=%s run-sha256=%s phase=%s", event.at.UTC().Format(time.RFC3339Nano), event.source, event.code, event.result, event.run, phase)
+		t.Logf("claude registration evidence at=%s source=%s code=%s proof=%s result=%s run-sha256=%s phase=%s", event.at.UTC().Format(time.RFC3339Nano), event.source, event.code, event.proof, event.result, event.run, phase)
 	}
 }
 
