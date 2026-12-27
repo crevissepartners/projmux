@@ -260,9 +260,6 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 func (claim *deferredProcessClaim) handover(ctx context.Context, first *messagestore.Record, result processAgentResumeResult) (processAgentResumeResult, error) {
 	c := claim.command
 	keep := claim.record.Provider == aiModeClaude
-	// Until the holds are addressed to the woken generation, a Codex claim file
-	// is the only proof of where they belong.
-	claim.uncarried = !keep
 	attempt := func(step string, run func() error) error {
 		return retryHandover(ctx, func() error {
 			if err := claim.faultAt(step); err != nil {
@@ -275,11 +272,17 @@ func (claim *deferredProcessClaim) handover(ctx context.Context, first *messages
 		claim.reportHandover(result, step)
 		// Before the stop, so that nothing still addressed to the retired
 		// generation is judged against the stopped one.
+		var left *carryLeft
 		if !keep && ctx.Err() == nil {
-			claim.carry(ctx, result)
+			left = claim.carry(ctx, result)
 			claim.pushWakeFailureNotice()
 		}
-		return result.fail(fmt.Errorf("resume handover %s: %w", step, cause))
+		err := result.fail(fmt.Errorf("resume handover %s: %w", step, cause))
+		// The provider is stopped; only then does the claim wait to write.
+		if left != nil {
+			claim.carryOn(ctx, result, left)
+		}
+		return err
 	}
 	// Persist delivery before clearing its crash witness, so no new claimant can
 	// duplicate it.
@@ -340,9 +343,7 @@ func (claim *deferredProcessClaim) handover(ctx context.Context, first *messages
 	if undelivered {
 		// A release would find the delivered frame still held and send it again.
 		claim.handOver(ctx, result)
-	} else if err := claim.drainRetrying(ctx, result); err == nil {
-		claim.uncarried = false
-	} else if err != ctx.Err() {
+	} else if err := claim.drainRetrying(ctx, result); err != nil && err != ctx.Err() {
 		step := "held-release"
 		var failed *handoverFailure
 		if errors.As(err, &failed) {
@@ -413,48 +414,132 @@ func (claim *deferredProcessClaim) drainRetrying(ctx context.Context, result pro
 	}
 }
 
+// carryLeft is what a stopped wake could not address yet: the holds of the
+// retired route from, to be addressed to the woken route to, and the latest
+// deadline among them when they could last be listed.
+type carryLeft struct {
+	from, to coremessage.Route
+	until    time.Time
+}
+
 // carry addresses what a Codex claim still holds to the woken generation, which
 // is about to stop: the next claim looks there. The frame that was being sent is
-// ended or stays inflight, and either way is not offered again. What cannot be
-// written leaves the claim uncarried, so its file proves to the next claim whose
-// conversation the holds belong to.
-func (claim *deferredProcessClaim) carry(ctx context.Context, result processAgentResumeResult) {
-	var skip string
+// ended or stays inflight, and either way is not offered again. It returns what
+// is left when that cannot be written, and nil otherwise.
+func (claim *deferredProcessClaim) carry(ctx context.Context, result processAgentResumeResult) *carryLeft {
+	left := &carryLeft{from: deferredMessageRoute(claim.record)}
+	left.to = left.from
+	left.to.ActivationGeneration = result.Binding.Generation
+	// The settlement comes first: a late record must not be held while it is
+	// unknown which one was being sent.
 	if retryHandover(ctx, func() (err error) {
-		skip, err = claim.settleInflight()
+		_, err = claim.settleInflight()
 		return err
-	}) != nil {
-		return
+	}) == nil {
+		// A late record that cannot be held does not keep the held ones behind.
+		_ = retryHandover(ctx, func() error { return claim.holdLate(agentMessageReleaseLockWait) })
 	}
-	// A late record that cannot be held does not keep the held ones behind.
-	_ = retryHandover(ctx, func() error { return claim.holdLate(agentMessageReleaseLockWait) })
+	if retryHandover(ctx, func() error { return claim.address(left) }) == nil {
+		return nil
+	}
+	return left
+}
+
+// address writes the woken route on every live hold of the retired one. One
+// record that cannot be written does not keep the others behind.
+func (claim *deferredProcessClaim) address(left *carryLeft) error {
 	store, ok := claim.command.messageStore.(interface {
 		ReaddressDeferred(string, coremessage.Route, coremessage.Route, string, time.Time) (messagestore.Record, error)
 	})
 	if !ok {
-		return
+		return errors.New("process-host-unavailable: deferred release store unavailable")
 	}
-	old := deferredMessageRoute(claim.record)
-	next := old
-	next.ActivationGeneration = result.Binding.Generation
-	err := retryHandover(ctx, func() error {
-		held, err := claim.held()
-		if err != nil {
-			return err
+	skip, err := claim.settleInflight()
+	if err != nil {
+		return err
+	}
+	held, err := claim.held()
+	if err != nil {
+		return err
+	}
+	var failed []error
+	var until time.Time
+	for _, record := range held {
+		if record.Envelope.MessageRef == skip || record.Envelope.Target != left.from || !record.Envelope.Deadline.After(claim.command.messageClock()) {
+			continue
 		}
-		// One record that cannot be written does not keep the others behind.
-		var failed []error
-		for _, record := range held {
-			if record.Envelope.MessageRef == skip || record.Envelope.Target != old || !record.Envelope.Deadline.After(claim.command.messageClock()) {
-				continue
-			}
-			if _, err = store.ReaddressDeferred(record.Envelope.MessageRef, old, next, deferredHoldReason, claim.command.messageClock()); err != nil {
-				failed = append(failed, err)
+		if _, err = store.ReaddressDeferred(record.Envelope.MessageRef, left.from, left.to, deferredHoldReason, claim.command.messageClock()); err != nil {
+			failed = append(failed, err)
+			if record.Envelope.Deadline.After(until) {
+				until = record.Envelope.Deadline
 			}
 		}
-		return errors.Join(failed...)
-	})
-	claim.uncarried = err != nil
+	}
+	if !until.IsZero() {
+		left.until = until
+	}
+	return errors.Join(failed...)
+}
+
+// carryFirstWait and carryMaxWait pace the tries of a stopped wake.
+const (
+	carryFirstWait = time.Second
+	carryMaxWait   = 30 * time.Second
+)
+
+// carryOn keeps the claim of a stopped Codex wake while its holds cannot be
+// addressed. Only this owner knows that both generations ran one conversation,
+// so it stays the live claimant, which no other claim or resume can replace
+// without ending it, and moves to the woken generation, where stop and delete
+// find it. It ends when everything is addressed, nothing left can still be
+// delivered, a stop is asked, or the owner ends.
+func (claim *deferredProcessClaim) carryOn(ctx context.Context, result processAgentResumeResult, left *carryLeft) {
+	wait := claim.carryWait
+	if wait <= 0 {
+		wait = carryFirstWait
+	}
+	for ctx.Err() == nil {
+		ended, err := claim.claimWoken(result)
+		if ended || (err == nil && claim.address(left) == nil) {
+			return
+		}
+		if !left.until.IsZero() && !left.until.After(claim.command.messageClock()) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, carryMaxWait)
+	}
+}
+
+// claimWoken writes the woken generation into the claim file. ended reports
+// that the claim is another claimant's or that a stop was asked of it.
+func (claim *deferredProcessClaim) claimWoken(result processAgentResumeResult) (ended bool, err error) {
+	unlock, err := lockDeferredClaim(claim.path)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	record, err := readDeferredClaim(claim.path)
+	if err != nil {
+		return false, err
+	}
+	if !deferredClaimIdentityEqual(record, claim.record) || record.StopRequested {
+		return true, nil
+	}
+	woken := metadataProcessBinding(result.Binding)
+	if record.Binding == woken {
+		return false, nil
+	}
+	record.Binding = woken
+	if err = writeDeferredClaim(claim.path, record); err != nil {
+		return false, err
+	}
+	claim.record.Binding = woken
+	return false, nil
 }
 
 // handoverFailure names the release step a failure came from.

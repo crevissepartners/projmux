@@ -11,7 +11,6 @@ import (
 
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
-	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
@@ -34,9 +33,10 @@ type deferredProcessClaim struct {
 	// slept marks, in memory only, a claim an idle owner put itself to sleep
 	// behind: it also holds late records of its retired route.
 	slept bool
-	// uncarried marks a woken Codex claim whose holds may still name its retired
-	// generation: its file stays for the next claim to address them.
-	uncarried bool
+	// carryWait is how long an owner waits before it first tries again to
+	// address the holds of a stopped wake; zero is the product's wait. Only a
+	// test shortens it.
+	carryWait time.Duration
 	// fault fails one handover step in a test; it is nil in the product.
 	fault func(step string) error
 }
@@ -162,10 +162,6 @@ func (c *agentCommand) claimDeferredProcessAgentWithRefusal(ctx context.Context,
 		return nil, err
 	}
 	claim := &deferredProcessClaim{command: c, options: options, path: path, launchDigest: deferredLaunchDigest(prepared), record: deferredClaimRecord{Version: 1, Agent: candidate.Agent.Metadata.UID, Binding: candidate.Record.Binding, Provider: candidate.Record.Provider, Session: candidate.Record.SessionID, Thread: candidate.Record.ThreadID, Process: identity, Nonce: nonce, Detached: processOwnerMode(ctx) == processHostOwnerDetached}}
-	// Before the old claim file, the proof, is replaced.
-	if err = c.adoptDeferred(old, claim.record); err != nil {
-		return nil, err
-	}
 	if err = writeDeferredClaim(path, claim.record); err != nil {
 		return nil, err
 	}
@@ -173,37 +169,6 @@ func (c *agentCommand) claimDeferredProcessAgentWithRefusal(ctx context.Context,
 		return nil, errors.Join(err, removeDeferredState(path))
 	}
 	return claim, nil
-}
-
-// adoptDeferred addresses to a new claim what an ended claim of the same Codex
-// conversation still holds for its retired generation: a takeover that could
-// not address it left that claim file behind. A held message was never handed
-// to a provider, so it is still sent only once.
-func (c *agentCommand) adoptDeferred(old, next deferredClaimRecord) error {
-	if old.Nonce == "" || old.Provider != aiModeCodex || next.Provider != old.Provider || old.Agent != next.Agent || old.Thread == "" || old.Thread != next.Thread || old.Binding.PaneUID != next.Binding.PaneUID || old.Binding.Generation == next.Binding.Generation {
-		return nil
-	}
-	store, ok := c.messageStore.(interface {
-		DeferredFor(string, string) ([]messagestore.Record, error)
-		ReaddressDeferred(string, coremessage.Route, coremessage.Route, string, time.Time) (messagestore.Record, error)
-	})
-	if !ok {
-		return errors.New("process-host-unavailable: deferred message store unavailable")
-	}
-	held, err := store.DeferredFor(next.Agent, deferredHoldReason)
-	if err != nil {
-		return err
-	}
-	from, to := deferredMessageRoute(old), deferredMessageRoute(next)
-	for _, record := range held {
-		if record.Envelope.Target != from || record.HandoffObserved || record.Delivery.OutcomeUnknown || !record.Envelope.Deadline.After(c.messageClock()) {
-			continue
-		}
-		if _, err = store.ReaddressDeferred(record.Envelope.MessageRef, from, to, deferredHoldReason, c.messageClock()); err != nil {
-			return errors.Join(deferredRefused("an earlier message cannot be addressed to this claim yet; retry shortly"), err)
-		}
-	}
-	return nil
 }
 
 func (claim *deferredProcessClaim) Close() error {
@@ -225,9 +190,6 @@ func (claim *deferredProcessClaim) Close() error {
 	}
 	if err = claim.command.closeDeferredInput(claim.record); err != nil {
 		return err
-	}
-	if claim.uncarried {
-		return nil
 	}
 	return os.Remove(claim.path)
 }

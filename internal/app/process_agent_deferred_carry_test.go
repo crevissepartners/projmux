@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,12 +18,23 @@ import (
 // stuckStore fails the address write of chosen messages and a number of lists.
 type stuckStore struct {
 	*messagestore.Store
+	mu                sync.Mutex
 	stuck             map[string]bool
 	failLists, listed int
 }
 
+// heal lets every record be written again.
+func (s *stuckStore) heal() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stuck = nil
+}
+
 func (s *stuckStore) ReaddressDeferred(ref string, old, next coremessage.Route, reason string, now time.Time) (messagestore.Record, error) {
-	if s.stuck[ref] {
+	s.mu.Lock()
+	stuck := s.stuck[ref]
+	s.mu.Unlock()
+	if stuck {
 		return messagestore.Record{}, messagestore.ErrBusy
 	}
 	return s.Store.ReaddressDeferred(ref, old, next, reason, now)
@@ -100,69 +113,133 @@ func (f *handoverFixture) nextClaim() (*deferredProcessClaim, error) {
 	return next, err
 }
 
-// What a stopped Codex wake could not address is addressed by the next claim of
-// the same conversation, so it is sent there once instead of ending as stale.
-func TestProcessWakeHandoverKeepsWhatCodexCouldNotAddressForTheNextClaim(t *testing.T) {
-	for name, stuck := range map[string][]string{"one": {"waiting-peer"}, "all": {"waiting-peer", "later-peer"}} {
-		t.Run(name, func(t *testing.T) {
-			f := newHandoverFixture(t, aiModeCodex)
-			f.woken()
-			f.later()
-			store := &stuckStore{Store: f.store, stuck: map[string]bool{}}
-			for _, ref := range stuck {
-				store.stuck[ref] = true
-			}
-			f.c.messageStore = store
-			f.failAt("synchronization", errors.New("attention store is broken"))
-			if err := f.handover(); err == nil {
-				t.Fatal("the provider was not stopped")
-			}
-			// One message that cannot be written does not keep the others behind.
-			if !store.stuck["later-peer"] && f.record("later-peer").Envelope.Target.ActivationGeneration != f.result.Binding.Generation {
-				t.Fatal("the later peer was left behind:", f.record("later-peer").Envelope.Target)
-			}
-			f.recordRun(f.result.Binding.Generation, "thread")
-
-			// A claim that still cannot write is refused, and loses nothing.
-			if _, err := f.nextClaim(); err == nil {
-				t.Fatal("claimed with a message it could not address")
-			}
-			store.stuck = nil
-			next, err := f.nextClaim()
-			if err != nil {
-				t.Fatal(err)
-			}
-			route := deferredMessageRoute(next.record)
-			for _, ref := range []string{"waiting-peer", "later-peer"} {
-				record := f.record(ref)
-				if record.Delivery.State != coremessage.StateHeld || record.Envelope.Target != route || record.Envelope.Source != route {
-					t.Fatalf("%s: %+v target %+v", ref, record.Delivery, record.Envelope.Target)
-				}
-			}
-			if first := f.record("first-peer"); !first.Delivery.State.Terminal() || first.Envelope.Target == route {
-				t.Fatalf("the frame the provider was given can be sent again: %+v", first.Delivery)
-			}
-		})
+// carrying starts a takeover that fails to synchronize while the two waiting
+// peers cannot be addressed, and returns once its owner waits to try again,
+// with the claim moved to the woken generation.
+func (f *handoverFixture) carrying(ctx context.Context) (*stuckStore, chan error) {
+	f.t.Helper()
+	f.woken()
+	f.later()
+	store := &stuckStore{Store: f.store, stuck: map[string]bool{"waiting-peer": true, "later-peer": true}}
+	f.c.messageStore = store
+	f.claim.carryWait = 10 * time.Millisecond
+	f.recordRun(f.result.Binding.Generation, "thread")
+	f.failAt("synchronization", errors.New("attention store is broken"))
+	first, result := f.first, f.result
+	result.Handle = nil
+	done := make(chan error, 1)
+	path, generation := f.claim.path, result.Binding.Generation
+	go func() {
+		_, err := f.claim.handover(ctx, &first, result)
+		done <- err
+	}()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		record, err := readDeferredClaim(path)
+		if err == nil && record.Binding.Generation == generation {
+			return store, done
+		}
+		select {
+		case err := <-done:
+			f.t.Fatal("the owner gave up:", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatal("the claim never moved to the woken generation")
+		}
 	}
 }
 
-// Another conversation is never given what an earlier one was waiting for.
-func TestProcessNextClaimOfAnotherThreadLeavesEarlierPeers(t *testing.T) {
-	f := newHandoverFixture(t, aiModeCodex)
-	f.woken()
-	f.c.messageStore = &stuckStore{Store: f.store, stuck: map[string]bool{"waiting-peer": true}}
-	f.failAt("synchronization", errors.New("attention store is broken"))
-	if err := f.handover(); err == nil {
-		t.Fatal("the provider was not stopped")
+func (f *handoverFixture) ended(done chan error) {
+	f.t.Helper()
+	select {
+	case err := <-done:
+		if err == nil {
+			f.t.Fatal("the provider was not stopped")
+		}
+	case <-time.After(20 * time.Second):
+		f.t.Fatal("the owner still waits")
 	}
-	f.c.messageStore = f.store
-	before := f.record("waiting-peer").Envelope.Target
-	f.recordRun(f.result.Binding.Generation, "another-thread")
-	if _, err := f.nextClaim(); err != nil {
+}
+
+// What a stopped Codex wake could not address at once is addressed by its owner
+// when the store recovers, so the next claim sends it once.
+func TestProcessWakeHandoverAddressesWhatCodexHeldOnceTheStoreRecovers(t *testing.T) {
+	f := newHandoverFixture(t, aiModeCodex)
+	store, done := f.carrying(context.Background())
+	// The owner stays the claimant: nobody else judges the old address, and
+	// stop and delete find a claim of the recorded generation.
+	if _, err := f.c.claimDeferredProcessAgent(context.Background(), f.claim.options); err == nil {
+		t.Fatal("claimed beside the waiting owner")
+	}
+	registry, err := f.c.loadRegistry()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := f.record("waiting-peer").Envelope.Target; got != before {
-		t.Fatal("addressed to another conversation:", got)
+	record, err := readDeferredClaim(f.claim.path)
+	if err != nil || !deferredClaimMatches(record, registry, record.Agent) {
+		t.Fatal("stop and delete would refuse the claim:", record, err)
+	}
+	store.heal()
+	f.ended(done)
+	next, err := f.nextClaim()
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := deferredMessageRoute(next.record)
+	for _, ref := range []string{"waiting-peer", "later-peer"} {
+		record := f.record(ref)
+		if record.Delivery.State != coremessage.StateHeld || record.Envelope.Target != route || record.Envelope.Source != route {
+			t.Fatalf("%s: %+v target %+v", ref, record.Delivery, record.Envelope.Target)
+		}
+	}
+	if first := f.record("first-peer"); !first.Delivery.State.Terminal() || first.Envelope.Target == route {
+		t.Fatalf("the frame the provider was given can be sent again: %+v", first.Delivery)
+	}
+}
+
+// The wait to write ends when a stop is asked, when the owner ends, and when
+// nothing left can still be delivered. The claim is then closed as usual.
+func TestProcessWakeHandoverStopsWaitingToAddress(t *testing.T) {
+	for _, how := range []string{"stop asked", "owner ends", "deadlines pass"} {
+		t.Run(how, func(t *testing.T) {
+			f := newHandoverFixture(t, aiModeCodex)
+			var later atomic.Int64
+			f.c.messageNow = func() time.Time { return time.Now().Add(time.Duration(later.Load())) }
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			_, done := f.carrying(ctx)
+			switch how {
+			case "stop asked":
+				// What stop and delete write into the claim of a detached owner.
+				unlock, err := lockDeferredClaim(f.claim.path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				record, err := readDeferredClaim(f.claim.path)
+				if err == nil {
+					record.StopRequested = true
+					err = writeDeferredClaim(f.claim.path, record)
+				}
+				unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "owner ends":
+				cancel()
+			case "deadlines pass":
+				later.Store(int64(2 * time.Hour))
+			}
+			f.ended(done)
+			if err := f.claim.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if record, err := readDeferredClaim(f.claim.path); err != nil || record.Nonce != "" {
+				t.Fatal("the claim file stayed:", record, err)
+			}
+			if record := f.record("waiting-peer"); record.Delivery.State == coremessage.StateStale {
+				t.Fatalf("waiting peer: %+v", record.Delivery)
+			}
+		})
 	}
 }
 
