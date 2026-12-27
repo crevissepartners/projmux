@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.19.5](https://github.com/crevissepartners/projmux/compare/v0.19.4...v0.19.5) (2026-12-27)
+
+
+### Features
+
+* **agent:** put an idle Codex Agent to sleep ([#1895](https://github.com/crevissepartners/projmux/issues/1895)) ([74bd67d](https://github.com/crevissepartners/projmux/commit/74bd67db0a4b31135606bbee4aebf8dbf5a29788))
+* **agent:** report what keeps a Codex Agent from sleeping ([#1890](https://github.com/crevissepartners/projmux/issues/1890)) ([d0fffb5](https://github.com/crevissepartners/projmux/commit/d0fffb57a7a08b96658733375a1628463c2936ad))
+* **agent:** take a person's input for a waiting Codex Agent ([#1891](https://github.com/crevissepartners/projmux/issues/1891)) ([80a42d8](https://github.com/crevissepartners/projmux/commit/80a42d80678641070361958809b4e921c6c6b93f))
+
+
+### Bug Fixes
+
+* **agent:** deliver messages held behind a waiting Claude Agent's first input ([#1899](https://github.com/crevissepartners/projmux/issues/1899)) ([c970220](https://github.com/crevissepartners/projmux/commit/c97022056be37cd795c64a206a6be4890b636dac))
+* **agent:** keep a Codex Agent running when it spawns an agent ([#1887](https://github.com/crevissepartners/projmux/issues/1887)) ([9a6d7b6](https://github.com/crevissepartners/projmux/commit/9a6d7b6763359023278ee5ef69262d2d5755406b))
+* **agent:** keep a lease helper connection open until its asker has looked ([#1894](https://github.com/crevissepartners/projmux/issues/1894)) ([4f2a2bb](https://github.com/crevissepartners/projmux/commit/4f2a2bb45aa4f3b02e63056778492070dd3477a7))
+* **agent:** keep a live Claude helper from reading as a different process on macOS ([#1886](https://github.com/crevissepartners/projmux/issues/1886)) ([83e91e3](https://github.com/crevissepartners/projmux/commit/83e91e3e2979b6d9855d15e6f9394c8c80c1ab4e))
+* **agent:** make an Agent offline when its process host is gone ([#1900](https://github.com/crevissepartners/projmux/issues/1900)) ([c4dac7f](https://github.com/crevissepartners/projmux/commit/c4dac7fc9ff4765b77db8e0142d793291a333b42))
+
 ## [0.19.4](https://github.com/crevissepartners/projmux/compare/v0.19.3...v0.19.4) (2026-12-26)
 
 
