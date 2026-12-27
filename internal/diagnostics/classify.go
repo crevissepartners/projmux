@@ -78,12 +78,14 @@ var commandRules = map[string]commandRule{
 	"agent-pane":      {internalOnly: true, subcommands: stringSet("launch-default", "picker", "launch-selection")},
 	"supervise":       {internalOnly: true},
 	"activation-exec": {internalOnly: true},
-	// The Claude SessionStart registration hook and its detached helper. They
-	// are named only so the helper's slow registry.lock.acquisition records
-	// carry a command; neither is state-changing, and both routes return nil,
-	// so they never write a command.outcome.
+	// The Claude SessionStart registration hook, its detached helper, and what
+	// serves and ends one that handed its sockets over. They are named only so
+	// a slow registry.lock.acquisition record carries a command, and none is
+	// state-changing.
 	"claude-endpoint-register": {internalOnly: true},
 	"claude-endpoint-helper":   {internalOnly: true},
+	"claude-endpoint-worker":   {internalOnly: true},
+	"claude-endpoint-finalize": {internalOnly: true},
 }
 
 // recordedOnlyCommandRules keeps the classes that retired routes wrote into

@@ -747,7 +747,7 @@ func shouldRunLegacyHookMigrations(args []string) bool {
 	case "internal":
 		// These authentication/lifecycle callbacks are not configuration writers.
 		// The per-activation reply-only profile invokes them with the ordinary HOME.
-		if len(args) >= 2 && (args[1] == "claude-endpoint-register" || args[1] == "claude-endpoint-helper" || (len(args) >= 4 && args[1] == "agent-hook" && args[2] == "ingest" && args[3] == "claude-hook")) {
+		if len(args) >= 2 && (args[1] == "claude-endpoint-register" || args[1] == "claude-endpoint-helper" || args[1] == claudeEndpointWorkerRoute || args[1] == claudeEndpointFinalizeRoute || (len(args) >= 4 && args[1] == "agent-hook" && args[2] == "ingest" && args[3] == "claude-hook")) {
 			return false
 		}
 		if len(args) >= 2 && (args[1] == "install-preflight" || args[1] == "install-residue" || args[1] == "claude-message-wait" || args[1] == "claude-message-reply" || args[1] == "claude-message-boundary" || args[1] == agentMessageReleaseRoute || args[1] == "agent-question-outbox" || args[1] == "claude-reply-tool" || args[1] == claudeQuestionHookRoute || args[1] == claudePermissionHookRoute || args[1] == claudeQuestionPickerRoute || args[1] == "claude-dialogue-exec" || args[1] == "claude-dialogue-observe") {

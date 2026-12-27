@@ -873,11 +873,20 @@ type processClaudeProviderPoster struct {
 	registrationGeneration string
 	native                 claudeProviderPoster
 	current                func() bool
+	// ask, when set, makes the host round trip in askClaudeProcessHost's place.
+	ask func(claudeProcessProof, claudeProcessCheck) (claudeProcessCheckResult, error)
+}
+
+func (p *processClaudeProviderPoster) request(content, phase string, outcome claudeProviderPostOutcome) claudeProcessCheck {
+	return claudeProcessCheck{Binding: p.proof.Binding, Session: p.proof.Session, Input: &claudeProcessInput{Connection: p.proof.Binding.Operation, RegistrationGeneration: p.registrationGeneration, Content: content, Phase: phase, Written: outcome.FullFrameWritten, Uncertain: outcome.Ambiguous()}}
 }
 
 func (p *processClaudeProviderPoster) exchange(content, phase string, outcome claudeProviderPostOutcome) (claudeProcessCheckResult, error) {
-	request := claudeProcessCheck{Binding: p.proof.Binding, Session: p.proof.Session, Input: &claudeProcessInput{Connection: p.proof.Binding.Operation, RegistrationGeneration: p.registrationGeneration, Content: content, Phase: phase, Written: outcome.FullFrameWritten, Uncertain: outcome.Ambiguous()}}
-	result, err := askClaudeProcessHost(p.proof, request)
+	ask := p.ask
+	if ask == nil {
+		ask = askClaudeProcessHost
+	}
+	result, err := ask(p.proof, p.request(content, phase, outcome))
 	if err != nil {
 		return claudeProcessCheckResult{}, err
 	}
