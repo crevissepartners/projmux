@@ -14,6 +14,7 @@ import (
 
 	"github.com/crevissepartners/projmux/internal/config"
 	"github.com/crevissepartners/projmux/internal/core/agentdelivery"
+	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
@@ -101,10 +102,15 @@ type claudeIdleProgramFixture struct {
 
 func newClaudeIdleProgramFixture(t *testing.T) *claudeIdleProgramFixture {
 	t.Helper()
+	return newClaudeIdleProgramFixtureFor(t, func() *processClaudeFixture { return newProcessClaudeFixture(t, nil) })
+}
+
+func newClaudeIdleProgramFixtureFor(t *testing.T, process func() *processClaudeFixture) *claudeIdleProgramFixture {
+	t.Helper()
 	if os.Getenv(claudeIdleHelperTestEnv) == "" {
 		t.Skipf("%s names no built idle helper", claudeIdleHelperTestEnv)
 	}
-	f := &claudeIdleProgramFixture{processClaudeFixture: newProcessClaudeFixture(t, nil)}
+	f := &claudeIdleProgramFixture{processClaudeFixture: process()}
 	proof := f.proof(t)
 	registry, err := f.processClaudeFixture.store.LoadDegradedReadOnly()
 	if err != nil {
@@ -152,10 +158,10 @@ func (f *claudeIdleProgramFixture) call(request claudeCoordinationRequest) (clau
 	return requestClaudeCoordination(ctx, f.path, f.route, request)
 }
 
-func (f *claudeIdleProgramFixture) message(t *testing.T, ref string) claudeCoordinationRequest {
+func (f *claudeIdleProgramFixture) message(t *testing.T, ref string, source ...coremessage.Route) claudeCoordinationRequest {
 	t.Helper()
 	envelope := dialogueForRoute(ref, f.route, time.Now().UTC())
-	envelope.BrokerEnvelope.Source = publicMessageRoute(f.route)
+	envelope.BrokerEnvelope.Source = append(source, publicMessageRoute(f.route))[0]
 	if _, _, err := f.store.PutAccepted(*envelope.BrokerEnvelope, "claude-coordination"); err != nil {
 		t.Fatal(err)
 	}
@@ -213,6 +219,12 @@ func TestClaudeIdleProgramDeliversOnceAndRests(t *testing.T) {
 	if workers := f.workers(); workers != "" {
 		t.Fatalf("a check started a worker: %s", workers)
 	}
+	// Its asker may still look its peer up, so the answered connection is held.
+	asked := servedLease{path: claudeadapter.LeaseSocket(f.path, f.route.PaneUID, f.route.Generation, f.target.Authority.RegistrationGeneration)}
+	held, next := asked.ask(t), asked.ask(t)
+	assertHeld(t, held)
+	assertHeld(t, next)
+	assertHelperClosed(t, held)
 	for i := range 3 {
 		ref := fmt.Sprintf("message-idle-program-%d", i)
 		request := f.message(t, ref)
@@ -303,6 +315,58 @@ func TestClaudeIdleProgramOutlivesItsWorker(t *testing.T) {
 		if got := f.written(next); got != 1 {
 			t.Errorf("%s: the next message was written %d times", test.frame, got)
 		}
+	}
+}
+
+// A reply whose worker ended as it stored it is not tried again: nobody knows
+// whether it was.
+func TestClaudeIdleProgramKeepsAReplyItsWorkerLost(t *testing.T) {
+	stop := filepath.Join(t.TempDir(), "stop")
+	t.Setenv(claudeIdleWorkerStopEnv, stop)
+	replier := newClaudeIdleProgramFixtureFor(t, func() *processClaudeFixture { return newProcessClaudeFixture(t, processClaudeReplyProvider) })
+	sender := newClaudeIdleProgramFixtureFor(t, func() *processClaudeFixture { return newProcessClaudeFixtureAt(t, nil, replier.path) })
+	const original = "message-idle-original"
+	request := replier.message(t, original, publicMessageRoute(sender.route))
+	if response, err := replier.call(request); err != nil || response.Delivery.State != agentdelivery.StateDelivered {
+		t.Fatalf("the original = %+v, %v", response, err)
+	}
+	replier.settle(t)
+	argv, err := json.Marshal([]string{replier.path, "uid:" + sender.binding.Agent, "--source", "uid:" + replier.binding.Agent,
+		"--reply-to", original, "--message-ref", "reply-idle", "--", "the answer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := func(turn string) string {
+		t.Helper()
+		path := filepath.Join(replier.root, "reply-result")
+		_ = os.Remove(path)
+		replier.turn(t, turn, "send-reply "+string(argv))
+		var result struct {
+			Exit   int    `json:"exit"`
+			Output string `json:"output"`
+		}
+		replier.eventually(t, "the reply to end", func() bool {
+			raw, err := os.ReadFile(path)
+			return err == nil && json.Unmarshal(raw, &result) == nil
+		})
+		replier.settle(t)
+		if result.Exit == 0 {
+			t.Fatalf("%s: the reply passed: %s", turn, result.Output)
+		}
+		return result.Output
+	}
+	if err := os.WriteFile(stop, []byte("mark"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first := reply("reply-lost")
+	if _, err := os.Lstat(stop); err == nil {
+		t.Fatalf("no worker ended at the reply: %s", first)
+	}
+	if again := reply("reply-again"); !strings.Contains(again, "broker-reply-outcome-unknown") {
+		t.Errorf("again = %s, want the unknown outcome", again)
+	}
+	if _, found, err := replier.store.Reply(original); err != nil || found {
+		t.Errorf("the reply was stored after all: found=%t err=%v", found, err)
 	}
 }
 

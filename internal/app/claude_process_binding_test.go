@@ -280,7 +280,8 @@ func newProcessClaudeFixtureWithOwnerContext(t *testing.T, command func(string, 
 	}
 	tx := processhost.Transactions{Reserve: current, Current: current, Commit: func(ctx context.Context, b processhost.Binding, session string) error { return current(ctx, b) }}
 	env := append(os.Environ(), "PMX_TEST_PROCESS_CLAUDE_CHILD=1", "PMX_TEST_PROCESS_BINARY="+binary, "PMX_TEST_PROCESS_ROOT="+root, "HOME="+root)
-	env = append(env, installClaudeIdleHelperFixture(t, root)...)
+	idleHelper := installClaudeIdleHelperFixture(t, root)
+	env = append(env, idleHelper...)
 	limits := processhost.DefaultLimits()
 	limits.Startup = 8 * time.Second
 	limits.Grace = 200 * time.Millisecond
@@ -292,6 +293,7 @@ func newProcessClaudeFixtureWithOwnerContext(t *testing.T, command func(string, 
 	if command != nil {
 		cmd = command(root, binary)
 		cmd.Env = append(cmd.Env, "PMX_TEST_PROCESS_BINARY="+binary, "PMX_TEST_PROCESS_ROOT="+root, "PMX_TEST_PROCESS_CLAUDE_CHILD=1")
+		cmd.Env = append(cmd.Env, idleHelper...)
 	}
 	ctx := ownerContext
 	if len(lifetime) > 0 {

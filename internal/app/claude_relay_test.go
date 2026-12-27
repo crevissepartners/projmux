@@ -174,6 +174,7 @@ type claudeRelayHolder struct {
 	seen     []string
 	state    string
 	marks    []string
+	took     []claudeRelayFrame
 	undo     map[string]string
 	// stop, when set, names the frame at which the worker is cut off, before
 	// that frame is answered.
@@ -221,6 +222,10 @@ func (h *claudeRelayHolder) next() claudeRelayFrame {
 	line, err := h.frames.ReadBytes('\n')
 	if err != nil || json.Unmarshal(line, &frame) != nil {
 		h.t.Fatalf("worker frame %q: %v", line, err)
+	}
+	if frame.T == "took" {
+		h.took = append(h.took, frame)
+		return h.next()
 	}
 	return frame
 }
@@ -301,6 +306,9 @@ func TestClaudeRelayWorkerDeliversOnceAcrossWorkers(t *testing.T) {
 	}
 	if want := []string{"host reserve-before-handoff", "mark", "undo", "host finish", "resp"}; !slices.Equal(first.seen, want) {
 		t.Fatalf("frames = %q, want %q", first.seen, want)
+	}
+	if len(first.took) != 1 || first.took[0].ID != 1 || first.took[0].Data != "submit:message-relayed" || first.took[0].Ref != "message-relayed" {
+		t.Fatalf("the worker took %+v", first.took)
 	}
 	if len(first.undo) != 0 {
 		t.Fatalf("a finished message kept an undo: %q", first.undo)

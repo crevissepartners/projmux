@@ -115,7 +115,8 @@ func handOverClaudeRegistration(program string, served *claudeServedRegistration
 	}
 	// An install may replace the program at any time. The one that is checked is
 	// the one that runs, so both go through this open file.
-	opened, err := os.Open(program) // #nosec G304 -- program is the fixed name beside this very executable.
+	// Opening anything but a file, which is refused next, must not wait.
+	opened, err := os.OpenFile(program, os.O_RDONLY|syscall.O_NONBLOCK, 0) // #nosec G304 -- program is the fixed name beside this very executable.
 	if err != nil {
 		return diagnostics.ClaudeRegistrationIdleHelperMissing
 	}
