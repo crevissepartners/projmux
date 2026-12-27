@@ -49,6 +49,13 @@ func (e *ProjectProcessStopFailure) Error() string { return e.message }
 func (e *ProjectProcessStopFailure) Unwrap() error { return e.Cause }
 
 type projectStopTargetsKey struct{}
+type projectStopUnrecordedKey struct{}
+
+// ObserveProjectStopUnrecorded calls observe once, after the Stops, when some
+// Agents stopped without their explicit stop mark.
+func ObserveProjectStopUnrecorded(ctx context.Context, observe func(error)) context.Context {
+	return context.WithValue(ctx, projectStopUnrecordedKey{}, observe)
+}
 
 // ObserveProjectStopTargets makes a Stop run under the returned context call
 // observe once with the Agents it is about to stop and the Registry it read
@@ -106,6 +113,7 @@ func (s ProjectProcessStopExecutor) Stop(ctx context.Context, projectUID string)
 	defer cancel()
 	failures := make([]error, len(targets))
 	confirmed := make([]bool, len(targets))
+	unrecorded := make([]error, len(targets))
 	var requests sync.WaitGroup
 	for i, target := range targets {
 		requests.Go(func() {
@@ -128,9 +136,17 @@ func (s ProjectProcessStopExecutor) Stop(ctx context.Context, projectUID string)
 				ClaimStopAdmission: func(metadata.Registry, func() error) error { return processhost.ErrStale }}
 			failures[i] = stopper.StopExplicit(bounded, reg, target.Agent, target.Pane)
 			confirmed[i] = failures[i] == nil && !stopper.ClaimReleased
+			if err := stopper.StopRequestUnrecorded; failures[i] == nil && err != nil {
+				unrecorded[i] = fmt.Errorf("uid:%s: %w", target.Agent.Metadata.UID, err)
+			}
 		})
 	}
 	requests.Wait()
+	if observe, ok := ctx.Value(projectStopUnrecordedKey{}).(func(error)); ok {
+		if err := errors.Join(unrecorded...); err != nil {
+			observe(err)
+		}
+	}
 	var stopped []receipt.ReceiptResource
 	var errs []error
 	for i, target := range targets {

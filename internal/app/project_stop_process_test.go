@@ -712,7 +712,11 @@ func TestProjectStopContextWriterDoesNotFallBack(t *testing.T) {
 	agentUID, paneUID := addProjectStopProcessFixture(t, backing)
 	store := backing.store()
 	store.updateConvergentContext = nil
-	_, err := stopProcessFixture(t, "missing-context")(context.Background(), store, "prj-alpha")
+	var stderr bytes.Buffer
+	_, err := (&projectLifecycleCommand{}).recordingProjectStop(stopProcessFixture(t, "missing-context"), &stderr)(context.Background(), store, "prj-alpha")
+	if got := stderr.String(); !strings.Contains(got, "explicit stop mark was not recorded: uid:"+agentUID) || !strings.Contains(got, "context write store is not configured") {
+		t.Fatalf("stderr = %q", got)
+	}
 	if err != nil {
 		t.Fatalf("an unwritable mark failed a finished Stop: %v", err)
 	}

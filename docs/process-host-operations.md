@@ -698,11 +698,15 @@ the first peer wakes the provider, Stop uses actual provider Wait instead.
 A claimant that was killed leaves its claim file behind. Once the kernel proves
 that exact process gone, the file protects nothing: stop, delete, resume and
 relaunch go on, and stop and delete remove it. The file is kept when it names a
-message that may have reached the provider, until the Agent is deleted.
+message that may have reached the provider, until the Agent is deleted. Nothing
+is proven, and the file still protects the Agent, when the command or the
+claimant runs in a nested PID namespace, or when a live process with the recorded
+PID differs only in its boot ID.
 
 `unregister project` also ends the detached claimants of the Agents it removed.
 It leaves a running provider and a foreground `--wait-for-peer` command alone. A
-claimant that does not end within ten seconds is reported as a warning.
+claimant not confirmed ended within ten seconds, or the earlier deadline of an SDK
+caller, is reported as a warning.
 
 An `Offline` Agent with such a claim is asleep, not stopped. The claim must be
 live, match the Registry, name the Agent's provider, hold no selected input and
@@ -920,8 +924,8 @@ record; project stop retains its existing refusal of child-free claims.
 
 The mark is written only after actual retirement/release, on the same binding.
 The Agent is stopped whether or not the mark is written: when only the mark
-cannot be recorded, the Stop still succeeds without it, and `agent stop` says so
-on stderr. A newer generation in its place is still refused as stale. Failed or stale stops, natural
+cannot be recorded, the Stop still succeeds without it, and `agent stop` and
+`stop project` say so on stderr. A newer generation in its place is still refused as stale. Failed or stale stops, natural
 exits, internal delete/relaunch cleanup, and an ineffectual stop of an already
 Offline natural exit do not add it. Repeated stops preserve an existing mark.
 Resume candidates retain it and remain eligible: explicit resume is still allowed.

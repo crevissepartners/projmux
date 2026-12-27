@@ -2359,6 +2359,9 @@ func TestDetachedProcessResumeClaimSelfNoticeOrderCLI(t *testing.T) {
 // A detached claimant that died without closing its claim owns nothing, and
 // one whose Agent left the Registry has nothing left to wait for.
 func TestDetachedClaimantGoneOrUnregisteredCLI(t *testing.T) {
+	if !localipc.SeesAllProcesses() {
+		t.Skip("an ended process proves nothing in a nested PID namespace")
+	}
 	copiedCLI(t, "PMX_TEST_CLI")
 	for _, provider := range []string{aiModeClaude, aiModeCodex} {
 		for _, action := range []string{"stop", "delete", "resume", "unregister", "sdk-unregister"} {

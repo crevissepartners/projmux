@@ -252,6 +252,10 @@ func (s *ProcessAgentStopper) stopWithin(ctx context.Context, timeout time.Durat
 				witnessed = true
 			}
 			if ProcessActivationAbsent(activation, s.identityReader()) {
+				// Success is not claimed after the deadline the caller set.
+				if deadline, ok := s.caller(admission).Deadline(); ok && !time.Now().Before(deadline) {
+					return retirementUnconfirmed(agent.Metadata.UID, pane.Metadata.UID, context.DeadlineExceeded)
+				}
 				if explicit && requested {
 					return s.markStopRequested(admission, current.Clone())
 				}

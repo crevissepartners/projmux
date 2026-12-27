@@ -65,6 +65,9 @@ func endedProcess(t *testing.T) m.ProcessIdentity {
 }
 
 func TestStopAndDeleteWithTheClaimOfADeadProcess(t *testing.T) {
+	if !localipc.SeesAllProcesses() {
+		t.Skip("an ended process proves nothing in a nested PID namespace")
+	}
 	for _, tc := range []struct {
 		name   string
 		change func(*DeferredClaimRecord)
@@ -145,6 +148,73 @@ func TestDeleteRefusesTheMismatchedClaimOfALiveProcess(t *testing.T) {
 	}
 }
 
+// A claimant that cannot be confirmed is not one that is proven gone.
+func TestStopAndDeleteKeepTheClaimOfAnUnprovenProcess(t *testing.T) {
+	self, _, err := localipc.Process(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherBoot := self
+	otherBoot.Start = "linux:00000000-0000-0000-0000-000000000000:" + startWithoutBoot(self)
+	for _, tc := range []struct {
+		name     string
+		claimant m.ProcessIdentity
+		change   func(*DeferredClaimRecord)
+	}{
+		{name: "live under another boot ID", claimant: otherBoot},
+		{name: "live under another boot ID in the foreground", claimant: otherBoot, change: func(r *DeferredClaimRecord) { r.Detached = false }},
+		{name: "in a nested PID namespace", claimant: endedProcess(t), change: func(r *DeferredClaimRecord) { r.Nested = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.claimant == otherBoot && !strings.HasPrefix(self.Start, "linux:") {
+				t.Skip("only a Linux identity holds a boot ID")
+			}
+			storage, reg, agent, pane, path := sleepingClaimStore(t, tc.claimant, tc.change)
+			before, err := ReadDeferredClaim(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := ProcessAgentStopper{RegistryPath: storage.Path(), Load: storage.LoadReadOnly}
+			if err := s.StopExplicit(context.Background(), reg, agent, pane); before.Detached && err == nil {
+				t.Fatal("an unproven claimant counted as released")
+			}
+			deleter := NewProcessAgentDeleter(storage.Path())
+			// Refused at preflight, or by the Stop of the claim it still names.
+			if target, err := deleter.Classify(reg, agent.Metadata.UID); err == nil && !target.Claim {
+				t.Fatal("delete ignored the claim of an unproven claimant")
+			}
+			if err := deleter.removeDeletedClaim(agent.Metadata.UID); err != nil {
+				t.Fatal(err)
+			}
+			if claim, err := ReadDeferredClaim(path); err != nil || claim != before {
+				t.Fatalf("claim = %+v %v", claim, err)
+			}
+		})
+	}
+}
+
+// A Wait first seen after the caller's own deadline is not a success in time.
+func TestStopRefusesAWaitSeenAfterTheCallersDeadline(t *testing.T) {
+	storage, reg, agent, pane := stopRequestedStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	stopping := false
+	s := ProcessAgentStopper{RegistryPath: storage.Path(),
+		ReadIdentity: func(int) (m.ProcessIdentity, int, error) { return m.ProcessIdentity{}, 0, localipc.ErrProcessAbsent },
+		CallStop:     func(context.Context, m.Registry, m.Agent) error { stopping = true; return nil }}
+	s.Load = func() (m.Registry, error) {
+		if stopping {
+			stopping = false
+			<-ctx.Done()
+			retireRequestedFixture(t, storage, pane)
+		}
+		return storage.LoadReadOnly()
+	}
+	if err := s.StopExplicit(ctx, reg, agent, pane); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("stop = %v", err)
+	}
+}
+
 // The provider has ended, and its owner waits for a held Registry lock longer
 // than a Stop may take before it can record that.
 func TestStopWaitsForTheOwnerToRecordAnEndedProvider(t *testing.T) {
@@ -193,13 +263,19 @@ func TestEndUnregisteredSleepers(t *testing.T) {
 		trap  string
 		claim func(*DeferredClaimRecord)
 		ended bool
+		// slow outlasts the deadline of the caller.
+		slow bool
 	}{
 		{name: "asleep", trap: `rm -f "$1"; exit 0`, ended: true},
 		{name: "ends without closing its claim", trap: `exit 1`, ended: true},
+		{name: "outlasts the deadline of the caller", trap: `sleep 5; exit 0`, slow: true},
 		{name: "foreground claim", trap: `rm -f "$1"; exit 0`, claim: func(r *DeferredClaimRecord) { r.Detached = false }},
 		{name: "claim of another generation", trap: `rm -f "$1"; exit 0`, claim: func(r *DeferredClaimRecord) { r.Binding.Generation = "other" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.trap == `exit 1` && !localipc.SeesAllProcesses() {
+				t.Skip("an ended process proves nothing in a nested PID namespace")
+			}
 			storage, reg, agent, _, path := sleepingClaimStore(t, endedProcess(t), nil)
 			guard := exec.Command("sh", "-c", `trap '`+tc.trap+`' TERM; echo up; while :; do sleep 0.05; done`, "sh", path)
 			up, err := guard.StdoutPipe()
@@ -228,7 +304,20 @@ func TestEndUnregisteredSleepers(t *testing.T) {
 			if err = WriteDeferredClaim(path, record); err != nil {
 				t.Fatal(err)
 			}
-			if err = EndUnregisteredSleepers(context.Background(), storage.Path(), reg, []string{agent.Metadata.UID, "unknown"}); err != nil {
+			ctx, cancel := context.Background(), context.CancelFunc(func() {})
+			if tc.slow {
+				ctx, cancel = context.WithTimeout(ctx, 100*time.Millisecond)
+			}
+			defer cancel()
+			started := time.Now()
+			err = EndUnregisteredSleepers(ctx, storage.Path(), reg, []string{agent.Metadata.UID, "unknown"})
+			if tc.slow {
+				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "not confirmed ended") || time.Since(started) > ProcessAgentStopTimeout/4 {
+					t.Fatalf("after %s: %v", time.Since(started), err)
+				}
+				return
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			if gone := ProcessIdentityAbsent(identity, localipc.Process); gone != tc.ended {

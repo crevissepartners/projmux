@@ -11,13 +11,18 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
+// caller is the context whose deadline the caller of the Stop set.
+func (s *ProcessAgentStopper) caller(admission context.Context) context.Context {
+	if s.RetirementContext != nil {
+		return s.RetirementContext
+	}
+	return admission
+}
+
 // afterProvider bounds the work left once the provider has ended. Cancellation
 // no longer reaches it; the deadline of the caller does.
 func (s *ProcessAgentStopper) afterProvider(admission context.Context) (context.Context, context.CancelFunc) {
-	caller := admission
-	if s.RetirementContext != nil {
-		caller = s.RetirementContext
-	}
+	caller := s.caller(admission)
 	limit := time.Now().Add(ProcessStopRecordTimeout)
 	if deadline, ok := caller.Deadline(); ok && deadline.Before(limit) {
 		limit = deadline

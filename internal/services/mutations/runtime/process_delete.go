@@ -193,8 +193,8 @@ func (d *ProcessAgentDeleter) Classify(registry coremetadata.Registry, agentUID 
 			}
 			return target, processDeleteUnobservedFailure(target, err)
 		}
-		// A claimant that is gone protects nothing: its file goes with the Agent.
-		if claim.Nonce != "" && !ProcessIdentityAbsent(claim.Process, d.identityReader()) {
+		// A claimant proven gone protects nothing: its file goes with the Agent.
+		if claim.Nonce != "" && !deferredClaimantGone(claim, d.identityReader()) {
 			if !DeferredClaimMatches(claim, registry, agentUID) || !claim.Detached {
 				return target, processDeleteEvidenceFailure(target, fmt.Errorf("expected claim binding %+v, observed %+v: %w", pane.Status.ProcessSession.Binding, claim.Binding, processhost.ErrStale))
 			}
@@ -391,7 +391,7 @@ func (d *ProcessAgentDeleter) removeDeletedClaim(uid string) error {
 	if err != nil {
 		return err
 	}
-	if claim.Nonce == "" || !ProcessIdentityAbsent(claim.Process, d.identityReader()) {
+	if !deferredClaimantGone(claim, d.identityReader()) {
 		return nil
 	}
 	return os.Remove(path)
