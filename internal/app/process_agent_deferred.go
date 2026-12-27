@@ -53,6 +53,9 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 		if result, handled, err := claim.resumeDeferredInput(ctx); handled || err != nil {
 			return result, err
 		}
+		if err := claim.faultAt("held-read"); err != nil {
+			return processAgentResumeResult{}, err
+		}
 		held, err := claim.held()
 		if err != nil {
 			return processAgentResumeResult{}, err
@@ -73,6 +76,14 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 			text, err := deferredPeerText(record)
 			if err != nil {
 				return processAgentResumeResult{}, err
+			}
+			// A person's input recorded since the read above was accepted before
+			// this message, and none can be recorded behind a held one. Claude
+			// keeps its single read.
+			if claim.record.Provider == aiModeCodex {
+				if result, handled, err := claim.resumeDeferredInput(ctx); handled || err != nil {
+					return result, err
+				}
 			}
 			return claim.Resume(ctx, processResumeFirstFrame{Kind: "peer", Text: text})
 		}
