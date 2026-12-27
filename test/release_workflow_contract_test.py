@@ -12,8 +12,8 @@ from unittest import mock
 # `unittest discover -s test` puts this directory on sys.path, so the CI
 # contract's shared real-tmux strict check is importable here.
 from ci_workflow_contract_test import (
-    assert_job_runs_real_tmux_strict,
-    real_tmux_strict_mutations,
+    SHARD_TEST_COMMAND,
+    assert_shard_runs_real_tmux_strict,
 )
 
 
@@ -210,22 +210,68 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
             self.assertNotIn(f"      - {child}", build)
         self.assertIn("      - e2e", build)
 
-    def test_release_unit_job_runs_real_tmux_tests_strict(self) -> None:
-        # The tag build reruns the unit gate, so it must hold the same bar as
-        # the CI Unit Tests job: tmux installed before a strict run under a long
-        # TMPDIR, or a missing tmux would ship a release on skipped tests.
-        workflow = (ROOT / ".github/workflows/release.yml").read_text(
-            encoding="utf-8"
+    def test_release_unit_shards_are_the_ci_unit_shards(self) -> None:
+        # One `go test ./...` runs all of internal/app under a single ten minute
+        # package limit, which it outgrew. The tag build therefore runs the same
+        # shard jobs as CI. Holding them equal also holds what the CI contract
+        # proves about them: tmux installed before a strict run under a long
+        # TMPDIR, and every shard's evidence uploaded.
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        for child in ("unit-app", "unit-rest"):
+            with self.subTest(child=child):
+                job = workflow_job(release, child)
+                assert_shard_runs_real_tmux_strict(job)
+                self.assertEqual(
+                    job.replace("    name: Release Unit / ", "    name: Unit / ").rstrip(),
+                    workflow_job(ci, child).rstrip(),
+                )
+        contracts = workflow_job(release, "unit-contracts")
+        self.assertEqual(
+            step_script(contracts, "Run non-Go test contracts"),
+            step_script(workflow_job(ci, "unit-contracts"), "Run non-Go test contracts"),
         )
-        unit = workflow_job(workflow, "unit")
-        self.assertIn("    name: Release Unit Tests\n", unit)
-        assert_job_runs_real_tmux_strict(unit)
+        self.assertNotRegex(contracts, r"(?m)^\s+(?:if|continue-on-error|env):")
+        # No job may go back to the whole suite in one package run.
+        self.assertNotRegex(release, r"make test(?:\s|$)")
+        self.assertNotIn("go test", release)
+        self.assertEqual(release.count(SHARD_TEST_COMMAND), 2)
 
-        for name, mutated in real_tmux_strict_mutations(unit).items():
-            with self.subTest(mutation=name):
-                self.assertNotEqual(mutated, unit)
-                with self.assertRaises(AssertionError):
-                    assert_job_runs_real_tmux_strict(mutated)
+    def test_release_unit_aggregate_proves_no_test_is_left_out(self) -> None:
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        aggregate = workflow_job(workflow, "unit")
+        self.assertIn("    name: Release Unit Tests\n", aggregate)
+        # Without always() a failed child skips the aggregate instead of failing it.
+        self.assertIn("    if: always()\n", aggregate)
+        self.assertNotIn("continue-on-error:", aggregate)
+        # The CI contract proves this body rejects a failed, skipped, or missing
+        # child and a missing shard, package, or test name.
+        self.assertEqual(
+            aggregate.replace("    name: Release Unit Tests", "    name: Unit Tests").rstrip(),
+            workflow_job(ci, "unit").rstrip(),
+        )
+        self.assertIn("scripts/unit-shards.py verify", aggregate)
+
+        build = workflow_job(workflow, "release")
+        self.assertIn("      - unit\n", build)
+        for child in ("unit-app", "unit-rest", "unit-contracts"):
+            self.assertNotIn(f"      - {child}\n", build)
+
+    def test_publish_jobs_download_only_the_built_archives(self) -> None:
+        # merge-multiple unpacks every match into one directory. The unit shards
+        # all upload a manifest.json, so an unfiltered download would unpack
+        # several artifacts onto the same path next to the archives.
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "          name: projmux-${{ matrix.goos }}-${{ matrix.goarch }}\n",
+            workflow_job(workflow, "release"),
+        )
+        for job in ("publish", "publish-npm"):
+            with self.subTest(job=job):
+                block = workflow_job(workflow, job)
+                self.assertEqual(block.count("uses: actions/download-artifact@"), 1)
+                self.assertIn("          pattern: projmux-*\n", block)
 
     def test_release_please_config_declares_no_prerelease_keys(self) -> None:
         raw = (ROOT / "release-please-config.json").read_text(encoding="utf-8")
