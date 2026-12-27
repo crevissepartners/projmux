@@ -260,6 +260,9 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 func (claim *deferredProcessClaim) handover(ctx context.Context, first *messagestore.Record, result processAgentResumeResult) (processAgentResumeResult, error) {
 	c := claim.command
 	keep := claim.record.Provider == aiModeClaude
+	// Until the holds are addressed to the woken generation, a Codex claim file
+	// is the only proof of where they belong.
+	claim.uncarried = !keep
 	attempt := func(step string, run func() error) error {
 		return retryHandover(ctx, func() error {
 			if err := claim.faultAt(step); err != nil {
@@ -337,7 +340,9 @@ func (claim *deferredProcessClaim) handover(ctx context.Context, first *messages
 	if undelivered {
 		// A release would find the delivered frame still held and send it again.
 		claim.handOver(ctx, result)
-	} else if err := claim.drainRetrying(ctx, result); err != nil && err != ctx.Err() {
+	} else if err := claim.drainRetrying(ctx, result); err == nil {
+		claim.uncarried = false
+	} else if err != ctx.Err() {
 		step := "held-release"
 		var failed *handoverFailure
 		if errors.As(err, &failed) {
@@ -410,7 +415,9 @@ func (claim *deferredProcessClaim) drainRetrying(ctx context.Context, result pro
 
 // carry addresses what a Codex claim still holds to the woken generation, which
 // is about to stop: the next claim looks there. The frame that was being sent is
-// ended or stays inflight, and either way is not offered again.
+// ended or stays inflight, and either way is not offered again. What cannot be
+// written leaves the claim uncarried, so its file proves to the next claim whose
+// conversation the holds belong to.
 func (claim *deferredProcessClaim) carry(ctx context.Context, result processAgentResumeResult) {
 	var skip string
 	if retryHandover(ctx, func() (err error) {
@@ -430,21 +437,24 @@ func (claim *deferredProcessClaim) carry(ctx context.Context, result processAgen
 	old := deferredMessageRoute(claim.record)
 	next := old
 	next.ActivationGeneration = result.Binding.Generation
-	_ = retryHandover(ctx, func() error {
+	err := retryHandover(ctx, func() error {
 		held, err := claim.held()
 		if err != nil {
 			return err
 		}
+		// One record that cannot be written does not keep the others behind.
+		var failed []error
 		for _, record := range held {
 			if record.Envelope.MessageRef == skip || record.Envelope.Target != old || !record.Envelope.Deadline.After(claim.command.messageClock()) {
 				continue
 			}
 			if _, err = store.ReaddressDeferred(record.Envelope.MessageRef, old, next, deferredHoldReason, claim.command.messageClock()); err != nil {
-				return err
+				failed = append(failed, err)
 			}
 		}
-		return nil
+		return errors.Join(failed...)
 	})
+	claim.uncarried = err != nil
 }
 
 // handoverFailure names the release step a failure came from.
@@ -651,7 +661,9 @@ func (claim *deferredProcessClaim) drain(ctx context.Context, result processAgen
 	if err != nil {
 		return err
 	}
-	at = "held-release"
+	// Nothing is submitted until the addresses are written, so a Codex drain
+	// that fails here is tried again.
+	at = "address-held"
 	if err := claim.faultAt(at); err != nil {
 		return err
 	}
@@ -686,6 +698,10 @@ func (claim *deferredProcessClaim) drain(ctx context.Context, result processAgen
 		}
 		return nil
 	})
+	at = "held-release"
+	if err := claim.faultAt(at); err != nil {
+		return err
+	}
 release:
 	for _, record := range held {
 		if err = ctx.Err(); err != nil {

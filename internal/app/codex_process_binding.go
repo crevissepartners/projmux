@@ -62,6 +62,16 @@ func (e *codexProcessEndpoint) close(ctx context.Context) error {
 func (e *codexProcessEndpoint) authority() processhost.Authority {
 	return processhost.Authority{Binding: e.binding, Session: e.evidence.ThreadID, Connection: e.evidence.Connection}
 }
+
+// goingToSleep reports that this generation is stopping for sleep, when nothing
+// can be sent to it and it asks nothing.
+func (e *codexProcessEndpoint) goingToSleep(ctx context.Context) error {
+	if err := e.handle.ValidateAuthority(ctx, e.authority()); errors.Is(err, processhost.ErrClaudeGoingToSleep) {
+		return err
+	}
+	return nil
+}
+
 func (e *codexProcessEndpoint) current(ctx context.Context, evidence coremetadata.CodexProcessRouteEvidence) bool {
 	if evidence != e.evidence || ctx.Err() != nil || e.handle.ValidateAuthority(ctx, e.authority()) != nil {
 		return false
@@ -294,7 +304,14 @@ func (e *codexProcessEndpoint) exchange(ctx context.Context, conn *net.UnixConn)
 			if b != e.binding {
 				return processhost.ErrStale
 			}
+			// A list of a generation going to sleep is answered empty, below.
+			if request.Questions.isList() && e.goingToSleep(ctx) != nil {
+				return nil
+			}
 			if _, err := e.route(ctx); err != nil {
+				if request.Questions.isList() && e.goingToSleep(ctx) != nil {
+					return nil
+				}
 				return err
 			}
 			snap, err := e.handle.Observe(b)
@@ -401,18 +418,28 @@ func (e *codexProcessEndpoint) exchangeForeground(ctx context.Context, conn *net
 		}
 		// This generation going to sleep is busy by name, not replaced. A
 		// Stop still reaches its owner, before a claim does.
-		if err := e.handle.ValidateAuthority(ctx, a); errors.Is(err, processhost.ErrClaudeGoingToSleep) {
-			if r.Action == "stop" || r.Action == "delete-stop" {
+		stops := r.Action == "stop" || r.Action == "delete-stop"
+		if err := e.goingToSleep(ctx); err != nil {
+			if stops {
 				return nil
 			}
 			return err
 		}
 		_, err := e.route(ctx)
+		// The route is also gone when the sleep began while it was judged.
+		if err != nil {
+			if sleeping := e.goingToSleep(ctx); sleeping != nil {
+				if stops {
+					return nil
+				}
+				return sleeping
+			}
+		}
 		return err
 	}
 	var receipt *codexProcessReceipt
 	var userDelivery *processhost.UserTurnDelivery
-	result := controlProcessForeground(ctx, peer, r, current, func() error {
+	apply := func() error {
 		if err := processForegroundSupported(codexForegroundActions, r.Action); err != nil {
 			return err
 		}
@@ -446,10 +473,28 @@ func (e *codexProcessEndpoint) exchangeForeground(ctx context.Context, conn *net
 			}
 			return applyCodexForeground(ctx, e.handle, r)
 		})
-	})
+	}
+	result := controlCodexForeground(ctx, peer, r, current, apply)
 	result.Receipt = receipt
 	result.UserDelivery = userDelivery
 	_ = localipc.WriteJSON(conn, result)
+}
+
+// controlCodexForeground keeps the reason of input that passed the check, then
+// waited for the provider and was refused because it is going to sleep.
+func controlCodexForeground(ctx context.Context, peer coremetadata.ProcessIdentity, r processForegroundRequest, current func(context.Context, processhost.Authority) error, apply func() error) processForegroundResult {
+	var slept error
+	result := controlProcessForeground(ctx, peer, r, current, func() error {
+		err := apply()
+		if errors.Is(err, processhost.ErrClaudeGoingToSleep) {
+			slept = err
+		}
+		return err
+	})
+	if slept != nil {
+		return processForegroundResult{Busy: true, BusyReason: processBusyReason(slept)}
+	}
+	return result
 }
 
 // exchangeRoute serves the owning host's route and message receipt checks.

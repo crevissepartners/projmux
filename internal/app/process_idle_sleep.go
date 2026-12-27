@@ -207,11 +207,14 @@ func (w *processIdleWatch) release() {
 }
 
 // processAsleep is what an owner keeps of a generation it put to sleep. It
-// holds no Handle, so the retired generation's buffers are not kept while the
-// owner waits.
+// holds no Handle and no watch, which has one, so the retired generation's
+// buffers are not kept while the owner waits.
 type processAsleep struct {
-	sleeper      *processIdleSleeper
-	watch        *processIdleWatch
+	sleeper *processIdleSleeper
+	// stoppedAt is when the stop was made, and unlock frees the dispatch lock it
+	// kept.
+	stoppedAt    time.Time
+	unlock       func()
 	binding      processhost.Binding
 	registryPath string
 	provider     string
@@ -230,7 +233,10 @@ type processAsleep struct {
 // so no sender waits for the record. It may be called again; the stop is
 // recorded once.
 func (a *processAsleep) release() {
-	a.watch.release()
+	if a.unlock != nil {
+		a.unlock()
+		a.unlock = nil
+	}
 	if a.recorded || !a.waitRecorded {
 		return
 	}
@@ -248,7 +254,7 @@ func (a *processAsleep) recordStop() {
 	run := intmetadata.AgentLifecycleRun{PaneUID: a.binding.Pane, Generation: a.binding.Generation}
 	record := intmetadata.AgentLifecycleRecord{
 		SchemaVersion: intmetadata.AgentLifecycleRecordSchemaVersion,
-		At:            a.watch.stoppedAt,
+		At:            a.stoppedAt,
 		Phase:         intmetadata.AgentLifecycleSettled,
 		Operation:     intmetadata.AgentLifecycleStop,
 		Via:           intmetadata.AgentLifecycleViaAutomatic,

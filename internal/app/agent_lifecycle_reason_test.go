@@ -276,11 +276,11 @@ func TestIdleSleepStopRecordedOnce(t *testing.T) {
 		var stderr bytes.Buffer
 		// A stop whose end of the provider was never recorded is not a
 		// success to record.
-		(&processAsleep{sleeper: f.sleeper, watch: &processIdleWatch{}, binding: f.binding, stderr: &stderr}).release()
+		(&processAsleep{sleeper: f.sleeper, binding: f.binding, stderr: &stderr}).release()
 		if _, err := os.Stat(filepath.Join(dir, "agent-lifecycle-records.jsonl")); err == nil || stderr.Len() != 0 {
 			t.Fatalf("recorded an unconfirmed stop: %q", stderr.String())
 		}
-		asleep := &processAsleep{sleeper: f.sleeper, watch: w, binding: f.binding, stderr: &stderr, waitRecorded: true}
+		asleep := &processAsleep{sleeper: f.sleeper, stoppedAt: w.stoppedAt, unlock: w.unlock, binding: f.binding, stderr: &stderr, waitRecorded: true}
 		// A Stop or the end of the owner that wins over the claim still leaves
 		// the stop recorded.
 		ctx, cancel := context.WithCancel(context.Background())

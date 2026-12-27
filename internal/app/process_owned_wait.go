@@ -219,7 +219,7 @@ func (w processOwnedWait) runGeneration(ctx context.Context, end context.CancelF
 	failed := func(cause error) error { return cause }
 	handedOver := false
 	if watch != nil && watch.join() {
-		asleep = &processAsleep{sleeper: sleeper, watch: watch, binding: w.binding, registryPath: w.owner.registryPath, provider: w.owner.Provider, recorder: w.owner.stopRecorder, stderr: stderr, waitRecorded: w.owner.waitRecorded}
+		asleep = &processAsleep{sleeper: sleeper, stoppedAt: watch.stoppedAt, unlock: watch.unlock, binding: w.binding, registryPath: w.owner.registryPath, provider: w.owner.Provider, recorder: w.owner.stopRecorder, stderr: stderr, waitRecorded: w.owner.waitRecorded}
 		defer func() {
 			if !handedOver {
 				asleep.release()

@@ -651,7 +651,9 @@ messages fail and one notification is pushed. Codex has no such release, so a
 step that keeps failing stops its provider and one notification is pushed. The
 message it was already given is not sent again; the others stay held until their
 deadline, and [`agent resume --wait-for-peer`](#waiting-to-resume-on-a-peer-message)
-delivers each once. A failed takeover step is recorded as `sleep.handover-failed`
+delivers each once. When the takeover could not even address them for that
+claim, the claim addresses them before it stands, and is refused with a request
+to retry while it cannot. A failed takeover step is recorded as `sleep.handover-failed`
 with the step's name in `disposition`. A failure while the waiting messages are
 then handed over to the ordinary release, or while that release is started, gets
 no record of its own.

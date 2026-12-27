@@ -59,6 +59,9 @@ func newHandoverFixture(t *testing.T, provider ...string) *handoverFixture {
 	// The claim file and the claimant agree on it.
 	if len(provider) > 0 {
 		claim.record.Provider = provider[0]
+		if provider[0] == aiModeCodex {
+			claim.record.Session, claim.record.Thread = "", "thread"
+		}
 		if err = writeDeferredClaim(claim.path, claim.record); err != nil {
 			t.Fatal(err)
 		}
@@ -91,6 +94,13 @@ func newHandoverFixture(t *testing.T, provider ...string) *handoverFixture {
 	// The handle answers the handover only: a stopped provider is judged by the
 	// error, so nothing waits for it.
 	return f
+}
+
+// woken gives the woken provider a generation of its own, as a real wake does:
+// what still waits then names a retired generation until it is addressed.
+func (f *handoverFixture) woken() {
+	f.result.Binding.Generation = "woken-generation"
+	f.result.owner.Binding = f.result.Binding
 }
 
 // failAt fails every attempt of one handover step.
@@ -149,6 +159,9 @@ func (f *handoverFixture) handedOver() {
 	if held, err := f.claim.held(); err != nil || len(held) != 0 {
 		f.t.Fatal("the claim still holds", held, err)
 	}
+	if got := record.Envelope.Target.ActivationGeneration; got != f.result.Binding.Generation {
+		f.t.Fatal("the waiting peer names generation", got)
+	}
 	if !slices.Equal(f.released, []string{f.claim.record.Agent}) {
 		f.t.Fatal("ordinary release was not started once:", f.released)
 	}
@@ -184,8 +197,12 @@ func TestProcessWakeHandoverHandsHeldPeersToTheOrdinaryRelease(t *testing.T) {
 	for _, step := range []string{"hold-late", "release-lock", "observe", "record-snapshot", "read-registry", "session-snapshot", "target-route"} {
 		t.Run(step, func(t *testing.T) {
 			f := newHandoverFixture(t)
+			f.woken()
 			cause := errors.New("store is busy")
 			if step == "target-route" {
+				// The release gets past the session check, which needs the
+				// woken generation recorded.
+				f.recordRun(f.result.Binding.Generation, "")
 				cause = errors.New("lease-peer-mismatch")
 			}
 			f.failAt(step, cause)
@@ -558,6 +575,7 @@ func TestProcessWakeHandoverStopsCodexAndKeepsWhatItWasNotGiven(t *testing.T) {
 	for _, step := range []string{"deliver", "clear-inflight", "synchronization", "settle-input", "hold-late", "release-lock", "observe"} {
 		t.Run(step, func(t *testing.T) {
 			f := newHandoverFixture(t, aiModeCodex)
+			f.woken()
 			tries := 0
 			f.claim.fault = func(at string) error {
 				if at != step {
@@ -578,7 +596,8 @@ func TestProcessWakeHandoverStopsCodexAndKeepsWhatItWasNotGiven(t *testing.T) {
 			next := deferredMessageRoute(f.claim.record)
 			next.ActivationGeneration = f.result.Binding.Generation
 			record := f.record(f.waiting.Envelope.MessageRef)
-			if record.Delivery.State != coremessage.StateHeld || record.Delivery.Reason != deferredHoldReason || record.HandoffObserved || record.Envelope.Target != next {
+			// An Agent's own notice names the retired generation as its source too.
+			if record.Delivery.State != coremessage.StateHeld || record.Delivery.Reason != deferredHoldReason || record.HandoffObserved || record.Envelope.Target != next || record.Envelope.Source != next {
 				t.Fatalf("waiting peer: %+v target %+v", record.Delivery, record.Envelope.Target)
 			}
 			if first := f.record(f.first.Envelope.MessageRef); !first.Delivery.State.Terminal() {
