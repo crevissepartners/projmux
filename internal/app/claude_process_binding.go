@@ -876,20 +876,9 @@ type processClaudeProviderPoster struct {
 }
 
 func (p *processClaudeProviderPoster) exchange(content, phase string, outcome claudeProviderPostOutcome) (claudeProcessCheckResult, error) {
-	conn, err := dialProcessClaudeHost(p.proof)
-	if err != nil {
-		return claudeProcessCheckResult{}, err
-	}
-	defer conn.Close()
 	request := claudeProcessCheck{Binding: p.proof.Binding, Session: p.proof.Session, Input: &claudeProcessInput{Connection: p.proof.Binding.Operation, RegistrationGeneration: p.registrationGeneration, Content: content, Phase: phase, Written: outcome.FullFrameWritten, Uncertain: outcome.Ambiguous()}}
-	if err = localipc.WriteJSON(conn, request); err != nil {
-		return claudeProcessCheckResult{}, err
-	}
-	if err = conn.CloseWrite(); err != nil {
-		return claudeProcessCheckResult{}, err
-	}
-	var result claudeProcessCheckResult
-	if err = localipc.ReadJSON(conn, &result); err != nil {
+	result, err := askClaudeProcessHost(p.proof, request)
+	if err != nil {
 		return claudeProcessCheckResult{}, err
 	}
 	if !result.Valid || result.Binding != p.proof.Binding || result.Process != p.proof.Process {
@@ -974,10 +963,9 @@ func dialProcessClaudeHost(proof claudeProcessProof) (*net.UnixConn, error) {
 	return conn, nil
 }
 
-func exchangeClaudeProcessHost(proof claudeProcessProof, request claudeProcessCheck) (claudeProcessCheckResult, error) {
-	if _, valid := claudeProcessOperation(request); !valid {
-		return claudeProcessCheckResult{}, processhost.ErrStale
-	}
+// askClaudeProcessHost makes one round trip and does not judge the answer. An
+// answer that was not read whole comes back with the error.
+func askClaudeProcessHost(proof claudeProcessProof, request claudeProcessCheck) (claudeProcessCheckResult, error) {
 	conn, err := dialProcessClaudeHost(proof)
 	if err != nil {
 		return claudeProcessCheckResult{}, err
@@ -990,7 +978,16 @@ func exchangeClaudeProcessHost(proof claudeProcessProof, request claudeProcessCh
 		return claudeProcessCheckResult{}, err
 	}
 	var result claudeProcessCheckResult
-	if err = readClaudeHostResponseForRegression(conn, &result, proof, request); err != nil {
+	err = readClaudeHostResponseForRegression(conn, &result, proof, request)
+	return result, err
+}
+
+func exchangeClaudeProcessHost(proof claudeProcessProof, request claudeProcessCheck) (claudeProcessCheckResult, error) {
+	if _, valid := claudeProcessOperation(request); !valid {
+		return claudeProcessCheckResult{}, processhost.ErrStale
+	}
+	result, err := askClaudeProcessHost(proof, request)
+	if err != nil {
 		return result, err
 	}
 	if !result.Valid && result.Unjudged {

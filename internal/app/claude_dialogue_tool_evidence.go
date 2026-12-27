@@ -37,7 +37,7 @@ type claudeDialogueToolEvidence struct {
 	ExecutingAtRead       bool                         `json:"executingAtRead"`
 }
 
-func (s *claudeCoordinationServer) dialogueToolEvidence() []claudeDialogueToolEvidence {
+func (s *claudeCoordinationHandler) dialogueToolEvidence() []claudeDialogueToolEvidence {
 	if s.profile == nil || s.tool == nil {
 		return nil
 	}

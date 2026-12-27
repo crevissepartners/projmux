@@ -830,84 +830,12 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 	if routeReason != "" || !coordinationTarget.Matches(expectedRoute) {
 		return diagnostics.ClaudeRegistrationRouteMismatch
 	}
-	// identityState runs every check even after one failed, so a proof is never
-	// hidden behind a check that could not answer. The local ones go first: they
-	// are proofs without asking the host.
-	identityState := func() error {
-		checks := []func() error{
-			func() error {
-				return checkClaudeRegisteredProcess(bootstrap.Registration.Authority.Process, diagnostics.ClaudeRegistrationEvidenceProviderProcess)
-			},
-			func() error {
-				observed, err := claudeadapter.InspectSocket(leasePath)
-				return checkClaudeRegisteredSocket(leasePath, observed == leaseIdentity, err, diagnostics.ClaudeRegistrationEvidenceLeaseSocket)
-			},
-			func() error {
-				observed, err := localipc.InspectOwnedSocket(coordinationListener.Path)
-				return checkClaudeRegisteredSocket(coordinationListener.Path, observed == coordinationIdentity, err, diagnostics.ClaudeRegistrationEvidenceCoordinationSocket)
-			},
-			func() error {
-				observed, err := claudeadapter.InspectSocket(bootstrap.Socket)
-				return checkClaudeRegisteredSocket(bootstrap.Socket, observed == socketIdentity, err, diagnostics.ClaudeRegistrationEvidenceMessagingSocket)
-			},
-		}
-		if bootstrap.ProcessProof != nil {
-			checks = append(checks, func() error { return checkClaudeProcessHost(*bootstrap.ProcessProof, false) })
-		}
-		var unknown error
-		for _, check := range checks {
-			err := check()
-			if claudeRegistrationEvidence(err) != "" {
-				return err
-			}
-			if unknown == nil {
-				unknown = err
-			}
-		}
-		return unknown
-	}
-	// A process route asks the host, so its judgment can fail without judging.
-	judgeRoute := func(reg coremetadata.Registry, agentUID string) (coremetadata.AgentRouteRef, string, error) {
-		route, reason := resolveRoute(reg, agentUID)
-		return route, reason, nil
-	}
-	if proof := bootstrap.ProcessProof; proof != nil {
-		judgeRoute = processClaudeRouteJudge(bootstrap.RegistryPath, *proof)
-	}
-	// Delivery and idle checks judge what they have just read, and decode it
-	// only when those bytes changed.
-	registryJudged := func(read func() (coremetadata.Registry, error)) func() error {
-		return func() error {
-			reg, err := read()
-			if err != nil {
-				return err
-			}
-			route, reason, err := judgeRoute(reg, bootstrap.AgentUID)
-			if err != nil {
-				return err
-			}
-			authority, ok := route.Authority().(coremetadata.ClaudeAuthorityRef)
-			if reason == "" && ok && route.Same(expectedRoute) && route.PaneUID == bootstrap.PaneUID && route.Generation == bootstrap.Generation && authority == bootstrap.Registration.Authority {
-				return nil
-			}
-			return claudeRegistrationGone(diagnostics.ClaudeRegistrationEvidenceRegistryRoute)
-		}
-	}
-	registryCurrent := registryJudged(store.LoadDegradedReadOnlyReused)
-	current := func() bool {
-		return identityState() == nil && registryCurrent() == nil
-	}
-	// A process host helper's idle check judges only its own four records, and
-	// its identity part has already asked the owner, which judges the whole
-	// Registry within claudeProcessOwnerDeferBound of a change. So it decodes
-	// only when those records, or a record naming one of them, change, and reads
-	// the whole Registry when the bytes cannot settle that. A tmux route is
-	// judged from other records too.
-	idleRegistryCurrent := registryCurrent
-	if proof := bootstrap.ProcessProof; proof != nil {
-		idleRegistryCurrent = registryJudged(store.OwnRecords(intmetadata.OwnRecordUIDs{Project: proof.Binding.Project,
-			Window: proof.Binding.Window, Pane: proof.Binding.Pane, Agent: proof.Binding.Agent}).Load)
-	}
+	served := &claudeServedRegistration{bootstrap: bootstrap, store: store, route: expectedRoute,
+		leasePath: leasePath, leaseIdentity: leaseIdentity,
+		coordinationPath: coordinationListener.Path, coordinationIdentity: coordinationIdentity,
+		providerIdentity: socketIdentity, resolveRoute: resolveRoute}
+	current := served.current
+	idleRegistryRead := served.idleRegistryRead()
 	idleRegistry := claudeEndpointIdleRegistryGate{stat: func() (intmetadata.RegistryFileIdentity, error) { return idle.stat(store) },
 		now: idle.now, floor: idle.floor}
 	dialogueBroker, err := newLiveClaudeDialogueBroker(bootstrap.RegistryPath)
@@ -918,9 +846,9 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 	dialogueBroker.handoffRoute = idle.handoffRoute
 	var providerPoster claudeProviderPoster
 	if bootstrap.ProcessProof != nil {
-		providerPoster = &processClaudeProviderPoster{proof: *bootstrap.ProcessProof, registrationGeneration: bootstrap.Registration.Authority.RegistrationGeneration, native: &liveClaudeProviderPoster{socket: bootstrap.Socket, token: bootstrap.Token, socketIdentity: socketIdentity, process: bootstrap.Registration.Authority.Process, current: current}, current: current}
+		providerPoster = served.processPoster()
 	} else {
-		livePoster := &liveClaudeProviderPoster{socket: bootstrap.Socket, token: bootstrap.Token, socketIdentity: socketIdentity, process: bootstrap.Registration.Authority.Process, current: current}
+		livePoster := served.nativePoster()
 		providerPoster = livePoster
 		if idle.poster != nil {
 			idle.poster(livePoster)
@@ -957,10 +885,10 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 		// Readiness and delivery continue to use the strict current closure.
 		var verdict error
 		if !idleRegistry.current(func() bool {
-			verdict = identityState()
+			verdict = served.identityState()
 			return verdict == nil
 		}, func() bool {
-			verdict = idleRegistryCurrent()
+			verdict = served.registryState(idleRegistryRead)
 			return verdict == nil
 		}) {
 			if evidence := claudeRegistrationEvidence(verdict); evidence != "" {

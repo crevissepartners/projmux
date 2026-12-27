@@ -30,7 +30,7 @@ type claudeDialogueObservedState struct {
 	tools       map[string]claudeDialogueObservedTool
 }
 
-func (s *claudeCoordinationServer) recordDialogueObservation(peer coremetadata.ProcessIdentity, parent int, observation *claudeDialogueObservation) bool {
+func (s *claudeCoordinationHandler) recordDialogueObservation(peer coremetadata.ProcessIdentity, parent int, observation *claudeDialogueObservation) bool {
 	if s.profile == nil || s.tool == nil || !s.tool.ready() || !s.dialogueProfileRouteMatches() || observation == nil {
 		return false
 	}
@@ -119,7 +119,7 @@ func (s *claudeCoordinationServer) recordDialogueObservation(peer coremetadata.P
 	}
 }
 
-func (s *claudeCoordinationServer) dialogueProfileEvidence() (claudeQualificationEvidence, bool) {
+func (s *claudeCoordinationHandler) dialogueProfileEvidence() (claudeQualificationEvidence, bool) {
 	if s.profile == nil {
 		return claudeQualificationEvidence{}, false
 	}
@@ -137,7 +137,7 @@ func (s *claudeCoordinationServer) dialogueProfileEvidence() (claudeQualificatio
 	return state.evidence, true
 }
 
-func (s *claudeCoordinationServer) dialogueProfileCurrent() bool {
+func (s *claudeCoordinationHandler) dialogueProfileCurrent() bool {
 	if s.profile == nil {
 		return true
 	}
@@ -145,7 +145,7 @@ func (s *claudeCoordinationServer) dialogueProfileCurrent() bool {
 	return ok
 }
 
-func (s *claudeCoordinationServer) dialogueProfileRouteMatches() bool {
+func (s *claudeCoordinationHandler) dialogueProfileRouteMatches() bool {
 	if s.tool == nil || s.tool.profile == nil {
 		return false
 	}
