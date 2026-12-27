@@ -54,6 +54,10 @@ func exitIfClaudeProcessFixtureChild() {
 			recorder = diagnostics.NewLifecycleRecorder(diagnostics.NewStore(journal), "helper-fixture-run", "1.0.0", "tmux").ClaudeRegistration()
 		}
 		err = runClaudeEndpointHelper(nil, recorder)
+	case claudeEndpointWorkerRoute:
+		err = runClaudeEndpointWorkerFixture()
+	case claudeEndpointFinalizeRoute:
+		err = runClaudeEndpointFinalize(nil, nil)
 	case claudeQuestionHookRoute:
 		err = runClaudeQuestionHook(nil, os.Stdin, os.Stdout, os.Stderr)
 	case claudePermissionHookRoute:
@@ -276,6 +280,7 @@ func newProcessClaudeFixtureWithOwnerContext(t *testing.T, command func(string, 
 	}
 	tx := processhost.Transactions{Reserve: current, Current: current, Commit: func(ctx context.Context, b processhost.Binding, session string) error { return current(ctx, b) }}
 	env := append(os.Environ(), "PMX_TEST_PROCESS_CLAUDE_CHILD=1", "PMX_TEST_PROCESS_BINARY="+binary, "PMX_TEST_PROCESS_ROOT="+root, "HOME="+root)
+	env = append(env, installClaudeIdleHelperFixture(t, root)...)
 	limits := processhost.DefaultLimits()
 	limits.Startup = 8 * time.Second
 	limits.Grace = 200 * time.Millisecond
