@@ -4,10 +4,10 @@
   "package_set_sha256": "0744f5e7b9f93e2b9a7b9f9e47319ee0795a9631bb7d9320e7a322f289b1c982",
   "scanners": {
     "gosec": {
-      "finding_count": 115,
-      "fingerprint_count": 96,
-      "finding_identity_sha256": "329235834ae9f4900945aeb931bbf26080664210cd52e5973080a555df1e8e2e",
-      "baseline_sha256": "4437b99f6b6881289414ea38e94be5e5ad0ec4b8d623f56b3ec4b9285c44ae3c"
+      "finding_count": 119,
+      "fingerprint_count": 100,
+      "finding_identity_sha256": "4181f8252b63721b20e79c30d4e6dca8e3c651763d717533ab5b93792f0ea191",
+      "baseline_sha256": "c6ca9494e1e99563f7fa84ac40561cf5bb1640ef46e42cdc027198f165bbc984"
     },
     "staticcheck": {
       "finding_count": 24,
