@@ -24,7 +24,7 @@ func resolveLiveRoute(ctx context.Context, path string, reg metadata.Registry, a
 			return resolveProcessCodex(ctx, path, reg, a)
 		}
 		if a.Spec.Provider == "claude" {
-			route, reason = resolveProcessClaude(ctx, path, reg, a)
+			route, reason = ResolveProcessClaude(ctx, path, reg, a)
 		} else {
 			route, reason = metadata.ResolveAgentRoute(reg, a.Metadata.UID)
 		}
@@ -153,7 +153,11 @@ type claudeLookupResult struct {
 	RegistrationGeneration string
 }
 
-func resolveProcessClaude(ctx context.Context, path string, reg metadata.Registry, a metadata.Agent) (metadata.AgentRouteRef, string) {
+// ResolveProcessClaude proves the route of one process Claude Agent: the
+// recorded provider process, its host, and the registration that host holds
+// now. It only reads. An SDK send and agent capabilities share it, and a CLI send
+// makes the same checks.
+func ResolveProcessClaude(ctx context.Context, path string, reg metadata.Registry, a metadata.Agent) (metadata.AgentRouteRef, string) {
 	refused := func() (metadata.AgentRouteRef, string) {
 		return metadata.AgentRouteRef{}, "process Claude authority is unavailable"
 	}
