@@ -9,6 +9,7 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/services/agentcatalog"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
 // TestAgentCapabilitiesProcessClaudeFollowsItsLiveHost reads one real process
@@ -84,7 +85,7 @@ func TestAgentCapabilitiesStoppedClaudeNamesResumeAndNoReplyOnlyRestart(t *testi
 	stored.Status.Phase = coremetadata.PhaseOffline
 	stored.Status.SessionRef = &coremetadata.AgentSessionRef{Provider: aiModeClaude, Claude: &coremetadata.ClaudeSessionRef{SessionID: "claude-session"}}
 	projection := projectClaudeCoordinationEligibilityAt(registry, *stored, "/nonexistent/registry.json")
-	if projection.Eligible || !strings.Contains(projection.Recovery, "projmux agent resume uid:"+agent.Metadata.UID) {
+	if projection.Eligible || !strings.Contains(projection.Recovery, "projmux agent resume uid:"+agent.Metadata.UID+" continues") {
 		t.Fatalf("stopped Agent projection = %#v", projection)
 	}
 	assertNoReplyOnlyRestart(t, projection.Recovery)
@@ -155,5 +156,36 @@ func TestAgentCapabilitiesLostProcessClaudeNamesCommandsItsRecordAdmits(t *testi
 		if strings.Contains(stopped, resume) != recorded || strings.Contains(stopped, "replacement Agent") == recorded {
 			t.Fatalf("recorded=%t stopped recovery: %q", recorded, stopped)
 		}
+	}
+}
+
+// TestAgentCapabilitiesDeletedProcessPaneKeepsProcessResume covers a process
+// Claude whose Pane row was deleted: resume restores that row and still needs a
+// prompt, so the advice must not fall back to the tmux spelling.
+func TestAgentCapabilitiesDeletedProcessPaneKeepsProcessResume(t *testing.T) {
+	_, store := retiredPanelessRegistry(t)
+	registry, err := store.LoadReadOnly()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _ := registry.Agent("agent-01")
+	agent.Spec.Provider = aiModeClaude
+	agent.Status.SessionRef = &coremetadata.AgentSessionRef{Provider: aiModeClaude, ObservedAt: agent.Status.LastTermination.ObservedAt, Claude: &coremetadata.ClaudeSessionRef{SessionID: "session"}}
+	if _, state := (&agentCommand{messagePaths: agentMessagePaths{registryPath: store.Path()}}).deletedProcessPane(registry, "agent-01"); state != mutationruntime.DeletedProcessPaneRestorable {
+		t.Fatalf("fixture: state = %v", state)
+	}
+	recovery := projectClaudeCoordinationEligibilityAt(registry, *agent, store.Path()).Recovery
+	if !strings.Contains(recovery, "projmux agent resume uid:agent-01 -- <prompt>") {
+		t.Fatalf("restorable process Pane recovery: %q", recovery)
+	}
+
+	// With only the deletion record left, resume refuses to start it in tmux.
+	agent.Status.LastTermination = nil
+	if agent.Metadata.Annotations[coremetadata.AnnotationAgentProcessPane] == "" {
+		t.Fatal("fixture: no deletion record")
+	}
+	recovery = projectClaudeCoordinationEligibilityAt(registry, *agent, store.Path()).Recovery
+	if !strings.Contains(recovery, "projmux agent resume uid:agent-01 --dry-run") {
+		t.Fatalf("unproven process Pane recovery: %q", recovery)
 	}
 }

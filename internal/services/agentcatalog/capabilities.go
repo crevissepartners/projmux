@@ -340,7 +340,7 @@ func (p Probes) coordination(registry coremetadata.Registry, agent coremetadata.
 	process := runningProcessClaude(registry, agent)
 	if reason != "" {
 		projection.Reason = reason
-		projection.Recovery = claudeRouteNextAction(registry, agent)
+		projection.Recovery = claudeRouteNextAction(registry, agent, registryPath)
 		if process {
 			projection.Recovery = processClaudeNextAction(registry, agent)
 			return projection
@@ -383,11 +383,11 @@ func (p Probes) coordination(registry coremetadata.Registry, agent coremetadata.
 // claudeRouteNextAction answers the route reasons that are not a missing
 // registration: the Agent is not Running, or the Registry's own record of its
 // activation does not hold together.
-func claudeRouteNextAction(registry coremetadata.Registry, agent coremetadata.Agent) string {
+func claudeRouteNextAction(registry coremetadata.Registry, agent coremetadata.Agent, registryPath string) string {
 	uid := agent.Metadata.UID
 	switch agent.Status.Phase {
 	case coremetadata.PhaseOffline, coremetadata.PhaseFailed:
-		return claudeStoppedNextAction(registry, agent)
+		return claudeStoppedNextAction(registry, agent, registryPath)
 	case coremetadata.PhaseRunning:
 		return "read the recorded activation with projmux describe agent uid:" + uid + " -o json, then re-run projmux agent capabilities uid:" + uid + " -o json; do not end a session that still answers on this reading alone"
 	default:
@@ -395,27 +395,36 @@ func claudeRouteNextAction(registry coremetadata.Registry, agent coremetadata.Ag
 	}
 }
 
-// claudeStoppedNextAction reads the record resume itself reads. A process
+// claudeStoppedNextAction reads the records resume itself reads. A process
 // Agent's conversation is in its Pane's process session, and its SessionRef can
-// be empty; any other Agent's is in SessionRef. Process Claude resumes only
-// with a prompt, and tmux accepts one, so the prompt is always named.
-func claudeStoppedNextAction(registry coremetadata.Registry, agent coremetadata.Agent) string {
+// be empty; a tmux Agent's is in SessionRef. Resume requires a prompt for a
+// process Claude and refuses one for a tmux Claude. A process Agent whose Pane
+// row was deleted is still a process Agent when the deletion left evidence.
+func claudeStoppedNextAction(registry coremetadata.Registry, agent coremetadata.Agent, registryPath string) string {
 	uid := agent.Metadata.UID
-	resume := "this Agent is not running; projmux agent resume uid:" + uid + " -- <prompt> continues the same Agent and conversation"
-	replace := "this Agent is not running and has no recorded conversation to resume; create a replacement Agent"
+	const replace = "this Agent is not running and has no recorded conversation to resume; create a replacement Agent"
+	const continues = " continues the same Agent and conversation"
+	resume := "this Agent is not running; projmux agent resume uid:" + uid
+	check := "this Agent is not running and its record does not say that it can be resumed; projmux agent resume uid:" + uid + " --dry-run checks that and changes nothing"
+	registry, deleted := mutationruntime.ProjectDeletedProcessPane(registry, registryPath, uid)
 	pane, ambiguous := mutationruntime.ProcessAgentPane(registry, uid)
-	switch {
-	case !ambiguous && pane == nil:
+	if ambiguous || deleted == mutationruntime.DeletedProcessPaneUnproven {
+		return check
+	}
+	if pane == nil {
 		if agent.Status.SessionRef == nil || agent.Status.SessionRef.ConversationID() == "" {
 			return replace
 		}
-		return resume
-	case !ambiguous && pane.Status.ProcessSession != nil && pane.Status.ProcessSession.SessionID == "":
+		return resume + continues
+	}
+	session := pane.Status.ProcessSession
+	switch {
+	case session != nil && session.SessionID == "":
 		return replace
-	case !ambiguous && pane.Status.ProcessSession != nil && pane.Status.ProcessSession.ResumeState == coremetadata.ProcessResumable:
-		return resume + ". If projmux get agents shows it as sleeping, send the message instead: it is held and wakes the Agent"
+	case session != nil && session.ResumeState == coremetadata.ProcessResumable:
+		return resume + " -- <prompt>" + continues + ". If projmux get agents shows it as sleeping, send the message instead: it is held and wakes the Agent"
 	default:
-		return "this Agent is not running and its record does not say that it can be resumed; projmux agent resume uid:" + uid + " --dry-run checks that and changes nothing"
+		return check
 	}
 }
 
