@@ -373,7 +373,8 @@ func TestProcessWakeHandoverNeverHandsOverAFrameItsStoreDidNotEnd(t *testing.T) 
 
 // A failed resume clears the inflight record only once the store ended it: a
 // written frame whose outcome a stepped-back clock made the store ignore stays
-// inflight, so it is not sent again. A refusal that ends it clears it as before.
+// inflight, so it is not sent again. One a refusal never gave the provider is
+// held again, for the next claim.
 func TestProcessResumeFailureKeepsAnUnendedFrameInflight(t *testing.T) {
 	for _, written := range []bool{true, false} {
 		t.Run(map[bool]string{true: "written, clock stepped back", false: "refused"}[written], func(t *testing.T) {
@@ -411,7 +412,7 @@ func TestProcessResumeFailureKeepsAnUnendedFrameInflight(t *testing.T) {
 				t.Fatalf("inflight %q, want %q: %v", current.Inflight, want, err)
 			}
 			got, _, err := store.Get(record.Envelope.MessageRef)
-			if err != nil || got.Delivery.State.Terminal() == written {
+			if err != nil || got.Delivery.State.Terminal() || !written && got.Delivery.State != coremessage.StateHeld {
 				t.Fatalf("delivery = %+v %v", got.Delivery, err)
 			}
 		})
@@ -489,15 +490,18 @@ func TestProcessWakeHandoverEndsHeldPeersOfAStaleGeneration(t *testing.T) {
 }
 
 // Without its synchronization an owner cannot show what the provider asks, so
-// it still stops the provider, and says so to the waiting sender.
+// it still stops the provider. The waiting peer stays held for the next claim.
 func TestProcessWakeHandoverStopsWithoutSynchronization(t *testing.T) {
 	f := newHandoverFixture(t)
+	f.woken()
 	f.failAt("synchronization", errors.New("attention store is broken"))
+	f.result.Handle = nil
 	if err := f.handover(); err == nil {
 		t.Fatal("kept a provider nobody can answer")
 	}
-	if record := f.record(f.waiting.Envelope.MessageRef); record.Delivery.State != coremessage.StateFailed || record.Delivery.Reason != processResumeRefused {
-		t.Fatalf("waiting peer: %+v", record.Delivery)
+	if record := f.record(f.waiting.Envelope.MessageRef); record.Delivery.State != coremessage.StateHeld || record.Delivery.Reason != deferredHoldReason ||
+		record.Envelope.Target.ActivationGeneration != f.result.Binding.Generation {
+		t.Fatalf("waiting peer: %+v target %+v", record.Delivery, record.Envelope.Target)
 	}
 	if got := f.steps(); !slices.Equal(got, []string{"synchronization"}) {
 		t.Fatal("journal:", got)

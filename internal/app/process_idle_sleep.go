@@ -287,8 +287,9 @@ func (a *processAsleep) failed(cause error) error {
 }
 
 // sleep turns the stopped generation into a waiting claim and waits for the
-// next input. It returns the owned Wait of the woken generation; a nil Wait with
-// a nil error ends the owner normally.
+// next input. A wake that fails puts the Agent back to sleep. It returns the
+// owned Wait of the woken generation; a nil Wait with a nil error ends the owner
+// normally.
 func (a *processAsleep) sleep(ctx context.Context) (*processOwnedWait, error) {
 	defer a.release()
 	// A Stop or the end of this owner that arrived during the stop wins.
@@ -296,15 +297,9 @@ func (a *processAsleep) sleep(ctx context.Context) (*processOwnedWait, error) {
 		return nil, nil
 	}
 	s, uid, pane := a.sleeper, a.binding.Agent, a.binding.Pane
-	claim, err := s.agents.claimDeferredProcessAgent(ctx, processAgentResumeOptions{Agent: selector.Ref{Kind: coremetadata.KindAgent, UID: uid}})
+	claim, err := a.claim(ctx, nil)
 	if err != nil {
 		return nil, a.failed(err)
-	}
-	claim.slept = true
-	// Messages accepted while the provider stopped are held, in their order,
-	// before a waiting sender can take the lock.
-	if err := claim.holdUnsubmitted(); err != nil {
-		return nil, a.failed(errors.Join(err, claim.Close()))
 	}
 	outcome := "asleep"
 	if a.forced {
@@ -312,13 +307,27 @@ func (a *processAsleep) sleep(ctx context.Context) (*processOwnedWait, error) {
 	}
 	a.recorder.journal.RecordAgentSleep(outcome, uid, pane)
 	a.release()
-	result, err := claim.WaitPeer(ctx)
-	if err != nil {
-		closeErr := claim.Close()
-		if result.Handle == nil && ctx.Err() != nil {
-			return nil, closeErr
+	var result processAgentResumeResult
+	for {
+		if result, err = claim.WaitPeer(ctx); err == nil {
+			break
 		}
-		return nil, errors.Join(err, closeErr)
+		if ctx.Err() != nil {
+			closeErr := claim.Close()
+			if result.Handle == nil {
+				return nil, closeErr
+			}
+			return nil, errors.Join(err, closeErr)
+		}
+		next, againErr := a.sleepAgain(ctx, claim, result)
+		if next == nil {
+			return nil, errors.Join(err, againErr)
+		}
+		if a.stderr != nil {
+			fmt.Fprintf(a.stderr, "agent uid:%s could not be woken and sleeps again: %v\n", uid, err)
+		}
+		claim = next
+		a.recorder.journal.RecordAgentSleep("asleep", uid, pane)
 	}
 	a.recorder.journal.RecordAgentSleep("woken", uid, pane)
 	changed, controls, attention, err := result.resumeSynchronization(s.agents.rebind.create)
@@ -327,6 +336,81 @@ func (a *processAsleep) sleep(ctx context.Context) (*processOwnedWait, error) {
 	}
 	next := result.ownedWait(changed, controls, attention)
 	return &next, claim.Close()
+}
+
+// claim makes the waiting claim of this owner. The caller holds the target's
+// dispatch lock. parked names what an earlier wake already failed on.
+func (a *processAsleep) claim(ctx context.Context, parked map[string]bool) (*deferredProcessClaim, error) {
+	claim, err := a.sleeper.agents.claimDeferredProcess(ctx, processAgentResumeOptions{Agent: selector.Ref{Kind: coremetadata.KindAgent, UID: a.binding.Agent}}, parked != nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	claim.slept, claim.parked = true, parked
+	// Messages accepted while the provider stopped are held, in their order,
+	// before a waiting sender can take the lock.
+	if err := claim.holdUnsubmitted(); err != nil {
+		return nil, errors.Join(err, claim.Close())
+	}
+	return claim, nil
+}
+
+// sleepAgain replaces the claim whose wake failed by one that waits on the
+// generation the wake left. What was held when that wake began is delivered
+// with the next one but starts none, so nothing repeats a wake by itself. A nil
+// claim leaves the Agent offline: a stop was asked, the claim failed before it
+// woke anything, or no claim can be made.
+func (a *processAsleep) sleepAgain(ctx context.Context, claim *deferredProcessClaim, result processAgentResumeResult) (*deferredProcessClaim, error) {
+	agents, uid := a.sleeper.agents, a.binding.Agent
+	stopped := result.owner.stopRecorder.stopAsked() || claim.stopAsked(metadataProcessBinding(result.Binding))
+	locker, ok := agents.messageStore.(interface {
+		LockTargetDispatchContext(context.Context, string, time.Duration) (func(), error)
+	})
+	if stopped || !ok {
+		return nil, claim.Close()
+	}
+	// Without a wake that began, sleeping again would park messages that never
+	// had one, or fail the same way at once.
+	if !claim.woke {
+		return nil, a.failed(errors.Join(errors.New("the waiting claim ended before a wake began"), claim.Close()))
+	}
+	// A sender that meets no claim waits for this lock and then finds the next.
+	unlock, err := locker.LockTargetDispatchContext(ctx, uid, agentMessageReleaseLockWait)
+	if err != nil {
+		return nil, a.failed(errors.Join(err, claim.Close()))
+	}
+	defer unlock()
+	if err = claim.Close(); err != nil {
+		return nil, a.failed(err)
+	}
+	// Without a claim nothing new is held, so a list that could not be read when
+	// the wake began is replaced by what is held now.
+	parked := claim.tried
+	if parked == nil {
+		if parked = claim.heldRefs(); parked == nil {
+			return nil, a.failed(errors.New("process-host-unavailable: deferred message store unavailable"))
+		}
+	}
+	next, err := a.claim(ctx, parked)
+	if err == nil {
+		return next, nil
+	}
+	if ctx.Err() != nil {
+		return nil, err
+	}
+	// No later claim can deliver to an ended conversation that is not
+	// resumable, so the senders learn it now.
+	registry, readErr := agents.loadRegistry()
+	if readErr != nil {
+		return nil, a.failed(err)
+	}
+	if agent, found := registry.Agent(uid); found && agent.Status.Phase == coremetadata.PhaseOffline && processResumeCandidateToken(registry, uid) == processResumeNotResumable {
+		if held, heldErr := claim.held(); heldErr == nil {
+			for _, record := range held {
+				_, _ = agents.terminalCoordination(record, coremessage.EventFail, processResumeRefused, false, nil)
+			}
+		}
+	}
+	return nil, a.failed(err)
 }
 
 // holdUnsubmitted holds what was accepted for the retired route of this claim.

@@ -39,6 +39,19 @@ func (claim *deferredProcessClaim) held() ([]messagestore.Record, error) {
 	return store.DeferredFor(claim.record.Agent, deferredHoldReason)
 }
 
+// heldRefs names what the claim holds, and is nil when that cannot be read.
+func (claim *deferredProcessClaim) heldRefs() map[string]bool {
+	held, err := claim.held()
+	if err != nil {
+		return nil
+	}
+	refs := make(map[string]bool, len(held))
+	for _, record := range held {
+		refs[record.Envelope.MessageRef] = true
+	}
+	return refs
+}
+
 // WaitPeer checks once immediately, then sleeps on a ticker. It owns no
 // detached worker, provider process or broker while waiting.
 func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentResumeResult, error) {
@@ -62,7 +75,11 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 		if err != nil {
 			return processAgentResumeResult{}, err
 		}
-		for _, record := range held {
+		// Only a message that no failed wake has met starts one. The oldest held
+		// message still goes first.
+		var oldest *messagestore.Record
+		fresh := false
+		for i, record := range held {
 			if !record.Envelope.Deadline.After(claim.command.messageClock()) {
 				if _, _, err = claim.command.messageStore.Status(record.Envelope.MessageRef, claim.command.messageClock()); err != nil {
 					return processAgentResumeResult{}, err
@@ -75,7 +92,16 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 				}
 				continue
 			}
-			text, err := deferredPeerText(record)
+			if oldest == nil {
+				oldest = &held[i]
+			}
+			if !claim.parked[record.Envelope.MessageRef] {
+				fresh = true
+				break
+			}
+		}
+		if fresh {
+			text, err := deferredPeerText(*oldest)
 			if err != nil {
 				return processAgentResumeResult{}, err
 			}
@@ -84,7 +110,12 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 			if result, handled, err := claim.resumeDeferredInput(ctx); handled || err != nil {
 				return result, err
 			}
-			return claim.Resume(ctx, processResumeFirstFrame{Kind: "peer", Text: text})
+			result, err := claim.Resume(ctx, processResumeFirstFrame{Kind: "peer", Text: text})
+			// The oldest one ended since it was chosen: nothing was tried, and the
+			// next round chooses again.
+			if !errors.Is(err, errOldestHeldChanged) {
+				return result, err
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -93,6 +124,10 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 		}
 	}
 }
+
+// errOldestHeldChanged refuses a peer frame that is not, or no longer, the
+// oldest message the claim holds.
+var errOldestHeldChanged = fmt.Errorf("%s: %w: peer frame is not the oldest claimed deferred envelope", processResumeRefused, processhost.ErrResumeRefused)
 
 // Resume is the in-process operator path. Its first frame stays a user frame;
 // queued peers follow through their ordinary provider delivery adapter.
@@ -119,7 +154,7 @@ func (claim *deferredProcessClaim) Resume(ctx context.Context, frame processResu
 			}
 			return claim.resume(ctx, frame, &record)
 		}
-		return processAgentResumeResult{}, fmt.Errorf("%s: %w: peer frame is not the oldest claimed deferred envelope", processResumeRefused, processhost.ErrResumeRefused)
+		return processAgentResumeResult{}, errOldestHeldChanged
 	}
 	return claim.resume(ctx, frame, nil)
 }
@@ -164,6 +199,7 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 		return processAgentResumeResult{}, err
 	}
 	c := claim.command
+	claim.woke, claim.tried = true, claim.heldRefs()
 	if first != nil {
 		text, err := deferredPeerText(*first)
 		if err != nil {
@@ -171,6 +207,9 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 		}
 		frame = processResumeFirstFrame{Kind: "peer", Text: text}
 		if err = claim.markInflight(first.Envelope.MessageRef); err != nil {
+			if !claim.stopAsked(claim.record.Binding) {
+				claim.pushWakeFailureNotice()
+			}
 			return processAgentResumeResult{}, err
 		}
 	}
@@ -233,14 +272,30 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 			} else if expired {
 				kind, reason = coremessage.EventExpire, "deadline-expired"
 			}
-			ended, applyErr := c.terminalCoordination(*first, kind, reason, unknown, nil)
-			err = errors.Join(err, applyErr)
-			// An outcome the store ignored leaves the frame inflight: unsettled,
-			// so it is not sent again.
-			if applyErr == nil && ended.Delivery.State.Terminal() {
-				err = errors.Join(err, claim.markInflight(""))
+			if !unknown && !expired && !first.Delivery.State.Terminal() {
+				// The provider was never given it, so it stays held in its place.
+				err = errors.Join(err, retryHandover(ctx, func() error { return claim.markInflight("") }))
+			} else {
+				ended, applyErr := c.terminalCoordination(*first, kind, reason, unknown, nil)
+				err = errors.Join(err, applyErr)
+				// An outcome the store ignored leaves the frame inflight: unsettled,
+				// so it is not sent again.
+				if applyErr == nil && ended.Delivery.State.Terminal() {
+					err = errors.Join(err, claim.markInflight(""))
+				}
 			}
 			claim.pushWakeFailureNotice()
+		}
+		// A provider that was born leaves its own generation as the last one of
+		// the conversation, which the Registry never lets it replace. The next
+		// claim looks for what is still held there.
+		if !noChild && result.previousRecord != nil {
+			if claim.lifetime != nil {
+				ctx = claim.lifetime
+			}
+			if left := claim.carry(ctx, result); left != nil {
+				claim.carryOn(ctx, result, left)
+			}
 		}
 		return result, err
 	}
@@ -254,8 +309,8 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 // A step that fails is tried again. A running Claude provider is then not
 // stopped for it: what still waits goes to the ordinary release, and only a
 // missing synchronization stops it. Codex has no ordinary release, so there a
-// step that keeps failing stops the provider, and what it was not given waits
-// for the next claim.
+// step that keeps failing stops the provider. What a stopped provider was not
+// given waits for the next claim.
 func (claim *deferredProcessClaim) handover(ctx context.Context, first *messagestore.Record, result processAgentResumeResult) (processAgentResumeResult, error) {
 	c := claim.command
 	keep := claim.record.Provider == aiModeClaude
@@ -272,7 +327,7 @@ func (claim *deferredProcessClaim) handover(ctx context.Context, first *messages
 		// Before the stop, so that nothing still addressed to the retired
 		// generation is judged against the stopped one.
 		var left *carryLeft
-		if !keep && ctx.Err() == nil {
+		if ctx.Err() == nil {
 			left = claim.carry(ctx, result)
 			claim.pushWakeFailureNotice()
 		}
@@ -321,12 +376,7 @@ func (claim *deferredProcessClaim) handover(ctx context.Context, first *messages
 		synchronization.changed, synchronization.controls, synchronization.attention, err = result.resumeSynchronization(c.rebind.create)
 		return err
 	}); err != nil {
-		// Nothing could show what the provider asks, so it is stopped, and
-		// what waits for it is ended rather than left without a sender.
-		if keep && ctx.Err() == nil {
-			claim.endHeld(coremessage.EventFail, processResumeRefused)
-			claim.pushWakeFailureNotice()
-		}
+		// Nothing could show what the provider asks, so it is stopped.
 		return result, stop("synchronization", err)
 	}
 	result.deferredSynchronization = &synchronization
@@ -421,8 +471,8 @@ type carryLeft struct {
 	until    time.Time
 }
 
-// carry addresses what a Codex claim still holds to the woken generation, which
-// is about to stop: the next claim looks there. The frame that was being sent is
+// carry addresses what a claim still holds to the woken generation, which has
+// ended or is about to stop: the next claim looks there. The frame that was being sent is
 // ended or stays inflight, and either way is not offered again. It returns what
 // is left when that cannot be written, and nil otherwise.
 func (claim *deferredProcessClaim) carry(ctx context.Context, result processAgentResumeResult) *carryLeft {
@@ -488,7 +538,7 @@ const (
 	carryStopPoll = 500 * time.Millisecond
 )
 
-// carryOn keeps the claim of a stopped Codex wake while its holds cannot be
+// carryOn keeps the claim of a stopped wake while its holds cannot be
 // addressed. Only this owner knows that both generations ran one conversation,
 // so it stays the live claimant, which no other claim or resume can replace
 // without ending it, and moves to the woken generation, where stop and delete

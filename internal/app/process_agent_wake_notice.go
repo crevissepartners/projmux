@@ -19,7 +19,7 @@ func (claim *deferredProcessClaim) pushWakeFailureNotice() {
 }
 
 // pushProcessSleepNotice tells a person that an Agent which was asleep, or
-// going to sleep, is now offline without a claimant.
+// going to sleep, could not be woken or is now offline without a claimant.
 func pushProcessSleepNotice(registryPath string, binding processhost.Binding, provider, suffix string) {
 	notice := processAttentionInput(processAttentionRecord{Binding: binding, Provider: provider}, 0, "error")
 	notice.ID += suffix

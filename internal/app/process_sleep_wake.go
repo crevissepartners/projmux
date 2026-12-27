@@ -83,6 +83,9 @@ func (c *agentCommand) refuseWaking(uid string) error {
 	if err != nil {
 		return err
 	}
+	if claim.Parked && pending > 0 {
+		return fmt.Errorf("%w: agent uid:%s holds messages after a wake that failed; send it a message or an input to wake it again, or run agent stop first, which leaves them to their deadlines", processhost.ErrBusy, uid)
+	}
 	if pending > 0 || claim.Inflight != "" || input != nil && input.Phase != "settled" {
 		return fmt.Errorf("%w: agent uid:%s is waking for a message; retry shortly", processhost.ErrBusy, uid)
 	}

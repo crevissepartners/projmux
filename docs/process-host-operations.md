@@ -615,7 +615,8 @@ its waiting claim and go on, once every other check has passed; a dry run ends
 nothing. While the Agent is still going to sleep, a resume is refused because
 the Agent still has its host until the provider's end is recorded; after that
 and before the claim stands, one of these waits for the claim first. While a
-message or input is waking the Agent they are refused as busy. A failure after
+message or input is waking the Agent, or messages wait after a wake that failed,
+they are refused as busy. A failure after
 the claim ended leaves the Agent offline and names the command to run; no
 message wakes it until then. A claim made by `agent resume --wait-for-peer` is
 not ended this way: run `agent stop` first. A Claude `agent relaunch` without a
@@ -632,6 +633,19 @@ As with `agent stop`, an `agent message send` from the provider's exit hook is
 refused, whoever it is addressed to: its sender is no longer eligible. Nothing is
 accepted and the command exits 1.
 
+When a wake fails, the Agent goes back to sleep with its messages held, and one
+notification is pushed for a message's wake. The owner does not try again by
+itself: the next new message or operator input wakes the Agent once more. A new
+message is delivered after the older ones, and an operator input goes ahead of
+them; each is delivered once. The input that met the failed wake is refused and
+not run later. To start such an Agent by hand, run `agent stop` first, which
+leaves the messages to their deadlines; until then they keep the Agent from
+sleeping. When the failed provider's end is not recorded or no waiting claim can
+be made, the Agent is left offline as after a failed sleep, and if its
+conversation can no longer be resumed the messages end as `failed`. An older
+projmux that sends the operator input is refused as busy while messages are held,
+so update every projmux that shares the state.
+
 If the owner of a sleeping Agent dies, a message held for that Agent is not
 delivered by an ordinary `agent resume`. Claim it with
 [`agent resume --wait-for-peer`](#waiting-to-resume-on-a-peer-message);
@@ -646,12 +660,14 @@ Waking takes several more steps after the provider has the first message. A
 failed file or store step is retried. A Claude Agent is not stopped when it keeps
 failing: messages still waiting are handed to the ordinary held-message
 release. The exception is the step that lets the owner show the provider's
-questions and approvals: without it the provider is stopped, the waiting
-messages fail and one notification is pushed. Codex has no such release, so a
-step that keeps failing stops its provider and one notification is pushed. The
+questions and approvals: without it the provider is stopped and one notification
+is pushed. Codex has no such release, so there any step that keeps failing stops
+the provider and one notification is pushed. The
 message it was already given is not sent again; the others stay held until their
-deadline, and [`agent resume --wait-for-peer`](#waiting-to-resume-on-a-peer-message)
-delivers each once. When those cannot even be addressed for that claim, the
+deadline. An Agent that idle sleep put to sleep then sleeps again, and the next
+new message or operator input delivers each once, as after any failed wake. A
+claim made by `agent resume --wait-for-peer` ends, and the
+[next such claim](#waiting-to-resume-on-a-peer-message) delivers each once. When those cannot even be addressed for that claim, the
 owner stops the provider and then keeps its own claim, trying again up to every
 30 seconds until they are addressed, their deadlines pass, `agent stop` or
 `delete` is asked, or the owner ends. Until then `agent resume` and
@@ -735,14 +751,21 @@ peers' messages. This needs the same live claim, matching the Registry and not
 being stopped. The waiting Agent still cannot send to any other Agent, and
 `--reply-to` on its own message stays refused.
 
-When a held message cannot wake the Agent, because the resume fails or the
-message deadline passes during it, its receipt ends as `failed` or `expired`
-and a `Process attention error` notification is queued for a person. Once the
-provider has the text, the receipt is `failed` with an unknown outcome and
-nothing sends it again. Claude has it from its `init` message on, so a resume
-that fails before `init` stays a known failure. Codex has it once the turn
-request is written, unless the server answers with an error. A receipt whose
-message deadline passed stays `expired`. The notice
+When a held message cannot wake the Agent, a `Process attention error`
+notification is queued for a person. A message the provider was not given stays
+`held` / `target-awaiting-resume`, in its place before the others. A sleeping
+Agent [sleeps again](#idle-sleep) with them; any other claim ends, and the next
+claim delivers all of them, once each and in order. This also holds when a
+person's input started the failed wake; that input itself ends and is not run
+later. Nothing tries the wake again by itself, and a message still held at its
+deadline ends as `expired`. projmux cannot tell a provider that failed for a
+moment from one that can never resume, for example because its conversation file
+is gone or its login has ended: such messages stay held until their deadline.
+Once the provider has the text, the receipt is `failed` with an unknown outcome
+and nothing sends it again. Claude has it from its `init` message on, so a
+message whose resume fails before `init` stays held. Codex has it once the turn
+request is written, unless the server answers with an error. A message whose
+deadline passes during the resume ends as `expired`. The notice
 carries no message text. It lists as inactive, since no live generation backs
 it, and `projmux notification ack <id>` removes it. A resume a person stopped
 queues no notice.
@@ -752,8 +775,8 @@ Without a live claim, sending to an Offline Agent keeps its existing refusal.
 Claims use the exact OS process identity and a private state file; a restarted
 claimant can replace a dead claim, including after `SIGKILL`, and wake preserved
 messages. This does not automatically restart Agents. Resume failures leave the
-conversation resumable and settle the selected message as `failed` with
-`process-resume-refused`; expired messages settle as `expired`. A crash after a
+conversation resumable and the selected message held; expired messages settle as
+`expired`. A crash after a
 frame might have been submitted settles that message as `failed` with
 `outcomeUnknown`, without replaying it.
 

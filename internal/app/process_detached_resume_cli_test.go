@@ -216,13 +216,22 @@ func TestDetachedProcessResumeSameConversationCLI(t *testing.T) {
 			legacy.shutdown(t)
 		})
 	}
-	t.Run("claude/idle-sleep", testDetachedClaudeIdleSleepCycles)
-	t.Run("codex/idle-sleep", testDetachedCodexIdleSleepCycles)
+	t.Run("claude/idle-sleep", func(t *testing.T) { testDetachedClaudeIdleSleepCycles(t, false) })
+	t.Run("codex/idle-sleep", func(t *testing.T) { testDetachedCodexIdleSleepCycles(t, false) })
 }
 
 // A detached Codex owner puts its idle provider to sleep and a peer message
 // wakes it, twice. Each message is given to the provider once.
-func testDetachedCodexIdleSleepCycles(t *testing.T) {
+// A sleeping Agent whose wake fails sleeps again with its messages. The idle
+// sleep tests above run the first step of this too; the macOS step, which has
+// little time left, runs only those.
+func TestIdleSleepFailedWakeActualCLI(t *testing.T) {
+	t.Run("claude", func(t *testing.T) { testDetachedClaudeIdleSleepCycles(t, true) })
+	t.Run("codex", func(t *testing.T) { testDetachedCodexIdleSleepCycles(t, true) })
+}
+
+// With failedWakes it runs every step of a failed wake and nothing else.
+func testDetachedCodexIdleSleepCycles(t *testing.T, failedWakes bool) {
 	product := os.Getenv("PMX_TEST_CLAUDE_REGRESSION_CLI")
 	if product == "" {
 		if os.Getenv("PMX_TEST_CLI") != "" {
@@ -295,7 +304,59 @@ func testDetachedCodexIdleSleepCycles(t *testing.T) {
 			return true
 		})
 	}
+	// A provider that dies while it starts a wake tells a person, and the Agent
+	// sleeps again with its messages.
+	crash := filepath.Join(f.root, "crash-at-start")
+	failing := failedWake{t: t, ctx: ctx, f: f, ref: first.ref, source: source.ref, claimPath: claimPath, store: store, until: until,
+		crash: func(set bool) {
+			t.Helper()
+			err := os.Remove(crash)
+			if set {
+				err = os.WriteFile(crash, nil, 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		},
+		carried: func(text string) (found []string) {
+			t.Helper()
+			raw, err := os.ReadFile(f.trace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for line := range bytes.SplitSeq(raw, []byte("\n")) {
+				var frame struct {
+					Method string `json:"method"`
+					Params struct {
+						Input []struct {
+							Text string `json:"text"`
+						} `json:"input"`
+					} `json:"params"`
+				}
+				if json.Unmarshal(line, &frame) == nil && frame.Method == "turn/start" && len(frame.Params.Input) == 1 && strings.Contains(frame.Params.Input[0].Text, text) {
+					found = append(found, frame.Params.Input[0].Text)
+				}
+			}
+			return found
+		},
+		notices: func() (count int) {
+			t.Helper()
+			entries, err := notify.NewStore(filepath.Join(filepath.Dir(filepath.Dir(f.store.Path())), notify.NotifyFileName)).List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if strings.HasSuffix(entry.ID, ":wake") {
+					count++
+				}
+			}
+			return count
+		}}
 	asleep("first turn")
+	if failedWakes {
+		failing.sleepsAgain(true)
+		return
+	}
 	for _, ref := range []string{"wake-one", "wake-two"} {
 		out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", ref, "--", ref+" text").CombinedOutput()
 		if err != nil || !bytes.Contains(out, []byte("target-awaiting-resume")) {
@@ -342,28 +403,9 @@ func testDetachedCodexIdleSleepCycles(t *testing.T) {
 		t.Fatalf("given %v", given)
 	}
 
-	// A provider that dies while it starts a wake ends the message and tells a
-	// person; the Agent can still be resumed, sleeps and wakes again.
-	notices := filepath.Join(filepath.Dir(filepath.Dir(f.store.Path())), notify.NotifyFileName)
-	crash := filepath.Join(f.root, "crash-at-start")
-	if err := os.WriteFile(crash, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", "start-crash", "--", "wake up").CombinedOutput(); err != nil {
-		t.Fatalf("start-crash send: %v %s", err, out)
-	}
-	until("the failed wake ended its message", func() bool {
-		record, found, err := store.Get("start-crash")
-		if err == nil && found && record.Delivery.State == coremessage.StateDelivered {
-			t.Fatalf("a provider that died while starting took the message: %+v", record.Delivery)
-		}
-		entries, listErr := notify.NewStore(notices).List()
-		return err == nil && found && record.Delivery.State.Terminal() && listErr == nil &&
-			slices.ContainsFunc(entries, func(e notify.Notification) bool { return strings.HasSuffix(e.ID, ":wake") })
-	})
-	if err := os.Remove(crash); err != nil {
-		t.Fatal(err)
-	}
+	failing.sleepsAgain(false)
+	retired = ""
+	asleep("after failed wakes")
 	// Resume and relaunch end the claim the sleep made, and the Agent sleeps
 	// again.
 	for _, verb := range []string{"resume", "relaunch"} {
@@ -387,7 +429,7 @@ func testDetachedCodexIdleSleepCycles(t *testing.T) {
 // A detached Claude owner puts its idle provider to sleep, wakes it for a peer
 // message and watches the woken generation again. The idle time comes from the
 // tagged regression CLI; the product setting starts at one minute.
-func testDetachedClaudeIdleSleepCycles(t *testing.T) {
+func testDetachedClaudeIdleSleepCycles(t *testing.T, failedWakes bool) {
 	product := os.Getenv("PMX_TEST_CLAUDE_REGRESSION_CLI")
 	if product == "" {
 		if os.Getenv("PMX_TEST_CLI") != "" {
@@ -595,12 +637,16 @@ if at('crash-at-eof'): os._exit(7)
 			t.Fatal(err)
 		}
 	}
-	for cycle := 1; cycle <= 3; cycle++ {
+	cycles := 3
+	if failedWakes {
+		cycles = 0
+	}
+	for cycle := 1; cycle <= cycles; cycle++ {
 		asleep(fmt.Sprintf("cycle %d", cycle))
 		wake(fmt.Sprintf("sleep-%d", cycle))
 	}
 	// The woken generation is watched again.
-	asleep("after cycle 3")
+	asleep(fmt.Sprintf("after cycle %d", cycles))
 	// carried is what the provider was given that holds text, in order.
 	carried := func(text string) (found []string) {
 		t.Helper()
@@ -620,6 +666,28 @@ if at('crash-at-eof'): os._exit(7)
 			}
 		}
 		return found
+	}
+	// A provider that dies while it starts a wake tells a person, and the Agent
+	// sleeps again with its messages.
+	wakeNotices := func() (count int) {
+		t.Helper()
+		entries, err := notify.NewStore(filepath.Join(filepath.Dir(filepath.Dir(f.store.Path())), notify.NotifyFileName)).List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.ID, ":wake") {
+				count++
+			}
+		}
+		return count
+	}
+	failing := failedWake{t: t, ctx: ctx, f: f, ref: first.ref, source: source.ref, claimPath: claimPath, store: store, until: until,
+		crash: func(set bool) { flag("crash-at-start", set) }, carried: carried, notices: wakeNotices}
+	if failedWakes {
+		step = "failed wakes"
+		failing.sleepsAgain(true)
+		return
 	}
 	// sameConversation checks that the latest provider resumed the conversation
 	// that went to sleep. An enabled /goal is part of that conversation.
@@ -788,43 +856,9 @@ if at('crash-at-eof'): os._exit(7)
 	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
 	owner, retired = coremetadata.ProcessIdentity{}, ""
 	asleep("after resume")
-	// A provider that dies while it starts a wake ends the message and tells a
-	// person; the Agent can still be resumed, sleeps and wakes again.
-	wakeNotices := func() (count int) {
-		t.Helper()
-		entries, err := notify.NewStore(filepath.Join(filepath.Dir(filepath.Dir(f.store.Path())), notify.NotifyFileName)).List()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, entry := range entries {
-			if strings.HasSuffix(entry.ID, ":wake") {
-				count++
-			}
-		}
-		return count
-	}
-	told := wakeNotices()
-	flag("crash-at-start", true)
-	step = "start-crash send"
-	sent = append(sent, "start-crash")
-	if out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", source.ref, "--message-ref", "start-crash", "--", "wake up").CombinedOutput(); err != nil {
-		t.Fatalf("start-crash send: %v %s", err, out)
-	}
-	until("the failed wake ended its message", func() bool {
-		record, found, err := store.Get("start-crash")
-		if err == nil && found && record.Delivery.State == coremessage.StateDelivered {
-			t.Fatalf("a provider that died while starting took the message: %+v", record.Delivery)
-		}
-		claim, claimErr := mutationruntime.ReadDeferredClaim(claimPath)
-		return err == nil && found && record.Delivery.State.Terminal() && wakeNotices() > told &&
-			claimErr == nil && !mutationruntime.DeferredClaimLive(claim)
-	})
-	flag("crash-at-start", false)
-	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach", "--", "continue dialogue")
-	owner, retired = coremetadata.ProcessIdentity{}, ""
-	asleep("after a failed wake")
-	wake("after-failed-wake")
-	asleep("woken after a failed wake")
+	failing.sleepsAgain(false)
+	retired = ""
+	asleep("after failed wakes")
 	// An explicit resume or relaunch ends the claim the sleep made.
 	for _, verb := range []string{"resume", "relaunch"} {
 		detachedResumeCLI(t, ctx, f, "agent", verb, first.ref, "--detach", "--", "continue dialogue")
@@ -949,6 +983,206 @@ if at('crash-at-eof'): os._exit(7)
 	if _, found := reg.Agent(left.Binding.AgentUID); found {
 		t.Fatal("the sleeping Agent was not deleted")
 	}
+}
+
+// failedWake drives a sleeping Agent whose provider dies while it starts.
+type failedWake struct {
+	t                      *testing.T
+	ctx                    context.Context
+	f                      processCreateCLI
+	ref, source, claimPath string
+	store                  *messagestore.Store
+	until                  func(string, func() bool)
+	crash                  func(bool)
+	carried                func(string) []string
+	notices                func() int
+}
+
+func (w failedWake) cli(args ...string) ([]byte, error) {
+	return exec.CommandContext(w.ctx, w.f.binary, args...).CombinedOutput()
+}
+
+func (w failedWake) send(ref string, flags ...string) {
+	w.t.Helper()
+	args := append([]string{"agent", "message", "send", w.ref, "--source", w.source, "--message-ref", ref}, flags...)
+	out, err := w.cli(append(args, "--", "kept")...)
+	if err != nil || !bytes.Contains(out, []byte("target-awaiting-resume")) {
+		w.t.Fatalf("%s send: %v %s", ref, err, out)
+	}
+}
+
+func (w failedWake) claim() deferredClaimRecord {
+	w.t.Helper()
+	claim, err := mutationruntime.ReadDeferredClaim(w.claimPath)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return claim
+}
+
+func (w failedWake) state(ref string) coremessage.Delivery {
+	w.t.Helper()
+	var delivery coremessage.Delivery
+	w.until(ref+" read", func() bool {
+		record, found, err := w.store.Get(ref)
+		delivery = record.Delivery
+		return err == nil && found
+	})
+	return delivery
+}
+
+// sleptAgain waits for the claim that follows a failed wake of before, then
+// requires that nothing wakes the Agent by itself.
+func (w failedWake) sleptAgain(after string, before deferredClaimRecord, held ...string) {
+	w.t.Helper()
+	var claim deferredClaimRecord
+	w.until(after+": asleep again", func() bool {
+		claim = w.claim()
+		return mutationruntime.DeferredClaimLive(claim) && claim.Nonce != before.Nonce
+	})
+	if claim.Process != before.Process || claim.Binding.Generation == before.Binding.Generation {
+		w.t.Fatalf("%s: %+v follows %+v", after, claim, before)
+	}
+	// Three rounds of the waiting claim.
+	time.Sleep(1500 * time.Millisecond)
+	if now := w.claim(); now != claim {
+		w.t.Fatalf("%s: a wake was repeated: %+v, was %+v", after, now, claim)
+	}
+	for _, ref := range held {
+		if got := w.state(ref); got.State != coremessage.StateHeld || got.Reason != deferredHoldReason {
+			w.t.Fatalf("%s: %s is %+v", after, ref, got)
+		}
+	}
+}
+
+// sleepsAgain requires that a failed wake keeps the Agent asleep with its
+// messages, and that the next message or a person's input delivers each once
+// and in order. It leaves the Agent asleep. Without full it
+// ends after one failed wake and the message that follows.
+func (w failedWake) sleepsAgain(full bool) {
+	w.t.Helper()
+	delivered := func(refs ...string) {
+		w.t.Helper()
+		for _, ref := range refs {
+			w.until(ref+" delivered", func() bool {
+				got := w.state(ref)
+				if got.State.Terminal() && got.State != coremessage.StateDelivered {
+					w.t.Fatalf("%s: %+v", ref, got)
+				}
+				return got.State == coremessage.StateDelivered
+			})
+			w.until(ref+" given", func() bool { return len(w.carried(ref)) > 0 })
+		}
+	}
+	// ordered requires that the provider was given exactly these, in order.
+	ordered := func(family string, want ...string) {
+		w.t.Helper()
+		got := w.carried(family)
+		if len(got) != len(want) {
+			w.t.Fatalf("given %q, want %q", got, want)
+		}
+		for i, text := range want {
+			if !strings.Contains(got[i], text) {
+				w.t.Fatalf("given %q, want %q", got, want)
+			}
+		}
+	}
+	sleeping := func(after string, retired string) {
+		w.t.Helper()
+		w.until(after+": asleep", func() bool {
+			claim := w.claim()
+			return mutationruntime.DeferredClaimLive(claim) && claim.Binding.Generation != retired
+		})
+	}
+
+	// Messages wake it: each new one tries once and tells a person once.
+	told := w.notices()
+	w.crash(true)
+	before := w.claim()
+	w.send("kept-m-c")
+	w.sleptAgain("first message", before, "kept-m-c")
+	if !full {
+		w.crash(false)
+		before = w.claim()
+		w.send("kept-m-b")
+		delivered("kept-m-c", "kept-m-b")
+		ordered("kept-m-", "kept-m-c", "kept-m-b")
+		sleeping("after the messages", before.Binding.Generation)
+		if got := w.notices(); got != told+1 {
+			w.t.Fatalf("%d notices for one failed wake", got-told)
+		}
+		return
+	}
+	before = w.claim()
+	w.send("kept-m-b")
+	w.sleptAgain("second message", before, "kept-m-c", "kept-m-b")
+	if got := w.notices(); got != told+2 {
+		w.t.Fatalf("%d notices for two failed wakes", got-told)
+	}
+	// Starting it by hand would leave the messages behind.
+	if out, err := w.cli("agent", "resume", w.ref, "--detach", "--", "by hand"); err == nil || !bytes.Contains(out, []byte("agent stop")) {
+		w.t.Fatalf("resume over held messages: %v %s", err, out)
+	}
+	w.crash(false)
+	before = w.claim()
+	w.send("kept-m-a")
+	delivered("kept-m-c", "kept-m-b", "kept-m-a")
+	ordered("kept-m-", "kept-m-c", "kept-m-b", "kept-m-a")
+	sleeping("after the messages", before.Binding.Generation)
+
+	// A person's input wakes it: a refused one is not run later, and the next
+	// one goes ahead of what is held.
+	w.crash(true)
+	before = w.claim()
+	w.send("kept-p-b")
+	w.sleptAgain("message before an input", before, "kept-p-b")
+	before = w.claim()
+	if out, err := w.cli("agent", "turn", "start", w.ref, "--", "kept-p-refused"); err == nil {
+		w.t.Fatalf("input into a failed wake was accepted: %s", out)
+	}
+	w.sleptAgain("a person's input", before, "kept-p-b")
+	w.crash(false)
+	before = w.claim()
+	if out, err := w.cli("agent", "turn", "start", w.ref, "--", "kept-p-human"); err != nil {
+		w.t.Fatalf("input after a failed wake: %v %s", err, out)
+	}
+	delivered("kept-p-b")
+	ordered("kept-p-", "kept-p-human", "kept-p-b")
+	sleeping("after a person's input", before.Binding.Generation)
+	// The same owner goes on as after any wake.
+	normal := w.claim()
+	if normal.Process != before.Process || normal.Parked {
+		w.t.Fatalf("claim after a wake that worked: %+v, was %+v", normal, before)
+	}
+	w.send("kept-n")
+	delivered("kept-n")
+	ordered("kept-n", "kept-n")
+	sleeping("after an ordinary message", normal.Binding.Generation)
+
+	// A stop ends the sleep and leaves the message to its deadline, which its
+	// sender can read. Until then a held message keeps the Agent from sleeping.
+	w.crash(true)
+	before = w.claim()
+	w.send("kept-stop", "--ttl", "10s")
+	w.sleptAgain("message before a stop", before, "kept-stop")
+	before = w.claim()
+	if out, err := w.cli("agent", "stop", w.ref); err != nil {
+		w.t.Fatalf("stop: %v %s", err, out)
+	}
+	w.until("the claim ended by a stop", func() bool { return !mutationruntime.DeferredClaimLive(w.claim()) })
+	w.crash(false)
+	if got := w.state("kept-stop"); got.State != coremessage.StateHeld {
+		w.t.Fatalf("kept-stop after a stop: %+v", got)
+	}
+	w.until("kept-stop expired", func() bool {
+		out, _ := w.cli("agent", "message", "status", "kept-stop")
+		return bytes.Contains(out, []byte("expired\tdeadline-expired"))
+	})
+	if got := w.carried("kept-stop"); len(got) != 0 {
+		w.t.Fatalf("an expired message was given: %q", got)
+	}
+	detachedResumeCLI(w.t, w.ctx, w.f, "agent", "resume", w.ref, "--detach", "--", "continue dialogue")
+	sleeping("after a resume by hand", before.Binding.Generation)
 }
 
 // idleSleepWaitLimit bounds each wait of the idle sleep test.

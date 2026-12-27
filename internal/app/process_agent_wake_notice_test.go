@@ -87,7 +87,7 @@ func TestWakeFailureLeavesOneNotice(t *testing.T) {
 		setup wakeNoticeCase
 		state coremessage.State
 	}{
-		{"refused", wakeNoticeCase{}, coremessage.StateFailed},
+		{"refused", wakeNoticeCase{}, coremessage.StateHeld},
 		{"deadline", wakeNoticeCase{expired: true}, coremessage.StateExpired},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

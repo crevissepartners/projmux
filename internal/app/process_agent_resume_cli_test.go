@@ -985,7 +985,7 @@ func TestDeferredPeerWakeAndKilledClaimantActualCLI(t *testing.T) {
 }
 
 // A waking claim waits longer than the ordinary init limit, and agent stop ends
-// that wait at once: the provider never sent init, so the message is refused.
+// that wait at once: the provider never sent init, so the message stays held.
 // It runs as a subtest of TestDeferredPeerWakeLatencyActualCLI so that the
 // top-level inventory, which the CI script splits into two batches, is kept.
 func testDeferredClaimWakeOutlastsTheStartupLimit(t *testing.T) {
@@ -1038,8 +1038,8 @@ func testDeferredClaimWakeOutlastsTheStartupLimit(t *testing.T) {
 	if took := time.Since(started); took > 10*time.Second {
 		t.Fatalf("stop took %s", took)
 	}
-	receipt := deferredCLIStatus(t, ctx, f, "late-init-stop", "failed")
-	if reason := receipt["delivery"].(map[string]any)["reason"]; reason != processResumeRefused {
+	receipt := deferredCLIStatus(t, ctx, f, "late-init-stop", "held")
+	if reason := receipt["delivery"].(map[string]any)["reason"]; reason != deferredHoldReason {
 		t.Fatalf("reason %v: %v", reason, receipt)
 	}
 	awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
@@ -1141,8 +1141,8 @@ func TestDeferredExpiryAndProviderRefusalActualCLI(t *testing.T) {
 			if err == nil {
 				t.Fatal("provider refusal exited zero")
 			}
-			receipt = deferredCLIStatus(t, ctx, f, "deferred-refusal", "failed")
-			if receipt["delivery"].(map[string]any)["reason"] != processResumeRefused {
+			receipt = deferredCLIStatus(t, ctx, f, "deferred-refusal", "held")
+			if receipt["delivery"].(map[string]any)["reason"] != deferredHoldReason {
 				t.Fatal("resume failure reason", receipt)
 			}
 			record := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
@@ -1375,6 +1375,137 @@ func testDeferredHeldPeersBehindALongFirstTurn(t *testing.T, provider string) {
 	}
 }
 
+// A wake that fails before the provider has the text loses nothing: what was
+// held is delivered by the next claim, once each and in order, whether a
+// person's input or the first held message started the failed wake.
+func TestDeferredHeldPeersSurviveAFailedWakeActualCLI(t *testing.T) {
+	for _, provider := range []string{aiModeClaude, aiModeCodex} {
+		for _, input := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/input=%t", provider, input), func(t *testing.T) {
+				f := deferredResumeCLIFixture(t, provider)
+				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+				defer cancel()
+				first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", provider, "--profile", "none", "--model", "stub-model", "--effort", "low", "--", "first task"))
+				awaitProcessConversationConfirmed(t, ctx, f, first.ref)
+				first.shutdown(t)
+				old := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+
+				// The input's time limit ends a provider that is still starting; a
+				// message's wake ends with a provider that exits.
+				script, resuming, fail := filepath.Join(f.root, "provider.py"), "if '--resume' in sys.argv: ", "sys.exit(7)"
+				if input {
+					fail = "__import__('time').sleep(60)"
+				}
+				raw, err := os.ReadFile(script)
+				if err != nil {
+					t.Fatal(err)
+				}
+				broken := "import sys\n" + resuming + fail + "\n" + string(raw)
+				if provider == aiModeCodex {
+					script = filepath.Join(f.root, "codex-provider.py")
+					if raw, err = os.ReadFile(script); err != nil {
+						t.Fatal(err)
+					}
+					anchor := "elif method in ('thread/start','thread/resume'):\n"
+					broken = patchFixture(t, string(raw), anchor, anchor+"  if method=='thread/resume': "+strings.Replace(fail, "sys.exit", "__import__('os')._exit", 1)+"\n")
+				}
+				if err = os.WriteFile(script, []byte(broken), 0600); err != nil {
+					t.Fatal(err)
+				}
+				claim := startDeferredCLIClaim(t, ctx, f, first.ref)
+				deferredPauseClaimant(t, ctx, f, first.ref, claim)
+				uid := strings.TrimPrefix(first.ref, "uid:")
+				if input {
+					// Recorded here rather than by `agent turn start`, so that only a
+					// few seconds of the input's time limit are left.
+					claimPath := mutationruntime.DeferredClaimPath(f.store.Path(), uid)
+					unlock, err := lockDeferredClaim(claimPath)
+					if err != nil {
+						t.Fatal(err)
+					}
+					record, err := readDeferredClaim(claimPath)
+					if err == nil {
+						_, err = mutationruntime.DeferredUserAdmission{
+							RegistryPath: f.store.Path(),
+							Load:         f.store.LoadReadOnly,
+							Now:          func() time.Time { return time.Now().Add(4*time.Second - deferredUserDeadline) },
+							NewOperation: newCreateOperationID,
+							HeldPeer:     func(deferredClaimRecord) error { return nil },
+						}.Accept(uid, "refused input", record)
+					}
+					unlock()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				refs := []string{"survivor-first", "survivor-second", "survivor-third"}
+				for _, ref := range refs {
+					out, err := exec.CommandContext(ctx, f.binary, "agent", "message", "send", first.ref, "--source", first.ref, "--message-ref", ref, "--ttl", "5m", "--", "peer task").CombinedOutput()
+					if err != nil || !bytes.Contains(out, []byte("held\ttarget-awaiting-resume")) {
+						t.Fatalf("held send %v %s", err, out)
+					}
+				}
+				if err = claim.cmd.Process.Signal(syscall.SIGCONT); err != nil {
+					t.Fatal(err)
+				}
+				waitErr := claim.cmd.Wait()
+				claim.done = true
+				if waitErr == nil {
+					t.Fatal("the failed wake exited zero")
+				}
+				failed := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+				if failed.Binding.Generation == old.Binding.Generation {
+					t.Fatal("the wake failed before it started a provider")
+				}
+				if input {
+					settled, err := mutationruntime.ReadDeferredInput(f.store.Path(), uid)
+					if err != nil || settled == nil || settled.Phase != "settled" || settled.Success {
+						t.Fatalf("first input %+v %v", settled, err)
+					}
+				}
+				for _, ref := range refs {
+					receipt := deferredCLIStatus(t, ctx, f, ref, "held")
+					if reason := receipt["delivery"].(map[string]any)["reason"]; reason != deferredHoldReason {
+						t.Fatalf("%s after the failed wake: %v", ref, receipt)
+					}
+				}
+
+				if err = os.WriteFile(script, raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+				next := startDeferredCLIClaim(t, ctx, f, first.ref)
+				for _, ref := range refs {
+					deferredCLIStatus(t, ctx, f, ref, "delivered")
+				}
+				next.finish(t)
+				// Claude reads its first frame from stdin and the later ones from its
+				// own socket; Codex reads all of them from one connection.
+				given, err := os.ReadFile(f.trace)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if provider == aiModeClaude {
+					pushed, err := os.ReadFile(filepath.Join(f.root, "messages.jsonl"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					given = append(given, pushed...)
+				}
+				if bytes.Contains(given, []byte("refused input")) {
+					t.Fatal("the refused input was given to the provider later")
+				}
+				var order []string
+				for _, match := range regexp.MustCompile(`messageRef\\*":\\*"(survivor-[a-z]+)`).FindAllSubmatch(given, -1) {
+					order = append(order, string(match[1]))
+				}
+				if !slices.Equal(order, refs) {
+					t.Fatalf("the provider was given %q, want %q", order, refs)
+				}
+			})
+		}
+	}
+}
+
 func TestDeferredClaimIdleCPUActualCLI(t *testing.T) {
 	f := deferredResumeCLIFixture(t, aiModeClaude)
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
@@ -1433,8 +1564,29 @@ func TestDeferredSupervisorSpawnFailureActualCLI(t *testing.T) {
 	if err = os.Rename(moved, f.binary); err != nil {
 		t.Fatal(err)
 	}
-	deferredCLIStatus(t, ctx, f, "deferred-spawn-failure", "failed")
+	receipt := deferredCLIStatus(t, ctx, f, "deferred-spawn-failure", "held")
+	if reason := receipt["delivery"].(map[string]any)["reason"]; reason != deferredHoldReason {
+		t.Fatalf("reason %v: %v", reason, receipt)
+	}
 	awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+	next := startDeferredCLIClaim(t, ctx, f, first.ref)
+	deferredCLIStatus(t, ctx, f, "deferred-spawn-failure", "delivered")
+	next.finish(t)
+	given, err := os.ReadFile(f.trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another Agent's message also names its ref in the reply instruction, so
+	// frames are counted.
+	frames := 0
+	for line := range bytes.SplitSeq(given, []byte("\n")) {
+		if bytes.Contains(line, []byte("deferred-spawn-failure")) {
+			frames++
+		}
+	}
+	if frames != 1 {
+		t.Fatalf("the message was given %d times: %s", frames, given)
+	}
 	source.shutdown(t)
 }
 

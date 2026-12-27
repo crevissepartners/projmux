@@ -33,6 +33,12 @@ type deferredProcessClaim struct {
 	// slept marks, in memory only, a claim an idle owner put itself to sleep
 	// behind: it also holds late records of its retired route.
 	slept bool
+	// parked names what was held when an earlier wake of this sleep failed. It
+	// is delivered with the next wake but starts none.
+	parked map[string]bool
+	// woke is set once a wake began, and tried names what was held then.
+	woke  bool
+	tried map[string]bool
 	// carryWait is how long an owner waits before it first tries again to
 	// address the holds of a stopped wake; zero is the product's wait. Only a
 	// test shortens it.
@@ -89,6 +95,10 @@ func (c *agentCommand) claimDeferredProcessAgent(ctx context.Context, options pr
 }
 
 func (c *agentCommand) claimDeferredProcessAgentWithRefusal(ctx context.Context, options processAgentResumeOptions, candidateRefused *bool, replacement ...bool) (*deferredProcessClaim, error) {
+	return c.claimDeferredProcess(ctx, options, false, candidateRefused, replacement...)
+}
+
+func (c *agentCommand) claimDeferredProcess(ctx context.Context, options processAgentResumeOptions, parked bool, candidateRefused *bool, replacement ...bool) (*deferredProcessClaim, error) {
 	request, err := newProcessAgentResumeRequest(options)
 	if err != nil {
 		return nil, err
@@ -161,7 +171,7 @@ func (c *agentCommand) claimDeferredProcessAgentWithRefusal(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	claim := &deferredProcessClaim{command: c, options: options, path: path, launchDigest: deferredLaunchDigest(prepared), record: deferredClaimRecord{Version: 1, Agent: candidate.Agent.Metadata.UID, Binding: candidate.Record.Binding, Provider: candidate.Record.Provider, Session: candidate.Record.SessionID, Thread: candidate.Record.ThreadID, Process: identity, Nonce: nonce, Detached: processOwnerMode(ctx) == processHostOwnerDetached}}
+	claim := &deferredProcessClaim{command: c, options: options, path: path, launchDigest: deferredLaunchDigest(prepared), record: deferredClaimRecord{Version: 1, Agent: candidate.Agent.Metadata.UID, Binding: candidate.Record.Binding, Provider: candidate.Record.Provider, Session: candidate.Record.SessionID, Thread: candidate.Record.ThreadID, Process: identity, Nonce: nonce, Detached: processOwnerMode(ctx) == processHostOwnerDetached, Parked: parked}}
 	if err = writeDeferredClaim(path, claim.record); err != nil {
 		return nil, err
 	}
