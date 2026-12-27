@@ -286,12 +286,20 @@ func TestProcessCodexCreateTurnsAndBlockingControlsActualCLI(t *testing.T) {
 			if out := cli("agent", "approval", "list", ref, "-o", "json"); !bytes.Contains(out, []byte(approvals[0].ID)) {
 				t.Fatalf("approval list: %s", out)
 			}
-			if out := cli("attention", "list", "--json"); !bytes.Contains(out, []byte(strings.TrimPrefix(paneRef, "uid:"))) {
-				t.Fatalf("attention: %s", out)
-			}
-			if out := cli("get", "notifications", "--live", "--json"); !bytes.Contains(out, []byte("Input required")) || !bytes.Contains(out, []byte("Approval required")) {
-				t.Fatalf("notifications: %s", out)
-			}
+			// The owner publishes both controls before it projects attention, so
+			// that a slow attention writer never holds up an answer.
+			var attention, notifications []byte
+			defer func() {
+				if t.Failed() {
+					t.Logf("last attention: %s\nlast notifications: %s", attention, notifications)
+				}
+			}()
+			waitCodexCreate(t, ctx, func() bool {
+				attention = cli("attention", "list", "--json")
+				notifications = cli("get", "notifications", "--live", "--json")
+				return bytes.Contains(attention, []byte(strings.TrimPrefix(paneRef, "uid:"))) &&
+					bytes.Contains(notifications, []byte("Input required")) && bytes.Contains(notifications, []byte("Approval required"))
+			})
 			cli("agent", "question", "answer", ref, questions[0].QuestionID, "--option", "1=blue")
 			cli("agent", "approval", "answer", ref, approvals[0].ID, "--deny", "--via", "cli")
 			waitCodexCreate(t, ctx, func() bool { raw, _ := os.ReadFile(f.trace); return bytes.Count(raw, []byte(`"result"`)) == 2 })

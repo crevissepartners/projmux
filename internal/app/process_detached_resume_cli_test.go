@@ -216,9 +216,13 @@ func TestDetachedProcessResumeSameConversationCLI(t *testing.T) {
 			legacy.shutdown(t)
 		})
 	}
-	t.Run("claude/idle-sleep", func(t *testing.T) { testDetachedClaudeIdleSleepCycles(t, false) })
-	t.Run("codex/idle-sleep", func(t *testing.T) { testDetachedCodexIdleSleepCycles(t, false) })
 }
+
+// The idle sleep tests mostly wait for the idle time to pass, about 65s for
+// Claude and 10s for Codex on any machine. The macOS step runs them beside the
+// other detached tests, not after them.
+func TestDetachedProcessIdleSleepClaudeCLI(t *testing.T) { testDetachedClaudeIdleSleepCycles(t, false) }
+func TestDetachedProcessIdleSleepCodexCLI(t *testing.T)  { testDetachedCodexIdleSleepCycles(t, false) }
 
 // A detached Codex owner puts its idle provider to sleep and a peer message
 // wakes it, twice. Each message is given to the provider once.
@@ -285,6 +289,7 @@ func testDetachedCodexIdleSleepCycles(t *testing.T, failedWakes bool) {
 	retired := old.Binding.Generation
 	until := func(wait string, condition func() bool) {
 		t.Helper()
+		defer logLongIdleSleepWait(t, wait, time.Now())
 		deadline := time.Now().Add(idleSleepWaitLimit)
 		for !condition() {
 			if ctx.Err() != nil || time.Now().After(deadline) {
@@ -563,6 +568,7 @@ if at('crash-at-eof'): os._exit(7)
 	until := func(wait string, condition func() bool) {
 		t.Helper()
 		step = wait
+		defer logLongIdleSleepWait(t, wait, time.Now())
 		deadline := time.Now().Add(idleSleepWaitLimit)
 		for !condition() {
 			pending(deadline)
@@ -578,6 +584,7 @@ if at('crash-at-eof'): os._exit(7)
 	asleep := func(wait string) {
 		t.Helper()
 		step = wait + ": asleep"
+		defer logLongIdleSleepWait(t, step, time.Now())
 		deadline := time.Now().Add(20 * time.Second)
 		for {
 			claim, err := mutationruntime.ReadDeferredClaim(claimPath)
@@ -1187,6 +1194,15 @@ func (w failedWake) sleepsAgain(full bool) {
 
 // idleSleepWaitLimit bounds each wait of the idle sleep test.
 const idleSleepWaitLimit = 30 * time.Second
+
+// logLongIdleSleepWait names a wait that took far longer than an idle time and
+// a stop that only a kill finishes, so that a slow run that passes says where.
+func logLongIdleSleepWait(t *testing.T, wait string, began time.Time) {
+	t.Helper()
+	if took := time.Since(began); took > 8*time.Second {
+		t.Logf("long wait: %s took %s", wait, took.Round(100*time.Millisecond))
+	}
+}
 
 func TestDetachedProcessResumeClaimStopWithoutChildCLI(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {
