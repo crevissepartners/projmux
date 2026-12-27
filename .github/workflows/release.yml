@@ -26,9 +26,17 @@ jobs:
       - name: Check formatting
         run: make fmt-check
 
-  unit:
-    name: Release Unit Tests
+  # The same unit shards as ci.yml: all of internal/app in one run no longer
+  # fits Go's ten minute package limit. The `unit` aggregate compares
+  # every shard's executed tests with the unpartitioned inventory.
+  # test/release_workflow_contract_test.py keeps these jobs equal to ci.yml's.
+  unit-app:
+    name: Release Unit / ${{ matrix.shard }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [app-0, app-1, app-2]
 
     steps:
       - name: Checkout
@@ -56,7 +64,133 @@ jobs:
           tmpdir=/tmp/projmux-unit-tests-long-tmpdir-guard-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
           mkdir -p "$tmpdir"
           echo "TMPDIR=$tmpdir (${#tmpdir} bytes)"
-          TMPDIR="$tmpdir" PROJMUX_REAL_TMUX_STRICT=1 make test
+          TMPDIR="$tmpdir" PROJMUX_REAL_TMUX_STRICT=1 make test-unit-shard UNIT_SHARD=${{ matrix.shard }} UNIT_EVIDENCE_DIR=.bin/unit-evidence/${{ matrix.shard }}
+
+      - name: Preserve unit inventory and results
+        if: always() && github.server_url == 'https://github.com'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-evidence-${{ matrix.shard }}
+          path: .bin/unit-evidence/${{ matrix.shard }}/
+          if-no-files-found: error
+          overwrite: true
+
+  unit-rest:
+    name: Release Unit / remaining packages
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [rest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install tmux
+        run: |
+          if command -v tmux >/dev/null 2>&1; then
+            echo "tmux before install: $(command -v tmux) $(tmux -V)"
+          else
+            echo "tmux before install: absent"
+          fi
+          sudo apt-get update
+          sudo apt-get install --yes tmux
+          tmux -V
+
+      - name: Run unit tests
+        run: |
+          tmpdir=/tmp/projmux-unit-tests-long-tmpdir-guard-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+          mkdir -p "$tmpdir"
+          echo "TMPDIR=$tmpdir (${#tmpdir} bytes)"
+          TMPDIR="$tmpdir" PROJMUX_REAL_TMUX_STRICT=1 make test-unit-shard UNIT_SHARD=${{ matrix.shard }} UNIT_EVIDENCE_DIR=.bin/unit-evidence/${{ matrix.shard }}
+
+      - name: Preserve unit inventory and results
+        if: always() && github.server_url == 'https://github.com'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-evidence-rest
+          path: .bin/unit-evidence/${{ matrix.shard }}/
+          if-no-files-found: error
+          overwrite: true
+
+  unit-contracts:
+    name: Release Unit / contracts
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install tmux
+        run: |
+          if command -v tmux >/dev/null 2>&1; then
+            echo "tmux before install: $(command -v tmux) $(tmux -V)"
+          else
+            echo "tmux before install: absent"
+          fi
+          sudo apt-get update
+          sudo apt-get install --yes tmux
+          tmux -V
+
+      - name: Run non-Go test contracts
+        run: |
+          tmpdir=/tmp/projmux-unit-tests-long-tmpdir-guard-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+          mkdir -p "$tmpdir"
+          echo "TMPDIR=$tmpdir (${#tmpdir} bytes)"
+          TMPDIR="$tmpdir" PROJMUX_REAL_TMUX_STRICT=1 make test-contracts
+
+  unit:
+    name: Release Unit Tests
+    if: always()
+    needs:
+      - unit-app
+      - unit-rest
+      - unit-contracts
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout aggregate policy
+        uses: actions/checkout@v6
+
+      - name: Require every unit child to succeed
+        env:
+          REQUIRED_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 scripts/required-gate.py \
+            --results-json "$REQUIRED_RESULTS" \
+            --required unit-app \
+            --required unit-rest \
+            --required unit-contracts
+
+      - name: Download unit inventories
+        uses: actions/download-artifact@v4
+        with:
+          pattern: unit-evidence-*
+          path: .bin/unit-evidence
+
+      - name: Compare unpartitioned and executed inventories
+        run: python3 scripts/unit-shards.py verify --evidence .bin/unit-evidence --head "$(git rev-parse HEAD)"
+
+      - name: Preserve inventory comparison
+        if: success() && github.server_url == 'https://github.com'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-inventory-comparison-${{ github.run_attempt }}
+          path: .bin/unit-evidence/comparison.json
+          if-no-files-found: error
 
   integration:
     name: Release Integration Tests
@@ -254,6 +388,7 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           path: dist
+          pattern: projmux-*
           merge-multiple: true
 
       - name: Upload artifacts to release
@@ -289,6 +424,7 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           path: dist/release
+          pattern: projmux-*
           merge-multiple: true
 
       - name: Stage npm packages
