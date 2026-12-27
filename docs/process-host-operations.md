@@ -689,9 +689,12 @@ stays `Offline`, and structured output is unchanged.
 holds a `Pending` or `Running` process Agent, so a waking or working Agent keeps
 its Project even when the root is gone. Phase alone decides for `Pending` and
 `Running`, and the Project is listed as `kept ... agent=pending` or
-`kept ... agent=running`. A lost host leaves its Agent recorded as `Running`;
-`agent mark-offline` retires such a record, and `unregister project` removes a
-Project by name. A Project holding a claim file that cannot be read is listed as
+`kept ... agent=running`. A lost host, for example after a reboot, leaves its
+Agent recorded as `Running` until a running process owner or the start of the
+tmux app finds it and makes it `Offline`. The Agent of an owner that ran in a
+nested PID namespace is left alone, because its PIDs prove nothing outside.
+`agent mark-offline` retires a lost host at once,
+and `unregister project` removes a Project by name. A Project holding a claim file that cannot be read is listed as
 `kept ... claim=unreadable`. For an `Offline` Agent, a dead claimant, a stop
 request, or a claim that no longer matches protects nothing. The selection is
 judged again under lock before deleting, and a Project that became kept refuses
@@ -862,6 +865,8 @@ cannot use this recovery path.
 The resume output warns `last turn may have been truncated`. The existing
 `processSession.history` records that generation, its `interruptedTurnID` and
 expired controls; an interrupted turn may be incomplete and is never replayed.
+The same warning appears when the lost generation was already made `Offline`,
+by `agent mark-offline` or by itself, before the resume.
 The unknown termination receipt is preserved until a later actual termination
 supersedes it. If startup fails before a child is spawned, the dead activation is
 restored so a later explicit retry must prove absence again.

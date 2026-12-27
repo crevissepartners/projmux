@@ -6,6 +6,17 @@ package metadata
 // must re-prove both process identities absent in the transaction. Unknown
 // never becomes durable Wait evidence.
 func (m Mutator) MarkProcessHostLostOffline(reg *Registry, activation ProcessActivation) error {
+	return m.retireProcessHostLost(reg, activation, false)
+}
+
+// RetireLostProcessHost is MarkProcessHostLostOffline for a generation that may
+// have died before it recorded a conversation: such an Agent becomes Offline
+// too, and its resume state stays unknown.
+func (m Mutator) RetireLostProcessHost(reg *Registry, activation ProcessActivation) error {
+	return m.retireProcessHostLost(reg, activation, true)
+}
+
+func (m Mutator) retireProcessHostLost(reg *Registry, activation ProcessActivation, withoutConversation bool) error {
 	const op = "mark lost host offline"
 	if reg == nil {
 		return stateErr(op, ErrInvalidRegistry, "registry unavailable")
@@ -20,7 +31,8 @@ func (m Mutator) MarkProcessHostLostOffline(reg *Registry, activation ProcessAct
 	next := reg.Clone()
 	pane, _ := next.Pane(activation.Binding.PaneUID)
 	record := pane.Status.ProcessSession
-	if record == nil || record.Binding != activation.Binding || record.ConnectionID != activation.Binding.OperationID || !processResumableConversation(record) {
+	resumable := record != nil && record.ConnectionID == activation.Binding.OperationID && processResumableConversation(record)
+	if record == nil || record.Binding != activation.Binding || (!resumable && !withoutConversation) {
 		return stateErr(op, ErrInvalidRegistry, "conversation unavailable")
 	}
 	receipt := TerminationEvidence{Source: TerminationSourceReconcile, Classification: TerminationUnknown, ObservedAt: m.clock()().UTC(), PaneUID: activation.Binding.PaneUID, AgentUID: activation.Binding.AgentUID, Generation: activation.Binding.Generation, OperationID: activation.Binding.OperationID}
@@ -38,7 +50,9 @@ func (m Mutator) MarkProcessHostLostOffline(reg *Registry, activation ProcessAct
 	}
 	pane.Status.Activation = PaneActivation{}
 	agent.Status.Phase = PhaseOffline
-	pane.Status.ProcessSession.ResumeState = ProcessResumable
+	if resumable {
+		pane.Status.ProcessSession.ResumeState = ProcessResumable
+	}
 	return m.commitProcessRegistry(reg, next)
 }
 

@@ -54,6 +54,8 @@ func ListResumableProcessAgents(registry coremetadata.Registry, filter ProcessRe
 		if previous.InterruptedTurn == "" && len(previous.Expired) == 0 && record.History != nil {
 			previous = ProcessResumePrevious{InterruptedTurn: record.History.InterruptedTurnID, Expired: slices.Clone(record.History.Expired)}
 		}
+		// The generation was retired as lost, not after its provider's Wait.
+		previous.MayBeTruncated = coremetadata.MatchesProcessHostLostRetirement(record.Binding, pane.Status.LastTermination)
 		out = append(out, ProcessResumeCandidate{Agent: agent.Clone(), Pane: pane.Clone(), Record: *record, Previous: previous})
 	}
 	slices.SortFunc(out, func(a, b ProcessResumeCandidate) int {

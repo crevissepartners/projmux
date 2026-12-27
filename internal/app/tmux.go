@@ -20,6 +20,7 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	"github.com/crevissepartners/projmux/internal/i18n"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	intmux "github.com/crevissepartners/projmux/internal/integrations/mux"
 	inttmux "github.com/crevissepartners/projmux/internal/integrations/tmux"
 	"github.com/crevissepartners/projmux/internal/integrations/tmuxopts"
@@ -1810,6 +1811,15 @@ func (c *tmuxCommand) runApply(route string, args []string, stdout, stderr io.Wr
 	apply.Step(diagnostics.ApplyStepExhaustedReplay)
 	if _, err := c.replayExhaustedCleanExits(ctx, target); err != nil {
 		return rollbackManagedIngest(fmt.Errorf("replay exhausted clean-exit events on -L %s: %w", socketName, err))
+	}
+	// After a reboot this start may be the first projmux process to run. An
+	// Agent it cannot make Offline stays unknown and never fails the apply.
+	if c.resources != nil && c.resources.stateDir != nil {
+		if state, stateErr := c.resources.stateDir(); stateErr == nil {
+			if _, lostErr := retireLostProcessHosts(ctx, intmetadata.PathFor(state)); lostErr != nil {
+				fmt.Fprintf(stderr, "projmux: make Agents of a lost process host offline: %v\n", lostErr)
+			}
+		}
 	}
 	apply.Step(diagnostics.ApplyStepConverge)
 	outcome, err := c.trigger(ctx, controllerTrigger{
