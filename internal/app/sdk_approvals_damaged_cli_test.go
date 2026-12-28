@@ -22,7 +22,7 @@ import (
 // provider.
 func TestProcessAgentSurvivesDamagedApprovalFileProcess(t *testing.T) {
 	copiedCLI(t, "PMX_TEST_CLI")
-	check := func(t *testing.T, f processCreateCLI, args []string, answers func(trace []byte) int, answered int) {
+	check := func(t *testing.T, f processCreateCLI, args []string, response, allowed string) {
 		t.Helper()
 		paths, err := config.DefaultPathsFromEnv()
 		if err != nil {
@@ -58,14 +58,23 @@ func TestProcessAgentSurvivesDamagedApprovalFileProcess(t *testing.T) {
 		}
 		processCLIUntil(t, ctx, func() bool { r := waiting(); return len(r) == 1 && r[0].State == agentapproval.StateWaiting })
 		id := waiting()[0].ID
-		sent := func() int {
+		// The provider's trace holds one line per frame it received.
+		sent := func() (responses, allows int) {
 			raw, err := os.ReadFile(f.trace)
 			if err != nil {
 				t.Fatal(err)
 			}
-			return answers(raw)
+			for line := range strings.Lines(strings.ReplaceAll(string(raw), " ", "")) {
+				if strings.Contains(line, response) {
+					responses++
+				}
+				if strings.Contains(line, allowed) {
+					allows++
+				}
+			}
+			return responses, allows
 		}
-		before := sent()
+		before, _ := sent()
 
 		restore := damageSavedFile(t, st.Path())
 		// The host reads the file once per recheck while the approval is pending.
@@ -73,7 +82,7 @@ func TestProcessAgentSurvivesDamagedApprovalFileProcess(t *testing.T) {
 		_, listErr := c.ListApprovals(ctx, ref)
 		cliOut, cliErr := exec.CommandContext(ctx, f.binary, "agent", "approval", "list", ref).CombinedOutput()
 		_, answerErr := c.AnswerApproval(ctx, projmux.AnswerApprovalRequest{Agent: ref, RequestID: id, Allow: true})
-		during := sent()
+		during, _ := sent()
 		restore()
 		t.Logf("approval file damaged: sdk list=%v; cli list=%v %s; answer=%v", listErr, cliErr, cliOut, answerErr)
 		if listErr == nil || cliErr == nil || !strings.Contains(string(cliOut), agentapproval.ErrMalformedStore.Error()) || answerErr == nil {
@@ -96,14 +105,17 @@ func TestProcessAgentSurvivesDamagedApprovalFileProcess(t *testing.T) {
 		if raw, err := exec.CommandContext(ctx, f.binary, "agent", "approval", "answer", ref, id, "--allow").CombinedOutput(); err != nil {
 			t.Fatalf("answer after the file was restored: %v %s", err, raw)
 		}
-		processCLIUntil(t, ctx, func() bool { return sent() == before+answered })
+		processCLIUntil(t, ctx, func() bool { responses, _ := sent(); return responses > before })
+		if responses, allows := sent(); responses != before+1 || allows != 1 {
+			t.Errorf("the answer reached the provider as %d responses, %d of them the allow", responses-before, allows)
+		}
 	}
 	t.Run(aiModeClaude, func(t *testing.T) {
 		f := newProcessCreateCLI(t)
-		check(t, f, f.args("--", "permission"), func(raw []byte) int { return bytes.Count(raw, []byte("control_response")) }, 1)
+		check(t, f, f.args("--", "permission"), `"control_response"`, `"behavior":"allow"`)
 	})
 	t.Run(aiModeCodex, func(t *testing.T) {
 		f := newProcessCodexCreateCLI(t)
-		check(t, f.processCreateCLI, append(f.args(), "--", "controls"), func(raw []byte) int { return bytes.Count(raw, []byte(`"result"`)) }, 1)
+		check(t, f.processCreateCLI, append(f.args(), "--", "controls"), `"result"`, `"decision":"accept"`)
 	})
 }
