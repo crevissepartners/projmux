@@ -3,6 +3,7 @@ package notifications
 import (
 	"fmt"
 	"hash/fnv"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,6 +57,37 @@ func TestNotifyQueueRefreshTransportPublishesToSubscriber(t *testing.T) {
 	case <-events:
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for notify queue refresh event")
+	}
+}
+
+// A subscriber in another process binds its own socket in Dir and reads the
+// datagram itself, so the bytes Publish writes are pinned, not only the signal.
+func TestNotifyQueueRefreshTransportPublishWritesPendingLine(t *testing.T) {
+	t.Parallel()
+
+	transport := newTestNotifyQueueRefreshTransport(t, shortTempDomain(t))
+	if err := os.MkdirAll(transport.Dir, 0o700); err != nil {
+		t.Fatalf("MkdirAll() error = %v", err)
+	}
+	path := filepath.Join(transport.Dir, fmt.Sprintf("refresh-%d-1.sock", os.Getpid()))
+	conn, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: path, Net: "unixgram"})
+	if err != nil {
+		t.Fatalf("ListenUnixgram() error = %v", err)
+	}
+	defer conn.Close()
+	if err := transport.Publish(); err != nil {
+		t.Fatalf("Publish() error = %v", err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("SetReadDeadline() error = %v", err)
+	}
+	var buf [64]byte
+	n, err := conn.Read(buf[:])
+	if err != nil {
+		t.Fatalf("Read() error = %v", err)
+	}
+	if got := string(buf[:n]); got != "pending\n" {
+		t.Fatalf("Publish() wrote %q, want %q", got, "pending\n")
 	}
 }
 

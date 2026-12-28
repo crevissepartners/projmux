@@ -40,7 +40,7 @@ func TestProcessInvocationSnapshotKeepsSelectorAndNavigationConsistent(t *testin
 	project, _ := reg.Project(window.Metadata.OwnerUID())
 	project.Status.Conditions = []coremetadata.Condition{{Type: coremetadata.ConditionMissingRoot, Status: coremetadata.ConditionTrue}}
 	key := runtime.inventory().Declared[0]
-	for _, status := range []resourcegraph.Status{resourcegraph.StatusUnknown, resourcegraph.StatusLive} {
+	for _, status := range []resourcegraph.Status{resourcegraph.StatusUnknown, resourcegraph.StatusLive, resourcegraph.StatusOffline} {
 		reader := &runtimeDiagnosticsReader{processes: func(context.Context, coremetadata.Registry) resourcegraph.ProcessInventory {
 			return resourcegraph.ProcessInventory{Declared: []resourcegraph.ProcessKey{key}, Observed: []resourcegraph.ProcessObservation{{Key: key, Status: status}}}
 		}}
@@ -49,11 +49,7 @@ func TestProcessInvocationSnapshotKeepsSelectorAndNavigationConsistent(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, match := range resolution.Matches {
-			if match.UID == paneUID && string(match.Status) != string(status) {
-				t.Fatalf("selector=%s graph=%s", match.Status, status)
-			}
-		}
+		requireMatchStatus(t, resolution.Matches, paneUID, status)
 		row := snapshot.navigation[paneUID]
 		if row.Process == nil || row.Runtime != nil || row.Status != status || row.Allows(registryview.ActionOpen) || row.Allows(registryview.ActionStart) {
 			t.Fatalf("navigation gained tmux action: %+v", row)
@@ -62,11 +58,26 @@ func TestProcessInvocationSnapshotKeepsSelectorAndNavigationConsistent(t *testin
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, match := range agents.Matches {
-			if match.UID == agent.Metadata.UID && string(match.Status) != string(status) {
-				t.Fatalf("agent selector=%s graph=%s", match.Status, status)
-			}
+		requireMatchStatus(t, agents.Matches, agent.Metadata.UID, status)
+	}
+}
+
+// requireMatchStatus fails when the selector lists uid with another status or
+// does not list it once.
+func requireMatchStatus(t *testing.T, matches []selector.Match, uid string, status resourcegraph.Status) {
+	t.Helper()
+	found := 0
+	for _, match := range matches {
+		if match.UID != uid {
+			continue
 		}
+		found++
+		if string(match.Status) != string(status) {
+			t.Fatalf("%s: selector=%s graph=%s", uid, match.Status, status)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("%s: selector lists it %d times at graph=%s", uid, found, status)
 	}
 }
 

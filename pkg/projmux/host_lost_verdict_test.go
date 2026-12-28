@@ -52,9 +52,11 @@ func hostLostRegistry(t *testing.T, change func(*metadata.Registry)) []byte {
 }
 
 // identityStub reports each listed pid as the recorded identity (alive), as a
-// different identity (reused) or absent, and counts the reads per pid.
+// different identity (reused), an identity that cannot be read (unreadable) or
+// absent, and counts the reads per pid.
 type identityStub struct {
 	alive, reused map[int]metadata.ProcessIdentity
+	unreadable    map[int]bool
 	reads         map[int]int
 }
 
@@ -65,6 +67,9 @@ func (s *identityStub) read(pid int) (metadata.ProcessIdentity, int, error) {
 	}
 	if id, ok := s.reused[pid]; ok {
 		return id, 0, nil
+	}
+	if s.unreadable[pid] {
+		return metadata.ProcessIdentity{}, 0, fs.ErrPermission
 	}
 	return metadata.ProcessIdentity{}, 0, localipc.ErrProcessAbsent
 }
@@ -97,6 +102,9 @@ func TestReadAgentHostLostVerdictTable(t *testing.T) {
 		{"live child", identityStub{alive: map[int]metadata.ProcessIdentity{child.PID: child}}, false, true, false, false},
 		{"both live", identityStub{alive: map[int]metadata.ProcessIdentity{host.PID: host, child.PID: child}}, false, false, false, false},
 		{"both reused pids", identityStub{reused: map[int]metadata.ProcessIdentity{host.PID: reused(host), child.PID: reused(child)}}, true, true, true, true},
+		// An identity that cannot be read proves nothing about the process.
+		{"unreadable host", identityStub{unreadable: map[int]bool{host.PID: true}}, false, false, true, false},
+		{"unreadable child", identityStub{unreadable: map[int]bool{child.PID: true}}, false, true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stub := tc.stub
@@ -169,18 +177,28 @@ func TestReadAgentHostLostVerdictClaudeConversation(t *testing.T) {
 
 // An Agent that cannot be host-lost is a verdict, not a refusal.
 func TestReadAgentHostLostVerdictNotCandidates(t *testing.T) {
-	raw := hostLostRegistry(t, func(reg *metadata.Registry) {
-		for i := range reg.Panes {
-			reg.Panes[i].Status.Activation = metadata.PaneActivation{}
-		}
-	})
-	c, _ := graphFixtureClient(t, raw)
-	stub := identityStub{reads: map[int]int{}}
-	c.processIdentity = stub.read
-	prepared, _ := mustPrepare(t, c, nil)
-	got, err := c.ReadAgentHostLostFromPrepared(context.Background(), prepared, core.ReadAgentHostLostRequest{Ref: "uid:agent-01"})
-	if err != nil || got != (core.AgentHostLostVerdict{AgentUID: "agent-01"}) || len(stub.reads) != 0 {
-		t.Fatalf("%+v %v reads %v", got, err, stub.reads)
+	for name, change := range map[string]func(*metadata.Pane){
+		"no activation": func(p *metadata.Pane) { p.Status.Activation = metadata.PaneActivation{} },
+		"tmux Agent": func(p *metadata.Pane) {
+			p.Spec.Runtime.Kind = metadata.RuntimeTmux
+			p.Status.Activation, p.Status.ProcessSession = metadata.PaneActivation{}, nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := hostLostRegistry(t, func(reg *metadata.Registry) {
+				for i := range reg.Panes {
+					change(&reg.Panes[i])
+				}
+			})
+			c, _ := graphFixtureClient(t, raw)
+			stub := identityStub{reads: map[int]int{}}
+			c.processIdentity = stub.read
+			prepared, _ := mustPrepare(t, c, nil)
+			got, err := c.ReadAgentHostLostFromPrepared(context.Background(), prepared, core.ReadAgentHostLostRequest{Ref: "uid:agent-01"})
+			if err != nil || got != (core.AgentHostLostVerdict{AgentUID: "agent-01"}) || len(stub.reads) != 0 {
+				t.Fatalf("%+v %v reads %v", got, err, stub.reads)
+			}
+		})
 	}
 }
 
