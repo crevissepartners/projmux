@@ -320,11 +320,12 @@ func TestSeedCentralStatusbarDefaultsRunsOnceAndNeverOverwrites(t *testing.T) {
 	}
 }
 
-// markCentralStatusbarSeeded writes the seed record, for tests of other apply
-// steps that hold the state tree unchanged: the one-time copy already ran.
-func markCentralStatusbarSeeded(t *testing.T, stateDir string) {
+// markApplySeedsDone writes the records of the one-time apply seeds, for
+// tests of other apply steps that hold the config and state trees unchanged.
+func markApplySeedsDone(t *testing.T, stateDir string) {
 	t.Helper()
 	reclaimWrite(t, filepath.Join(stateDir, config.StatusbarDefaultsSeedStateFileName), "2026-09-24T00:00:00Z\n")
+	reclaimWrite(t, filepath.Join(stateDir, config.DefaultProfileSeedStateFileName), "2026-09-24T00:00:00Z\n")
 }
 
 // applyCentralStatusbarSeed runs a real `tmux apply` and returns only the seed

@@ -1677,6 +1677,8 @@ func (c *tmuxCommand) runApply(route string, args []string, stdout, stderr io.Wr
 	// Seed the central status bar defaults from the TUI files, once, at the
 	// same point and under the same never-fail rule.
 	c.seedCentralStatusbarDefaults(stdout)
+	// And create the Default Agent profile on a first install.
+	seedDefaultProfile(c.homeDir, c.lookupEnv, stdout)
 
 	resolved := ""
 	var err error

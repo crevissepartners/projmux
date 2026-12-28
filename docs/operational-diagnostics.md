@@ -58,7 +58,8 @@ operation and `lifecycle.start`, rejects each of these fields.
   `step_keymap_migration_ms` (keymap migration),
   `step_hook_file_migration_ms` (managed agent hook file migration),
   `step_retired_file_reclaim_ms` (retired snapshot, Codex generation, and
-  sidebar startup file reclaim and the status bar default seed),
+  sidebar startup file reclaim, the status bar default seed, and the Default
+  Agent profile seed),
   `step_route_bind_ms` (binding to the exact live app server),
   `step_bell_hook_migration_ms` (managed tmux bell hook migration),
   `step_config_write_ms` (writing the generated config),

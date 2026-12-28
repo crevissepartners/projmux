@@ -49,6 +49,9 @@ Each `projmux shell` launch prints a short welcome with the current version,
 detach/exit keys, a bootstrap reminder, and cached release status when
 available. Press Enter to continue into the shell.
 
+The first launch also creates a starter Agent profile when you have none; see
+[The Default profile of a first install](configuration.md#the-default-profile-of-a-first-install).
+
 If an update is available, the same shell-entry prompt uses one action
 vocabulary: Enter continues, `u` upgrades by invoking `projmux update apply`,
 and `s` skips that latest release tag until a newer tag appears. For `source`
