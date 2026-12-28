@@ -84,7 +84,10 @@ func (c *agentCommand) runProcessRelaunch(reg coremetadata.Registry, target core
 	result := recipe.result(target, pane, request)
 	deferred := recipe.restart.provider == aiModeClaude && strings.TrimSpace(strings.Join(request.prompt, " ")) == ""
 	changesLayers := recipe.restart.settings.resolution.ProfileSwitched || request.instructions != nil || len(request.reset) > 0
-	if (!request.detach || request.detachInferred) && !deferred && recipe.restart.running && request.model == "" && len(recipe.restart.settings.resolution.Reasons) == 0 && !(changesLayers && recipe.restart.settings.resolution.LayersChanged()) && len(request.prompt) == 0 {
+	// A foreground Claude without a prompt always waits for its first input. A
+	// detach that was only inferred must not stop a provider for nothing.
+	keepsUnchanged := request.detachInferred || (!request.detach && !deferred)
+	if keepsUnchanged && recipe.restart.running && request.model == "" && len(recipe.restart.settings.resolution.Reasons) == 0 && !(changesLayers && recipe.restart.settings.resolution.LayersChanged()) && len(request.prompt) == 0 {
 		result.Outcome, result.Unchanged, result.Restart, result.ConfirmationRequired = personaOutcomeUnchanged, true, false, false
 		result.NewPaneUID = pane.Metadata.UID
 		return c.publishHostTransferResult(stdout, request, result)

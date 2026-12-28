@@ -53,11 +53,12 @@ func TestRelaunchFollowsDefaultHostCLI(t *testing.T) {
 			}
 
 			detachedResumeCLI(t, ctx, f, "config", "agent-host", "--default", "process")
-			if provider == aiModeCodex {
-				// Nothing to change: the running provider is left alone.
-				out := detachedResumeCLI(t, ctx, f, "agent", "relaunch", first.ref)
-				if !bytes.Contains(out, []byte("unchanged")) || awaitProcessResumeRecord(t, ctx, f, first.ref, func(*coremetadata.ProcessSessionRecord) bool { return true }).Binding != old.Binding {
-					t.Fatalf("unchanged relaunch replaced the provider: %s", out)
+			// Nothing to change: the running provider is left alone.
+			for _, flags := range [][]string{{"--dry-run"}, nil, {"--yes"}} {
+				out := detachedResumeCLI(t, ctx, f, append([]string{"agent", "relaunch", first.ref}, flags...)...)
+				current := awaitProcessResumeRecord(t, ctx, f, first.ref, func(*coremetadata.ProcessSessionRecord) bool { return true })
+				if !bytes.Contains(out, []byte("unchanged")) || current.Binding != old.Binding || phase() != coremetadata.PhaseRunning {
+					t.Fatalf("%v: unchanged relaunch replaced the provider: phase=%s %s", flags, phase(), out)
 				}
 			}
 			// The command returns on its own; the Agent stays Running.
