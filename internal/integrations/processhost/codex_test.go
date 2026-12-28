@@ -418,7 +418,12 @@ func codexStart(t *testing.T, host *Host, mode string) (*CodexHandle, Launch, st
 	}
 	return c, launch, log
 }
-func codexAuthority(c *CodexHandle) Authority { return authority(c.handle) }
+
+// shortenStartup leaves p a short time for its next provider call. A test must
+// not give its host that limit: Startup also bounds the supervisor's own
+// preparation, which a busy machine can make slow.
+func shortenStartup(p *Handle, limit time.Duration) { p.host.limits.Startup = limit }
+func codexAuthority(c *CodexHandle) Authority       { return authority(c.handle) }
 func codexWire(t *testing.T, path string) []map[string]json.RawMessage {
 	t.Helper()
 	f, err := os.Open(path)
@@ -605,10 +610,8 @@ func TestCodexInitializationFailureRollsBackOnlyOwnedChild(t *testing.T) {
 			}
 			launch := Launch{Binding: binding(), Command: fixtureCommand(providerMode)}
 			if mode == "codex-handshake-stall" {
-				// Startup also bounds the supervisor's own preparation, which is
-				// over once the child is published. Only the handshake is short.
 				launch.Spawned = &SpawnCallback{Publish: func(_ context.Context, p *Handle) error {
-					p.host.limits.Startup = 100 * time.Millisecond
+					shortenStartup(p, 100*time.Millisecond)
 					return nil
 				}}
 			}
@@ -635,13 +638,16 @@ func TestCodexInitializationFailureRollsBackOnlyOwnedChild(t *testing.T) {
 func TestCodexBoundedStreamsWaitAndControl(t *testing.T) {
 	for _, mode := range []string{"codex-malformed", "codex-oversized", "codex-stdout-eof", "codex-turn-stall", "codex-blocked", "codex-backlog", "codex-normal"} {
 		t.Run(mode, func(t *testing.T) {
-			h := testHost(t, func(_ *Transactions, l *Limits) { l.Events = 8; l.Startup = 300 * time.Millisecond })
+			h := testHost(t, func(_ *Transactions, l *Limits) { l.Events = 8 })
 			launch := Launch{Binding: binding(), Command: fixtureCommand(mode)}
 			c, err := h.StartCodex(context.Background(), launch, codexSettings())
 			if c == nil {
 				t.Fatal(err)
 			}
 			if err == nil {
+				if mode != "codex-normal" {
+					shortenStartup(c.handle, 300*time.Millisecond)
+				}
 				prompt := "flood"
 				if mode == "codex-blocked" {
 					prompt = strings.Repeat("x", 256<<10)
