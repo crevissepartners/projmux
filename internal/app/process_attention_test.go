@@ -27,7 +27,7 @@ func newProcessAttentionFixture(t *testing.T, root string, b processhost.Binding
 	t.Helper()
 	s := &processAttentionStore{path: filepath.Join(root, "attention.json")}
 	q := notify.NewStore(filepath.Join(root, "notify.json"))
-	if err := s.activate(b, provider, ""); err != nil {
+	if err := s.activate(b, provider); err != nil {
 		t.Fatal(err)
 	}
 	return s, q, &processAttentionProjection{store: s, queue: q}
@@ -57,7 +57,7 @@ func TestProcessAttentionWriterCrashReleasesPersistentLock(t *testing.T) {
 	root := t.TempDir()
 	s := newProcessAttentionStore(root)
 	b := processhost.Binding{Pane: "pane", Host: "host", Generation: "generation"}
-	if err := s.activate(b, "claude", ""); err != nil {
+	if err := s.activate(b, "claude"); err != nil {
 		t.Fatal(err)
 	}
 	copyPath := filepath.Join(root, "attention.test")
@@ -200,7 +200,7 @@ func activateProcessAttentionWithRetry(t *testing.T, s *processAttentionStore, b
 	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
 		began := time.Now()
-		err = s.activate(b, "claude", "")
+		err = s.activate(b, "claude")
 		measured.attempts++
 		measured.longest = max(measured.longest, time.Since(began))
 		if !errors.Is(err, localstate.ErrLockTimeout) {
@@ -254,11 +254,8 @@ func TestProcessAttentionConcurrentWritersRestartAndStaleGeneration(t *testing.T
 	}
 	next := old
 	next.Generation = "next"
-	if err = s.activate(next, "codex", "old"); err != nil {
+	if err = s.activate(next, "codex", old); err != nil {
 		t.Fatal(err)
-	}
-	if err = s.activate(old, "claude", ""); !errors.Is(err, processhost.ErrStale) {
-		t.Fatalf("old activation: %v", err)
 	}
 	if err = s.clear(old, 7); !errors.Is(err, processhost.ErrStale) {
 		t.Fatalf("old ack: %v", err)
@@ -417,10 +414,10 @@ func TestProcessAttentionQueueFailureRetriesWithoutLosingCursor(t *testing.T) {
 	old := b
 	next := b
 	next.Generation = "next-generation"
-	if err := s.activate(next, "codex", old.Generation); err != nil {
+	if err := s.activate(next, "codex"); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.sync(f.endpoint.handle, old); !errors.Is(err, processhost.ErrStale) {
+	if err := p.sync(f.endpoint.handle, old); err != nil {
 		t.Fatalf("old host event after restart: %v", err)
 	}
 	if got := attentionRecord(t, s, b.Pane); got.Binding != next || got.Sequence != 0 {
@@ -657,7 +654,7 @@ func TestProcessAttentionLockWaitsBeyondPickerBudget(t *testing.T) {
 	s.afterContendedLock = func() { close(contended) }
 	b := processhost.Binding{Pane: "pane", Host: "host", Generation: "generation"}
 	done := make(chan error, 1)
-	go func() { done <- s.activate(b, "claude", "") }()
+	go func() { done <- s.activate(b, "claude") }()
 	<-contended
 	time.Sleep(600 * time.Millisecond)
 	if err = unix.Flock(int(lock.Fd()), unix.LOCK_UN); err != nil {
@@ -674,7 +671,7 @@ func TestProcessAttentionLockWaitsBeyondPickerBudget(t *testing.T) {
 func TestProcessAttentionLockTimeoutDoesNotRunChange(t *testing.T) {
 	s := newProcessAttentionStore(t.TempDir())
 	b := processhost.Binding{Pane: "pane", Host: "host", Generation: "generation"}
-	if err := s.activate(b, "claude", ""); err != nil {
+	if err := s.activate(b, "claude"); err != nil {
 		t.Fatal(err)
 	}
 	lock, err := os.OpenFile(s.path+".lock", os.O_RDWR, 0600)

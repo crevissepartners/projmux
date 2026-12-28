@@ -130,8 +130,9 @@ func (c *agentCommand) prepareDeferredAttempt(candidate processResumeCandidate, 
 	return writeDeferredState(c.deferredStatePath("deferred-launches", record.Agent), record)
 }
 
-// A failed attempt can readdress only its exact Wait. Registry locks are
-// released before the attention CAS; no old cursor/control becomes authority.
+// A failed attempt can readdress only its exact Wait. Attention is only read: a
+// record of a run nobody can prove ended refuses, and no old cursor or control
+// becomes authority.
 func (c *agentCommand) reconcileDeferredAttempt(record *deferredLaunchRecord) error {
 	a := record.Attempt
 	if a == nil {
@@ -161,19 +162,11 @@ func (c *agentCommand) reconcileDeferredAttempt(record *deferredLaunchRecord) er
 	if a.Source.Provider != aiModeClaude || a.Source.Binding.AgentUID != record.Agent || a.Target.AgentUID != record.Agent || a.Target.PaneUID != a.Source.Binding.PaneUID || a.Target.ProjectUID != a.Source.Binding.ProjectUID || a.Target.WindowUID != a.Source.Binding.WindowUID || s.Binding != a.Target || s.Provider != aiModeClaude || s.SessionID != a.Source.SessionID || s.SessionID != record.Retired.SessionID || s.ConnectionID != a.Target.OperationID || !reflect.DeepEqual(s.History, history) || agent.Status.Phase != coremetadata.PhaseOffline || !pane.Status.Activation.IsZero() || s.ResumeState != coremetadata.ProcessResumable || !coremetadata.MatchesProcessWait(s.Binding, pane.Status.LastTermination) || !coremetadata.MatchesProcessWait(s.Binding, agent.Status.LastTermination) || !coremetadata.SameProcessWait(pane.Status.LastTermination, agent.Status.LastTermination) {
 		return deferredRefused("attempt lacks exact failed writer/History/Wait proof")
 	}
-	attention := newProcessAttentionStore(filepath.Dir(filepath.Dir(c.messagePaths.registryPath)))
-	err = attention.update(func(records map[string]processAttentionRecord) error {
-		old, exists := records[a.Target.PaneUID]
-		if !exists {
-			return nil
-		}
-		if old.Provider != aiModeClaude || (old.Binding != processSchemaBinding(a.Source.Binding) && old.Binding != processSchemaBinding(a.Target)) {
+	if _, err = checkResumeAttention(c.messagePaths.registryPath, *s, processSchemaBinding(a.Source.Binding)); err != nil {
+		var conflict *codexResumeAttentionConflict
+		if errors.As(err, &conflict) {
 			return deferredRefused("attempt attention source differs")
 		}
-		records[a.Target.PaneUID] = processAttentionRecord{Binding: processSchemaBinding(a.Target), Provider: aiModeClaude, Terminal: true, Pending: map[string]processAttentionPending{}}
-		return nil
-	})
-	if err != nil {
 		return err
 	}
 	record.Retired = *s.Clone()
@@ -381,7 +374,7 @@ func (c *agentCommand) reconcilePromptRelaunch(record *deferredLaunchRecord) err
 		if old {
 			proof.NewSpec, proof.NewAnnotations = record.OldSpec, record.OldAnnotations
 		}
-		// Reuse the complete owner65 History, full binding, both Wait and attention CAS.
+		// Reuse the complete owner65 History, full binding, both Wait and attention check.
 		if err = c.reconcileDeferredAttempt(&proof); err != nil {
 			return err
 		}

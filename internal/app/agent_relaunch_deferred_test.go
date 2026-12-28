@@ -630,10 +630,11 @@ func TestDeferredClaudeRelaunchFailedInitRetainsRecipeActualCLI(t *testing.T) {
 			t.Fatalf("failed startup recipe: %v %s", err, run.stderr.String())
 		}
 		attention := newProcessAttentionStore(filepath.Dir(filepath.Dir(f.store.Path())))
-		// Same generation is insufficient: refuse a different complete binding.
+		// The same Agent and Pane are insufficient: no Wait names this run.
 		if err = attention.update(func(rows map[string]processAttentionRecord) error {
 			r := rows[retained.Attempt.Target.PaneUID]
-			r.Binding.Host += "-foreign"
+			r.Binding.Generation += "-foreign"
+			r.Binding.Operation += "-foreign"
 			rows[r.Binding.Pane] = r
 			return nil
 		}); err != nil {
@@ -660,7 +661,7 @@ func TestDeferredClaudeRelaunchFailedInitRetainsRecipeActualCLI(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		// Crash after attention CAS/before L, then L-new/attention-old.
+		// Attention names the target or the source; L is old, then new.
 		if attempt == 0 {
 			retained.Retired = *retained.Attempt.Source.Clone()
 			if err = writeDeferredState(c.deferredStatePath("deferred-launches", uid), retained); err != nil {

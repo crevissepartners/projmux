@@ -56,6 +56,27 @@ func (s *processAttentionStore) read() (map[string]processAttentionRecord, error
 	return records, nil
 }
 
+// findProcessAttention returns the record of exactly this run and its key.
+func findProcessAttention(records map[string]processAttentionRecord, binding processhost.Binding) (string, processAttentionRecord, bool) {
+	for _, key := range processattention.Keys(binding) {
+		if r, ok := records[key]; ok && r.Binding == binding {
+			return key, r, true
+		}
+	}
+	return "", processAttentionRecord{}, false
+}
+
+// placeProcessAttention adds the record of a run that has none and returns its
+// key, the Pane's own. Another run's record there moves to that run's key.
+func placeProcessAttention(records map[string]processAttentionRecord, r processAttentionRecord) string {
+	pane := r.Binding.Pane
+	if other, ok := records[pane]; ok && other.Binding != r.Binding {
+		records[processattention.Keys(other.Binding)[1]] = other
+	}
+	records[pane] = r
+	return pane
+}
+
 // Writers lock a persistent inode; process death releases the kernel lock.
 // Never unlink the lock: another writer may already be waiting on that inode.
 // committed runs under the lock once the file says what change asked for.
@@ -163,25 +184,28 @@ func (s *processAttentionStore) syncDirectory() error {
 	return directory.Sync()
 }
 
-// activate is an explicit generation CAS, never an event-side upsert. An old
-// writer cannot reactivate its generation by replaying an observation.
-func (s *processAttentionStore) activate(binding processhost.Binding, provider, previous string) error {
+// activate gives a started run its record and drops those of ended, runs of the
+// same Pane proven to be over. It neither needs nor changes any other run's
+// record: a late write or clear of an older run reaches only its own.
+func (s *processAttentionStore) activate(binding processhost.Binding, provider string, ended ...processhost.Binding) error {
 	if binding.Pane == "" || binding.Generation == "" || binding.Host == "" || (provider != "claude" && provider != "codex") {
 		return processhost.ErrStale
 	}
 	return s.update(func(records map[string]processAttentionRecord) error {
-		old, exists := records[binding.Pane]
-		if exists && old.Binding == binding {
-			if !s.removeAbsentPanes(records, binding.Pane) {
-				return errProcessAttentionUnchanged
+		changed := false
+		for _, run := range ended {
+			if key, _, ok := findProcessAttention(records, run); ok && run != binding {
+				delete(records, key)
+				changed = true
 			}
-			return nil
 		}
-		if (exists && old.Binding.Generation != previous) || (!exists && previous != "") {
-			return processhost.ErrStale
+		if _, _, ok := findProcessAttention(records, binding); !ok {
+			placeProcessAttention(records, processAttentionRecord{Binding: binding, Provider: provider, Pending: map[string]processAttentionPending{}})
+			changed = true
 		}
-		s.removeAbsentPanes(records, binding.Pane)
-		records[binding.Pane] = processAttentionRecord{Binding: binding, Provider: provider, Pending: map[string]processAttentionPending{}}
+		if !s.removeAbsentPanes(records, binding.Pane) && !changed {
+			return errProcessAttentionUnchanged
+		}
 		return nil
 	})
 }
@@ -197,9 +221,13 @@ func (s *processAttentionStore) removeAbsentPanes(records map[string]processAtte
 		return false
 	}
 	removed := false
-	for pane := range records {
+	for key, r := range records {
+		pane := key
+		if key == processattention.Keys(r.Binding)[1] {
+			pane = r.Binding.Pane
+		}
 		if _, ok := registry.Pane(pane); !ok && pane != keep {
-			delete(records, pane)
+			delete(records, key)
 			removed = true
 		}
 	}
@@ -211,8 +239,8 @@ func (s *processAttentionStore) removeAbsentPanes(records map[string]processAtte
 // The observation sequence also fences a newer question in the same generation.
 func (s *processAttentionStore) clear(binding processhost.Binding, sequence uint64) error {
 	return s.update(func(records map[string]processAttentionRecord) error {
-		r, ok := records[binding.Pane]
-		if !ok || r.Binding != binding || r.Sequence != sequence {
+		key, r, ok := findProcessAttention(records, binding)
+		if !ok || r.Sequence != sequence {
 			return processhost.ErrStale
 		}
 		if r.Badge != aibadge.ResponseComplete {
@@ -220,7 +248,7 @@ func (s *processAttentionStore) clear(binding processhost.Binding, sequence uint
 		}
 		r.Badge = ""
 		r.AckSequence = sequence
-		records[binding.Pane] = r
+		records[key] = r
 		return nil
 	})
 }

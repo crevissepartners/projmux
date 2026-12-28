@@ -412,10 +412,14 @@ failure stub probes; no speculative late-frame policy is added.
 ## Process attention preparation
 
 The application seam stores process attention in the per-user state directory's
-`process-attention.json`, keyed by PaneUID with the exact host binding and
-generation in each record. Activation requires the previous generation; event
-writes and badge clears compare the current binding, and clears also compare the
-observed sequence. Older events or acknowledgments cannot clear a newer request.
+`process-attention.json`, one record for each run with its exact host binding and
+generation. The run activated last is at its PaneUID; a run displaced without
+proof that it ended moves to `run:<hash of its binding>`. Reads, event writes and
+badge clears reach only the record of their own binding, and clears also compare
+the observed sequence, so an older run cannot change a newer one's record.
+Activation drops the records of runs proven over. Earlier builds share the file:
+they look only at PaneUID keys and may drop the others when they activate, which
+never removes the record of the run activated last.
 A persistent-inode writer lock serializes updates; private temporary files, file
 and directory sync, and rename make publication atomic. Only request identities,
 kinds, sequences and badge metadata are stored, never conversation text.

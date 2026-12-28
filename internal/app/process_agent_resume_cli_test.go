@@ -267,6 +267,83 @@ func TestCodexResumeAttentionConflictRefusesBeforeProviderActualCLI(t *testing.T
 	}
 }
 
+// The previous generation ended with an actual Wait each time, so what its
+// attention record says cannot change whether the conversation resumes.
+func TestProcessResumeIgnoresTheRecordOfAnEndedRunActualCLI(t *testing.T) {
+	for _, provider := range []string{aiModeClaude, aiModeCodex} {
+		t.Run(provider, func(t *testing.T) {
+			f := processResumeCLIFixture(t, provider)
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			store := newProcessAttentionStore(filepath.Dir(filepath.Dir(f.store.Path())))
+			run := startResumeCLIInvocation(t, ctx, f, f.args("--provider", provider, "--profile", "none", "--", "first task"))
+			ref := run.ref
+			awaitProcessConversationConfirmed(t, ctx, f, ref)
+			run.shutdown(t)
+			ended := func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable }
+			first := awaitProcessResumeRecord(t, ctx, f, ref, ended)
+			pane := first.Binding.PaneUID
+			firstRow := attentionRecord(t, store, pane)
+			if firstRow.Binding != processSchemaBinding(first.Binding) {
+				t.Fatalf("first run wrote no record: %+v", firstRow)
+			}
+			unproven := firstRow
+			unproven.Binding.Generation, unproven.Binding.Operation = "gen-unproven", "op-unproven"
+			for _, spoil := range []struct {
+				name string
+				edit func() error
+				// kept is a record that must outlive the resume.
+				kept *processAttentionRecord
+			}{
+				{name: "own", edit: func() error { return nil }},
+				{name: "absent", edit: func() error { return os.Remove(store.path) }},
+				{name: "damaged", edit: func() error { return os.WriteFile(store.path, []byte(`{"broken":`), 0600) }},
+				{name: "two generations behind", edit: func() error {
+					return store.write(map[string]processAttentionRecord{pane: firstRow})
+				}},
+				{name: "no proof", kept: &unproven, edit: func() error {
+					return store.write(map[string]processAttentionRecord{pane: unproven})
+				}},
+			} {
+				if spoil.kept != nil && provider == aiModeCodex {
+					continue // Codex refuses: TestCodexResumeAttentionConflictRefusesBeforeProviderActualCLI.
+				}
+				t.Run(spoil.name, func(t *testing.T) {
+					before := awaitProcessResumeRecord(t, ctx, f, ref, ended)
+					if err := spoil.edit(); err != nil {
+						t.Fatal(err)
+					}
+					run := startResumeCLIInvocation(t, ctx, f, []string{"agent", "resume", ref, "--", "next task"})
+					current := awaitProcessResumeRecord(t, ctx, f, ref, func(r *coremetadata.ProcessSessionRecord) bool {
+						return r.Binding.Generation != before.Binding.Generation && r.ConnectionID != ""
+					})
+					if run.ref != ref || current.SessionID != first.SessionID || current.ThreadID != first.ThreadID {
+						t.Fatalf("resume left the conversation: %+v", current)
+					}
+					run.shutdown(t)
+					records, err := store.read()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if row := records[pane]; row.Binding != processSchemaBinding(current.Binding) || row.Provider != provider {
+						t.Fatalf("the new run has no record: %+v", row)
+					}
+					want := 1
+					if spoil.kept != nil {
+						want = 2
+						if _, r, ok := findProcessAttention(records, spoil.kept.Binding); !ok || !r.sameMeaning(*spoil.kept) {
+							t.Fatalf("the unproven run lost its record: %+v", records)
+						}
+					}
+					if len(records) != want {
+						t.Fatalf("records=%+v, want %d", records, want)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestProcessResumeActualCLIRoundTrip(t *testing.T) {
 	for _, provider := range []string{aiModeClaude, aiModeCodex} {
 		t.Run(provider, func(t *testing.T) {

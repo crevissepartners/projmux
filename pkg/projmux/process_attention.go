@@ -57,8 +57,8 @@ func (c *Client) ReadProcessAttention(ctx context.Context, _ core.ProcessAttenti
 	}
 	declared := processattention.Declarations(reg)
 	for _, binding := range declared.Bindings {
-		r, ok := records[binding.Pane]
-		if !ok || r.Binding != binding || binding.Generation == "" || r.Provider != declared.Providers[binding.Pane] || r.Terminal {
+		r, ok := processattention.Find(records, binding)
+		if !ok || binding.Generation == "" || r.Provider != declared.Providers[binding.Pane] || r.Terminal {
 			continue
 		}
 		if badge, shown := publicProcessAttentionBadge(r.Effective()); shown {

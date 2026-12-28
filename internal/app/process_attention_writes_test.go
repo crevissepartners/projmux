@@ -305,7 +305,7 @@ func TestProcessAttentionAlternatingWritersKeepNotices(t *testing.T) {
 	f := newProcessAttentionWritesFixture(t)
 	other := f.binding
 	other.Pane, other.Generation = "other-pane", "other-generation"
-	if err := f.store.activate(other, "claude", ""); err != nil {
+	if err := f.store.activate(other, "claude"); err != nil {
 		t.Fatal(err)
 	}
 	f.host.startTurn()
@@ -360,7 +360,7 @@ func TestProcessAttentionNextGenerationReadsItsOwnPosition(t *testing.T) {
 	f.sync()
 	f.host.output(20)
 	f.sync()
-	previous := f.binding.Generation
+	previous := f.binding
 	f.binding.Generation, f.binding.Operation = "next", "next-operation"
 	if err := f.store.activate(f.binding, "claude", previous); err != nil {
 		t.Fatal(err)
@@ -483,16 +483,17 @@ func TestProcessAttentionActivateRemovesRecordsOfAbsentPanes(t *testing.T) {
 		if _, err := intmetadata.NewStore(path).LoadReadOnly(); err != nil {
 			t.Fatal(err)
 		}
-		previous := ""
+		var ended []processhost.Binding
 		if next {
-			previous, b.Generation = b.Generation, "next"
+			ended = append(ended, b)
+			b.Generation = "next"
 		}
-		if err := store.activate(b, "codex", previous); err != nil {
+		if err := store.activate(b, "codex", ended...); err != nil {
 			t.Fatal(err)
 		}
 		assertProcessAttentionPanes(t, store, "pane-01", "pane-02")
 		if replacedProcessAttention(t, store.path, func() {
-			if err := store.activate(b, "codex", previous); err != nil {
+			if err := store.activate(b, "codex", ended...); err != nil {
 				t.Fatal(err)
 			}
 		}) {
@@ -546,7 +547,7 @@ func TestProcessAttentionActivateKeepsRecordsWithoutASoundRegistry(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			reg, store, path, b := processAttentionOrphanFixture(t)
 			tc.spoil(t, reg, path)
-			if err := store.activate(b, "codex", ""); err != nil {
+			if err := store.activate(b, "codex"); err != nil {
 				t.Fatal(err)
 			}
 			assertProcessAttentionPanes(t, store, "pane-01", "pane-02", "pane-gone")

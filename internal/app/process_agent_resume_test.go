@@ -7,19 +7,23 @@ import (
 	"errors"
 	"github.com/crevissepartners/projmux/internal/cli"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
 func TestCodexResumeAttentionChecksTheWholeBindingWithoutRepair(t *testing.T) {
-	store := newProcessAttentionStore(t.TempDir())
+	state := t.TempDir()
+	store, registry := newProcessAttentionStore(state), intmetadata.PathFor(state)
 	recorded := processhost.Binding{Host: "host", Project: "project", Window: "window", Agent: "agent", Pane: "pane", Generation: "recorded-generation", Operation: "operation"}
-	if _, err := checkCodexResumeAttention(store, recorded, nil); err != nil {
+	record := coremetadata.ProcessSessionRecord{Provider: aiModeCodex, Binding: metadataProcessBinding(recorded)}
+	if _, err := checkResumeAttention(registry, record); err != nil {
 		t.Fatal("absent attention should retain existing resume behavior", err)
 	}
 	for _, change := range []struct {
@@ -39,7 +43,7 @@ func TestCodexResumeAttentionChecksTheWholeBindingWithoutRepair(t *testing.T) {
 				t.Fatal(err)
 			}
 			before, _ := os.ReadFile(store.path)
-			_, err := checkCodexResumeAttention(store, recorded, nil)
+			_, err := checkResumeAttention(registry, record)
 			if attention == recorded {
 				if err != nil {
 					t.Fatal("matching attention refused", err)
@@ -130,7 +134,6 @@ func TestProcessSupportedResumeKeepsTmuxGrammarAndDetachedResult(t *testing.T) {
 }
 
 func TestCodexResumeAttentionRequiresExactRetiredOwner(t *testing.T) {
-	store := newProcessAttentionStore(t.TempDir())
 	recorded := processhost.Binding{Host: "new-host", Project: "project", Window: "window", Agent: "agent", Pane: "pane", Generation: "new-generation", Operation: "new-op"}
 	old := processAttentionRecord{Binding: recorded, Provider: aiModeCodex}
 	old.Binding.Host, old.Binding.Generation, old.Binding.Operation = "old-host", "old-generation", "old-op"
@@ -167,16 +170,25 @@ func TestCodexResumeAttentionRequiresExactRetiredOwner(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			o, evidence := old, receipt
 			tc.edit(&o, &evidence)
+			state := t.TempDir()
+			store, registry := newProcessAttentionStore(state), intmetadata.PathFor(state)
+			journal, err := terminationJournalForRegistryPath(registry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = journal.append(evidence); err != nil {
+				t.Fatal(err)
+			}
 			if err := store.write(map[string]processAttentionRecord{recorded.Pane: o}); err != nil {
 				t.Fatal(err)
 			}
 			before, _ := os.ReadFile(store.path)
-			selected, err := checkCodexResumeAttention(store, recorded, []coremetadata.TerminationEvidence{evidence})
+			ended, err := checkResumeAttention(registry, coremetadata.ProcessSessionRecord{Provider: aiModeCodex, Binding: metadataProcessBinding(recorded)})
 			if tc.allow {
-				if err != nil || selected == nil || selected.Binding != o.Binding {
+				if err != nil || !slices.Contains(ended, o.Binding) {
 					t.Fatal("retired owner refused", err)
 				}
-			} else if !errors.Is(err, processhost.ErrResumeRefused) {
+			} else if !errors.Is(err, processhost.ErrResumeRefused) || slices.Contains(ended, o.Binding) {
 				t.Fatal("unproven owner accepted", err)
 			}
 			after, _ := os.ReadFile(store.path)
@@ -187,34 +199,24 @@ func TestCodexResumeAttentionRequiresExactRetiredOwner(t *testing.T) {
 	}
 }
 
-func TestCodexResumeAttentionTakeoverFencesWholeBinding(t *testing.T) {
-	state := t.TempDir()
-	store := newProcessAttentionStore(state)
-	old := processAttentionRecord{Provider: aiModeCodex, Binding: processhost.Binding{Host: "old-host", Project: "project", Window: "window", Agent: "agent", Pane: "pane", Generation: "old-gen", Operation: "old-op"}}
-	binding := old.Binding
-	binding.Host, binding.Generation, binding.Operation = "new-host", "new-gen", "new-op"
-	result := processAgentResumeResult{Binding: binding, previousBinding: old.Binding, previousAttention: &old, owner: processAgentCreateResult{registryPath: state + "/metadata/registry.json"}}
-	if err := store.write(map[string]processAttentionRecord{binding.Pane: old}); err != nil {
-		t.Fatal(err)
-	}
-	changed := old
-	changed.Binding.Host = "concurrent-host"
-	if err := store.write(map[string]processAttentionRecord{binding.Pane: changed}); err != nil {
-		t.Fatal(err)
-	}
-	if err := result.activateCodexResumeAttention(); !errors.Is(err, processhost.ErrResumeRefused) {
-		t.Fatal("same-generation race accepted", err)
-	}
-	if err := store.write(map[string]processAttentionRecord{binding.Pane: old}); err != nil {
-		t.Fatal(err)
-	}
-	if err := result.activateCodexResumeAttention(); err != nil {
-		t.Fatal(err)
-	}
-	if err := result.activateCodexResumeAttention(); err != nil {
-		t.Fatal("idempotence", err)
-	}
-	if err := store.clear(old.Binding, 0); !errors.Is(err, processhost.ErrStale) {
-		t.Fatal("old writer retained authority", err)
+// A lost host leaves no Wait. The Registry reserved its successor only after
+// proving it gone, and its history says so while that successor is recorded.
+func TestResumeAttentionAcceptsTheRunOfTheRegistryHistory(t *testing.T) {
+	for _, provider := range []string{aiModeClaude, aiModeCodex} {
+		state := t.TempDir()
+		lost := processhost.Binding{Host: "lost-host", Project: "project", Window: "window", Agent: "agent", Pane: "pane", Generation: "lost-generation", Operation: "lost-op"}
+		recorded := lost
+		recorded.Host, recorded.Generation, recorded.Operation = "host", "generation", "op"
+		if err := newProcessAttentionStore(state).activate(lost, provider); err != nil {
+			t.Fatal(err)
+		}
+		record := coremetadata.ProcessSessionRecord{Provider: provider, Binding: metadataProcessBinding(recorded)}
+		if _, err := checkResumeAttention(intmetadata.PathFor(state), record); !errors.Is(err, processhost.ErrResumeRefused) {
+			t.Fatal(provider, "unproven run accepted", err)
+		}
+		record.History = &coremetadata.ProcessResumeHistory{Binding: metadataProcessBinding(lost)}
+		if ended, err := checkResumeAttention(intmetadata.PathFor(state), record); err != nil || !slices.Contains(ended, lost) {
+			t.Fatal(provider, "run of the history refused", ended, err)
+		}
 	}
 }

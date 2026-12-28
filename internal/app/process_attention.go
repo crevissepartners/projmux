@@ -116,15 +116,13 @@ func (p *processAttentionProjection) sync(handle processAttentionHost, binding p
 	var next processAttentionCursor
 	err := p.store.update(func(records map[string]processAttentionRecord) (err error) {
 		defer func() { projectionErr = err }()
-		r, ok := records[binding.Pane]
+		key, r, ok := findProcessAttention(records, binding)
 		if !ok {
 			var err error
 			r, err = processAttentionRestore(handle, binding)
 			if err != nil {
 				return err
 			}
-		} else if r.Binding != binding {
-			return processhost.ErrStale
 		}
 		before := r
 		before.Pending = maps.Clone(r.Pending)
@@ -169,7 +167,10 @@ func (p *processAttentionProjection) sync(handle processAttentionHost, binding p
 			next.stored = before.Sequence
 			return errProcessAttentionUnchanged
 		}
-		records[binding.Pane] = r
+		if !ok {
+			key = placeProcessAttention(records, r)
+		}
+		records[key] = r
 		return nil
 	}, func() { p.commitCursor(next) })
 	if err != nil && projectionErr == nil {
@@ -391,7 +392,7 @@ func (c *processAttentionConsumer) records() ([]processAttentionRecord, error) {
 	}
 	out := make([]processAttentionRecord, 0, len(c.bindings))
 	for _, binding := range c.bindings {
-		if r, ok := records[binding.Pane]; ok && r.Binding == binding && binding.Generation != "" && (c.readRegistry == nil || r.Provider == c.providers[binding.Pane]) {
+		if _, r, ok := findProcessAttention(records, binding); ok && binding.Generation != "" && (c.readRegistry == nil || r.Provider == c.providers[binding.Pane]) {
 			out = append(out, r)
 		} else if c.readRegistry != nil {
 			// Retain the current declaration without exposing a stale generation's
@@ -421,8 +422,8 @@ func (c *processAttentionConsumer) clear(pane string) (bool, error) {
 		if err != nil {
 			return true, err
 		}
-		r, ok := records[pane]
-		if !ok || r.Binding != binding {
+		_, r, ok := findProcessAttention(records, binding)
+		if !ok {
 			return true, processhost.ErrStale
 		}
 		return true, c.store.clear(binding, r.Sequence)
