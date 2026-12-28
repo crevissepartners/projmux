@@ -4,6 +4,8 @@
 package processattention
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +44,28 @@ var ErrDamaged = errors.New("damaged process attention store")
 // StorePath is the one durable store file under the state directory.
 func StorePath(stateDir string) string {
 	return filepath.Join(stateDir, "process-attention.json")
+}
+
+// Keys are the two places of a run's record, in reading order. The Pane's own
+// key holds the run activated last: builds that know no other key still find it
+// there, and they drop every key that is not a Registry Pane. A run displaced
+// without proof that it ended keeps its record under the second key. Either
+// key counts only when the record's whole Binding is the one asked for.
+func Keys(binding processhost.Binding) [2]string {
+	raw, _ := json.Marshal(binding)
+	sum := sha256.Sum256(raw)
+	return [2]string{binding.Pane, "run:" + hex.EncodeToString(sum[:16])}
+}
+
+// Find returns the record of exactly this run and its key.
+func Find[R any](records map[string]R, binding processhost.Binding, of func(R) processhost.Binding) (string, R, bool) {
+	for _, key := range Keys(binding) {
+		if r, ok := records[key]; ok && of(r) == binding {
+			return key, r, true
+		}
+	}
+	var none R
+	return "", none, false
 }
 
 // ReadStore reads the store file without creating, locking or repairing it. A

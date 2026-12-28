@@ -119,7 +119,7 @@ func (c *createCommand) newProcessCreateControl(result processAgentCreateResult)
 		return publicMessageRoute(route), nil
 	}})
 	attention := newProcessAttentionStore(paths.StateDir)
-	if err = attention.activate(result.Binding, aiModeCodex, ""); err != nil {
+	if err = attention.activate(result.Binding, aiModeCodex, result.endedAttention...); err != nil {
 		return processCreateControl{}, err
 	}
 	control := &codexProcessControl{questionAnswering: func() config.AgentQuestionAnswering { return questionAnsweringFromPaths(paths) }, endpoint: result.codexEndpoint, questions: agentquestion.NewStore(paths.StateDir), approvals: agentapproval.NewStore(paths.StateDir), now: time.Now,

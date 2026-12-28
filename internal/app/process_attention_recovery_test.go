@@ -29,7 +29,7 @@ func TestProcessAttentionDamagedStoreRecoveryPreservesBackup(t *testing.T) {
 				t.Fatal("read mutated damaged store")
 			}
 			b := processhost.Binding{Host: "host", Project: "project", Window: "window", Agent: "agent", Pane: "pane", Generation: "generation", Operation: "operation"}
-			if err := s.activate(b, "claude", ""); err != nil {
+			if err := s.activate(b, "claude"); err != nil {
 				t.Fatal("recovery failed", err)
 			}
 			records, err := s.read()
@@ -48,7 +48,7 @@ func TestProcessAttentionDamagedStoreRecoveryPreservesBackup(t *testing.T) {
 			if err != nil || info.Mode().Perm() != 0600 {
 				t.Fatal("backup permissions", info, err)
 			}
-			if err := s.activate(b, "claude", ""); err != nil {
+			if err := s.activate(b, "claude"); err != nil {
 				t.Fatal(err)
 			}
 			backups2, _ := filepath.Glob(s.path + ".damaged-*")

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -44,10 +45,7 @@ type processAgentResumeResult struct {
 	Handle                  processOwnedHandle
 	Previous                processResumePrevious
 	owner                   processAgentCreateResult
-	previousBinding         processhost.Binding
 	previousRecord          *coremetadata.ProcessSessionRecord
-	previousAttention       *processAttentionRecord
-	attentionChecked        bool
 	previousActivation      *coremetadata.ProcessActivation
 	previousAnnotations     map[string]string
 	reservedSettings        *agentSettingsLaunch
@@ -152,9 +150,9 @@ func (c *agentCommand) resumeProcessAgent(ctx context.Context, request processAg
 	path := intmetadata.PathFor(state)
 	// Prove retirement before reserving or preparing a provider. A terminal
 	// attention badge alone grants no authority to replace another binding.
-	var previousAttention *processAttentionRecord
+	var endedAttention []processhost.Binding
 	if candidate.Record.Provider == aiModeCodex {
-		previousAttention, err = readCodexResumeAttention(path, processSchemaBinding(candidate.Record.Binding))
+		endedAttention, err = checkResumeAttention(path, candidate.Record)
 		if err != nil {
 			return result, err
 		}
@@ -201,8 +199,7 @@ func (c *agentCommand) resumeProcessAgent(ctx context.Context, request processAg
 	if notice := settingsPlan.projectGuidance.notice(candidate.Agent.Metadata.Name); notice != "" {
 		result.owner.Notices = append(result.owner.Notices, notice)
 	}
-	result.previousAttention = previousAttention
-	result.attentionChecked = candidate.Record.Provider == aiModeCodex
+	result.owner.endedAttention = endedAttention
 	var managedOwner managedCodexBaseOwner
 	if settingsPlan.managedBase != nil {
 		if managedOwner, err = captureManagedCodexBaseOwner(path, b); err != nil {
@@ -322,20 +319,15 @@ func (c *agentCommand) processResumeResult(candidate processResumeCandidate, bin
 			owner.Created.windowName = window.Metadata.Name
 		}
 	}
-	return processAgentResumeResult{Binding: binding, Previous: candidate.Previous, previousActivation: candidate.HostLost, owner: owner, previousBinding: processSchemaBinding(candidate.Record.Binding), previousRecord: candidate.Record.Clone()}
+	return processAgentResumeResult{Binding: binding, Previous: candidate.Previous, previousActivation: candidate.HostLost, owner: owner, previousRecord: candidate.Record.Clone()}
 }
 
 func (r *processAgentResumeResult) startProcessResume(ctx context.Context, creator *createCommand, plan processhost.Command, config processhost.CodexConfig, frame processResumeFirstFrame) error {
 	ctx, r.owner.stopRecorder = newProcessOwnerStop(ctx, r.owner.registryPath, r.Binding)
-	// Relaunch also uses this start path. Capture its retired writer before
-	// child birth, while preserving an absent record checked by resume.
-	if r.owner.Provider == aiModeCodex && !r.attentionChecked {
-		var err error
-		r.previousAttention, err = readCodexResumeAttention(r.owner.registryPath, r.previousBinding)
-		if err != nil {
-			return err
-		}
-		r.attentionChecked = true
+	// Codex was checked before its reservation. Claude starts beside a run nobody
+	// can prove ended, so it only learns which records it may drop.
+	if r.owner.Provider == aiModeClaude {
+		r.owner.endedAttention, _ = checkResumeAttention(r.owner.registryPath, *r.previousRecord)
 	}
 	executable, err := creator.processCreateExecutable()
 	if err != nil {
@@ -380,7 +372,8 @@ func (r *processAgentResumeResult) startCodexResume(ctx context.Context, host *p
 		}
 		// Birth is now durable, so even initialization failure and its actual
 		// Wait leave attention on the same generation as the Registry.
-		return r.activateCodexResumeAttention()
+		store := newProcessAttentionStore(filepath.Dir(filepath.Dir(r.owner.registryPath)))
+		return store.activate(r.Binding, aiModeCodex, r.owner.endedAttention...)
 	}
 	endpoint, err := startProcessCodex(ctx, host, launch, config, r.owner.registryPath, &old)
 	r.owner.codexEndpoint = endpoint

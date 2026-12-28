@@ -360,6 +360,13 @@ func (c *agentCommand) startProcessRelaunch(ctx context.Context, cancel context.
 			prepared.Previous = prior
 		}
 	}
+	// As in a resume, a run nobody can prove ended refuses before the reservation.
+	var endedAttention []processhost.Binding
+	if recipe.restart.provider == aiModeCodex {
+		if endedAttention, err = checkResumeAttention(intmetadata.PathFor(state), candidate.Record); err != nil {
+			return err
+		}
+	}
 	if err = c.reserveProcessRelaunch(ctx, candidate, launch.settings, recipe.guidance, recipe.links, binding, prepared); err != nil {
 		return err
 	}
@@ -367,6 +374,7 @@ func (c *agentCommand) startProcessRelaunch(ctx context.Context, cancel context.
 		removeHostLostLease(intmetadata.PathFor(state), *candidate.HostLost)
 	}
 	owned := c.processResumeResult(candidate, binding, intmetadata.PathFor(state))
+	owned.owner.endedAttention = endedAttention
 	fail := func(cause error) error {
 		diagnostic := codexappserver.Diagnostic(cause)
 		if recipe.restart.provider == aiModeCodex && diagnostic.Method == "thread/resume" && diagnostic.RPCCode != nil && *diagnostic.RPCCode == -32600 {

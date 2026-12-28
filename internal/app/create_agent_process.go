@@ -47,14 +47,16 @@ type processAgentCreateResult struct {
 	createdWindow bool
 	outputWindow  bool
 	Binding       processhost.Binding
-	Handle        processOwnedHandle
-	Provider      string
-	codexEndpoint *codexProcessEndpoint
-	registryPath  string
-	waitReceipt   *coremetadata.TerminationEvidence
-	waitRecorded  bool
-	recorded      *processRecordedSnapshot
-	creator       creatorRecord
+	// endedAttention names runs whose attention records this one drops.
+	endedAttention []processhost.Binding
+	Handle         processOwnedHandle
+	Provider       string
+	codexEndpoint  *codexProcessEndpoint
+	registryPath   string
+	waitReceipt    *coremetadata.TerminationEvidence
+	waitRecorded   bool
+	recorded       *processRecordedSnapshot
+	creator        creatorRecord
 	// generationChecks spaces owned Wait generation checks; zero is the default.
 	generationChecks processGenerationSchedule
 	stopRecorder     *processOwnerStopRecorder
@@ -968,7 +970,7 @@ func (c *createCommand) newProcessClaudeControl(result processAgentCreateResult)
 	}
 	paths.StateDir = filepath.Dir(filepath.Dir(result.registryPath))
 	attention := newProcessAttentionStore(paths.StateDir)
-	if err = attention.activate(result.Binding, aiModeClaude, ""); err != nil {
+	if err = attention.activate(result.Binding, aiModeClaude, result.endedAttention...); err != nil {
 		return nil, err
 	}
 	control := &claudeProcessControl{questionAnswering: func() config.AgentQuestionAnswering { return questionAnsweringFromPaths(paths) }, handle: handle, binding: result.Binding, questions: agentquestion.NewStore(paths.StateDir), approvals: agentapproval.NewStore(paths.StateDir), now: time.Now,

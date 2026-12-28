@@ -206,6 +206,26 @@ func TestPublicProcessAttentionBadgeValuesMatchAibadge(t *testing.T) {
 	}
 }
 
+// A run displaced from its Pane's key is read from its own; the record at the
+// Pane's key, another run's, is never shown in its place.
+func TestPublicProcessAttentionReadsTheDeclaredRun(t *testing.T) {
+	f := processAttentionRegistryFixture(t, 1)
+	current := f.bindings[0]
+	other := current
+	other.Host, other.Generation, other.Operation = "other", "other", "other"
+	complete := processattention.Record{Binding: other, Provider: "codex", Badge: aibadge.ResponseComplete}
+	for _, records := range []map[string]processattention.Record{
+		{current.Pane: inputRequired(current), processattention.Keys(other)[1]: complete},
+		{current.Pane: complete, processattention.Keys(current)[1]: inputRequired(current)},
+	} {
+		writeProcessAttentionStore(t, f.state, records)
+		got, err := f.client.ReadProcessAttention(context.Background(), core.ProcessAttentionRequest{})
+		if err != nil || len(got.Agents) != 1 || got.Agents[current.Agent] != core.ProcessAttentionInputRequired {
+			t.Fatalf("read: %+v %v", got, err)
+		}
+	}
+}
+
 // The returned map is the caller's: changing it changes nothing later.
 func TestPublicProcessAttentionCopyIsCallerOwned(t *testing.T) {
 	f := processAttentionRegistryFixture(t, 1)

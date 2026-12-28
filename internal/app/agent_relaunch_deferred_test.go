@@ -630,20 +630,27 @@ func TestDeferredClaudeRelaunchFailedInitRetainsRecipeActualCLI(t *testing.T) {
 			t.Fatalf("failed startup recipe: %v %s", err, run.stderr.String())
 		}
 		attention := newProcessAttentionStore(filepath.Dir(filepath.Dir(f.store.Path())))
-		// Same generation is insufficient: refuse a different complete binding.
-		if err = attention.update(func(rows map[string]processAttentionRecord) error {
-			r := rows[retained.Attempt.Target.PaneUID]
-			r.Binding.Host += "-foreign"
-			rows[r.Binding.Pane] = r
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
 		before, _ := os.ReadFile(f.store.Path())
 		launchBefore, _ := os.ReadFile(c.deferredStatePath("deferred-launches", uid))
-		out, err := exec.CommandContext(ctx, f.binary, "agent", "resume", first.ref, "--wait-for-peer").CombinedOutput()
-		if err == nil || !bytes.Contains(out, []byte("attention source differs")) {
-			t.Fatalf("foreign attention accepted %v %s", err, out)
+		source, target := processSchemaBinding(retained.Attempt.Source.Binding), processSchemaBinding(retained.Attempt.Target)
+		foreign := map[string]processAttentionRecord{}
+		for name, b := range map[string]processhost.Binding{"source": source, "target": target} {
+			// Same generation is insufficient: refuse a different complete binding.
+			host, run := b, b
+			host.Host += "-foreign"
+			run.Generation, run.Operation = run.Generation+"-foreign", run.Operation+"-foreign"
+			foreign[name+" host"] = processAttentionRecord{Binding: host, Provider: aiModeClaude}
+			foreign[name+" run"] = processAttentionRecord{Binding: run, Provider: aiModeClaude}
+			foreign[name+" provider"] = processAttentionRecord{Binding: b, Provider: aiModeCodex}
+		}
+		for name, r := range foreign {
+			if err = attention.write(map[string]processAttentionRecord{target.Pane: r}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.CommandContext(ctx, f.binary, "agent", "resume", first.ref, "--wait-for-peer").CombinedOutput()
+			if err == nil || !bytes.Contains(out, []byte("attention source differs")) {
+				t.Fatalf("foreign %s accepted %v %s", name, err, out)
+			}
 		}
 		after, _ := os.ReadFile(f.store.Path())
 		launchAfter, _ := os.ReadFile(c.deferredStatePath("deferred-launches", uid))
@@ -660,7 +667,7 @@ func TestDeferredClaudeRelaunchFailedInitRetainsRecipeActualCLI(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		// Crash after attention CAS/before L, then L-new/attention-old.
+		// Attention names the target or the source; L is old, then new.
 		if attempt == 0 {
 			retained.Retired = *retained.Attempt.Source.Clone()
 			if err = writeDeferredState(c.deferredStatePath("deferred-launches", uid), retained); err != nil {

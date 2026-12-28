@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/crevissepartners/projmux/internal/cli"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
-	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
@@ -101,30 +101,6 @@ func (r *processAgentResumeResult) resumeSynchronization(creator *createCommand)
 	if sync := r.deferredSynchronization; sync != nil {
 		return sync.changed, sync.controls, sync.attention, nil
 	}
-	if r.owner.Provider == aiModeCodex {
-		if err := r.activateCodexResumeAttention(); err != nil {
-			return nil, nil, nil, err
-		}
-	} else {
-		attention := newProcessAttentionStore(filepath.Dir(filepath.Dir(r.owner.registryPath)))
-		records, err := attention.read()
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		previous := ""
-		if old, ok := records[r.Binding.Pane]; ok {
-			// An earlier try of this takeover may already have written the row.
-			retried := old.Binding == r.Binding && old.Provider == r.owner.Provider
-			if old.Binding != r.previousBinding && !retried && !r.newestOfPane(old.Binding) {
-				return nil, nil, nil, processhost.ErrStale
-			}
-			previous = old.Binding.Generation
-		}
-		if err = attention.activate(r.Binding, r.owner.Provider, previous); err != nil {
-			return nil, nil, nil, err
-		}
-	}
-
 	control, err := creator.newProcessCreateControl(r.owner)
 	if err != nil {
 		return nil, nil, nil, err
@@ -135,23 +111,6 @@ func (r *processAgentResumeResult) resumeSynchronization(creator *createCommand)
 		}
 		return control.syncControls(context.Background())
 	}, control.syncControls, func() error { return control.attention.sync(r.Handle, r.Binding) }, nil
-}
-
-// newestOfPane reports that the attention row of old, a generation of the same
-// Agent and Pane, is behind this one: the Registry names this generation as the
-// Pane's newest. A provider that dies while it starts moves the Registry on and
-// writes no row. A newer generation writes its row only after the Registry names
-// it, and activate refuses a row that changed since it was read.
-func (r *processAgentResumeResult) newestOfPane(old processhost.Binding) bool {
-	if old.Agent != r.Binding.Agent || old.Pane != r.Binding.Pane {
-		return false
-	}
-	registry, err := intmetadata.NewStore(r.owner.registryPath).LoadReadOnly()
-	if err != nil {
-		return false
-	}
-	pane, found := registry.Pane(r.Binding.Pane)
-	return found && pane.Status.ProcessSession != nil && pane.Status.ProcessSession.Binding == metadataProcessBinding(r.Binding)
 }
 
 func (r *processAgentResumeResult) writeResumeResult(creator *createCommand, stdout, stderr io.Writer, mode cli.OutputMode, detached ...bool) error {
@@ -238,8 +197,8 @@ func processResumeFailure(binding processhost.Binding, cause error) error {
 
 const processResumeAttentionMismatch = "process-resume-attention-binding-mismatch"
 
-// The attention record is an ownership fence, not proof of provider failure.
-// A mismatched binding may be replaced only with exact child Wait evidence.
+// The attention record of a run nobody can prove ended may belong to a live
+// owner, so Codex does not start another writer of its thread beside it.
 type codexResumeAttentionConflict struct {
 	recorded, attention processhost.Binding
 }
@@ -250,59 +209,69 @@ func (e *codexResumeAttentionConflict) Error() string {
 
 func (e *codexResumeAttentionConflict) Unwrap() error { return processhost.ErrResumeRefused }
 
-func readCodexResumeAttention(registryPath string, recorded processhost.Binding) (*processAttentionRecord, error) {
+// checkResumeAttention returns the runs of the recorded Pane that have an
+// attention record and are proven over: the recorded one, which the caller
+// reserves only once it is retired, the one the Registry's history names, and
+// any with an exact supervisor Wait or named in known. Another run's record
+// without such proof is a conflict, returned together with the proven ones. A
+// damaged store proves nothing about any run and cannot hold a resume back; its
+// next writer keeps a copy and starts it anew.
+func checkResumeAttention(registryPath string, recorded coremetadata.ProcessSessionRecord, known ...processhost.Binding) ([]processhost.Binding, error) {
+	records, err := newProcessAttentionStore(filepath.Dir(filepath.Dir(registryPath))).read()
+	if err != nil && !errors.Is(err, errProcessAttentionDamaged) {
+		return nil, err
+	}
+	current := processSchemaBinding(recorded.Binding)
+	ended := []processhost.Binding{current}
+	var others []processAttentionRecord
+	for key, r := range records {
+		// A resume of Codex takes its own run's record whatever provider it names.
+		own := r.Binding == current && (r.Provider == recorded.Provider || recorded.Provider == aiModeCodex)
+		if !own && (key == current.Pane || r.Binding.Pane == current.Pane) {
+			others = append(others, r)
+		}
+	}
+	if len(others) == 0 {
+		return ended, nil
+	}
 	journal, err := terminationJournalForRegistryPath(registryPath)
 	if err != nil {
-		return nil, err
+		return ended, err
 	}
 	receipts, err := journal.read()
 	if err != nil {
-		return nil, err
+		return ended, err
 	}
-	return checkCodexResumeAttention(newProcessAttentionStore(filepath.Dir(filepath.Dir(registryPath))), recorded, receipts)
+	var conflict error
+	for _, r := range others {
+		if endedAttentionRun(r, recorded, known, receipts) {
+			ended = append(ended, r.Binding)
+		} else {
+			conflict = &codexResumeAttentionConflict{recorded: current, attention: r.Binding}
+		}
+	}
+	return ended, conflict
 }
 
-func checkCodexResumeAttention(store *processAttentionStore, recorded processhost.Binding, receipts []coremetadata.TerminationEvidence) (*processAttentionRecord, error) {
-	records, err := store.read()
-	if err != nil {
-		return nil, err
-	}
-	old, ok := records[recorded.Pane]
-	if !ok {
-		return nil, nil
-	}
-	if old.Binding != recorded && !retiredCodexResumeAttention(old, recorded, receipts) {
-		return nil, &codexResumeAttentionConflict{recorded: recorded, attention: old.Binding}
-	}
-	return &old, nil
-}
-
-func retiredCodexResumeAttention(old processAttentionRecord, recorded processhost.Binding, receipts []coremetadata.TerminationEvidence) bool {
-	b := old.Binding
-	if old.Provider != aiModeCodex || b.Project != recorded.Project || b.Window != recorded.Window || b.Agent != recorded.Agent || b.Pane != recorded.Pane || b.Generation == recorded.Generation || b.Operation == recorded.Operation || b.Host == "" {
+// A Wait names no host, so a run that shares the generation or operation of one
+// known in full must be that run.
+func endedAttentionRun(r processAttentionRecord, recorded coremetadata.ProcessSessionRecord, known []processhost.Binding, receipts []coremetadata.TerminationEvidence) bool {
+	run, last := metadataProcessBinding(r.Binding), recorded.Binding
+	if r.Provider != recorded.Provider || run.ProjectUID != last.ProjectUID || run.WindowUID != last.WindowUID || run.AgentUID != last.AgentUID || run.PaneUID != last.PaneUID || run.Generation == last.Generation || run.OperationID == last.OperationID || run.HostInstanceID == "" {
 		return false
 	}
-	for _, receipt := range receipts {
-		if coremetadata.MatchesProcessWait(metadataProcessBinding(b), &receipt) {
+	if recorded.History != nil {
+		known = append(slices.Clone(known), processSchemaBinding(recorded.History.Binding))
+	}
+	for _, b := range known {
+		if b == r.Binding {
 			return true
 		}
+		if b.Generation == r.Binding.Generation || b.Operation == r.Binding.Operation {
+			return false
+		}
 	}
-	return false
-}
-
-// Recheck the whole preflight binding under the attention writer lock. A
-// concurrent replacement cannot borrow retirement proof for another binding.
-func (r *processAgentResumeResult) activateCodexResumeAttention() error {
-	store := newProcessAttentionStore(filepath.Dir(filepath.Dir(r.owner.registryPath)))
-	return store.update(func(records map[string]processAttentionRecord) error {
-		old, exists := records[r.Binding.Pane]
-		if exists && old.Binding == r.Binding && old.Provider == aiModeCodex {
-			return nil
-		}
-		if (exists && (r.previousAttention == nil || old.Binding != r.previousAttention.Binding || old.Provider != r.previousAttention.Provider)) || (!exists && r.previousAttention != nil) {
-			return &codexResumeAttentionConflict{recorded: r.previousBinding, attention: old.Binding}
-		}
-		records[r.Binding.Pane] = processAttentionRecord{Binding: r.Binding, Provider: aiModeCodex, Pending: map[string]processAttentionPending{}}
-		return nil
+	return slices.ContainsFunc(receipts, func(receipt coremetadata.TerminationEvidence) bool {
+		return coremetadata.MatchesProcessWait(run, &receipt)
 	})
 }

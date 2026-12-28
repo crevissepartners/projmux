@@ -177,7 +177,7 @@ func TestCodexProcessV5ActualCLIIsolated(t *testing.T) {
 	f.control.questions = agentquestion.NewStore(paths.StateDir)
 	f.control.approvals = agentapproval.NewStore(paths.StateDir)
 	attention := newProcessAttentionStore(paths.StateDir)
-	if err := attention.activate(e.binding, "codex", ""); err != nil {
+	if err := attention.activate(e.binding, "codex"); err != nil {
 		t.Fatal(err)
 	}
 	f.control.attention = &processAttentionProjection{store: attention, queue: notify.NewDefaultStore(paths)}
