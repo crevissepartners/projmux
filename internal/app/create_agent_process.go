@@ -53,9 +53,12 @@ type processAgentCreateResult struct {
 	Provider       string
 	codexEndpoint  *codexProcessEndpoint
 	registryPath   string
-	waitReceipt    *coremetadata.TerminationEvidence
-	waitRecorded   bool
-	recorded       *processRecordedSnapshot
+	// reservedActivation is the Agent activation that the reservation wrote: an
+	// initial task makes it pending before any provider exists.
+	reservedActivation coremetadata.AgentActivation
+	waitReceipt        *coremetadata.TerminationEvidence
+	waitRecorded       bool
+	recorded           *processRecordedSnapshot
 	// lockTimeout is the last snapshot record's ErrLockTimeout.
 	lockTimeout error
 	creator     creatorRecord
@@ -342,7 +345,7 @@ func (c *createCommand) reserveProcessAgent(ctx context.Context, plan processAge
 				return err
 			}
 		}
-		result = processAgentCreateResult{createdWindow: createdWindow, outputWindow: opts.NewWindow != nil && opts.Window == (selector.Ref{}), Created: createResult{kind: coremetadata.KindAgent, uid: agent.Metadata.UID, name: agent.Metadata.Name, projectName: project.Metadata.Name, windowName: window.Metadata.Name, windowUID: window.Metadata.UID}, Binding: binding, Provider: provider, creator: creator}
+		result = processAgentCreateResult{createdWindow: createdWindow, outputWindow: opts.NewWindow != nil && opts.Window == (selector.Ref{}), Created: createResult{kind: coremetadata.KindAgent, uid: agent.Metadata.UID, name: agent.Metadata.Name, projectName: project.Metadata.Name, windowName: window.Metadata.Name, windowUID: window.Metadata.UID}, Binding: binding, Provider: provider, creator: creator, reservedActivation: agent.Status.Activation}
 		return nil
 	})
 	if errors.Is(err, coremetadata.ErrNameConflict) {
@@ -778,14 +781,20 @@ func (c *createCommand) rollbackProcessAgent(result *processAgentCreateResult) e
 	unstarted := result.Handle == nil
 	switch handle := result.Handle.(type) {
 	case *processhost.Handle:
-		unstarted = handle != nil && handle.ProviderStartRejected(result.Binding)
+		unstarted = handle != nil && (handle.ProviderStartRejected(result.Binding) || handle.SupervisorNotStarted(result.Binding))
 	case *processhost.CodexHandle:
-		unstarted = handle.ProviderStartRejected(result.Binding)
+		unstarted = handle.ProviderStartRejected(result.Binding) || handle.SupervisorNotStarted(result.Binding)
 	}
+	// A startup that ends between the birth of its provider and the record of
+	// that birth has an actual Wait, but no activation to record it for.
+	unrecorded := false
 	if !unstarted {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		if _, err := result.waitProcessAgent(ctx, nil); err != nil {
+		snapshot, err := result.waitProcessAgent(ctx, nil)
+		_, ended := snapshot.Termination(time.Time{})
+		unrecorded = processRunEnded(err) && ended && snapshot.Binding == result.Binding
+		if err != nil && !unrecorded {
 			return processCreateCleanupError(*result, err)
 		}
 	}
@@ -798,16 +807,17 @@ func (c *createCommand) rollbackProcessAgent(result *processAgentCreateResult) e
 			return processhost.ErrStale
 		}
 		agent, exists := reg.Agent(result.Binding.Agent)
-		if unstarted {
-			// A rejected Start can remove only this untouched reservation. A
-			// concurrent activation, conversation or receipt remains protected.
+		if unstarted || unrecorded {
+			// Without a recorded provider only this untouched reservation can be
+			// removed. A concurrent activation, conversation or receipt remains
+			// protected.
 			record := pane.Status.ProcessSession
 			window, windowExists := reg.Window(result.Binding.Window)
 			_, projectExists := reg.Project(result.Binding.Project)
 			if !exists || !windowExists || !projectExists || window.Metadata.OwnerUID() != result.Binding.Project || agent.Metadata.OwnerUID() != result.Binding.Window ||
 				agent.Status.PaneRef != result.Binding.Pane || pane.Metadata.OwnerUID() != result.Binding.Agent || len(reg.PanesOf(result.Binding.Agent)) != 1 ||
 				pane.Spec.Runtime.EffectiveKind() != coremetadata.RuntimeProcess || record.Provider != agent.Spec.Provider ||
-				agent.Status.Phase != coremetadata.PhasePending || !agent.Status.Activation.IsZero() || !pane.Status.Activation.IsZero() ||
+				agent.Status.Phase != coremetadata.PhasePending || !result.reservationActivation(agent.Status.Activation) || !pane.Status.Activation.IsZero() ||
 				agent.Status.SessionRef != nil || agent.Status.LastTermination != nil || pane.Status.LastTermination != nil ||
 				record.SessionID != "" || record.ThreadID != "" || record.ConnectionID != "" || record.TurnID != "" || record.History != nil || len(record.Pending) != 0 {
 				return processhost.ErrStale
@@ -827,6 +837,9 @@ func (c *createCommand) rollbackProcessAgent(result *processAgentCreateResult) e
 				// a supervisor Wait receipt for a process that never existed.
 				agent.Status.Phase = coremetadata.PhaseOffline
 				agent.Status.Reason = "process create rollback retained protected unstarted Agent"
+			} else if unrecorded {
+				agent.Status.Phase = coremetadata.PhaseOffline
+				agent.Status.Reason = "process create rollback retained protected Agent; its provider ended before it was recorded"
 			}
 			return nil
 		}
@@ -847,6 +860,12 @@ func (c *createCommand) rollbackProcessAgent(result *processAgentCreateResult) e
 		return processCreateCleanupError(*result, retained)
 	}
 	return nil
+}
+
+// reservationActivation reports an Agent activation that nothing has changed
+// since the reservation.
+func (r *processAgentCreateResult) reservationActivation(current coremetadata.AgentActivation) bool {
+	return current.IsZero() || current == r.reservedActivation
 }
 
 func processCreateCleanupError(result processAgentCreateResult, cause error) error {
