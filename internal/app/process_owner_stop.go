@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,9 @@ import (
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/diagnostics"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/agentapproval"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"github.com/crevissepartners/projmux/internal/version"
 )
@@ -105,6 +109,23 @@ func (r *processOwnerStopRecorder) recordSavedApprovals(recovered bool) {
 		return
 	}
 	r.journal.RecordApprovalsSync(r.binding.Agent, recovered)
+}
+
+// recordUnverified journals once that an owner tries a failed synchronization
+// again because the failure proves nothing about its run, and once that it was
+// caught up, without stderr as recordSavedQuestions.
+func (r *processOwnerStopRecorder) recordUnverified(cause error, recovered bool) {
+	if r == nil {
+		return
+	}
+	kind := processAttentionErrorKind(cause)
+	switch {
+	case errors.Is(cause, agentapproval.ErrBusy) || errors.Is(cause, agentquestion.ErrBusy) || errors.Is(cause, intmetadata.ErrLockTimeout):
+		kind = "lock-timeout"
+	case kind != "lock-timeout" && kind != "io":
+		kind = "unverified"
+	}
+	r.journal.RecordControlsSync(r.binding.Agent, kind, recovered)
 }
 
 // A holder may leave stderr as an unread, full pipe. Give the supplemental

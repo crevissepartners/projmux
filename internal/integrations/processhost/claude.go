@@ -805,12 +805,17 @@ func (p *Handle) Respond(ctx context.Context, a Authority, token Request, respon
 	if err := p.writeLocked(ctx, map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": token.ID, "response": result}}); err != nil {
 		req := cloneRequest(pending)
 		p.emitLocked("control-expired", nil, &req)
-		return err
+		return responseLost(err)
 	}
 	req := cloneRequest(pending)
 	p.emitLocked("control-answered", nil, &req)
 	return nil
 }
+
+// responseLost marks a response that failed after its request was consumed. No
+// other one can follow, so the control of a provider that waits for it is over.
+// A refusal before that keeps its own cause.
+func responseLost(err error) error { return fmt.Errorf("%w: %w", ErrClosed, err) }
 
 // Expire closes a pending token without an allow or any wire write. Policy and
 // deadlines belong to the consumer; the host does not invent a timeout policy.

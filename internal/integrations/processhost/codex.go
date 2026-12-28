@@ -699,7 +699,7 @@ func (c *codexAdapter) respond(ctx context.Context, a Authority, token Request, 
 		p.expireLocked()
 		_ = p.stdin.Close()
 		_ = p.lifetime.Close()
-		return err
+		return responseLost(err)
 	}
 	req := cloneRequest(pending)
 	p.emitLocked("control-answered", nil, &req)
