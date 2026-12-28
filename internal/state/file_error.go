@@ -1,6 +1,7 @@
 package state
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +18,16 @@ type FileError struct {
 
 func (e *FileError) Error() string { return e.Cause.Error() }
 func (e *FileError) Unwrap() error { return e.Cause }
+
+// MarkFileError marks err with dir when a system call behind it named a path,
+// or when it is a lock wait that ran out, whose text names the lock.
+// Any other failure, and nil, is returned as it is.
+func MarkFileError(dir string, err error) error {
+	if len(failedPaths(err)) == 0 && !errors.Is(err, ErrLockTimeout) {
+		return err
+	}
+	return &FileError{Dir: dir, Cause: err}
+}
 
 // WithoutDir is the text with every path below Dir named from Dir, so the
 // reason stays. A missing directory above Dir can fail too; its path is reduced

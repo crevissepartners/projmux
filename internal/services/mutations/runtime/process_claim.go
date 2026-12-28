@@ -109,7 +109,8 @@ func ReadDeferredClaim(path string) (DeferredClaimRecord, error) {
 	return record, nil
 }
 
-func WriteDeferredClaim(path string, record DeferredClaimRecord) error {
+func WriteDeferredClaim(path string, record DeferredClaimRecord) (err error) {
+	defer func() { err = localstate.MarkFileError(filepath.Dir(filepath.Dir(path)), err) }()
 	data, err := json.Marshal(record)
 	if err != nil {
 		return err

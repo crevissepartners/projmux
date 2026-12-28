@@ -499,9 +499,10 @@ func newProcessDetachedLog(registryPath string, binding processhost.Binding) (*p
 			return nil, errors.New("process-detached-log-binding-invalid")
 		}
 	}
-	dir := filepath.Join(filepath.Dir(filepath.Dir(registryPath)), "process-owners")
+	stateDir := filepath.Dir(filepath.Dir(registryPath))
+	dir := filepath.Join(stateDir, "process-owners")
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, err
+		return nil, localstate.MarkFileError(stateDir, err)
 	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 || !localipc.OwnedByCurrentUser(info) {
@@ -510,7 +511,7 @@ func newProcessDetachedLog(registryPath string, binding processhost.Binding) (*p
 	// #nosec G304 -- single-component binding names under the exact owned private state directory; exclusive nofollow creation cannot replace or follow an existing log.
 	file, err := os.OpenFile(filepath.Join(dir, binding.Agent+"-"+binding.Generation+".log"), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
-		return nil, err
+		return nil, localstate.MarkFileError(stateDir, err)
 	}
 	return &processDetachedLog{file: file}, nil
 }

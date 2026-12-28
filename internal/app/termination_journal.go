@@ -106,7 +106,8 @@ func (j terminationJournal) append(receipt coremetadata.TerminationEvidence) err
 	return nil
 }
 
-func (j terminationJournal) read() ([]coremetadata.TerminationEvidence, error) {
+func (j terminationJournal) read() (_ []coremetadata.TerminationEvidence, err error) {
+	defer func() { err = localstate.MarkFileError(filepath.Dir(j.path), err) }()
 	if strings.TrimSpace(j.path) == "" {
 		return nil, nil
 	}

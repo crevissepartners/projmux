@@ -1,6 +1,7 @@
 package metadata
 
 import (
+	"errors"
 	"path/filepath"
 
 	localstate "github.com/crevissepartners/projmux/internal/state"
@@ -16,10 +17,12 @@ func (e *ReadError) Error() string { return e.Cause.Error() }
 func (e *ReadError) Unwrap() error { return e.Cause }
 
 // fileFailure marks a failure to lock or write the Registry with the state
-// directory that its text can name.
+// directory that its text can name. A failed read met on the way keeps its own
+// mark.
 func (s *Store) fileFailure(err error) error {
-	if err == nil {
-		return nil
+	var read *ReadError
+	if err == nil || errors.As(err, &read) {
+		return err
 	}
 	return &localstate.FileError{Dir: filepath.Dir(filepath.Dir(s.path)), Cause: err}
 }

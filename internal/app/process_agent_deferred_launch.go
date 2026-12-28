@@ -12,6 +12,7 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/profile"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	localstate "github.com/crevissepartners/projmux/internal/state"
 )
 
 type deferredLaunchRecord = mutationruntime.DeferredLaunchRecord
@@ -48,7 +49,7 @@ func removeDeferredState(path string) error {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		return err
+		return localstate.MarkFileError(filepath.Dir(filepath.Dir(path)), err)
 	}
 	return mutationruntime.SyncDeferredDirectory(path)
 }

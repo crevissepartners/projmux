@@ -16,6 +16,7 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"golang.org/x/sys/unix"
 )
@@ -75,10 +76,22 @@ func TestDetachedProcessFirstReplyHidesStatePathsCLI(t *testing.T) {
 		{"record unreadable for peer", claim, directory(claim), true, record, "is a directory"},
 		{"record lock", claim + ".lock", directory(claim + ".lock"), false, record + ".lock", "is a directory"},
 		{"record lock for peer", claim + ".lock", directory(claim + ".lock"), true, record + ".lock", "is a directory"},
+		{"prepared launch", filepath.Join(state, "deferred-launches"), file(filepath.Join(state, "deferred-launches")), false, "deferred-launches/" + filepath.Base(claim), "not a directory"},
+		{"first input for peer", filepath.Join(state, "deferred-inputs"), file(filepath.Join(state, "deferred-inputs")), true, "deferred-inputs/" + filepath.Base(claim), "not a directory"},
+		{"messages for peer", filepath.Join(state, "agent-messages"), file(filepath.Join(state, "agent-messages")), true, "agent-messages", "not a directory"},
 		{"registry write", recovery, file(recovery), false, "metadata/recovery", "not a directory"},
 	} {
 		t.Run("resume "+tc.name, func(t *testing.T) {
 			replace(t, tc.path, tc.put)
+			if tc.name == "messages for peer" {
+				// Only a record that was handing a message over reads the messages.
+				left := deferredClaimRecord{Version: 1, Agent: agent.Metadata.UID, Binding: pane.Status.ProcessSession.Binding, Provider: aiModeClaude, Session: pane.Status.ProcessSession.SessionID, Process: caller, Nonce: "left", Inflight: "message-left"}
+				left.Process.Start += "-ended"
+				if err := writeDeferredClaim(claim, left); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Remove(claim) })
+			}
 			wire := processDetachedResumeRequest{Agent: agent.Metadata.UID, Previous: pane.Status.ProcessSession.Binding, WaitForPeer: tc.peer}
 			if !tc.peer {
 				wire.Prompt = processResumeFirstFrame{Kind: "user", Text: "again"}
@@ -138,5 +151,53 @@ func TestDetachedReplyHidesTheRegistryLockPath(t *testing.T) {
 	want := strings.ReplaceAll(err.Error(), state+"/", "")
 	if text := detachedReplyText(sleepEnded(true, "agent-source", err)); !strings.Contains(text, want) || strings.Contains(text, state) || !strings.Contains(text, "metadata/registry.json.lock: registry lock acquisition timed out after 30s") || !strings.Contains(text, "another writer holds the registry lock; holder: ") || !strings.Contains(text, "projmux agent resume uid:agent-source") {
 		t.Fatalf("reply = %q", text)
+	}
+}
+
+// Other files of the state directory fail with the same mark: what a Codex
+// resume reads about the last turn, and the log that a committed owner opens.
+func TestDetachedReplyHidesOtherStateFilePaths(t *testing.T) {
+	state := t.TempDir()
+	attention := newProcessAttentionStore(state)
+	change := func(map[string]processAttentionRecord) error { return nil }
+	if err := attention.update(change); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(attention.path+".lock", os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	attention.lockWaitLimit = time.Millisecond
+	contended := attention.update(change)
+	if err := errors.Join(os.Remove(attention.path), os.Mkdir(attention.path, 0700), os.WriteFile(filepath.Join(state, "process-owners"), nil, 0600)); err != nil {
+		t.Fatal(err)
+	}
+	_, unreadable := attention.read()
+	_, unopened := newProcessDetachedLog(intmetadata.PathFor(state), processhost.Binding{Agent: "agent-source", Generation: "gen-source"})
+	journal, err := terminationJournalForRegistryPath(intmetadata.PathFor(state))
+	if err == nil {
+		err = os.Mkdir(journal.path, 0700)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, unread := journal.read()
+	name := filepath.Base(attention.path)
+	for want, err := range map[string]error{
+		name + ".lock after 1ms":            contended,
+		"read " + name + ": is a directory": unreadable,
+		"read termination journal: read " + terminationJournalFile + ": is a directory": unread,
+		"mkdir process-owners: not a directory":                                         unopened,
+	} {
+		if err == nil || !strings.Contains(err.Error(), state) {
+			t.Fatalf("%s: failure = %v", want, err)
+		}
+		if text := detachedReplyText(err); strings.Contains(text, state) || !strings.Contains(text, want) {
+			t.Errorf("reply = %q, want %q", text, want)
+		}
 	}
 }

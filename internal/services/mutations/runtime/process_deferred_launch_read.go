@@ -14,6 +14,7 @@ import (
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	localstate "github.com/crevissepartners/projmux/internal/state"
 )
 
 const (
@@ -58,7 +59,8 @@ func DeferredStatePath(registryPath, kind, uid string) string {
 
 // Sidecars are bounded, private, regular files owned by this OS user. The
 // persistent claim lock is the only writer lock for an Agent's sidecars.
-func ReadDeferredState(path string, value any) (bool, error) {
+func ReadDeferredState(path string, value any) (found bool, err error) {
+	defer func() { err = localstate.MarkFileError(filepath.Dir(filepath.Dir(path)), err) }()
 	if path == "" {
 		return false, nil
 	}
