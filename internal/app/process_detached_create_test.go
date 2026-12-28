@@ -72,11 +72,18 @@ func TestDetachedOwnerLogBoundAndPermissions(t *testing.T) {
 
 func TestDetachedIdentityHandshakeTimeoutHasNoReservation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "silent-launcher")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec sleep 20\n"), 0700); err != nil {
+	started := path + ".started"
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n: > \"$0.started\"\nexec sleep 20\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	// One read before the launcher starts tells a later cleanup what was there
+	// already. The timeout itself reads nothing, and nothing is ever written.
+	reads := 0
 	command := &createCommand{store: &resourceStore{snapshot: func() (coremetadata.Registry, error) {
-		t.Fatal("startup timeout reached Registry")
+		reads++
+		if _, err := os.Lstat(started); reads > 1 || !os.IsNotExist(err) {
+			t.Fatal("startup timeout reached Registry")
+		}
 		return coremetadata.Registry{}, nil
 	}}}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)

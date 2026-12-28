@@ -696,6 +696,11 @@ func (c *CodexHandle) ProviderStartRejected(binding Binding) bool {
 	return c != nil && c.handle != nil && c.handle.ProviderStartRejected(binding)
 }
 
+// SupervisorNotStarted delegates to the same owned Handle proof.
+func (c *CodexHandle) SupervisorNotStarted(binding Binding) bool {
+	return c != nil && c.handle.SupervisorNotStarted(binding)
+}
+
 func (p *Handle) stop() { p.stopWithIntent(false) }
 
 func (p *Handle) stopWithIntent(ownerInitiated bool) {

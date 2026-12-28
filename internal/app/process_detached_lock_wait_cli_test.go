@@ -15,6 +15,7 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
@@ -84,13 +85,20 @@ func TestDetachedProcessNamesTheRegistryLockHolderCLI(t *testing.T) {
 		defer cancel()
 		request.Caller, request.RegistryPath = caller, f.store.Path()
 		var output bytes.Buffer
-		reply, err := mutationruntime.ProcessDetachedLauncher{Executable: binary, PayloadDir: f.root, Cleanup: func(owner coremetadata.ProcessIdentity, ready mutationruntime.ProcessDetachedReply) error {
-			release()
-			if request.Resume != nil {
+		launcher := mutationruntime.ProcessDetachedLauncher{Executable: binary, PayloadDir: f.root}
+		if request.Resume != nil {
+			launcher.Cleanup = func(owner coremetadata.ProcessIdentity, ready mutationruntime.ProcessDetachedReply) error {
+				release()
 				return mutationruntime.AwaitDetachedProcessResumeCleanup(f.store.LoadReadOnly, f.store.Path(), mutationruntime.ProcessDetachedResumeRequest(resume), owner, ready.Binding)
 			}
-			return mutationruntime.AwaitDetachedProcessCreateCleanup(f.store.LoadReadOnly, owner, ready.Binding)
-		}}.Launch(ctx, request, &output, &output)
+		} else {
+			cleanup := mutationruntime.DetachedCreateCleanup{Load: f.store.LoadReadOnly, Before: registry, Name: request.Options.Name}
+			launcher.CleanupCreate = func(owner coremetadata.ProcessIdentity, ready mutationruntime.ProcessDetachedReply, later <-chan mutationruntime.ProcessDetachedReply) (processhost.Binding, error) {
+				release()
+				return cleanup.Await(owner, ready, later)
+			}
+		}
+		reply, err := launcher.Launch(ctx, request, &output, &output)
 		raw, _ := json.Marshal(reply)
 		t.Logf("err = %v\nreply = %s", err, raw)
 		return string(raw), err
