@@ -921,8 +921,8 @@ release:
 				}
 				continue release
 			}
-			// The owned Wait that follows keeps retrying an unreadable question file.
-			if err = synchronize(snapshot); err != nil && !savedQuestionsRetryable(err) {
+			// The owned Wait that follows keeps retrying an unreadable question or approval file.
+			if err = synchronize(snapshot); err != nil && !savedControlsRetryable(err) {
 				return err
 			}
 			if snapshot.Turn == "" {
@@ -941,7 +941,7 @@ release:
 			if err != nil {
 				return err
 			}
-			if err = synchronize(snapshot); savedQuestionsRetryable(err) {
+			if err = synchronize(snapshot); savedControlsRetryable(err) {
 				return nil
 			}
 			return err

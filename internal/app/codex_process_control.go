@@ -32,13 +32,13 @@ type codexProcessControl struct {
 	nativeQuestions                map[string]bool
 }
 
-// closeRecord reports a question whose record was not closed.
+// closeRecord reports a question whose record was not closed, or an approval
+// whose file could not be read to close it.
 func (c *codexProcessControl) closeRecord(id string, r processhost.Request) error {
 	if r.Kind == "question" {
 		return closeSavedQuestion(c.questions, id, agentquestion.CloseReasonTurnEnded)
 	}
-	_, _ = c.approvals.Close(id, agentapproval.CloseReasonCanceled)
-	return nil
+	return closeSavedApproval(c.approvals, id)
 }
 func (c *codexProcessControl) sync(ctx context.Context) error {
 	controlErr := c.syncControls(ctx)
@@ -57,10 +57,10 @@ func (c *codexProcessControl) sync(ctx context.Context) error {
 	return errors.Join(controlErr, attentionErr)
 }
 
-// syncControls returns a savedQuestionsRetryable error, after everything else is
-// synchronized, when a saved question file cannot be read or an ended question
-// could not be closed. A question in an unreadable file stays pending and
-// undecided for the next synchronization.
+// syncControls returns a savedControlsRetryable error, after everything else is
+// synchronized, when a saved question or approval file cannot be read or an ended
+// question could not be closed. A question or approval in an unreadable file
+// stays pending and undecided for the next synchronization.
 func (c *codexProcessControl) syncControls(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -96,10 +96,8 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var retry error
-	if err = c.captureAsyncSnapshot(snap); savedQuestionsRetryable(err) {
-		retry = err
-	} else if err != nil {
+	var retry savedControlsRetry
+	if err = c.captureAsyncSnapshot(snap); err != nil && !retry.add(err) {
 		return err
 	}
 	pending := make(map[string]bool, len(snap.Pending))
@@ -117,8 +115,7 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 				continue
 			}
 			captured, createErr := c.create(id, r)
-			if savedQuestionsUnreadable(createErr) {
-				retry = createErr
+			if retry.add(createErr) {
 				continue
 			}
 			if createErr != nil {
@@ -133,23 +130,21 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 		if c.nativeQuestions[id] {
 			continue
 		}
-		if err = c.answer(ctx, id, r); savedQuestionsUnreadable(err) {
-			retry = err
-		} else if err != nil && !errors.Is(err, processhost.ErrStale) {
+		if err = c.answer(ctx, id, r); err != nil && !retry.add(err) && !errors.Is(err, processhost.ErrStale) {
 			return err
 		}
 	}
 	for id, r := range c.records {
 		if !pending[id] {
 			if err := c.closeRecord(id, r); err != nil && !c.nativeQuestions[id] {
-				retry = err
+				retry.add(err)
 				continue
 			}
 			delete(c.records, id)
 			delete(c.nativeQuestions, id)
 		}
 	}
-	return retry
+	return retry.err()
 }
 func (c *codexProcessControl) create(id string, r processhost.Request) (bool, error) {
 	var n codexappserver.Notification
