@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -363,6 +364,7 @@ func testDetachedCodexIdleSleepCycles(t *testing.T, failedWakes bool) {
 	asleep("first turn")
 	if failedWakes {
 		failing.sleepsAgain(true)
+		failing.senderStaysAwake(source)
 		return
 	}
 	for _, ref := range []string{"wake-one", "wake-two"} {
@@ -698,6 +700,8 @@ if at('crash-at-eof'): os._exit(7)
 	if failedWakes {
 		step = "failed wakes"
 		failing.sleepsAgain(true)
+		step = "the sender stays awake"
+		failing.senderStaysAwake(source)
 		return
 	}
 	// sameConversation checks that the latest provider resumed the conversation
@@ -1194,6 +1198,64 @@ func (w failedWake) sleepsAgain(full bool) {
 	}
 	detachedResumeCLI(w.t, w.ctx, w.f, "agent", "resume", w.ref, "--detach", "--", "continue dialogue")
 	sleeping("after a resume by hand", before.Binding.Generation)
+}
+
+// senderStaysAwake requires that an Agent whose message is held outlasts its
+// idle time, that the message is then delivered once, and that the sender goes
+// to sleep after that.
+func (w failedWake) senderStaysAwake(source *processResumeCLIInvocation) {
+	w.t.Helper()
+	awaitDetachedInitialConversation(w.t, w.ctx, w.f, source.ref)
+	source.shutdown(w.t)
+	left := awaitProcessResumeRecord(w.t, w.ctx, w.f, source.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+	registry, err := w.f.store.LoadReadOnly()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	agent, _ := registry.Agent(left.Binding.AgentUID)
+	if agent.Spec.Provider == aiModeClaude {
+		if err := os.WriteFile(claudeAgentTranscriptPath(*agent), []byte("{}\n"), 0600); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	cleanupDetachedResume(w.t, w.f, source.ref)
+	// Long enough to send before the first look finds the sender idle.
+	const idle = 6 * time.Second
+	w.t.Setenv("PMX_TEST_AGENT_IDLE_SLEEP", idle.String())
+	detachedResumeCLI(w.t, w.ctx, w.f, "agent", "resume", source.ref, "--detach", "--", "continue dialogue")
+
+	w.crash(true)
+	before := w.claim()
+	w.send("kept-sender")
+	w.sleptAgain("message of an idle sender", before, "kept-sender")
+	time.Sleep(idle + 3*time.Second)
+	claimPath := (&agentCommand{messagePaths: agentMessagePaths{registryPath: w.f.store.Path()}}).deferredClaimPath(left.Binding.AgentUID)
+	asleep := func() bool {
+		claim, err := mutationruntime.ReadDeferredClaim(claimPath)
+		return err == nil && mutationruntime.DeferredClaimLive(claim)
+	}
+	if asleep() {
+		w.t.Error("the sender slept while its message was held")
+	}
+	if out, err := w.cli("describe", "agent", source.ref); err != nil || !regexp.MustCompile(`SleepBlockers:\s+message=1\n`).Match(out) {
+		w.t.Errorf("describe the sender: %v\n%s", err, out)
+	}
+	// A person's input wakes the target; what is held follows it through the
+	// ordinary release, which proves the sender.
+	w.crash(false)
+	if out, err := w.cli("agent", "turn", "start", w.ref, "--", "kept-human"); err != nil {
+		w.t.Fatalf("input to the target: %v %s", err, out)
+	}
+	var got coremessage.Delivery
+	w.until("kept-sender ended", func() bool { got = w.state("kept-sender"); return got.State.Terminal() })
+	if got.State != coremessage.StateDelivered {
+		w.t.Fatalf("the message of a sender past its idle time: %+v", got)
+	}
+	w.until("kept-sender given", func() bool { return len(w.carried("kept-sender")) > 0 })
+	w.until("the sender sleeps once its message was delivered", asleep)
+	if got := w.carried("kept-sender"); len(got) != 1 {
+		w.t.Fatalf("given %d times: %q", len(got), got)
+	}
 }
 
 // idleSleepWaitLimit bounds each wait of the idle sleep test.
