@@ -19,33 +19,38 @@ import (
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
-// damageQuestionFile replaces a saved question file with bytes no reader
-// accepts and returns the function that puts the saved bytes back.
 func damageQuestionFile(t *testing.T, store *agentquestion.Store) (restore func()) {
 	t.Helper()
-	saved, err := os.ReadFile(store.Path())
+	return damageSavedFile(t, store.Path())
+}
+
+// damageSavedFile replaces a saved question or approval file with bytes no
+// reader accepts and returns the function that puts the saved bytes back.
+func damageSavedFile(t *testing.T, path string) (restore func()) {
+	t.Helper()
+	saved, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
 	missing := err != nil
-	if err = os.MkdirAll(filepath.Dir(store.Path()), 0o700); err != nil {
+	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(store.Path(), []byte("malformed"), 0o600); err != nil {
+	if err = os.WriteFile(path, []byte("malformed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return func() {
 		t.Helper()
-		if raw, err := os.ReadFile(store.Path()); err != nil || string(raw) != "malformed" {
+		if raw, err := os.ReadFile(path); err != nil || string(raw) != "malformed" {
 			t.Fatalf("the owner wrote over a file it could not read: %q %v", raw, err)
 		}
 		if missing {
-			err = os.Remove(store.Path())
+			err = os.Remove(path)
 		} else {
 			// Rename, so the running owner never reads half of the saved bytes.
-			whole := store.Path() + ".restored"
+			whole := path + ".restored"
 			if err = os.WriteFile(whole, saved, 0o600); err == nil {
-				err = os.Rename(whole, store.Path())
+				err = os.Rename(whole, path)
 			}
 		}
 		if err != nil {
@@ -384,10 +389,16 @@ func TestProcessOwnedWaitKeepsProviderWhenQuestionCannotClose(t *testing.T) {
 // refuseQuestionLock makes every write of store fail before it reads the file.
 func refuseQuestionLock(t *testing.T, store *agentquestion.Store) (allow func()) {
 	t.Helper()
+	return refuseSavedLock(t, store.Path())
+}
+
+// refuseSavedLock makes every write of the saved file fail before it is read.
+func refuseSavedLock(t *testing.T, saved string) (allow func()) {
+	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores file modes")
 	}
-	path := store.Path() + ".flock"
+	path := saved + ".flock"
 	if err := os.Chmod(path, 0o400); err != nil {
 		t.Fatal(err)
 	}

@@ -797,7 +797,22 @@ func lockBusy(err error) bool {
 	return errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN)
 }
 
+// UnreadableError is a failure to read or decode the store file itself. A lock
+// or write failure is never one, whatever the file holds.
+type UnreadableError struct{ Err error }
+
+func (e *UnreadableError) Error() string { return e.Err.Error() }
+func (e *UnreadableError) Unwrap() error { return e.Err }
+
 func (s *Store) loadLocked() (diskState, error) {
+	state, err := s.loadFile()
+	if err != nil {
+		return diskState{}, &UnreadableError{Err: err}
+	}
+	return state, nil
+}
+
+func (s *Store) loadFile() (diskState, error) {
 	data, err := os.ReadFile(s.path) // #nosec G304 -- explicit private store path.
 	if errors.Is(err, os.ErrNotExist) {
 		return diskState{Version: storeVersion}, nil

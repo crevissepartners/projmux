@@ -528,7 +528,22 @@ question into a readable file still ends the Agent; a failure to close the
 record of an ended one does not, and is tried again.
 
 The owner journals why it retries and that it caught up; see
-[saved question retries](operational-diagnostics.md#saved-question-retries).
+[saved question and approval retries](operational-diagnostics.md#saved-question-and-approval-retries).
+
+## Damaged approval file
+
+Saved approvals live in
+`${XDG_STATE_HOME:-$HOME/.local/state}/projmux/agent-approvals/requests.json`. A
+process Agent keeps running when its host cannot read this file. Its approvals
+stay pending, neither allowed nor denied, and projmux does not write over the
+file. A deadline already set is not extended. Questions work as before. The host
+reads the file again on its own, at least once a second, and continues once it is
+valid. `agent approval list` and `agent approval answer` fail while the file is
+damaged. A failure to save a new approval into a readable file still ends the
+Agent.
+
+The owner journals that it retries and that it caught up; see
+[saved question and approval retries](operational-diagnostics.md#saved-question-and-approval-retries).
 
 ## Changing the launch configuration
 
