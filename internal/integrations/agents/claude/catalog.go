@@ -190,7 +190,10 @@ func CallCoordination[E, B, D, RD any](ctx context.Context, registryPath string,
 		return CoordinationResponse[D, RD]{}, CoordinationCallError{}
 	}
 	peer, _, err := localipc.PeerProcess(unixConnection)
-	if err != nil || peer != target.Authority.LeaseProcess {
+	if err != nil {
+		return CoordinationResponse[D, RD]{}, CoordinationCallError{PeerUnread: true}
+	}
+	if peer != target.Authority.LeaseProcess {
 		return CoordinationResponse[D, RD]{}, CoordinationCallError{}
 	}
 	if deadline, ok := ctx.Deadline(); ok {
@@ -368,15 +371,15 @@ func DialLeaseHelper(path string, helper coremetadata.ProcessIdentity, lookup fu
 const leaseDialAttempts = 3
 
 // CoordinationCallOutcome classifies a failed CallCoordination: only a bound
-// that ran out is unanswered. The connection carries the context deadline, so
-// its read can report the timeout before ctx.Err does; the error says so
-// itself. A caller's own cancel stays stale.
+// that ran out, or a peer that could not be read, is unanswered. The connection
+// carries the context deadline, so its read can report the timeout before
+// ctx.Err does; the error says so itself. A caller's own cancel stays stale.
 func CoordinationCallOutcome(ctx context.Context, err error) ProbeOutcome {
 	var call CoordinationCallError
 	switch {
 	case errors.Is(ctx.Err(), context.Canceled):
 		return ProbeStale
-	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.As(err, &call) && call.TimedOut:
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.As(err, &call) && (call.TimedOut || call.PeerUnread):
 		return ProbeUnanswered
 	}
 	return ProbeStale
@@ -427,6 +430,9 @@ type CoordinationCallError struct {
 	PossiblyDispatched bool
 	// TimedOut reports that the dial, the write or the read ran out of time.
 	TimedOut bool
+	// PeerUnread reports that something answered the dial but its identity could
+	// not be read. Nothing was sent.
+	PeerUnread bool
 }
 
 func (CoordinationCallError) Error() string { return "claude coordination call failed" }

@@ -59,6 +59,28 @@ func (m *codexProcessMessages) peerSourceRoute(ctx context.Context, target *code
 	}
 	return coremessage.Route{}, processhost.ErrStale
 }
+
+// codexPeerRouteRefusal judges both ends of a message as they were just
+// resolved. A proof about either end decides over a check that could not be made.
+func codexPeerRouteRefusal(envelope coremessage.Envelope, to coremessage.Route, targetErr error, from coremessage.Route, sourceErr error) error {
+	unjudged := false
+	for _, end := range []struct {
+		route, want coremessage.Route
+		err         error
+	}{{to, envelope.Target, targetErr}, {from, envelope.Source, sourceErr}} {
+		switch {
+		case processhost.Unjudged(end.err):
+			unjudged = true
+		case end.err != nil || !end.route.Same(end.want):
+			return processhost.ErrStale
+		}
+	}
+	if unjudged {
+		return processhost.ErrNotJudged
+	}
+	return nil
+}
+
 func (m *codexProcessMessages) send(ctx context.Context, source, target, messageRef, conversationRef, payload string, now, deadline time.Time) (codexProcessReceipt, error) {
 	from, err := processCodexMessageRoute(ctx, m.endpoints[source])
 	if err != nil {
@@ -138,17 +160,23 @@ func (m *codexProcessMessages) receive(ctx context.Context, target *codexProcess
 	to, err := processCodexMessageRoute(ctx, target)
 	kind, reason, unknown := coremessage.EventDeliver, "host-turn-accepted", false
 	from, sourceErr := m.peerSourceRoute(ctx, target, envelope.Source.AgentUID)
+	routeErr := codexPeerRouteRefusal(envelope, to, err, from, sourceErr)
+	previous, known := m.outcomes[messageRef]
 	switch {
 	case !envelope.Deadline.After(observedAt):
 		kind, reason = coremessage.EventExpire, "deadline-expired"
-	case err != nil || sourceErr != nil || !to.Same(envelope.Target) || !from.Same(envelope.Source):
+	case processhost.Unjudged(routeErr) && !known:
+		// Nothing is proved and nothing was written: the message stays as it is
+		// for its sender to bring again.
+		return codexProcessReceipt{}, routeErr
+	case routeErr != nil && !processhost.Unjudged(routeErr):
 		kind, reason = coremessage.EventStale, "stale-binding"
 	default:
 		content, encodeErr := codexCoordinationContent(envelope)
 		if encodeErr != nil {
 			return codexProcessReceipt{}, encodeErr
 		}
-		if previous, known := m.outcomes[messageRef]; known {
+		if known {
 			kind, reason, unknown = previous.Kind, previous.Reason, previous.OutcomeUnknown
 			break
 		}
@@ -168,11 +196,11 @@ func (m *codexProcessMessages) receive(ctx context.Context, target *codexProcess
 			}
 			freshTo, targetErr := processCodexMessageRoute(ctx, target)
 			freshFrom, sourceErr := m.peerSourceRoute(ctx, target, envelope.Source.AgentUID)
-			if targetErr != nil || sourceErr != nil || !freshTo.Same(envelope.Target) || !freshFrom.Same(envelope.Source) {
-				return processhost.ErrStale
-			}
-			return nil
+			return codexPeerRouteRefusal(envelope, freshTo, targetErr, freshFrom, sourceErr)
 		})
+		if errors.Is(turnErr, processhost.ErrNotJudged) {
+			return codexProcessReceipt{}, turnErr
+		}
 		switch {
 		case turnErr == nil:
 			if delivery.Mode == processhost.PeerHistoryInject {

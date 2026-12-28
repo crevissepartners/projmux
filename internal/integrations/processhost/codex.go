@@ -463,11 +463,20 @@ func (c *codexAdapter) deliver(ctx context.Context, a Authority, operation, prom
 	return UserTurnDelivery{Mode: mode, Operation: operation, TurnID: turn, WriteAttempted: true}, nil
 }
 
+// notWritten marks a peer message that was refused before its write by a check
+// that judged nothing.
+func notWritten(err error) error {
+	if Unjudged(err) {
+		return fmt.Errorf("%w: %w", ErrNotJudged, err)
+	}
+	return err
+}
+
 func (c *codexAdapter) peer(ctx context.Context, a Authority, operation, prompt string, validate func(context.Context) error) (UserTurnDelivery, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.p.host.limits.Startup)
 	defer cancel()
 	if err := c.lock(ctx); err != nil {
-		return UserTurnDelivery{}, err
+		return UserTurnDelivery{}, notWritten(err)
 	}
 	defer c.unlock()
 	if !codexappserver.PeerInjectionSupported(c.client.NegotiatedVersion()) {
@@ -476,13 +485,13 @@ func (c *codexAdapter) peer(ctx context.Context, a Authority, operation, prompt 
 	// Drain preceding notifications before selecting idle versus active. The
 	// control semaphore orders peer and operator writes, while the reader runs.
 	if err := c.flushNotifications(ctx); err != nil {
-		return UserTurnDelivery{}, err
+		return UserTurnDelivery{}, notWritten(err)
 	}
 	p := c.p
 	p.mu.Lock()
 	if err := p.admitLocked(ctx, a); err != nil {
 		p.mu.Unlock()
-		return UserTurnDelivery{}, err
+		return UserTurnDelivery{}, notWritten(err)
 	}
 	p.mu.Unlock()
 	// Route validation can inspect this same handle. Never call it under p.mu.
@@ -490,12 +499,12 @@ func (c *codexAdapter) peer(ctx context.Context, a Authority, operation, prompt 
 		return UserTurnDelivery{}, ErrStale
 	}
 	if err := validate(ctx); err != nil {
-		return UserTurnDelivery{}, err
+		return UserTurnDelivery{}, notWritten(err)
 	}
 	p.mu.Lock()
 	if err := p.admitLocked(ctx, a); err != nil {
 		p.mu.Unlock()
-		return UserTurnDelivery{}, err
+		return UserTurnDelivery{}, notWritten(err)
 	}
 	if operation == "" || len(operation) > 256 || p.usedTurns[operation] || c.usedDeliveries[operation] {
 		p.mu.Unlock()

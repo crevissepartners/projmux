@@ -66,7 +66,7 @@ func agentInteractionAwaitsOperator(kind coremetadata.AgentInteractionKind) bool
 // both ask. It reads the effective interaction, so an observation older than
 // the freshness window is unknown and does not block.
 func claudeAgentAwaitsOperator(agent coremetadata.Agent, now time.Time) bool {
-	return agentInteractionAwaitsOperator(agent.EffectiveInteraction(now).Kind)
+	return agent.Spec.Provider == aiModeClaude && agentInteractionAwaitsOperator(agent.EffectiveInteraction(now).Kind)
 }
 
 type agentMessageHeldLister interface {
@@ -211,8 +211,8 @@ func (c *agentCommand) heldRelease() heldMessageRelease {
 }
 
 // deliverOrHoldCoordination is the send's delivery step. A Claude target that
-// awaits its operator, or that already has held messages this one must not
-// overtake, keeps the message held instead of calling its helper. The whole
+// awaits its operator, or a target that already has held messages this one must
+// not overtake, keeps the message held instead of being pushed to. The whole
 // step runs under the target's dispatch lock: a busy helper answers held before
 // the send records the hold, and a later send that read the held records in
 // that gap would overtake this one once the turn ends.
@@ -400,7 +400,7 @@ func heldReleaseWindowEnd(now time.Time, pending []messagestore.Record) time.Tim
 }
 
 // releaseHeldMessage judges one held record against a fresh Registry read and
-// either finishes it or pushes it through the ordinary Claude path. blocked
+// either finishes it or pushes it through the ordinary push. blocked
 // means the target awaits its operator and comes back with the Agent as read;
 // undecidable means the record could not be judged now. Either way the record
 // stays held for the caller to judge again.

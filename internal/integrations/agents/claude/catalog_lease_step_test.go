@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"context"
 	"testing"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -18,5 +19,28 @@ func TestClassifyRegistrationLeaseStepNamesAuthority(t *testing.T) {
 	}
 	if got := ClassifyRegistrationLease("/unused/state/registry.json", route); got != outcome {
 		t.Fatalf("ClassifyRegistrationLease=%v, want %v", got, outcome)
+	}
+}
+
+// Only a helper that was late, or whose identity could not be read, is asked
+// again. Another peer and a caller's cancel are not.
+func TestCoordinationCallOutcomeOfAnUnreadPeer(t *testing.T) {
+	t.Parallel()
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want ProbeOutcome
+	}{
+		{"peer unread", t.Context(), CoordinationCallError{PeerUnread: true}, ProbeUnanswered},
+		{"timed out", t.Context(), CoordinationCallError{TimedOut: true}, ProbeUnanswered},
+		{"another peer", t.Context(), CoordinationCallError{}, ProbeStale},
+		{"peer unread after a cancel", cancelled, CoordinationCallError{PeerUnread: true}, ProbeStale},
+	} {
+		if got := CoordinationCallOutcome(tc.ctx, tc.err); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

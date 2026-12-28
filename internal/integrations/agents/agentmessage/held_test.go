@@ -24,7 +24,7 @@ func holdStoreRecord(t *testing.T, store *Store, envelope coremessage.Envelope) 
 	}
 }
 
-func TestHeldForListsOnlyHeldClaudeRecordsOfOneTargetOldestFirst(t *testing.T) {
+func TestHeldForListsOnlyHeldRecordsOfOneTargetOldestFirst(t *testing.T) {
 	t.Parallel()
 	stateDir := t.TempDir()
 	store := frozenStore(NewStore(stateDir))

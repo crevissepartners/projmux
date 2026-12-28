@@ -229,3 +229,31 @@ func TestClaudeProcessExchangeRefusesMixedRequestBeforeDial(t *testing.T) {
 		t.Fatal("the mixed request reached the host")
 	}
 }
+
+// A host that could not read who asks reserved nothing, and says so to a helper
+// that brings an input. Every other request keeps its silent close.
+func TestClaudeHostSaysItCouldNotReadTheInputsHelper(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		request claudeProcessCheck
+		said    bool
+	}{
+		{"input", claudeProcessCheck{Input: &claudeProcessInput{Phase: "reserve-before-handoff"}}, true},
+		{"lookup", claudeProcessCheck{Lookup: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, client, server, _ := peerTransitionSocket(t)
+			scriptedClaudeProcessPeer(t, errors.New("peer unavailable"))
+			if err := errors.Join(localipc.WriteJSON(client, tc.request), client.CloseWrite()); err != nil {
+				t.Fatal(err)
+			}
+			ready := make(chan struct{})
+			close(ready)
+			(&claudeProcessService{ready: ready, handle: &processhost.Handle{}}).exchange(t.Context(), server)
+			var answer claudeProcessCheckResult
+			if err := localipc.ReadJSON(client, &answer); (err == nil) != tc.said || answer.Unjudged != tc.said || answer.Admitted {
+				t.Fatalf("answer %+v (%v), want one: %v", answer, err, tc.said)
+			}
+		})
+	}
+}

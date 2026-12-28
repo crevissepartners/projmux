@@ -215,7 +215,14 @@ func (s *claudeProcessService) exchange(ctx context.Context, conn *net.UnixConn)
 		return
 	}
 	peer, parent, err := s.exchangePeer(request, conn)
-	if err != nil || int64(peer.OwnerUID) != int64(os.Getuid()) {
+	if err != nil {
+		if request.Input != nil {
+			// Its helper is not known, so nothing was reserved or ended for it.
+			_ = localipc.WriteJSON(conn, claudeProcessCheckResult{Unjudged: true})
+		}
+		return
+	}
+	if int64(peer.OwnerUID) != int64(os.Getuid()) {
 		return
 	}
 	bounded, cancel := context.WithTimeout(ctx, localipc.Deadline)
@@ -950,9 +957,10 @@ func (p *processClaudeProviderPoster) reserve(content string, fence func() bool,
 		return claudeProviderPostOutcome{Reason: claudeHoldReasonTurnActive}, err
 	}
 	if err != nil || !admission.Admitted {
-		// A host that says it judged nothing reserved nothing. One that did not
-		// answer says neither.
-		refused.Refused, refused.Unjudged = diagnostics.ClaudeHandoffStageReservationRefused, admission.Unjudged
+		// A host that says it judged nothing reserved nothing, and neither did
+		// one that was never asked. One that did not answer says neither.
+		notAsked := errors.As(err, new(claudeHostNotAskedError)) && claudeUnjudged(err)
+		refused.Refused, refused.Unjudged = diagnostics.ClaudeHandoffStageReservationRefused, admission.Unjudged || notAsked
 		return refused, processhost.ErrBusy
 	}
 	return claudeProviderPostOutcome{Joined: admission.Joined}, nil
@@ -1021,12 +1029,17 @@ func dialProcessClaudeHost(proof claudeProcessProof) (*net.UnixConn, error) {
 	return conn, nil
 }
 
+// claudeHostNotAskedError is a failure before the host was sent anything.
+type claudeHostNotAskedError struct{ error }
+
+func (e claudeHostNotAskedError) Unwrap() error { return e.error }
+
 // askClaudeProcessHost makes one round trip and does not judge the answer. An
 // answer that was not read whole comes back with the error.
 func askClaudeProcessHost(proof claudeProcessProof, request claudeProcessCheck) (claudeProcessCheckResult, error) {
 	conn, err := dialProcessClaudeHost(proof)
 	if err != nil {
-		return claudeProcessCheckResult{}, err
+		return claudeProcessCheckResult{}, claudeHostNotAskedError{err}
 	}
 	defer conn.Close()
 	if err = localipc.WriteJSON(conn, request); err != nil {

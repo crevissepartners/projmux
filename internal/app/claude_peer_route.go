@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
@@ -70,7 +71,10 @@ func judgeClaudePeerRoute(registryPath string, reg coremetadata.Registry, agentU
 		defer cancel()
 		route, err := resolveLiveProcessCodexRoute(ctx, registryPath, reg, agentUID)
 		if err != nil {
-			return coremetadata.AgentRouteRef{}, "process Codex authority is unavailable", nil
+			if unanswered := (claudeProbeUnansweredError{}); !errors.As(err, &unanswered) {
+				err = nil
+			}
+			return coremetadata.AgentRouteRef{}, "process Codex authority is unavailable", err
 		}
 		return route, "", nil
 	}

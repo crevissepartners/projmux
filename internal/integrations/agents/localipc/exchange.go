@@ -51,7 +51,10 @@ func exchangeOwnedJSON(ctx context.Context, socket string, socketIdentity Socket
 		defer stop()
 	}
 	peer, _, err := PeerProcess(conn)
-	if err != nil || peer != host || ctx.Err() != nil {
+	if err != nil || ctx.Err() != nil {
+		return ErrPeerUnread
+	}
+	if peer != host {
 		return ErrSocketReplaced
 	}
 	if err = WriteJSON(conn, request); err != nil {

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"io"
 	"net"
 	"path/filepath"
@@ -155,6 +155,8 @@ func (s *codexPeerSource) retire(ctx context.Context) error {
 	return localipc.RemoveOwnedSocket(s.listener.Path, s.listener.Identity())
 }
 
+// resolveCodexPeerSourceRoute refuses with processhost.Unjudged unless something
+// proves the source stale.
 func resolveCodexPeerSourceRoute(ctx context.Context, registryPath string, reg coremetadata.Registry, uid string) (coremetadata.AgentRouteRef, error) {
 	if err := ctx.Err(); err != nil {
 		return coremetadata.AgentRouteRef{}, err
@@ -169,7 +171,7 @@ func resolveCodexPeerSourceRoute(ctx context.Context, registryPath string, reg c
 	if !ok || p.Spec.Runtime.EffectiveKind() != coremetadata.RuntimeProcess {
 		route, reason := coremetadata.ResolveAgentRoute(reg, uid)
 		if reason != "" {
-			return route, errors.New(reason)
+			return route, fmt.Errorf("%w: %s", processhost.ErrStale, reason)
 		}
 		if a.Spec.Provider == aiModeClaude {
 			if err := validatePeerClaudeLease(bounded, registryPath, route); err != nil {
@@ -190,21 +192,27 @@ func resolveCodexPeerSourceRoute(ctx context.Context, registryPath string, reg c
 		return coremetadata.AgentRouteRef{}, processhost.ErrStale
 	}
 	child, supervisor, err := localipc.Process(activation.Child.PID)
-	if err != nil || child != activation.Child {
+	if err != nil {
+		return coremetadata.AgentRouteRef{}, processReadRefusal(err)
+	}
+	if child != activation.Child {
 		return coremetadata.AgentRouteRef{}, processhost.ErrStale
 	}
 	_, hostPID, err := localipc.Process(supervisor)
 	if err != nil {
-		return coremetadata.AgentRouteRef{}, processhost.ErrStale
+		return coremetadata.AgentRouteRef{}, processReadRefusal(err)
 	}
 	host, _, err := localipc.Process(hostPID)
-	if err != nil || host != activation.HostProcess {
+	if err != nil {
+		return coremetadata.AgentRouteRef{}, processReadRefusal(err)
+	}
+	if host != activation.HostProcess {
 		return coremetadata.AgentRouteRef{}, processhost.ErrStale
 	}
 	socket := processClaudeHostSocket(registryPath, p.Metadata.UID, b.Generation)
 	identity, err := localipc.InspectOwnedSocket(socket)
 	if err != nil {
-		return coremetadata.AgentRouteRef{}, err
+		return coremetadata.AgentRouteRef{}, processhost.ErrStale
 	}
 	proof := claudeProcessProof{Binding: processSchemaBinding(b), Process: child, HostProcess: host, HostSocket: identity, Socket: socket, Session: p.Status.ProcessSession.SessionID}
 	lookup := func() (*coremetadata.ClaudeRegistration, error) {
@@ -215,12 +223,19 @@ func resolveCodexPeerSourceRoute(ctx context.Context, registryPath string, reg c
 		return coremetadata.AgentRouteRef{}, err
 	}
 	evidence := coremetadata.ClaudeProcessRouteEvidence{HostInstance: b.HostInstanceID, PaneUID: b.PaneUID, Generation: b.Generation, SessionID: proof.Session, Process: child, HostProcess: host, Registration: *registration}
+	var failed error
 	route, reason := coremetadata.ResolveProcessClaudeRoute(reg, uid, evidence, func(e coremetadata.ClaudeProcessRouteEvidence) bool {
 		live, err := lookup()
-		return err == nil && *live == e.Registration && bounded.Err() == nil
+		if failed = err; failed == nil {
+			failed = bounded.Err()
+		}
+		return failed == nil && *live == e.Registration
 	})
+	if processhost.Unjudged(failed) {
+		return coremetadata.AgentRouteRef{}, failed
+	}
 	if reason != "" {
-		return route, errors.New(reason)
+		return route, fmt.Errorf("%w: %s", processhost.ErrStale, reason)
 	}
 	if err := validatePeerClaudeLease(bounded, registryPath, route); err != nil {
 		return coremetadata.AgentRouteRef{}, err
@@ -229,29 +244,29 @@ func resolveCodexPeerSourceRoute(ctx context.Context, registryPath string, reg c
 }
 
 // Consume the existing lease readiness/probe contract within the same caller
-// budget as registration lookup, without changing any Claude product code.
+// budget as registration lookup, without changing any Claude product code. It
+// tells a proof from a check that decided nothing as that contract does.
 func validatePeerClaudeLease(ctx context.Context, path string, route coremetadata.AgentRouteRef) error {
 	authority, ok := route.Authority().(coremetadata.ClaudeAuthorityRef)
 	if !ok || !authority.Valid() {
 		return processhost.ErrStale
 	}
 	for _, expected := range []coremetadata.ProcessIdentity{authority.Process, authority.LeaseProcess} {
-		actual, _, err := localipc.Process(expected.PID)
-		if err != nil || actual != expected {
-			return processhost.ErrStale
+		if err := checkProcessIdentity(expected); err != nil {
+			return err
 		}
 	}
 	socket := claudeadapter.LeaseSocket(path, route.PaneUID, route.Generation, authority.RegistrationGeneration)
 	identity, err := claudeadapter.InspectSocket(socket)
 	if err != nil {
-		return err
+		return processhost.ErrStale
 	}
 	dialCtx, dialCancel := context.WithTimeout(ctx, claudeadapter.LeaseDialTimeout)
 	var dialer net.Dialer
 	raw, err := dialer.DialContext(dialCtx, "unix", socket)
 	dialCancel()
 	if err != nil {
-		return err
+		return claudeWaitRefusal(err)
 	}
 	conn := raw.(*net.UnixConn)
 	defer conn.Close()
@@ -264,7 +279,10 @@ func validatePeerClaudeLease(ctx context.Context, path string, route coremetadat
 	}
 	_ = conn.SetDeadline(deadline)
 	peer, _, err := localipc.PeerProcess(conn)
-	if err != nil || peer != authority.LeaseProcess || ctx.Err() != nil {
+	if err != nil || ctx.Err() != nil {
+		return processhost.ErrNotJudged
+	}
+	if peer != authority.LeaseProcess {
 		return processhost.ErrStale
 	}
 	current, err := claudeadapter.InspectSocket(socket)
@@ -273,9 +291,12 @@ func validatePeerClaudeLease(ctx context.Context, path string, route coremetadat
 	}
 	var ready [1]byte
 	if _, err := io.ReadFull(conn, ready[:]); err != nil {
-		return err
+		return claudeWaitRefusal(err)
 	}
-	if ready[0] != 1 {
+	if ready[0] == claudeadapter.LeaseUnjudged {
+		return processhost.ErrNotJudged
+	}
+	if ready[0] != claudeadapter.LeaseReady {
 		return processhost.ErrStale
 	}
 	target, ok := claudeadapter.TargetForRoute(route)
@@ -286,9 +307,15 @@ func validatePeerClaudeLease(ctx context.Context, path string, route coremetadat
 	defer probeCancel()
 	response, err := claudeadapter.CallCoordination[json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage](probeCtx, path, route, claudeadapter.CoordinationRequest[json.RawMessage, json.RawMessage]{Version: claudeadapter.CoordinationVersion, Operation: "probe", Target: target})
 	if err != nil {
-		return err
+		if claudeadapter.CoordinationCallOutcome(probeCtx, err) == claudeadapter.ProbeUnanswered {
+			return processhost.ErrNotJudged
+		}
+		return processhost.ErrStale
 	}
-	if response.Kind != "ready" || ctx.Err() != nil {
+	if response.Unjudged || ctx.Err() != nil {
+		return processhost.ErrNotJudged
+	}
+	if response.Kind != "ready" {
 		return processhost.ErrStale
 	}
 	current, err = claudeadapter.InspectSocket(socket)
@@ -298,12 +325,24 @@ func validatePeerClaudeLease(ctx context.Context, path string, route coremetadat
 	return nil
 }
 
+// claudeWaitRefusal reads a failed wait for a helper: only a bound that ran out
+// decided nothing.
+func claudeWaitRefusal(err error) error {
+	if claudeProbeWaitOutcome(err) == claudeProbeUnanswered {
+		return processhost.ErrNotJudged
+	}
+	return processhost.ErrStale
+}
+
 // The caller supplies one budget shared by all registration exchanges.
 func lookupPeerClaudeRegistration(ctx context.Context, proof claudeProcessProof) (*coremetadata.ClaudeRegistration, error) {
 	var result claudeProcessCheckResult
 	err := localipc.ExchangeOwnedJSON(ctx, proof.Socket, proof.HostSocket, proof.HostProcess, claudeProcessCheck{Binding: proof.Binding, Session: proof.Session, Lookup: true}, &result)
 	if err != nil {
-		return nil, err
+		return nil, processHostExchangeRefusal(err)
+	}
+	if !result.Valid && result.Unjudged {
+		return nil, processhost.ErrNotJudged
 	}
 	if !result.Valid || result.Process != proof.Process || result.Binding != proof.Binding || result.Registration == nil || !result.Registration.Ready {
 		return nil, processhost.ErrStale

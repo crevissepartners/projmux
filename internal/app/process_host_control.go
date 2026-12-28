@@ -73,6 +73,10 @@ type processForegroundResult struct {
 	Questions           []ExactProcessQuestion          `json:",omitempty"`
 	QuestionReceipt     *processquestions.AnswerReceipt `json:",omitempty"`
 	Stale, Busy, Closed bool
+	// Unjudged stands beside Stale when the check behind it could not be made:
+	// nothing was written and the same request may come again. An older client
+	// reads the refusal as stale.
+	Unjudged bool `json:",omitempty"`
 	// Unsupported names an action this owner does not implement. A client
 	// built before it reads the refusal as stale.
 	Unsupported  bool                          `json:",omitempty"`
@@ -190,6 +194,7 @@ func controlProcessForeground(ctx context.Context, peer coremetadata.ProcessIden
 	if err = current(ctx, request.Authority); errors.Is(err, processhost.ErrClaudeGoingToSleep) {
 		return processForegroundResult{Busy: true, BusyReason: processBusyReason(err)}
 	} else if err != nil {
+		result.Unjudged = processhost.Unjudged(err)
 		return result
 	}
 	err = apply()
@@ -197,7 +202,7 @@ func controlProcessForeground(ctx context.Context, peer coremetadata.ProcessIden
 	if errors.As(err, &failure) && failure.Code == mutations.CodeAgentProtected {
 		return processForegroundResult{DeleteRefusal: err.Error()}
 	}
-	return processForegroundResult{Accepted: err == nil, Stale: errors.Is(err, processhost.ErrStale), Busy: errors.Is(err, processhost.ErrBusy), Closed: errors.Is(err, processhost.ErrClosed), Unsupported: errors.Is(err, errProcessHostUnsupportedAction)}
+	return processForegroundResult{Accepted: err == nil, Unjudged: errors.Is(err, processhost.ErrNotJudged), Stale: errors.Is(err, processhost.ErrStale), Busy: errors.Is(err, processhost.ErrBusy), Closed: errors.Is(err, processhost.ErrClosed), Unsupported: errors.Is(err, errProcessHostUnsupportedAction)}
 }
 
 // applyClaudeForeground records how an accepted operator input entered the
@@ -249,7 +254,10 @@ func applyCodexForeground(ctx context.Context, handle *processhost.CodexHandle, 
 func callProcessForeground(ctx context.Context, socket string, socketIdentity localipc.SocketIdentity, host coremetadata.ProcessIdentity, request any) (processForegroundResult, error) {
 	var result processForegroundResult
 	err := localipc.ExchangeOwnedJSON(ctx, socket, socketIdentity, host, request, &result)
-	if errors.Is(err, localipc.ErrSocketReplaced) {
+	switch {
+	case errors.Is(err, localipc.ErrPeerUnread):
+		err = processhost.ErrNotJudged
+	case errors.Is(err, localipc.ErrSocketReplaced):
 		err = processhost.ErrStale
 	}
 	return result, err
