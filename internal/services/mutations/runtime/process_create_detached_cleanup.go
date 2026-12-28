@@ -35,8 +35,7 @@ type DetachedCreateCleanup struct {
 }
 
 // Await returns once the owner has ended and its generation is rolled back. An
-// Agent that the owner kept with its durable Wait remains too, and is passed
-// over only if the caller's own refusal already names it. Otherwise it names what remains: at once when the owner
+// Agent that the owner kept with its durable Wait remains too. Otherwise it names what remains: at once when the owner
 // has ended, since nobody else finishes its cleanup, and at the timeout when it
 // has not. Sending TERM alone never establishes success. later delivers what
 // the owner sends after the startup failed.
@@ -77,7 +76,7 @@ func (c DetachedCreateCleanup) Await(owner coremetadata.ProcessIdentity, ready P
 			return binding, detachedCreateRemains(gone, owner, binding, nil, said, errDetachedOwnerEndedUnproven)
 		}
 		if gone {
-			if detachedCreateSettled(reg, binding, detachedCreateConcluded(ready)) && len(unnamed) == 0 {
+			if detachedCreateSettled(reg, binding) && len(unnamed) == 0 {
 				return binding, nil
 			}
 			return binding, detachedCreateRemains(gone, owner, binding, unnamed, said, errDetachedOwnerEnded)
@@ -106,16 +105,10 @@ func detachedOwnerBinding(reg coremetadata.Registry, owner coremetadata.ProcessI
 	return processhost.Binding{}
 }
 
-func detachedCreateSettled(reg coremetadata.Registry, binding processhost.Binding, told bool) bool {
-	if binding.Agent == "" {
-		return true
-	}
-	agent, exists := reg.Agent(binding.Agent)
-	pane, present := reg.Pane(binding.Pane)
-	if told && exists && present && pane.Status.ProcessSession != nil && pane.Status.ProcessSession.Binding == processCreateSchemaBinding(binding) {
-		return agent.Status.Phase == coremetadata.PhaseOffline && coremetadata.MatchesProcessWait(pane.Status.ProcessSession.Binding, pane.Status.LastTermination) && coremetadata.SameProcessWait(pane.Status.LastTermination, agent.Status.LastTermination)
-	}
-	return !exists && !present
+func detachedCreateSettled(reg coremetadata.Registry, binding processhost.Binding) bool {
+	_, exists := reg.Agent(binding.Agent)
+	_, present := reg.Pane(binding.Pane)
+	return binding.Agent == "" || !exists && !present
 }
 
 // unnamedReservations are the process Agents reserved since the create began

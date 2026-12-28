@@ -35,7 +35,7 @@ func TestDetachedCreateCleanupNamesAnUnstartedReservation(t *testing.T) {
 		load         error
 	}{
 		{name: "kept with its Wait", later: ProcessDetachedReply{Error: "agent-protected", Binding: binding}, reg: kept, want: "it said: agent-protected", found: binding},
-		{name: "kept with its Wait, already told", ready: ProcessDetachedReply{Error: "agent-protected", Binding: binding}, reg: kept, found: binding},
+		{name: "refused, kept with its Wait", ready: ProcessDetachedReply{Error: "agent-protected", Binding: binding}, reg: kept, want: "remaining agent uid:" + binding.Agent, found: binding},
 		{name: "unreadable", later: ProcessDetachedReply{Error: "canceled", Binding: binding}, load: unreadable, want: "remaining agent uid:" + binding.Agent, found: binding},
 		{name: "unreadable, not named", load: unreadable, want: "the Registry cannot be read"},
 		{name: "unreadable, refused before a reservation", ready: ProcessDetachedReply{Error: "refused"}, load: unreadable},

@@ -81,6 +81,7 @@ func serveSupervisorHoldingItsStart(marker string) error {
 	}()
 	err = processhost.ServeSupervisor(os.NewFile(3, "lifetime"), os.NewFile(4, "spec"), write)
 	<-relayed
+	_ = os.WriteFile(marker+"-ended", nil, 0600)
 	return err
 }
 
@@ -247,6 +248,8 @@ func TestDetachedCreateNamesWhatItsOwnerLeftCLI(t *testing.T) {
 			})
 			took := time.Since(ended)
 			t.Logf("%s: %v\n%s", took, err, out)
+			// A killed owner leaves its provider to end on its own.
+			processCLIUntil(t, ctx, func() bool { _, err := os.Stat(f.marker + "-ended"); return err == nil })
 			reg := mustRegistry(t, f.processCreateCLI)
 			if err == nil || len(reg.Agents) != 1 {
 				t.Fatalf("err = %v, agents = %d", err, len(reg.Agents))
@@ -310,6 +313,25 @@ func TestDetachedCreateCancelledInItsHookNamesWhatRemainsCLI(t *testing.T) {
 				t.Errorf("output names the state directory, or came after %s", took)
 			}
 		})
+	}
+}
+
+// A refusal says so with the same code when its Agent is protected.
+func TestDetachedCreateRefusalNamesItsProtectedAgentCLI(t *testing.T) {
+	f := newDetachedLeftover(t, aiModeClaude)
+	f.config(t, "[hooks.post-create]\nruntime = \"process\"\nrun = \"exit 7\"\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	args := append([]string{"create", "agent", "--label", coremetadata.LabelProtected + "=true"}, f.args[2:]...)
+	out, err := exec.CommandContext(ctx, f.binary, args...).CombinedOutput()
+	reg := mustRegistry(t, f.processCreateCLI)
+	if err == nil || len(reg.Agents) != 1 {
+		t.Fatalf("err = %v, agents = %d\n%s", err, len(reg.Agents), out)
+	}
+	for _, want := range []string{"process-post-create-hook-failed", "agent-protected", "process-detached-cleanup-unconfirmed: remaining agent uid:" + reg.Agents[0].Metadata.UID + " pane uid:" + reg.Agents[0].Status.PaneRef} {
+		if !bytes.Contains(out, []byte(want)) {
+			t.Errorf("output does not contain %q\n%s", want, out)
+		}
 	}
 }
 
