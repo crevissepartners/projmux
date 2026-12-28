@@ -119,10 +119,11 @@ func TestDetachedReplyHidesARegistryLostAfterReservation(t *testing.T) {
 	}
 }
 
-// Only a failed read is replaced. A Registry that reads but cannot be locked,
-// and a change that was refused, keep their own text.
+// Only a failed read is replaced by its code. A change that was refused keeps
+// its text, and so does a lock that cannot be opened, except for the directory.
 func TestDetachedReplyKeepsOtherRegistryFailures(t *testing.T) {
-	storage := intmetadata.NewStore(intmetadata.PathFor(t.TempDir()))
+	state := t.TempDir()
+	storage := intmetadata.NewStore(intmetadata.PathFor(state))
 	keep := func(*coremetadata.Registry) error { return nil }
 	if _, err := storage.Update(keep); err != nil {
 		t.Fatal(err)
@@ -138,7 +139,7 @@ func TestDetachedReplyKeepsOtherRegistryFailures(t *testing.T) {
 	if _, err := storage.LoadReadOnly(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := storage.Update(keep); err == nil || detachedReplyText(err) != err.Error() || !strings.Contains(err.Error(), "open registry lock") {
+	if _, err := storage.Update(keep); err == nil || detachedReplyText(err) != "metadata: open registry lock: open metadata/registry.json.flock: is a directory" || !strings.Contains(err.Error(), flock) {
 		t.Fatalf("lock = %v", err)
 	}
 }
