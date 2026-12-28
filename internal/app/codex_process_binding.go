@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	runtimeservice "github.com/crevissepartners/projmux/internal/services/runtime"
 	"net"
 	"os"
@@ -73,31 +74,80 @@ func (e *codexProcessEndpoint) goingToSleep(ctx context.Context) error {
 }
 
 func (e *codexProcessEndpoint) current(ctx context.Context, evidence coremetadata.CodexProcessRouteEvidence) bool {
-	if evidence != e.evidence || ctx.Err() != nil || e.handle.ValidateAuthority(ctx, e.authority()) != nil {
-		return false
+	return e.state(ctx, evidence) == nil
+}
+
+// state is current with its reason: processhost.Unjudged tells a check that
+// could not be made from a proof.
+func (e *codexProcessEndpoint) state(ctx context.Context, evidence coremetadata.CodexProcessRouteEvidence) error {
+	if evidence != e.evidence {
+		return processhost.ErrStale
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := e.handle.ValidateAuthority(ctx, e.authority()); err != nil {
+		return err
 	}
 	snap, err := e.handle.Observe(e.binding)
-	if err != nil || snap.PID != e.evidence.Process.PID || (processhost.Authority{Binding: snap.Binding, Session: snap.Session, Connection: snap.Connection}) != e.authority() || snap.State != "ready" || snap.Connection != e.binding.Operation {
-		return false
+	if err != nil {
+		return err
+	}
+	if snap.PID != e.evidence.Process.PID || (processhost.Authority{Binding: snap.Binding, Session: snap.Session, Connection: snap.Connection}) != e.authority() || snap.State != "ready" || snap.Connection != e.binding.Operation {
+		return processhost.ErrStale
 	}
 	child, parent, err := localipc.Process(snap.PID)
-	if err != nil || child != e.evidence.Process || parent != snap.SupervisorPID {
-		return false
+	if err != nil {
+		return processReadRefusal(err)
+	}
+	if child != e.evidence.Process || parent != snap.SupervisorPID {
+		return processhost.ErrStale
 	}
 	_, hostPID, err := localipc.Process(parent)
-	if err != nil || hostPID != e.evidence.HostProcess.PID {
-		return false
+	if err != nil {
+		return processReadRefusal(err)
 	}
-	host, _, err := localipc.Process(hostPID)
-	return err == nil && host == e.evidence.HostProcess
+	if hostPID != e.evidence.HostProcess.PID {
+		return processhost.ErrStale
+	}
+	return checkProcessIdentity(e.evidence.HostProcess)
 }
+
+// processReadRefusal reads a failed process lookup: only an absent process is a
+// proof.
+func processReadRefusal(err error) error {
+	if errors.Is(err, localipc.ErrProcessAbsent) {
+		return processhost.ErrStale
+	}
+	return fmt.Errorf("%w: %w", processhost.ErrNotJudged, err)
+}
+
+// checkProcessIdentity reads whether want is still the process at its pid.
+func checkProcessIdentity(want coremetadata.ProcessIdentity) error {
+	actual, _, err := localipc.Process(want.PID)
+	if err != nil {
+		return processReadRefusal(err)
+	}
+	if actual != want {
+		return processhost.ErrStale
+	}
+	return nil
+}
+
 func (e *codexProcessEndpoint) route(ctx context.Context) (coremetadata.AgentRouteRef, error) {
 	reg, err := intmetadata.NewStore(e.registryPath).LoadDegradedReadOnlyReused()
 	if err != nil {
 		return coremetadata.AgentRouteRef{}, err
 	}
-	route, reason := coremetadata.ResolveProcessCodexRoute(reg, e.binding.Agent, e.evidence, func(proof coremetadata.CodexProcessRouteEvidence) bool { return e.current(ctx, proof) })
+	var failed error
+	route, reason := coremetadata.ResolveProcessCodexRoute(reg, e.binding.Agent, e.evidence, func(proof coremetadata.CodexProcessRouteEvidence) bool {
+		failed = e.state(ctx, proof)
+		return failed == nil
+	})
 	if reason != "" {
+		if processhost.Unjudged(failed) {
+			return coremetadata.AgentRouteRef{}, processhost.ErrNotJudged
+		}
 		return coremetadata.AgentRouteRef{}, processhost.ErrStale
 	}
 	a, _ := reg.Agent(e.binding.Agent)
@@ -266,6 +316,9 @@ type codexProcessExchangeResult struct {
 	Receipt *codexProcessReceipt
 }
 
+// codexHostPeer reads who asks a Codex host. Tests replace it.
+var codexHostPeer = localipc.PeerProcess
+
 func (e *codexProcessEndpoint) serve(ctx context.Context) {
 	for {
 		conn, err := e.listener.Unix.AcceptUnix()
@@ -291,8 +344,13 @@ func (e *codexProcessEndpoint) exchange(ctx context.Context, conn *net.UnixConn)
 	}
 	// Message orchestration retains its owning-host peer boundary. Foreground
 	// control separately requires per-user credentials and current exact authority.
-	peer, _, err := localipc.PeerProcess(conn)
+	peer, _, err := codexHostPeer(conn)
 	if err != nil {
+		// Who asks is not known, so nothing was done for it. Only a route check
+		// and a peer message are asked again for that answer.
+		if request.Foreground != nil && (request.Foreground.Action == "validate" || request.Foreground.Action == "peer-message") {
+			_ = localipc.WriteJSON(conn, processForegroundResult{Stale: true, Unjudged: true})
+		}
 		return
 	}
 	switch {

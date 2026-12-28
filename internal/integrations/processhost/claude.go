@@ -559,10 +559,11 @@ func (p *Handle) providerTurnFrameLocked() {
 	}
 }
 
-// Unjudged reports a refusal that judged nothing: the ownership check failed for
-// another reason than what this package refuses by name.
+// Unjudged reports a refusal that judged nothing: it says so, or a check failed
+// for another reason than what this package refuses by name.
 func Unjudged(err error) bool {
-	return err != nil && !errors.Is(err, ErrStale) && !errors.Is(err, ErrClosed) && !errors.Is(err, ErrBusy)
+	return errors.Is(err, ErrNotJudged) ||
+		err != nil && !errors.Is(err, ErrStale) && !errors.Is(err, ErrClosed) && !errors.Is(err, ErrBusy)
 }
 
 // ErrClaudeTurnActive proves reservation refused before any provider write.

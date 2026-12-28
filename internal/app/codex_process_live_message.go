@@ -3,12 +3,14 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"github.com/crevissepartners/projmux/internal/services/agentmessages"
 )
 
 // A short-lived CLI validates the same exact host, kernel birth and provider
@@ -29,21 +31,50 @@ func resolveLiveProcessCodexRoute(ctx context.Context, path string, reg coremeta
 	}
 	b := session.Binding
 	evidence := coremetadata.CodexProcessRouteEvidence{HostInstance: b.HostInstanceID, PaneUID: b.PaneUID, Generation: b.Generation, ThreadID: session.ThreadID, Connection: b.OperationID, Process: activation.Child, HostProcess: activation.HostProcess}
+	var failed error
 	route, reason := coremetadata.ResolveProcessCodexRoute(reg, uid, evidence, func(e coremetadata.CodexProcessRouteEvidence) bool {
 		result, err := callLiveProcessCodex(ctx, path, e, processForegroundRequest{Action: "validate", Authority: processhost.Authority{Binding: processSchemaBinding(b), Session: e.ThreadID, Connection: e.Connection}})
-		return err == nil && result.Accepted
+		failed = processCodexValidateRefusal(result, err)
+		return failed == nil
 	})
+	if processhost.Unjudged(failed) {
+		return coremetadata.AgentRouteRef{}, agentmessages.ProbeUnansweredError{Provider: aiModeCodex, Probe: "process host check"}
+	}
 	if reason != "" {
 		return coremetadata.AgentRouteRef{}, errors.New(reason)
 	}
 	return route, nil
 }
 
+// processCodexValidateRefusal reads a host's answer to a validate request. Only
+// an answer, or a host that is not there, is a proof.
+func processCodexValidateRefusal(result processForegroundResult, err error) error {
+	switch {
+	case err != nil:
+		return processHostExchangeRefusal(err)
+	case result.Accepted:
+		return nil
+	case result.Unjudged:
+		return processhost.ErrNotJudged
+	}
+	return processhost.ErrStale
+}
+
+// processHostExchangeRefusal reads a failed exchange with a process host. A host
+// whose socket is gone, replaced or refuses the dial is proved stale; one that
+// was late, lost its answer or could not be read is not.
+func processHostExchangeRefusal(err error) error {
+	if agentmessages.ProcessHostGone(err) {
+		return processhost.ErrStale
+	}
+	return fmt.Errorf("%w: %w", processhost.ErrNotJudged, err)
+}
+
 func callLiveProcessCodex(ctx context.Context, path string, evidence coremetadata.CodexProcessRouteEvidence, request processForegroundRequest) (processForegroundResult, error) {
 	socket := processCodexHostSocket(path, evidence.PaneUID, evidence.Generation)
 	identity, err := localipc.InspectOwnedSocket(socket)
 	if err != nil {
-		return processForegroundResult{}, err
+		return processForegroundResult{}, localipc.ErrSocketReplaced
 	}
 	return callProcessForeground(ctx, socket, identity, evidence.HostProcess, codexProcessExchange{Foreground: &request})
 }
@@ -66,6 +97,7 @@ func resolvePeerProcessCodexRoute(ctx context.Context, path string, reg coremeta
 	}
 	b := session.Binding
 	evidence := coremetadata.CodexProcessRouteEvidence{HostInstance: b.HostInstanceID, PaneUID: b.PaneUID, Generation: b.Generation, ThreadID: session.ThreadID, Connection: b.OperationID, Process: activation.Child, HostProcess: activation.HostProcess}
+	var failed error
 	route, reason := coremetadata.ResolveProcessCodexRoute(reg, uid, evidence, func(e coremetadata.CodexProcessRouteEvidence) bool {
 		socket := processCodexPeerSourceSocket(path, e.PaneUID, e.Generation)
 		identity, err := localipc.InspectOwnedSocket(socket)
@@ -75,17 +107,21 @@ func resolvePeerProcessCodexRoute(ctx context.Context, path string, reg coremeta
 		request := codexProcessExchange{Foreground: &processForegroundRequest{Action: "validate", Authority: processhost.Authority{Binding: processSchemaBinding(b), Session: e.ThreadID, Connection: e.Connection}}}
 		var result processForegroundResult
 		err = localipc.ExchangeOwnedJSON(ctx, socket, identity, e.HostProcess, request, &result)
-		return err == nil && result.Accepted && ctx.Err() == nil
+		if failed = processCodexValidateRefusal(result, err); failed == nil {
+			failed = ctx.Err()
+		}
+		return failed == nil
 	})
+	if processhost.Unjudged(failed) {
+		return coremetadata.AgentRouteRef{}, failed
+	}
 	if reason != "" {
-		return route, errors.New(reason)
+		return route, fmt.Errorf("%w: %s", processhost.ErrStale, reason)
 	}
 	return route, nil
 }
 
 func (c *agentCommand) pushProcessCodexCoordination(record messagestore.Record, route coremetadata.AgentRouteRef) (messagestore.Record, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), localipc.Deadline)
-	defer cancel()
 	reg, err := c.messagePaths.loadRegistry()
 	if err != nil {
 		return record, err
@@ -96,7 +132,23 @@ func (c *agentCommand) pushProcessCodexCoordination(record messagestore.Record, 
 		return c.terminalCoordination(record, coremessage.EventStale, "stale-binding", false, processhost.ErrStale)
 	}
 	request := processForegroundRequest{Action: "peer-message", MessageRef: record.Envelope.MessageRef, Authority: processhost.Authority{Binding: processSchemaBinding(pane.Status.ProcessSession.Binding), Session: evidence.ThreadID, Connection: evidence.Connection}}
-	result, err := callLiveProcessCodex(ctx, c.messagePaths.registryPath, evidence, request)
+	push := func() (processForegroundResult, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), localipc.Deadline)
+		defer cancel()
+		return callLiveProcessCodex(ctx, c.messagePaths.registryPath, evidence, request)
+	}
+	result, err := push()
+	undecided := func() bool { return agentmessages.ProcessPushUndecided(result.Unjudged, err) }
+	if undecided() && agentmessages.PauseRecheck(context.Background()) {
+		result, err = push()
+	}
+	if undecided() {
+		held, _, err := c.messageStore.Apply(record.Envelope.MessageRef, c.publicMessageEvent(record, coremessage.EventHold, agentmessages.HoldReasonUnconfirmed, false))
+		if err != nil {
+			return record, err
+		}
+		return held, nil
+	}
 	if err != nil {
 		return c.terminalCoordination(record, coremessage.EventFail, "delivery-outcome-unknown", true, err)
 	}

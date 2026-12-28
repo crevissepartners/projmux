@@ -472,6 +472,8 @@ func TestClaudeReservationTheHostDidNotJudge(t *testing.T) {
 		{"input not judged", claudeProcessCheckResult{Valid: true, Unjudged: true}, nil, true},
 		{"not admitted", claudeProcessCheckResult{Valid: true}, nil, false},
 		{"no answer", claudeProcessCheckResult{}, localipc.ErrFrameReadDeadline, false},
+		{"never asked", claudeProcessCheckResult{}, claudeHostNotAskedError{os.ErrDeadlineExceeded}, true},
+		{"host gone", claudeProcessCheckResult{}, claudeHostNotAskedError{claudeRegistrationGone(diagnostics.ClaudeRegistrationEvidenceHostSocket)}, false},
 	} {
 		hub := clockedPushHub(now)
 		native, broker := &providerPosterRecorder{}, &journalingClaudeDialogueBroker{}
