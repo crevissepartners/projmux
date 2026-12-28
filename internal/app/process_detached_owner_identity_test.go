@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,7 +54,7 @@ func TestDetachedOwnerNamesItselfAfterItsLauncherEnded(t *testing.T) {
 	}
 }
 
-func TestDetachedOwnerAnnouncement(t *testing.T) {
+func TestDetachedOwnerIdentityWaitsForItsLauncher(t *testing.T) {
 	self := coremetadata.ProcessIdentity{PID: os.Getpid(), OwnerUID: 1000, Start: "birth"}
 	unavailable := errors.New("process identity unavailable")
 	for _, tc := range []struct {
@@ -85,21 +86,57 @@ func TestDetachedOwnerAnnouncement(t *testing.T) {
 				}
 				return self, 1, tc.readErr
 			}
-			var sent bytes.Buffer
-			identity, err := announceDetachedOwner(json.NewEncoder(&sent), tc.launcher, parent, read, 50*time.Millisecond)
-			var reply processDetachedReply
-			if decodeErr := json.Unmarshal(sent.Bytes(), &reply); decodeErr != nil {
-				t.Fatalf("caller got no reply: %q %v", &sent, decodeErr)
-			}
+			identity, err := detachedOwnerIdentity(tc.launcher, parent, read, 50*time.Millisecond)
 			if tc.want == "" {
-				if err != nil || identity != self || reply.Owner != self || reply.Error != "" {
-					t.Fatalf("announcement = %+v %v, sent %+v", identity, err, reply)
+				if err != nil || identity != self {
+					t.Fatalf("identity = %+v %v", identity, err)
 				}
-			} else if err == nil || err.Error() != tc.want || reply.Error != tc.want || reply.Owner.Valid() {
-				t.Fatalf("refusal = %v, sent %+v", err, reply)
+			} else if err == nil || err.Error() != tc.want {
+				t.Fatalf("refusal = %v, want %s", err, tc.want)
 			}
 			if reads != tc.reads {
 				t.Fatalf("identity reads = %d, want %d", reads, tc.reads)
+			}
+		})
+	}
+}
+
+// Whatever ends a launcher or owner before the owner has named itself reaches
+// the caller once, as the first and only frame.
+func TestDetachedStartSendsWhyItEndedBeforeAnIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, route, want string
+		closedPayload     bool
+	}{
+		{name: "launcher without a request", route: "process-agent-launch", closedPayload: true, want: "file already closed"},
+		{name: "owner without a request", route: "process-agent-owner", closedPayload: true, want: "file already closed"},
+		// The writable handshake is a pipe, so no connection can be made of it.
+		{name: "owner without a connection", route: "process-agent-owner", want: "getsockopt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload, err := os.CreateTemp(t.TempDir(), "request")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.closedPayload {
+				_ = payload.Close()
+			}
+			caller, handshake, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer caller.Close()
+			failure := runProcessDetachedRoute(tc.route, handshake, payload, nil, nil)
+			if failure == nil || !strings.Contains(failure.Error(), tc.want) {
+				t.Fatalf("failure = %v, want %q", failure, tc.want)
+			}
+			sent, err := io.ReadAll(caller)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var reply processDetachedReply
+			if err := json.Unmarshal(sent, &reply); err != nil || reply.Error != failure.Error() || reply.Owner.Valid() {
+				t.Fatalf("caller read %q (%v), want %v", sent, err, failure)
 			}
 		})
 	}

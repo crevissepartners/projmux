@@ -133,17 +133,24 @@ func runProcessDetachedEntry(route string, command *createCommand, resume *agent
 	payload := os.NewFile(4, "detach-request")
 	syscall.CloseOnExec(3)
 	syscall.CloseOnExec(4)
-	defer handshake.Close()
+	return runProcessDetachedRoute(route, handshake, payload, command, resume)
+}
+
+func runProcessDetachedRoute(route string, handshake, payload *os.File, command *createCommand, resume *agentCommand) (failure error) {
 	defer payload.Close()
+	// Until the owner has named itself, whatever ends this process is what the
+	// caller must read instead of a bare EOF.
+	named := false
+	defer func() {
+		if failure != nil && !named {
+			_ = json.NewEncoder(handshake).Encode(processDetachedReply{Error: failure.Error()})
+		}
+		_ = handshake.Close()
+	}()
 	if _, err := payload.Stat(); err != nil {
 		return err
 	}
 	if route == "process-agent-launch" {
-		defer func() {
-			if failure != nil {
-				_ = json.NewEncoder(handshake).Encode(processDetachedReply{Error: failure.Error()})
-			}
-		}()
 		executable, err := os.Executable()
 		if err != nil {
 			return err
@@ -161,7 +168,6 @@ func runProcessDetachedEntry(route string, command *createCommand, resume *agent
 	launcher, _ := strconv.Atoi(os.Getenv(detachedLauncherPIDEnv))
 	_ = os.Unsetenv(detachedLauncherPIDEnv)
 	conn, err := net.FileConn(handshake)
-	_ = handshake.Close()
 	if err != nil {
 		return err
 	}
@@ -171,10 +177,15 @@ func runProcessDetachedEntry(route string, command *createCommand, resume *agent
 	}
 	encoder := json.NewEncoder(conn)
 	decoder := json.NewDecoder(io.LimitReader(conn, processDetachedWireLimit))
-	identity, err := announceDetachedOwner(encoder, launcher, os.Getppid, localipc.Process, detachedLauncherEndTimeout)
+	identity, err := detachedOwnerIdentity(launcher, os.Getppid, localipc.Process, detachedLauncherEndTimeout)
 	if err != nil {
 		return err
 	}
+	if err = encoder.Encode(processDetachedReply{Owner: identity}); err != nil {
+		return err
+	}
+	named = true
+	_ = handshake.Close()
 	var req processDetachedRequest
 	reader := json.NewDecoder(io.LimitReader(payload, processDetachedWireLimit))
 	reader.DisallowUnknownFields()
@@ -340,26 +351,19 @@ func runProcessDetachedEntry(route string, command *createCommand, resume *agent
 	return waitCreatedProcessAgent(life, cancel, &result, control, nil, log)
 }
 
-// announceDetachedOwner sends the owner's identity, or why there is none. The
-// launcher's end gives the owner another parent, and an identity read across
-// that change proves nothing. Waiting for the end first keeps it out of every
-// later read of the owner too: its own, its caller's and its provider hooks'.
-// The caller waits for the launcher before it commits, so this costs no time.
-func announceDetachedOwner(encoder *json.Encoder, launcher int, parent func() int, read func(int) (coremetadata.ProcessIdentity, int, error), limit time.Duration) (coremetadata.ProcessIdentity, error) {
-	refuse := func(cause error) (coremetadata.ProcessIdentity, error) {
-		_ = encoder.Encode(processDetachedReply{Error: cause.Error()})
-		return coremetadata.ProcessIdentity{}, cause
-	}
+// detachedOwnerIdentity reads the owner's identity once its launcher has ended.
+// That end gives the owner another parent, and an identity read across the
+// change proves nothing. Waiting for it first keeps it out of every later read
+// of the owner too: its own, its caller's and its provider hooks'. The caller
+// waits for the launcher before it commits, so this costs no time.
+func detachedOwnerIdentity(launcher int, parent func() int, read func(int) (coremetadata.ProcessIdentity, int, error), limit time.Duration) (coremetadata.ProcessIdentity, error) {
 	for deadline := time.Now().Add(limit); launcher > 0 && parent() == launcher; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
-			return refuse(fmt.Errorf("process-detached-launcher-still-running: pid %d", launcher))
+			return coremetadata.ProcessIdentity{}, fmt.Errorf("process-detached-launcher-still-running: pid %d", launcher)
 		}
 	}
 	identity, _, err := read(os.Getpid())
-	if err != nil {
-		return refuse(err)
-	}
-	return identity, encoder.Encode(processDetachedReply{Owner: identity})
+	return identity, err
 }
 
 // Re-run creator's existing kernel/Registry proof from the still-live caller,
