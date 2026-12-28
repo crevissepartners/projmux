@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -25,6 +26,13 @@ import (
 const processDetachedStartupTimeout = 30 * time.Second
 const processDetachedWireLimit = 2 << 20
 const processDetachedLogLimit = 64 << 10
+
+// The launcher names itself to the owner here, not in argv: argv is the fixed
+// internal route by which a detached owner is recognized.
+const detachedLauncherPIDEnv = "PMX_INTERNAL_DETACHED_LAUNCHER_PID"
+
+// Shorter than the caller's own deadline, so the caller still reads the reason.
+const detachedLauncherEndTimeout = 20 * time.Second
 
 // Only the fixed internal route is argv. The request (including the initial
 // task) is an unlinked private file; the handshake is a private duplex fd.
@@ -125,8 +133,20 @@ func runProcessDetachedEntry(route string, command *createCommand, resume *agent
 	payload := os.NewFile(4, "detach-request")
 	syscall.CloseOnExec(3)
 	syscall.CloseOnExec(4)
-	defer handshake.Close()
+	return runProcessDetachedRoute(route, handshake, payload, command, resume)
+}
+
+func runProcessDetachedRoute(route string, handshake, payload *os.File, command *createCommand, resume *agentCommand) (failure error) {
 	defer payload.Close()
+	// Until the owner has named itself, whatever ends this process is what the
+	// caller must read instead of a bare EOF.
+	named := false
+	defer func() {
+		if failure != nil && !named {
+			_ = json.NewEncoder(handshake).Encode(processDetachedReply{Error: failure.Error()})
+		}
+		_ = handshake.Close()
+	}()
 	if _, err := payload.Stat(); err != nil {
 		return err
 	}
@@ -137,6 +157,7 @@ func runProcessDetachedEntry(route string, command *createCommand, resume *agent
 		}
 		// #nosec G204 -- self executable and fixed argv; fd 4 carries the private request.
 		owner := exec.Command(executable, "internal", "process-agent-owner")
+		owner.Env = append(os.Environ(), detachedLauncherPIDEnv+"="+strconv.Itoa(os.Getpid()))
 		owner.ExtraFiles = []*os.File{handshake, payload}
 		owner.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		if err = owner.Start(); err != nil {
@@ -144,8 +165,9 @@ func runProcessDetachedEntry(route string, command *createCommand, resume *agent
 		}
 		return owner.Process.Release()
 	}
+	launcher, _ := strconv.Atoi(os.Getenv(detachedLauncherPIDEnv))
+	_ = os.Unsetenv(detachedLauncherPIDEnv)
 	conn, err := net.FileConn(handshake)
-	_ = handshake.Close()
 	if err != nil {
 		return err
 	}
@@ -155,13 +177,15 @@ func runProcessDetachedEntry(route string, command *createCommand, resume *agent
 	}
 	encoder := json.NewEncoder(conn)
 	decoder := json.NewDecoder(io.LimitReader(conn, processDetachedWireLimit))
-	identity, _, err := localipc.Process(os.Getpid())
+	identity, err := detachedOwnerIdentity(launcher, os.Getppid, localipc.Process, detachedLauncherEndTimeout)
 	if err != nil {
 		return err
 	}
 	if err = encoder.Encode(processDetachedReply{Owner: identity}); err != nil {
 		return err
 	}
+	named = true
+	_ = handshake.Close()
 	var req processDetachedRequest
 	reader := json.NewDecoder(io.LimitReader(payload, processDetachedWireLimit))
 	reader.DisallowUnknownFields()
@@ -325,6 +349,21 @@ func runProcessDetachedEntry(route string, command *createCommand, resume *agent
 	startupTimer.Stop()
 	_ = conn.Close()
 	return waitCreatedProcessAgent(life, cancel, &result, control, nil, log)
+}
+
+// detachedOwnerIdentity reads the owner's identity once its launcher has ended.
+// That end gives the owner another parent, and an identity read across the
+// change proves nothing. Waiting for it first keeps it out of every later read
+// of the owner too: its own, its caller's and its provider hooks'. The caller
+// waits for the launcher before it commits, so this costs no time.
+func detachedOwnerIdentity(launcher int, parent func() int, read func(int) (coremetadata.ProcessIdentity, int, error), limit time.Duration) (coremetadata.ProcessIdentity, error) {
+	for deadline := time.Now().Add(limit); launcher > 0 && parent() == launcher; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			return coremetadata.ProcessIdentity{}, fmt.Errorf("process-detached-launcher-still-running: pid %d", launcher)
+		}
+	}
+	identity, _, err := read(os.Getpid())
+	return identity, err
 }
 
 // Re-run creator's existing kernel/Registry proof from the still-live caller,

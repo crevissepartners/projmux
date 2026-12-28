@@ -104,6 +104,29 @@ func TestProcessDetachedIdentitySocketFirstHasNoBinding(t *testing.T) {
 	}
 }
 
+// A launcher or owner that ends before it has an identity to send says why.
+func TestProcessDetachedLaunchReportsWhyNoIdentityCame(t *testing.T) {
+	for _, tc := range []struct{ name, frame, want string }{
+		{name: "reason", frame: `{"Error":"process identity unavailable"}`, want: "process-detached-identity-handshake-failed: process identity unavailable"},
+		{name: "nothing", want: "process-detached-identity-handshake-failed: EOF"},
+		{name: "neither identity nor reason", frame: `{}`, want: "process-detached-owner-identity-invalid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			launcher := filepath.Join(root, "launcher")
+			if err := os.WriteFile(launcher, []byte("#!/bin/sh\nprintf '%s' '"+tc.frame+"' >&3\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			reply, err := ProcessDetachedLauncher{Executable: launcher, PayloadDir: root}.Launch(ctx, struct{}{}, io.Discard, io.Discard)
+			if err == nil || err.Error() != tc.want || !reflect.DeepEqual(reply, ProcessDetachedReply{}) {
+				t.Fatalf("launch = %v, reply %+v", err, reply)
+			}
+		})
+	}
+}
+
 // The owner of a refused start is already gone when the caller looks at its
 // PID, because it sent its refusal and exited.
 func TestProcessDetachedLaunchReportsTheRefusalOfAnEndedOwner(t *testing.T) {
