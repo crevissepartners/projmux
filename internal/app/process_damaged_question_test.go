@@ -220,8 +220,14 @@ func TestProcessControlClosesEndedQuestionAfterFailure(t *testing.T) {
 	t.Run("refused-write", func(t *testing.T) {
 		f, id := endedQuestionFixture(t)
 		allow := refuseQuestionLock(t, f.control.questions)
-		if _, err := f.control.exactQuestions(ctx, processQuestionRequest{Binding: f.binding}); err != nil || len(f.control.records) != 1 {
-			t.Fatalf("list with a refused write: %v tracked=%d", err, len(f.control.records))
+		// It stays tracked, but no reader sees it and no answer reaches it.
+		views, err := f.control.exactQuestions(ctx, processQuestionRequest{Binding: f.binding})
+		if err != nil || len(views) != 0 || len(f.control.records) != 1 {
+			t.Fatalf("list with a refused write: %+v %v tracked=%d", views, err, len(f.control.records))
+		}
+		_, err = f.control.exactQuestions(ctx, processQuestionRequest{Binding: f.binding, QuestionID: id, Selections: map[int]agentquestion.Selection{0: {Labels: []string{"red"}}}})
+		if !errors.Is(err, processhost.ErrStale) {
+			t.Fatalf("answer to an ended question: %v", err)
 		}
 		if err := f.control.syncControls(ctx); !errors.Is(err, os.ErrPermission) || savedQuestionsRetryable(err) || len(f.control.records) != 1 {
 			t.Fatalf("refused close: %v tracked=%d", err, len(f.control.records))
@@ -229,6 +235,47 @@ func TestProcessControlClosesEndedQuestionAfterFailure(t *testing.T) {
 		allow()
 		requireQuestionClosed(t, f, id)
 	})
+}
+
+// The Codex control hides an ended question it could not close as well.
+func TestCodexControlHidesEndedQuestionItCouldNotClose(t *testing.T) {
+	f := newProcessCodexFixture(t, nil)
+	ctx := context.Background()
+	b := f.endpoint.binding
+	f.turn(t, "first", "controls")
+	snap := f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 2 })
+	if err := f.control.syncControls(ctx); err != nil {
+		t.Fatal(err)
+	}
+	views, err := f.control.exactQuestions(ctx, processQuestionRequest{Binding: b})
+	if err != nil || len(views) != 1 {
+		t.Fatalf("pending question %+v %v", views, err)
+	}
+	selections := map[int]agentquestion.Selection{0: {Labels: []string{"blue"}}}
+	for _, request := range snap.Pending {
+		if request.Kind == "question" {
+			if err = f.endpoint.handle.RespondQuestion(ctx, f.endpoint.authority(), request, selections); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 1 })
+	allow := refuseQuestionLock(t, f.control.questions)
+	id := views[0].QuestionID
+	views, err = f.control.exactQuestions(ctx, processQuestionRequest{Binding: b})
+	if _, tracked := f.control.records[id]; err != nil || len(views) != 0 || !tracked {
+		t.Fatalf("list with a refused write: %+v %v tracked=%t", views, err, tracked)
+	}
+	if _, err = f.control.exactQuestions(ctx, processQuestionRequest{Binding: b, QuestionID: id, Selections: selections}); !errors.Is(err, processhost.ErrStale) {
+		t.Fatalf("answer to an ended question: %v", err)
+	}
+	allow()
+	if err = f.control.syncControls(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if record, found, err := f.control.questions.Get(id); err != nil || !found || record.State != agentquestion.StateClosed {
+		t.Fatalf("ended question %+v %v %v", record, found, err)
+	}
 }
 
 // refuseQuestionLock makes every write of store fail before it reads the file.

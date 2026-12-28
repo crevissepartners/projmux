@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -139,6 +140,26 @@ func exactQuestionViews(provider string, records map[string]processhost.Request,
 	return views, unreadable
 }
 
+// endedQuestions names the tracked questions the provider no longer waits for.
+// They are tracked only until their records are closed: a list does not show
+// them and an answer to one is stale.
+func endedQuestions(b processhost.Binding, snap processhost.Snapshot, records map[string]processhost.Request) map[string]bool {
+	ended := map[string]bool{}
+	for id, r := range records {
+		if r.Kind == "question" {
+			ended[id] = true
+		}
+	}
+	for _, r := range snap.Pending {
+		delete(ended, processControlID(b, r))
+	}
+	return ended
+}
+
+func withoutEnded(views []ExactProcessQuestion, ended map[string]bool) []ExactProcessQuestion {
+	return slices.DeleteFunc(views, func(v ExactProcessQuestion) bool { return ended[v.QuestionID] })
+}
+
 func savedQuestionsUnreadable(err error) bool {
 	var unreadable *processquestions.UnreadableSavedError
 	return errors.As(err, &unreadable)
@@ -242,9 +263,13 @@ func (c *claudeProcessControl) exactQuestions(ctx context.Context, r processQues
 	if err = captureExactQuestions(aiModeClaude, c.binding, snap, &c.records, &c.nativeQuestions, c.questionAnswering, c.questions, c.questionWindow, c.now); err != nil && (!r.isList() || !savedQuestionsUnreadable(err)) {
 		return nil, err
 	}
+	ended := endedQuestions(c.binding, snap, c.records)
 	if r.QuestionID == "" {
 		views, viewErr := exactQuestionViews(aiModeClaude, c.records, c.nativeQuestions, c.questions)
-		return views, cmp.Or(viewErr, err)
+		return withoutEnded(views, ended), cmp.Or(viewErr, err)
+	}
+	if ended[r.QuestionID] {
+		return nil, processhost.ErrStale
 	}
 	if r.Action == "decline" {
 		return nil, &asyncAnswerError{receipt: processquestions.AnswerReceipt{QuestionID: r.QuestionID, Delivery: "async", Code: "question-decline-unsupported"}, cause: errors.New("question-decline-unsupported")}
@@ -301,9 +326,13 @@ func (c *codexProcessControl) exactQuestions(ctx context.Context, r processQuest
 	if err = captureExactQuestions(aiModeCodex, c.endpoint.binding, snap, &c.records, &c.nativeQuestions, c.questionAnswering, c.questions, c.questionWindow, c.now); err != nil && (!r.isList() || !savedQuestionsUnreadable(err)) {
 		return nil, err
 	}
+	ended := endedQuestions(c.endpoint.binding, snap, c.records)
 	if r.QuestionID == "" {
 		views, viewErr := exactQuestionViews(aiModeCodex, c.records, c.nativeQuestions, c.questions, snap)
-		return views, cmp.Or(viewErr, err)
+		return withoutEnded(views, ended), cmp.Or(viewErr, err)
+	}
+	if ended[r.QuestionID] {
+		return nil, processhost.ErrStale
 	}
 	if request, ok := c.records[r.QuestionID]; ok && request.Kind == "async-question" {
 		return c.answerAsyncQuestion(ctx, r, snap)
