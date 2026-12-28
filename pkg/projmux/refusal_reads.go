@@ -10,10 +10,10 @@ import (
 )
 
 // IsResourceNotFound reports whether err, or anything it wraps, says that a
-// resource uid could not be resolved. It gives the same answer as an
-// errors.Is check against the Registry's not-found cause, so it also sees a
-// bare cause and one reached through Refusal.Unwrap. It reads only the error
-// chain and changes no refusal.
+// resource could not be resolved. It is true for every CodeResourceNotFound
+// refusal, with or without a cause, and for the Registry's not-found cause,
+// bare or reached through Refusal.Unwrap. It reads only the error chain and
+// changes no refusal.
 func IsResourceNotFound(err error) bool {
 	return errors.Is(err, metadata.ErrNotFound)
 }

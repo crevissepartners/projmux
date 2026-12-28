@@ -51,6 +51,7 @@ FILES = (
     "process_agent_resume_cli_test.go",
     "create_agent_process_cli_test.go",
     "sdk_create_operator_creator_cli_test.go",
+    "sdk_window_intent_name_cli_test.go",
     "sdk_preflight_create_agent_process_cli_test.go",
     "delete_agent_process_cli_test.go",
     "delete_window_process_cli_test.go",

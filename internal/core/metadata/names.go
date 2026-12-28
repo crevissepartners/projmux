@@ -214,6 +214,23 @@ func (r Registry) PaneNameHolder(ownerUID, name string) (string, bool) {
 	return r.nameOwner(scope, KindPane, name)
 }
 
+// CheckNewAgentName gives the refusal CreateAgent would give for a new Agent
+// named name in any Window of projectUID, and reserves nothing. An empty name
+// is generated and always passes.
+func (r Registry) CheckNewAgentName(projectUID, name string) error {
+	if name == "" {
+		return nil
+	}
+	if err := ValidateName(name); err != nil {
+		return err
+	}
+	// Agent names are unique in the root Project, whose UID is their scope.
+	if owner, taken := r.nameOwner(projectUID, KindAgent, name); taken {
+		return inputErr("create agent", ErrNameConflict, "agent name %q is already used by %s", name, owner)
+	}
+	return nil
+}
+
 // reserveExplicitName claims an operator-supplied name. A collision fails with
 // ErrNameConflict and never falls back to an implicit suffix.
 func (r *Registry) reserveExplicitName(op, ownerUID string, kind Kind, name, uid string) error {

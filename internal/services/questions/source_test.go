@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -292,26 +293,19 @@ func TestSourceReadPartialStoreErrorsAndContext(t *testing.T) {
 					}
 				}
 				list, e := s.ListWithSource(context.Background(), r.Agents[0])
-				if broken == "cli" {
-					if !errors.Is(e, agentquestion.ErrMalformedStore) {
-						t.Fatal(e)
-					}
-					return
-				}
 				if e != nil {
 					t.Fatal(e)
 				}
-				want := 1
+				// One damaged file hides its own records only and is named.
+				want := 2
 				if broken == "open" {
 					want = 0
 				}
-				if broken == "async" {
-					want = 2
-				}
-				if len(list.Questions) != want {
+				unreadable := map[string][]string{"open": {"held-question", "async", "async-message"}, "legacy": {"held-question"}, "async": {"async"}, "cli": {"async-message"}}[broken]
+				if len(list.Questions) != want || !slices.Equal(list.UnreadableDeliveries, unreadable) {
 					t.Fatalf("partial history count %+v", list)
 				}
-				if broken != "open" {
+				if broken != "open" && broken != "cli" {
 					last := list.Questions[len(list.Questions)-1]
 					if last.ID != cli.ID || !last.CanAnswer {
 						t.Fatal(last)

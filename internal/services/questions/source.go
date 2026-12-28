@@ -117,14 +117,15 @@ func (c Service) ListWithSource(ctx context.Context, agent coremetadata.Agent) (
 	if readErr != nil {
 		st = nil
 	}
-	var records []agentquestion.Record
-	var asyncRecords []agentquestion.Record
-	if readErr == nil {
-		records, asyncRecords, readErr = hostRecords(st, agent.Metadata.UID)
-		records = append(records, asyncRecords...)
-	}
 	if readErr != nil && !process {
 		return List{}, fmt.Errorf("agent question list: %w", readErr)
+	}
+	var records []agentquestion.Record
+	var asyncRecords []agentquestion.Record
+	var saved savedRead
+	if st != nil {
+		records, asyncRecords = readableHostRecords(st, agent.Metadata.UID, &saved)
+		records = append(records, asyncRecords...)
 	}
 	list := c.emptyList(agent)
 	if process && source.phase == coremetadata.PhaseRunning {
@@ -145,10 +146,14 @@ func (c Service) ListWithSource(ctx context.Context, agent coremetadata.Agent) (
 	cliRecords := map[string]agentquestion.CLIAsyncRecord{}
 	if st != nil {
 		cli, err := cliHistory(st, agent.Metadata.UID, cliRecords)
-		if err != nil {
+		saved.note(deliveryCLIAsync, err)
+		if err := saved.failed(); err != nil {
 			return List{}, fmt.Errorf("agent question list: %w", err)
 		}
 		records = append(records, cli...)
+		list.UnreadableDeliveries = saved.unreadable
+	} else {
+		list.UnreadableDeliveries = slices.Clone(savedDeliveries)
 	}
 	c.projectRecords(&list, agent, process, records, cliRecords, true)
 	setItemIDs(&list, agent.Metadata.UID, asyncRecords)

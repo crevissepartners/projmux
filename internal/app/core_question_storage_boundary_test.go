@@ -119,9 +119,9 @@ func TestStoredQuestionItemIDBelongsOnlyToOwnedAsyncRecords(t *testing.T) {
 	}
 }
 
-// A single stored read opens the CLI async, async and held files in that order
-// and stops at the one holding the question. Damage behind that point does not
-// hide it; damage before it is an error, never a not-found refusal.
+// A damaged file hides only its own questions: a single stored read finds a
+// question in any other file, and the list keeps the rest and names the damaged
+// one. A question of the damaged file is an error, never a not-found refusal.
 func TestStoredQuestionLookupReportsOnlyDamageItMustRead(t *testing.T) {
 	ctx := context.Background()
 	for _, damaged := range []string{"held", "async", "message"} {
@@ -154,23 +154,21 @@ func TestStoredQuestionLookupReportsOnlyDamageItMustRead(t *testing.T) {
 			for name, path := range paths {
 				before[name] = string(readCoordinationContractFile(t, path))
 			}
-			readable := map[string]map[string]bool{
-				"held":    {async.ID: true, message.ID: true},
-				"async":   {message.ID: true},
-				"message": {},
-			}[damaged]
+			hidden := map[string]string{"held": held.ID, "async": async.ID, "message": message.ID}[damaged]
 			for _, id := range []string{held.ID, async.ID, message.ID} {
 				view, err := c.ReadStoredQuestion(ctx, ref, id)
-				if readable[id] {
+				if id != hidden {
 					if err != nil || view.ID != id || view.State != core.QuestionWaiting {
-						t.Fatalf("%s behind damaged %s = %+v, %v", id, damaged, view, err)
+						t.Fatalf("%s beside damaged %s = %+v, %v", id, damaged, view, err)
 					}
 				} else if !errors.Is(err, agentquestion.ErrMalformedStore) || view.ID != "" {
 					t.Fatalf("%s with damaged %s = %+v, %v", id, damaged, view, err)
 				}
 			}
 			list, err := c.ReadStoredQuestions(ctx, ref)
-			if !errors.Is(err, agentquestion.ErrMalformedStore) || len(list.Questions) != 0 {
+			unreadable := map[string]string{"held": "held-question", "async": "async", "message": "async-message"}[damaged]
+			if err != nil || len(list.Questions) != 2 || !reflect.DeepEqual(list.UnreadableDeliveries, []string{unreadable}) ||
+				list.Questions[0].ID == hidden || list.Questions[1].ID == hidden {
 				t.Fatalf("list with damaged %s = %+v, %v", damaged, list, err)
 			}
 			for name, path := range paths {
