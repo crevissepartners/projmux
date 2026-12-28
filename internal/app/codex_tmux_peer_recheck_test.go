@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/codexappserver"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/codexbroker"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	"golang.org/x/sys/unix"
 )
 
 // A tmux Codex target proves both ends of a message before it takes it. A check
@@ -201,6 +203,62 @@ func TestTmuxCodexRefusalReachesTheSenderWhenThePaneIsSilent(t *testing.T) {
 			got := classifyCodexTurnPush(agentControlOpPeer, response, err)
 			if got.unknown || got.reason != codexPushRefusedReason || looks != 2 || wire.injected+wire.start != 0 {
 				t.Fatalf("outcome = %+v (%v) after %d checks, wire = %+v", got, err, looks, wire)
+			}
+		})
+	}
+}
+
+// Another holder of the message store is waited for only while there is time to
+// answer, both for the stored message and for the claims that are pruned first.
+func TestTmuxCodexRefusalReachesTheSenderWhileTheStoreIsHeld(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// claimed leaves an earlier claim, so that pruning reads the store first.
+		claimed, released bool
+		refusal           string
+	}{
+		{name: "message", refusal: "the source or target of the message could not be checked now"},
+		{name: "claims", claimed: true, refusal: "the settled messages of the target could not be checked now"},
+		{name: "released", claimed: true, released: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f, epoch, wire := peerEpochFixture(t, true)
+			if tc.claimed {
+				if err := epoch.peerClaim(f.accept(t, "message-earlier").Envelope.MessageRef); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := f.accept(t, "message-held-store")
+			lock, err := os.OpenFile(f.store.Path()+".flock", os.O_RDWR, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Close()
+			if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+				t.Fatal(err)
+			}
+			if tc.released {
+				time.AfterFunc(300*time.Millisecond, func() { _ = unix.Flock(int(lock.Fd()), unix.LOCK_UN) })
+			}
+			root := shortTempDomain(t)
+			server, err := startCodexControlServer(root, phase6CLIEndpoint(), epoch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer server.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 2*agentControlDeadline)
+			defer cancel()
+			response, err := callCodexControl(ctx, root, phase6CLIEndpoint(), epoch.identity, peerRequest(r.Envelope.MessageRef))
+			got := classifyCodexTurnPush(agentControlOpPeer, response, err)
+			if tc.released {
+				if !got.delivered || wire.injected != 1 {
+					t.Fatalf("outcome = %+v (%v) after %d writes, want one", got, err, wire.injected)
+				}
+				return
+			}
+			if got.delivered || got.unknown || !strings.Contains(response.Message, tc.refusal) || wire.injected+wire.start != 0 {
+				t.Fatalf("outcome = %+v, answer = %+v (%v), wire = %+v", got, response, err, wire)
 			}
 		})
 	}

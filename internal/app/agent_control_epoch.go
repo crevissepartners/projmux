@@ -775,7 +775,13 @@ func (e *codexControlEpoch) peer(ctx context.Context, request agentControlReques
 		return refusedControl("no-active-turn", "peer thread state cannot take context")
 	}
 	if e.peerPrune != nil {
-		if err := e.peerPrune(ctx); err != nil {
+		checks, done := processhost.CheckTime(ctx)
+		err := e.peerPrune(checks)
+		done()
+		if errors.Is(err, errPeerRouteUndecided) {
+			return e.undecidedPeer("the settled messages of the target")
+		}
+		if err != nil {
 			return refusedControl("peer-claim-used", "peer claim store unavailable")
 		}
 	}
@@ -858,12 +864,19 @@ func configureCodexPeer(e *codexControlEpoch, stateDir string, load func() (core
 	if len(exactRegistryPath) == 1 {
 		registryPath = exactRegistryPath[0]
 	}
-	store := messagestore.NewStore(stateDir)
+	// Another holder of the store lock can keep it past the time to answer.
+	read := func(ctx context.Context, ref string) (messagestore.Record, bool, error) {
+		store := messagestore.NewBoundedWaitStore(stateDir)
+		if deadline, ok := ctx.Deadline(); ok {
+			store.WithLockWait(max(time.Until(deadline), time.Nanosecond))
+		}
+		return store.Get(ref)
+	}
 	e.peerEnvelope = func(ctx context.Context, ref string) (string, error) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		record, found, err := store.Get(ref)
+		record, found, err := read(ctx, ref)
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", errPeerRouteUndecided, err)
 		}
@@ -906,14 +919,14 @@ func configureCodexPeer(e *codexControlEpoch, stateDir string, load func() (core
 		settled := make(map[string]bool)
 		check := func(ref string) (bool, error) {
 			if err := ctx.Err(); err != nil {
-				return false, err
+				return false, fmt.Errorf("%w: %w", errPeerRouteUndecided, err)
 			}
 			if value, ok := settled[ref]; ok {
 				return value, nil
 			}
-			r, found, err := store.Get(ref)
+			r, found, err := read(ctx, ref)
 			if err != nil {
-				return false, err
+				return false, fmt.Errorf("%w: %w", errPeerRouteUndecided, err)
 			}
 			value := found && r.Delivery.State.Terminal() && !r.Delivery.OutcomeUnknown
 			settled[ref] = value
@@ -937,7 +950,7 @@ func configureCodexPeer(e *codexControlEpoch, stateDir string, load func() (core
 		}
 		for _, entry := range entries {
 			if err := ctx.Err(); err != nil {
-				return err
+				return fmt.Errorf("%w: %w", errPeerRouteUndecided, err)
 			}
 			path := filepath.Join(dir, entry.Name())
 			body, err := os.ReadFile(path) // #nosec G304 -- private peer claim directory with hashed message filenames.
