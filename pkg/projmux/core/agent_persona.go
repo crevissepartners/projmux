@@ -20,7 +20,10 @@ type DetachAgentPersonaRequest struct {
 }
 
 // AgentPersonaResult preserves the persona CLI projection, including partial
-// progress on failure. Notices and Recovery describe residual state.
+// progress on failure. Notices and Recovery describe residual state. Recovery
+// is a command to type as it is. It is empty when a change on a tmux socket
+// path, Options.SocketPath included, needs a retry: a CLI resume picks its own
+// server, so Notices says how to retry with the SDK.
 type AgentPersonaResult struct {
 	Action               string               `json:"action"`
 	DryRun               bool                 `json:"dryRun"`
