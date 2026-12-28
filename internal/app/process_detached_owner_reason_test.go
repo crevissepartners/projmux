@@ -51,6 +51,7 @@ func TestDetachedOwnerSendsWhyItEndedBeforeItsFirstReply(t *testing.T) {
 		{"resume request", "process-detached-resume-request-invalid", processDetachedRequest{Caller: caller, RegistryPath: registry, Resume: resume}},
 		{"relaunch arguments", "process-detached-relaunch-request-invalid", processDetachedRequest{Caller: caller, RegistryPath: registry, Relaunch: relaunch}},
 		{"relaunch of another Agent", "process-detached-relaunch-request-invalid", processDetachedRequest{Caller: caller, RegistryPath: registry, Relaunch: otherTarget}},
+		{"relaunch beside resume", "process-detached-relaunch-request-invalid", processDetachedRequest{Caller: caller, RegistryPath: registry, Resume: resume, Relaunch: relaunch}},
 		{"create context", "process-detached-context-invalid", processDetachedRequest{Caller: caller, RegistryPath: registry, Context: frozen}},
 		{"resume context", "process-detached-context-invalid", processDetachedRequest{Caller: caller, RegistryPath: registry, Resume: resume, ResumeContext: frozen}},
 		{"relaunch context", "process-detached-context-invalid", processDetachedRequest{Caller: caller, RegistryPath: registry, Relaunch: relaunch, RelaunchContext: frozen}},

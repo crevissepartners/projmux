@@ -237,14 +237,17 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 		return detachedOwnerReason("process-detached-registry-mismatch")
 	}
 	if req.Relaunch != nil {
-		if resume == nil || req.Resume != nil {
-			return detachedOwnerReason("process-detached-relaunch-unavailable")
+		if req.Resume != nil {
+			return detachedOwnerRelaunchRequestInvalid
+		}
+		if resume == nil {
+			return errors.New("process-detached-relaunch-unavailable")
 		}
 		return runProcessDetachedRelaunchOwner(conn, encoder, decoder, req, identity, command, resume)
 	}
 	if req.Resume != nil {
 		if resume == nil {
-			return detachedOwnerReason("process-detached-resume-unavailable")
+			return errors.New("process-detached-resume-unavailable")
 		}
 		return runProcessDetachedResumeOwner(conn, encoder, decoder, req, identity, resume)
 	}
