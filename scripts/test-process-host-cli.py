@@ -80,8 +80,11 @@ EXCLUDED_FILES = {
 }
 
 # The sorted inventory is dealt into this many batches, one test at a time, so
-# a new or renamed test lands in a batch without a hand-kept list.
-BATCHES = 3
+# a new or renamed test lands in a batch without a hand-kept list. A few tests
+# take a minute or more and every new name moves the deal, so the count leaves
+# room for an uneven one: a slow CI machine must stay under the 315s warning.
+# The job watchdog in ci.yml covers every batch's 480s bound; change both.
+BATCHES = 6
 
 
 # Comments and string literals of Go source, so that neither a brace nor a name
