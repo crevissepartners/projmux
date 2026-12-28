@@ -46,7 +46,6 @@ func TestDetachedProcessNamesTheRegistryLockHolderCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := filepath.Dir(filepath.Dir(f.store.Path()))
 	agents := func() []string {
 		reg, err := f.store.LoadReadOnly()
 		if err != nil {
@@ -80,7 +79,7 @@ func TestDetachedProcessNamesTheRegistryLockHolderCLI(t *testing.T) {
 	resume := processDetachedResumeRequest{Agent: agent.Metadata.UID, Previous: pane.Status.ProcessSession.Binding, Prompt: processResumeFirstFrame{Kind: "user", Text: "again"}}
 	// launch ends the start as the public commands do, except that the lock is
 	// released once the caller has its answer.
-	launch := func(limit time.Duration, request processDetachedRequest, release func()) (string, error) {
+	launch := func(limit time.Duration, request processDetachedRequest, release func()) error {
 		ctx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
 		request.Caller, request.RegistryPath = caller, f.store.Path()
@@ -101,14 +100,14 @@ func TestDetachedProcessNamesTheRegistryLockHolderCLI(t *testing.T) {
 		reply, err := launcher.Launch(ctx, request, &output, &output)
 		raw, _ := json.Marshal(reply)
 		t.Logf("err = %v\nreply = %s", err, raw)
-		return string(raw), err
+		return err
 	}
-	named := func(t *testing.T, reply string, err error) {
+	named := func(t *testing.T, err error) {
 		t.Helper()
-		if err == nil || strings.Contains(err.Error()+reply, state) {
+		if err == nil {
 			t.Fatalf("err = %v", err)
 		}
-		for _, want := range []string{"process-detached-registry-lock-wait: ", "lock on metadata/registry.json.lock after ", "another writer holds the registry lock; holder: "} {
+		for _, want := range []string{"process-detached-registry-lock-wait: ", "lock on " + f.store.Path() + ".lock after ", "another writer holds the registry lock; holder: "} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("err = %v, want %q", err, want)
 			}
@@ -121,15 +120,15 @@ func TestDetachedProcessNamesTheRegistryLockHolderCLI(t *testing.T) {
 		}
 	}
 	t.Run("create", func(t *testing.T) {
-		reply, err := launch(10*time.Second, create("waiting"), holdRegistryLock(t, f.store))
-		named(t, reply, err)
+		err := launch(10*time.Second, create("waiting"), holdRegistryLock(t, f.store))
+		named(t, err)
 	})
 	t.Run("resume", func(t *testing.T) {
-		reply, err := launch(10*time.Second, processDetachedRequest{Resume: &resume}, holdRegistryLock(t, f.store))
-		named(t, reply, err)
+		err := launch(10*time.Second, processDetachedRequest{Resume: &resume}, holdRegistryLock(t, f.store))
+		named(t, err)
 	})
 	t.Run("another cause", func(t *testing.T) {
-		_, err := launch(2*time.Second, create("slow"), func() {})
+		err := launch(2*time.Second, create("slow"), func() {})
 		if err == nil || !strings.HasPrefix(err.Error(), "process-detached-startup-handshake-failed: ") || strings.Contains(err.Error(), "lock") {
 			t.Fatalf("err = %v", err)
 		}
@@ -137,15 +136,10 @@ func TestDetachedProcessNamesTheRegistryLockHolderCLI(t *testing.T) {
 	// The lock is taken only after the provider has started. The owner may have
 	// announced the reserved Agent by then, or be about to.
 	t.Run("create after reservation", func(t *testing.T) {
-		type outcome struct {
-			reply string
-			err   error
-		}
 		gated := len(waitingProviders())
-		ended, release := make(chan outcome, 1), make(chan func(), 1)
+		ended, release := make(chan error, 1), make(chan func(), 1)
 		go func() {
-			reply, err := launch(10*time.Second, create("reserved"), func() { (<-release)() })
-			ended <- outcome{reply, err}
+			ended <- launch(10*time.Second, create("reserved"), func() { (<-release)() })
 		}()
 		for deadline := time.Now().Add(10 * time.Second); ; {
 			if len(waitingProviders()) > gated {
@@ -156,7 +150,7 @@ func TestDetachedProcessNamesTheRegistryLockHolderCLI(t *testing.T) {
 			}
 			select {
 			case early := <-ended:
-				t.Fatalf("ended before the reservation: %v", early.err)
+				t.Fatalf("ended before the reservation: %v", early)
 			case <-time.After(5 * time.Millisecond):
 			}
 		}
@@ -164,7 +158,6 @@ func TestDetachedProcessNamesTheRegistryLockHolderCLI(t *testing.T) {
 		if err := os.WriteFile(open, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		result := <-ended
-		named(t, result.reply, result.err)
+		named(t, <-ended)
 	})
 }

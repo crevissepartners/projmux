@@ -288,17 +288,11 @@ func (s Store) WriteComposite(digest string, tail []byte) (Snapshot, error) {
 	return s.write(compositePrefix+compositeDigest+snapshotFileExt, compositeDigest, content)
 }
 
-func (s Store) readSnapshot(digest string) (_ string, _ []byte, err error) {
+func (s Store) readSnapshot(digest string) (string, []byte, error) {
 	path, err := s.SnapshotPath(digest)
 	if err != nil {
 		return "", nil, err
 	}
-	// Every failure below names the snapshot, also one of no system call.
-	defer func() {
-		if err != nil {
-			err = &state.FileError{Dir: filepath.Dir(s.snapshotDir), Cause: err}
-		}
-	}()
 	root, err := os.OpenRoot(s.snapshotDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil, fmt.Errorf("no agent guidance snapshot at %s", path)
@@ -342,7 +336,7 @@ func (s Store) write(name, digest string, content []byte) (Snapshot, error) {
 		return Snapshot{Digest: digest, Path: path}, nil
 	}
 	if err := writeAtomic(path, content, state.PrivateFileMode); err != nil {
-		return Snapshot{}, state.MarkFileError(filepath.Dir(s.snapshotDir), fmt.Errorf("write agent guidance snapshot: %w", err))
+		return Snapshot{}, fmt.Errorf("write agent guidance snapshot: %w", err)
 	}
 	return Snapshot{Digest: digest, Path: path}, nil
 }
