@@ -14,6 +14,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentapproval"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"github.com/crevissepartners/projmux/internal/version"
 )
@@ -119,7 +120,7 @@ func (r *processOwnerStopRecorder) recordUnverified(cause error, recovered bool)
 	}
 	kind := processAttentionErrorKind(cause)
 	switch {
-	case errors.Is(cause, agentapproval.ErrBusy) || errors.Is(cause, agentquestion.ErrBusy):
+	case errors.Is(cause, agentapproval.ErrBusy) || errors.Is(cause, agentquestion.ErrBusy) || errors.Is(cause, intmetadata.ErrLockTimeout):
 		kind = "lock-timeout"
 	case kind != "lock-timeout" && kind != "io":
 		kind = "unverified"

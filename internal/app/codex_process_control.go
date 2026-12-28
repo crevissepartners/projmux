@@ -176,7 +176,6 @@ func (c *codexProcessControl) create(id string, r processhost.Request) error {
 // has no answer; savedRecordGone then reports the error.
 func (c *codexProcessControl) answer(ctx context.Context, id string, r processhost.Request) error {
 	e := c.endpoint
-	observe := func() (processhost.Snapshot, error) { return e.handle.Observe(e.binding) }
 	if r.Kind == "question" {
 		record, found, err := c.questions.Get(id)
 		if err != nil {
@@ -193,7 +192,7 @@ func (c *codexProcessControl) answer(ctx context.Context, id string, r processho
 			if err != nil {
 				return err
 			}
-			return settleResponse(r, observe, e.handle.RespondQuestion(ctx, e.authority(), r, selections))
+			return e.handle.RespondQuestion(ctx, e.authority(), r, selections)
 		}
 		if record.State.Terminal() {
 			return e.handle.Expire(e.authority(), r)
@@ -223,7 +222,7 @@ func (c *codexProcessControl) answer(ctx context.Context, id string, r processho
 		if !ok {
 			return processhost.ErrStale
 		}
-		return settleResponse(r, observe, e.handle.RespondApproval(ctx, e.authority(), r, decision))
+		return e.handle.RespondApproval(ctx, e.authority(), r, decision)
 	}
 	if record.State != agentapproval.StateWaiting {
 		return e.handle.Expire(e.authority(), r)

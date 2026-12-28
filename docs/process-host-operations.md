@@ -528,13 +528,18 @@ Meanwhile nothing is decided. A pending question or approval is neither answered
 nor closed, and an answer you already gave is delivered once the check succeeds.
 A provider that waits for one stays in its turn. Until the failure ends:
 
-- `projmux attention list` and the notification still say that the Agent waits,
-  and `PendingControls` still counts the request.
+- `projmux attention list` and the notification still say that the Agent waits.
 - A request that could not be saved yet is not in `agent approval list` or
-  `agent question list`, so it cannot be answered yet.
+  `agent question list`, so it cannot be answered yet. `PendingControls` still
+  counts it.
+- While the Registry cannot be written, `PendingControls` keeps its last recorded
+  count. `agent stop` ends the provider but reports
+  `agent-stop-wait-unconfirmed`, because the end cannot be recorded either.
+- While the Registry cannot be read, commands that read it fail, `attention list`
+  and `agent stop` among them.
 - `projmux diagnostics log --component agent` shows why the owner retries; see
   [saved question and approval retries](operational-diagnostics.md#saved-question-and-approval-retries).
-- `agent stop` works as usual.
+- In every other case `agent stop` works as usual.
 
 When the saved record of a pending question or approval is gone, an answer it
 held is gone too and is never assumed. The owner saves the request again as

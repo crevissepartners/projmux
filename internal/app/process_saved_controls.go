@@ -126,15 +126,6 @@ func stillPending(request processhost.Request, observe func() (processhost.Snaps
 	})
 }
 
-// settleResponse reads a failed response. A request the host consumed for it is
-// never answered again, so the control of a provider that waits for it is over.
-func settleResponse(request processhost.Request, observe func() (processhost.Snapshot, error), err error) error {
-	if err == nil || processRunEnded(err) || stillPending(request, observe) {
-		return err
-	}
-	return fmt.Errorf("%w: %w", processhost.ErrClosed, err)
-}
-
 // settleDirect ends the claim of a direct answer. A request the host still
 // holds was given no answer, so its question waits again.
 func settleDirect(store *agentquestion.Store, receipt agentquestion.Record, request processhost.Request, observe func() (processhost.Snapshot, error), respondErr error) error {

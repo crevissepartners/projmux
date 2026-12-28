@@ -56,7 +56,9 @@ type processAgentCreateResult struct {
 	waitReceipt    *coremetadata.TerminationEvidence
 	waitRecorded   bool
 	recorded       *processRecordedSnapshot
-	creator        creatorRecord
+	// lockTimeout is the last snapshot record's ErrLockTimeout.
+	lockTimeout error
+	creator     creatorRecord
 	// generationChecks spaces owned Wait generation checks; zero is the default.
 	generationChecks processGenerationSchedule
 	stopRecorder     *processOwnerStopRecorder
@@ -744,6 +746,9 @@ func (r *processAgentCreateResult) recordProcessSnapshot(snapshot processhost.Sn
 	for _, request := range snapshot.Pending {
 		record.Pending = append(record.Pending, processRecordedControl(request))
 	}
+	if r.lockTimeout != nil && intmetadata.NewStore(r.registryPath).LockHeld() {
+		return r.lockTimeout
+	}
 	err := updateProcessAgentSession(r.registryPath, r.Binding, nil, true, snapshot.Session != "", nil, func(reg *coremetadata.Registry) error {
 		activation, _, current := reg.CurrentProcessActivation(record.Binding)
 		if !current {
@@ -760,8 +765,11 @@ func (r *processAgentCreateResult) recordProcessSnapshot(snapshot processhost.Sn
 		}
 		return nil
 	})
+	r.lockTimeout = nil
 	if err == nil {
 		r.recorded = &fields
+	} else if errors.Is(err, intmetadata.ErrLockTimeout) {
+		r.lockTimeout = err
 	}
 	return err
 }

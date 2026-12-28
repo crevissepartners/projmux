@@ -269,8 +269,7 @@ func TestProcessOwnedControlResponseFailure(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/consumed=%t", provider, consumed), func(t *testing.T) {
 				store, b := sessionBindingFixture(t, provider)
 				h := &attentionRetryHandle{newGenerationOwnedHandle(store, provider, b)}
-				request := processhost.Request{ID: "request", Turn: "turn", Kind: "question"}
-				h.ready.Pending = []processhost.Request{request}
+				h.ready.Pending = []processhost.Request{{ID: "request", Turn: "turn", Kind: "question"}}
 				owner := &processAgentCreateResult{Binding: b, Handle: h, Provider: provider, registryPath: store.Path()}
 				failure := errors.New("control response write failed")
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -284,9 +283,9 @@ func TestProcessOwnedControlResponseFailure(t *testing.T) {
 							return nil
 						}
 						if consumed {
-							h.ready.Pending = nil
+							return fmt.Errorf("%w: %w", processhost.ErrClosed, failure)
 						}
-						return settleResponse(request, func() (processhost.Snapshot, error) { return h.Observe(b) }, failure)
+						return notJudged(failure)
 					},
 					attention: func() error { return nil },
 				}

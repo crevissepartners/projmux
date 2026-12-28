@@ -172,7 +172,7 @@ func (r *unverifiedRun) snapshot() processhost.Snapshot {
 
 func (r *unverifiedRun) until(what string, ready func() bool) {
 	r.t.Helper()
-	for end := time.Now().Add(40 * time.Second); !ready(); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(60 * time.Second); !ready(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(end) {
 			r.t.Fatalf("never reached: %s; %s; stops=%d", what, r.state(), r.handle.stops.Load())
 		}
@@ -321,6 +321,17 @@ func holdLock(path func(*unverifiedRun) string) func(*unverifiedRun) func() {
 	}
 }
 
+// openFiles counts this process's descriptors of path where /proc shows them.
+func openFiles(path string) (n int) {
+	links, _ := filepath.Glob("/proc/self/fd/*")
+	for _, link := range links {
+		if target, err := os.Readlink(link); err == nil && target == path {
+			n++
+		}
+	}
+	return n
+}
+
 func readChild(read childProcessRead) func(*unverifiedRun) func() {
 	return func(r *unverifiedRun) func() {
 		pid := r.snapshot().PID
@@ -365,6 +376,8 @@ func TestProcessOwnerKeepsProviderThroughUnverifiedFailures(t *testing.T) {
 		{name: "registry-read", provider: aiModeCodex, fault: registryUnreadable, during: both, want: both, code: "controls.sync.io"},
 		{name: "registry-write", provider: aiModeClaude, prompt: "permission", arrives: true, fault: refuseLock(registry), during: "approval=waiting", want: "approval=waiting", code: "controls.sync.io"},
 		{name: "registry-write", provider: aiModeCodex, arrives: true, fault: refuseLock(registry), during: both, want: both, code: "controls.sync.io"},
+		{name: "registry-lock", provider: aiModeClaude, prompt: "permission", arrives: true, fault: holdLock(registry), during: "approval=waiting", want: "approval=waiting", code: "controls.sync.lock-timeout"},
+		{name: "registry-lock", provider: aiModeCodex, arrives: true, fault: holdLock(registry), during: both, want: both, code: "controls.sync.lock-timeout"},
 		{name: "approval-write", provider: aiModeClaude, prompt: "permission", arrives: true, fault: refuseLock(approvals), want: "approval=waiting", code: "controls.sync.io"},
 		{name: "question-write", provider: aiModeClaude, prompt: "question", arrives: true, fault: refuseLock(questions), want: "question=waiting", code: "controls.sync.io"},
 		{name: "approval-write", provider: aiModeCodex, arrives: true, fault: refuseLock(approvals), during: "question=waiting", want: both, code: "controls.sync.io"},
@@ -401,6 +414,10 @@ func TestProcessOwnerKeepsProviderThroughUnverifiedFailures(t *testing.T) {
 				_, record, ok := findProcessAttention(records, r.binding)
 				return err == nil && ok && len(record.Pending) == asked
 			})
+			// The holder, and at most the one wait it outlasted.
+			if open := openFiles(registry(r) + ".flock"); c.name == "registry-lock" && open > 2 {
+				t.Fatalf("%d descriptors wait for the Registry lock", open)
+			}
 			mend()
 			r.until("the recovered records", func() bool { return r.saved() == c.want && len(r.controlsJournal()) == 2 })
 			if got := r.controlsJournal(); !slices.Equal(got, []string{c.code, "controls.sync.recovered"}) {
@@ -561,5 +578,105 @@ func TestProcessDirectAnswerNotWrittenKeepsQuestionWaiting(t *testing.T) {
 				t.Fatalf("answered: %s", r.state())
 			}
 		})
+	}
+}
+
+// A provider may withdraw a request while its saved answer is on the way. A
+// check that fails then proves nothing about the run.
+func TestProcessAnswerOfWithdrawnRequestDoesNotEndRun(t *testing.T) {
+	ctx := context.Background()
+	check := func(t *testing.T, path string, answer func(processhost.Request) error, store *agentapproval.Store, binding processhost.Binding, pending []processhost.Request) {
+		t.Helper()
+		for _, request := range pending {
+			if request.Kind == "question" {
+				continue
+			}
+			if _, err := store.Answer(processControlID(binding, request), binding.Agent, true, "fixture"); err != nil {
+				t.Fatal(err)
+			}
+			withdrawn := request
+			withdrawn.ID = "withdrawn"
+			allow := refuseFile(t, path, 0)
+			if err := answer(withdrawn); err == nil || processRunEnded(err) {
+				t.Fatalf("unreadable Registry: %v", err)
+			}
+			allow()
+			return
+		}
+		t.Fatal("no approval")
+	}
+	t.Run(aiModeClaude, func(t *testing.T) {
+		f := newProcessClaudeFixture(t, nil)
+		f.turn(t, "first", "permission")
+		s := f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 1 })
+		if err := f.control.syncControls(ctx); err != nil {
+			t.Fatal(err)
+		}
+		authority := processhost.Authority{Binding: f.binding, Connection: s.Connection, Session: s.Session}
+		id := processControlID(f.binding, s.Pending[0])
+		check(t, f.path, func(r processhost.Request) error { return f.control.answer(ctx, authority, id, r) }, f.control.approvals, f.binding, s.Pending)
+	})
+	t.Run(aiModeCodex, func(t *testing.T) {
+		f := newProcessCodexFixture(t, nil)
+		f.turn(t, "first", "controls")
+		s := f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 2 })
+		if err := f.control.syncControls(ctx); err != nil {
+			t.Fatal(err)
+		}
+		b := f.endpoint.binding
+		check(t, f.path, func(r processhost.Request) error {
+			for _, request := range s.Pending {
+				if request.Kind != "question" {
+					return f.control.answer(ctx, processControlID(b, request), r)
+				}
+			}
+			return nil
+		}, f.control.approvals, b, s.Pending)
+	})
+}
+
+// What attention list and the recorded control count show while the owner
+// cannot write or read, as docs/process-host-operations.md promises.
+func TestProcessAttentionListWhileUnverified(t *testing.T) {
+	r := newUnverifiedRun(t, aiModeClaude)
+	state := filepath.Dir(filepath.Dir(r.result.registryPath))
+	home := t.TempDir()
+	if err := os.Symlink(state, filepath.Join(home, "projmux")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_STATE_HOME", home)
+	list := func() ([]attentionPaneRow, error) {
+		return (&attentionCommand{process: newRegistryProcessAttentionConsumer(snapshotResourceRegistry)}).processPaneRows()
+	}
+	counted := func() int {
+		reg, err := intmetadata.NewStore(r.result.registryPath).LoadReadOnly()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pane, _ := reg.Pane(r.binding.Pane)
+		return len(pane.Status.ProcessSession.Pending)
+	}
+	var writable func()
+	r.handle.asked, r.handle.pending = func() { writable = refuseLock(func(*unverifiedRun) string { return r.result.registryPath })(r) }, 1
+	r.own()
+	r.turn("permission")
+	r.until("the journaled failure", func() bool { return len(r.controlsJournal()) > 0 })
+	waits := func() bool {
+		rows, err := list()
+		return err == nil && len(rows) == 1 && rows[0].AIState == "waiting"
+	}
+	r.until("the listed wait", waits)
+	if counted() != 0 {
+		t.Fatal("an unwritable Registry counts the request")
+	}
+	writable()
+	r.until("the recorded request", func() bool { return counted() == 1 })
+	readable := refuseFile(t, r.result.registryPath, 0)
+	if rows, err := list(); err == nil {
+		t.Fatalf("listed without the Registry: %+v", rows)
+	}
+	readable()
+	if !waits() || r.handle.stops.Load() != 0 {
+		t.Fatalf("after recovery: %s", r.state())
 	}
 }

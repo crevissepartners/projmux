@@ -156,7 +156,7 @@ func (c *claudeProcessControl) answer(ctx context.Context, authority processhost
 			return unreadableSaved(c.questions.ReopenDirect(record))
 		}
 		if record.State == agentquestion.StateAnswered {
-			return c.respond(ctx, authority, request, processhost.Response{Answers: record.Answers})
+			return c.handle.Respond(ctx, authority, request, processhost.Response{Answers: record.Answers})
 		}
 		if record.State.Terminal() {
 			return c.handle.Expire(authority, request)
@@ -174,15 +174,11 @@ func (c *claudeProcessControl) answer(ctx context.Context, authority processhost
 	case agentapproval.StateWaiting:
 		return nil
 	case agentapproval.StateAllowed:
-		return c.respond(ctx, authority, request, processhost.Response{Allow: true})
+		return c.handle.Respond(ctx, authority, request, processhost.Response{Allow: true})
 	case agentapproval.StateDenied:
-		return c.respond(ctx, authority, request, processhost.Response{Deny: claudePermissionDenyMessage})
+		return c.handle.Respond(ctx, authority, request, processhost.Response{Deny: claudePermissionDenyMessage})
 	}
 	return c.handle.Expire(authority, request)
-}
-
-func (c *claudeProcessControl) respond(ctx context.Context, authority processhost.Authority, request processhost.Request, response processhost.Response) error {
-	return settleResponse(request, func() (processhost.Snapshot, error) { return c.handle.Observe(c.binding) }, c.handle.Respond(ctx, authority, request, response))
 }
 
 // closeRecord reports a question whose record was not closed, or an approval
