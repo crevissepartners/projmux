@@ -395,7 +395,7 @@ func (s *claudeProcessService) check(ctx context.Context, request claudeProcessC
 		}
 	} else if err := s.checkHook(ctx, operation, binding, process.PID, request.Session); err != nil {
 		// Only these two judge the binding; anything else failed to judge it.
-		refused.Unjudged = !errors.Is(err, processhost.ErrStale) && !errors.Is(err, processhost.ErrClosed)
+		refused.Unjudged = processhost.Unjudged(err)
 		if !refused.Unjudged || !s.endsReservation(request, peer) {
 			return refused
 		}
@@ -700,9 +700,11 @@ func (s *claudeProcessService) input(ctx context.Context, request claudeProcessC
 		err = reserveErr
 		result.Joined = admission.Joined
 		result.Admitted = err == nil
+		result.Unjudged = processhost.Unjudged(err)
 		result.TurnActive = errors.Is(err, processhost.ErrClaudeTurnActive)
 	case "finish":
-		result.Admitted = s.handle.FinishClaudeMessage(ctx, authority, turn, request.Input.Written, request.Input.Uncertain) == nil
+		err := s.handle.FinishClaudeMessage(ctx, authority, turn, request.Input.Written, request.Input.Uncertain)
+		result.Admitted, result.Unjudged = err == nil, processhost.Unjudged(err)
 	}
 	return result
 }

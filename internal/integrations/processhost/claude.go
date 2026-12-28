@@ -559,6 +559,12 @@ func (p *Handle) providerTurnFrameLocked() {
 	}
 }
 
+// Unjudged reports a refusal that judged nothing: the ownership check failed for
+// another reason than what this package refuses by name.
+func Unjudged(err error) bool {
+	return err != nil && !errors.Is(err, ErrStale) && !errors.Is(err, ErrClosed) && !errors.Is(err, ErrBusy)
+}
+
 // ErrClaudeTurnActive proves reservation refused before any provider write.
 var ErrClaudeTurnActive = fmt.Errorf("claude turn active: %w", ErrBusy)
 
@@ -634,10 +640,13 @@ func (p *Handle) reserveClaudeMessage(ctx context.Context, a Authority, turn str
 // the same message can be brought again; a turn Claude has visibly opened stays admitted as a provider turn
 // until its actual result. Uncertain delivery expires visibly but keeps turn admission fenced
 // until an actual result or exit; expiry never infers provider completion.
+//
+// The reservation was admitted on a whole check. Ending it grants nothing, so an
+// ownership check that could not be made does not keep it.
 func (p *Handle) FinishClaudeMessage(ctx context.Context, a Authority, turn string, written, uncertain bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err := p.admitLocked(ctx, a); err != nil {
+	if err := p.admitLocked(ctx, a); err != nil && !Unjudged(err) {
 		return err
 	}
 	_, joinedReservation := p.joinedMessages[turn]

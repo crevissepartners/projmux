@@ -571,20 +571,17 @@ func TestClaudeReservationEndIsToldOnceMore(t *testing.T) {
 	}
 }
 
-// The owner ends a reservation of its registered helper without the Registry,
-// and admits none without it.
-func TestClaudeOwnerEndsAReservationWithoutTheRegistry(t *testing.T) {
+// The owner ends a reservation of its registered helper while the Registry that
+// it and its host share cannot be read, and admits none then.
+func TestClaudeOwnerWithoutItsRegistry(t *testing.T) {
 	f := newProcessClaudeFixture(t, processClaudeLeaseReadyProvider)
 	proof := f.proof(t, func() bool { return processClaudeLeaseHookWaitComplete(f.root) })
 	registration, err := lookupClaudeProcessRegistration(proof)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := &claudeProcessService{registryPath: filepath.Join(t.TempDir(), "metadata", "registry.json"), handle: f.handle, binding: f.binding,
-		ownedProcess: proof.Process, registration: registration}
-	if err := os.MkdirAll(service.registryPath, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	service := &claudeProcessService{registryPath: f.path, handle: f.handle, binding: f.binding,
+		ownedProcess: proof.Process, ownedHostProcess: proof.HostProcess, registration: registration}
 	snap := f.wait(t, func(s processhost.Snapshot) bool { return s.Turn == "" })
 	content := `{"kind":"projmux-coordination","messageRef":"message-owner"}`
 	turn := fmt.Sprintf("endpoint-%x", sha256.Sum256([]byte("message-owner")))
@@ -592,9 +589,17 @@ func TestClaudeOwnerEndsAReservationWithoutTheRegistry(t *testing.T) {
 	if _, err := f.handle.ReserveClaudePeerMessage(context.Background(), authority, turn, len(content)); err != nil {
 		t.Fatal(err)
 	}
+	registry, err := os.ReadFile(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.WriteFile(f.path, registry, 0o600) }()
 	ask := func(phase string, peer coremetadata.ProcessIdentity) claudeProcessCheckResult {
-		return service.input(context.Background(), claudeProcessCheck{Binding: f.binding, Session: registration.Authority.SessionID,
-			Input: &claudeProcessInput{Connection: snap.Connection, RegistrationGeneration: registration.Authority.RegistrationGeneration, Content: content, Phase: phase}}, peer, snap)
+		return service.check(context.Background(), claudeProcessCheck{Binding: f.binding, Session: registration.Authority.SessionID,
+			Input: &claudeProcessInput{Connection: snap.Connection, RegistrationGeneration: registration.Authority.RegistrationGeneration, Content: content, Phase: phase}}, peer, 0)
 	}
 	helper := registration.Authority.LeaseProcess
 	if got := ask("reserve-before-handoff", helper); got.Admitted || !got.Unjudged {
@@ -608,5 +613,48 @@ func TestClaudeOwnerEndsAReservationWithoutTheRegistry(t *testing.T) {
 	}
 	if after, _ := f.handle.Observe(f.binding); after.MessageReservation != "" || after.Turn != "" {
 		t.Fatalf("the reservation stayed: %+v", after)
+	}
+}
+
+type ownerCheckFaultKey struct{}
+
+// The host checks its ownership once more as it reserves. That check failing
+// alone is no refusal of the message.
+func TestClaudeReservationWhoseLastCheckFailed(t *testing.T) {
+	f := newProcessClaudeFixtureWithOwnerCheck(t, processClaudeLeaseReadyProvider, "", shortTempDomain(t), func(string) func(context.Context, processhost.Binding) error {
+		return func(ctx context.Context, _ processhost.Binding) error {
+			if checks, ok := ctx.Value(ownerCheckFaultKey{}).(*int); ok {
+				if *checks++; *checks == 2 {
+					return errors.New("the Registry could not be read")
+				}
+			}
+			return ctx.Err()
+		}
+	})
+	proof := f.proof(t, func() bool { return processClaudeLeaseHookWaitComplete(f.root) })
+	registration, err := lookupClaudeProcessRegistration(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := &claudeProcessService{registryPath: f.path, handle: f.handle, binding: f.binding,
+		ownedProcess: proof.Process, ownedHostProcess: proof.HostProcess, registration: registration}
+	snap := f.wait(t, func(s processhost.Snapshot) bool { return s.Turn == "" })
+	route, reason := processClaudeRouteResolver(f.path, proof)(mustLoadClaudeIdleOwn(t, f.path), f.binding.Agent)
+	if reason != "" {
+		t.Fatal(reason)
+	}
+	envelope := *dialogueForRoute("message-owner", route, time.Now().UTC()).BrokerEnvelope
+	envelope.Source = envelope.Target
+	if _, _, err := messagestore.NewStore(filepath.Dir(filepath.Dir(f.path))).PutAccepted(envelope, "claude-coordination"); err != nil {
+		t.Fatal(err)
+	}
+	request := claudeProcessCheck{Binding: f.binding, Session: registration.Authority.SessionID, Input: &claudeProcessInput{Connection: snap.Connection,
+		RegistrationGeneration: registration.Authority.RegistrationGeneration, Content: `{"kind":"projmux-coordination","messageRef":"message-owner"}`, Phase: "reserve-before-handoff"}}
+	checks := 0
+	if got := service.check(context.WithValue(context.Background(), ownerCheckFaultKey{}, &checks), request, registration.Authority.LeaseProcess, 0); checks != 2 || got.Admitted || !got.Unjudged {
+		t.Fatalf("after %d checks: %+v", checks, got)
+	}
+	if got := service.check(context.Background(), request, registration.Authority.LeaseProcess, 0); !got.Admitted || got.Unjudged {
+		t.Fatalf("again: %+v", got)
 	}
 }
