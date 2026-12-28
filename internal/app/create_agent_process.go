@@ -141,7 +141,7 @@ func (c *createCommand) startProcessAgent(ctx context.Context, request processAg
 	path := intmetadata.PathFor(stateDir)
 	result.registryPath = path
 	ctx, result.stopRecorder = newProcessOwnerStop(ctx, path, result.Binding)
-	if notice := plan.flags.projectLinks.project.notice(result.Created.name); notice != "" {
+	if notice := plan.flags.projectLinks.notice(result.Created.name); notice != "" {
 		result.Notices = append(result.Notices, notice)
 	}
 	executable, err := c.processCreateExecutable()
