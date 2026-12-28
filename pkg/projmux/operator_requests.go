@@ -32,10 +32,12 @@ const (
 	// cannot be read, locked or written before anything was sent.
 	CodeOperatorRequestStoreUnavailable Code = "operator-request-store-unavailable"
 	// CodeOperatorRequestRecordFailed is the error after the send ran when the
-	// request's result could not be recorded. The message may have been sent:
-	// read the result's Receipt, never queue the same message again on this
-	// code alone, and read an uncertain outcome with MessageStatus. The request
-	// stays delivering and is never claimed again.
+	// request's result could not be recorded. When the result's Receipt has a
+	// MessageRef, the message may have been sent: never queue the same message
+	// again on this code alone, and read an uncertain outcome with
+	// MessageStatus. Without one the send ended before it had a receipt, and
+	// there is no ref to read. The request stays delivering and is never
+	// claimed again.
 	CodeOperatorRequestRecordFailed Code = "operator-request-record-failed"
 )
 
