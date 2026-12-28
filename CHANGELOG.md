@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.20.0](https://github.com/crevissepartners/projmux/compare/v0.19.7...v0.20.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* **agent:** `--dialogue-reply-only`, `projmux agent message qualify` and the matching `pkg/projmux` fields, function and refusal codes are removed.
+
+### Features
+
+* **agent:** remove the reply-only Claude mode ([#1921](https://github.com/crevissepartners/projmux/issues/1921)) ([548d56b](https://github.com/crevissepartners/projmux/commit/548d56b1ce27626ae69c3a234dda59b63c30be6f))
+* **sdk:** relaunch by tmux socket name and read which Agent ran a command ([#1923](https://github.com/crevissepartners/projmux/issues/1923)) ([4480088](https://github.com/crevissepartners/projmux/commit/448008877c8f62a49a81e31a1e121e6feb87fcda))
+
+
+### Bug Fixes
+
+* **agent:** hold a Codex message whose route check decided nothing ([#1926](https://github.com/crevissepartners/projmux/issues/1926)) ([3759bc9](https://github.com/crevissepartners/projmux/commit/3759bc90c7deb3e138cd7ed501131d5a0a25da3d))
+* **agent:** keep a process agent running when its approval file is unreadable ([#1929](https://github.com/crevissepartners/projmux/issues/1929)) ([6d6e648](https://github.com/crevissepartners/projmux/commit/6d6e648506f1ad8cb2bb8dcad7839261e99f6e2d))
+* **agent:** keep a process agent running when its question file is unreadable ([#1925](https://github.com/crevissepartners/projmux/issues/1925)) ([05c546d](https://github.com/crevissepartners/projmux/commit/05c546ded2e9ce7a3f7e95d48a1b5d118069add4))
+* **agent:** keep a sender awake while its message is held ([#1928](https://github.com/crevissepartners/projmux/issues/1928)) ([23741c5](https://github.com/crevissepartners/projmux/commit/23741c52481fff13db1fa67db2a3a67a0085a392))
+* **agent:** let a detached owner name itself only after its launcher ended ([#1924](https://github.com/crevissepartners/projmux/issues/1924)) ([c947e58](https://github.com/crevissepartners/projmux/commit/c947e58f80f98a65c6c17290f1fc82c2f283aaf3))
+* **agent:** send why a detached owner ended after it named itself ([#1930](https://github.com/crevissepartners/projmux/issues/1930)) ([3e312d8](https://github.com/crevissepartners/projmux/commit/3e312d83af56ab75a40b64cc420d1b4a0f575d3c))
+* **diagnostics:** stop reporting healthy ends and windowless projects as errors ([#1927](https://github.com/crevissepartners/projmux/issues/1927)) ([4ec8115](https://github.com/crevissepartners/projmux/commit/4ec8115de2e60b5e9982efa7c42356bf2cdf3b16))
+* **sdk:** name only recovery commands the CLI accepts after a failed relaunch ([#1931](https://github.com/crevissepartners/projmux/issues/1931)) ([e8bbe40](https://github.com/crevissepartners/projmux/commit/e8bbe406b79278e136839425e44e8f95eb0b0bec))
+* **sdk:** name window-intent agents and recognize missing and damaged reads ([#1918](https://github.com/crevissepartners/projmux/issues/1918)) ([9d9e36d](https://github.com/crevissepartners/projmux/commit/9d9e36d7c474c7fa4c066ba8441b36515d7966d3))
+
 ## [0.19.7](https://github.com/crevissepartners/projmux/compare/v0.19.6...v0.19.7) (2026-12-28)
 
 
