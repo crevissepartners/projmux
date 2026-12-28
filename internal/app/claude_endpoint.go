@@ -865,7 +865,7 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 	if err != nil {
 		return diagnostics.ClaudeRegistrationDialogueBroker
 	}
-	dialogueBroker.resolveRoute = resolveRoute
+	dialogueBroker.resolveRoute, dialogueBroker.judgeRoute = resolveRoute, claudeHelperRouteJudge(bootstrap)
 	dialogueBroker.handoffRoute = idle.handoffRoute
 	var providerPoster claudeProviderPoster
 	if bootstrap.ProcessProof != nil {

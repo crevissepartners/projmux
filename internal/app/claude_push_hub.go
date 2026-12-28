@@ -100,8 +100,11 @@ func (h *claudeCoordinationHub) submitPush(envelope claudeCoordinationEnvelope, 
 	prove := func() bool { return broker.Current(*envelope.BrokerEnvelope) }
 	if journal != nil {
 		prove = func() bool {
-			err := journal.CurrentJournaled(*envelope.BrokerEnvelope)
-			unjudged = errors.Is(err, errClaudeRouteUnjudged)
+			// Past the handoff the message cannot be brought again, so the one
+			// more time is here.
+			routeUnjudged := func(err error) bool { return errors.Is(err, errClaudeRouteUnjudged) }
+			err := settleClaudeCheck(func() error { return journal.CurrentJournaled(*envelope.BrokerEnvelope) }, routeUnjudged)
+			unjudged = routeUnjudged(err)
 			return err == nil
 		}
 	}

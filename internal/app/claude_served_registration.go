@@ -117,16 +117,18 @@ const claudeStateRecheckWithin = 500 * time.Millisecond
 
 // settledState is state for a delivery: a check that judged nothing is made
 // once more, a proof is final.
-func (r *claudeServedRegistration) settledState() error { return settleClaudeState(r.state) }
+func (r *claudeServedRegistration) settledState() error {
+	return settleClaudeCheck(r.state, claudeUnjudged)
+}
 
-func settleClaudeState(state func() error) error {
+func settleClaudeCheck(check func() error, unjudged func(error) bool) error {
 	begun := time.Now()
-	err := state()
-	if !claudeUnjudged(err) || time.Since(begun) > claudeStateRecheckWithin {
+	err := check()
+	if !unjudged(err) || time.Since(begun) > claudeStateRecheckWithin {
 		return err
 	}
 	time.Sleep(claudeadapter.RecheckPause)
-	return state()
+	return check()
 }
 
 // idleRegistryRead returns the read of the helper's own idle check.

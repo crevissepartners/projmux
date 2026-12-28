@@ -810,3 +810,24 @@ func TestClaudeHelperHostServeEndsWhenClosed(t *testing.T) {
 		t.Fatal("the host loop outlived its listener")
 	}
 }
+
+// A host that cannot judge its registration for a moment does not make an
+// envelope's route another one.
+func TestClaudeHandoffRouteWhileTheHostIsUnjudged(t *testing.T) {
+	t.Parallel()
+	h := startUnknownHelper(t)
+	route, _ := h.route(t)
+	broker, err := newLiveClaudeDialogueBroker(h.registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broker.judgeRoute = claudeHelperRouteJudge(claudeEndpointBootstrap{RegistryPath: h.registryPath, ProcessProof: &h.host.proof})
+	envelope := *dialogueForRoute("message-host-unjudged", route, time.Now().UTC()).BrokerEnvelope
+	envelope.Source = envelope.Target
+	for _, unjudged := range []bool{false, true, false} {
+		h.host.change(func() { h.host.unjudged = unjudged })
+		if err := broker.CurrentJournaled(envelope); unjudged != errors.Is(err, errClaudeRouteUnjudged) || !unjudged && err != nil {
+			t.Fatalf("host unjudged=%v: %v", unjudged, err)
+		}
+	}
+}

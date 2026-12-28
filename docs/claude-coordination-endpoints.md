@@ -284,6 +284,10 @@ provider write. If the second try decides nothing either, the message is kept
 <messageRef>	held	target-unconfirmed	delivery resumes automatically when the target Agent answers; check projmux agent message status <messageRef>; do not resend
 ```
 
+After the durable handoff the helper itself repeats a route check that judged
+nothing. If the repeat judges nothing either, the message ends `failed` with the
+known zero-write reason.
+
 A push whose answer was lost after it was sent is not sent again. The helper is
 asked for that message's status once; if it does not know the end either, the
 outcome is unknown, as before.

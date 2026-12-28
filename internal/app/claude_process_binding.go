@@ -644,21 +644,25 @@ func (s *claudeProcessService) recordActivation(process coremetadata.ProcessIden
 
 // Input is a mutation, unlike a binding check. Only the currently registered
 // helper's kernel birth identity may enter it. A payload cannot claim that role.
-func (s *claudeProcessService) inputCurrent(request claudeProcessCheck, peer coremetadata.ProcessIdentity) bool {
+// It is not judged when the Registry could not be read.
+func (s *claudeProcessService) inputCurrent(request claudeProcessCheck, peer coremetadata.ProcessIdentity) (current, judged bool) {
 	reg, err := intmetadata.NewStore(s.registryPath).LoadDegradedReadOnlyReused()
 	if err != nil || !s.ownershipCurrent(reg, s.ownedProcess) {
 		// Input answers this as not admitted rather than refused.
 		s.forgetHookJudgment()
-		return false
+		return false, err == nil
 	}
 	registration := s.registration
-	return registration != nil && registration.Ready && registration.Authority.Process == s.ownedProcess && registration.Authority.SessionID == request.Session && registration.Authority.LeaseProcess == peer && registration.Authority.RegistrationGeneration == request.Input.RegistrationGeneration
-
+	return registration != nil && registration.Ready && registration.Authority.Process == s.ownedProcess && registration.Authority.SessionID == request.Session && registration.Authority.LeaseProcess == peer && registration.Authority.RegistrationGeneration == request.Input.RegistrationGeneration, true
 }
 
 func (s *claudeProcessService) input(ctx context.Context, request claudeProcessCheck, peer coremetadata.ProcessIdentity, snap processhost.Snapshot) claudeProcessCheckResult {
 	result := claudeProcessCheckResult{Process: s.ownedProcess, Binding: s.binding, Valid: true}
-	if request.Input.Connection != snap.Connection || !s.inputCurrent(request, peer) {
+	if request.Input.Connection != snap.Connection {
+		return result
+	}
+	if current, judged := s.inputCurrent(request, peer); !current {
+		result.Unjudged = !judged
 		return result
 	}
 	var content claudeProviderCoordinationContent
@@ -671,7 +675,11 @@ func (s *claudeProcessService) input(ctx context.Context, request claudeProcessC
 	case "reserve", "reserve-before-handoff":
 		store := messagestore.NewStore(filepath.Dir(filepath.Dir(s.registryPath)))
 		record, found, err := store.Get(content.MessageRef)
-		if err != nil || !found || (request.Input.Phase == "reserve-before-handoff" && record.HandoffObserved) || record.Delivery.State.Terminal() || !record.Envelope.Deadline.After(time.Now()) || record.Envelope.Target.AgentUID != s.binding.Agent || record.Envelope.Target.PaneUID != s.binding.Pane || record.Envelope.Target.ActivationGeneration != s.binding.Generation {
+		if err != nil {
+			result.Unjudged = true
+			return result
+		}
+		if !found || (request.Input.Phase == "reserve-before-handoff" && record.HandoffObserved) || record.Delivery.State.Terminal() || !record.Envelope.Deadline.After(time.Now()) || record.Envelope.Target.AgentUID != s.binding.Agent || record.Envelope.Target.PaneUID != s.binding.Pane || record.Envelope.Target.ActivationGeneration != s.binding.Generation {
 			return result
 		}
 		admission, reserveErr := s.handle.ReserveClaudePeerMessage(ctx, authority, turn, len(request.Input.Content))
@@ -892,6 +900,9 @@ func (p *processClaudeProviderPoster) exchange(content, phase string, outcome cl
 	if err != nil {
 		return claudeProcessCheckResult{}, err
 	}
+	if !result.Valid && result.Unjudged {
+		return result, processhost.ErrStale
+	}
 	if !result.Valid || result.Binding != p.proof.Binding || result.Process != p.proof.Process {
 		return claudeProcessCheckResult{}, processhost.ErrStale
 	}
@@ -923,7 +934,9 @@ func (p *processClaudeProviderPoster) reserve(content string, fence func() bool,
 		return claudeProviderPostOutcome{Reason: claudeHoldReasonTurnActive}, err
 	}
 	if err != nil || !admission.Admitted {
-		refused.Refused = diagnostics.ClaudeHandoffStageReservationRefused
+		// A host that says it judged nothing reserved nothing. One that did not
+		// answer says neither.
+		refused.Refused, refused.Unjudged = diagnostics.ClaudeHandoffStageReservationRefused, admission.Unjudged
 		return refused, processhost.ErrBusy
 	}
 	return claudeProviderPostOutcome{Joined: admission.Joined}, nil
@@ -1093,44 +1106,61 @@ func processClaudeHostSocket(registryPath, pane, generation string) string {
 // discoverProcessClaudeProof only reads a host the Registry's exact provider
 // process proves is its grandparent. A payload cannot select another host.
 func discoverProcessClaudeProof(registryPath string, reg coremetadata.Registry, agentUID string) (claudeProcessProof, bool) {
+	proof, err := judgeProcessClaudeProof(registryPath, reg, agentUID)
+	return proof, err == nil
+}
+
+// judgeProcessClaudeProof is discoverProcessClaudeProof with its reason: a
+// failure without evidence judged nothing.
+func judgeProcessClaudeProof(registryPath string, reg coremetadata.Registry, agentUID string) (claudeProcessProof, error) {
+	refused := func(err error) (claudeProcessProof, error) { return claudeProcessProof{}, err }
+	unrecorded := claudeRegistrationGone(diagnostics.ClaudeRegistrationEvidenceRegistryRoute)
 	agent, ok := reg.Agent(agentUID)
 	if !ok {
-		return claudeProcessProof{}, false
+		return refused(unrecorded)
 	}
 	pane, ok := reg.Pane(agent.Status.PaneRef)
 	if !ok || pane.Spec.Runtime.EffectiveKind() != coremetadata.RuntimeProcess {
-		return claudeProcessProof{}, false
+		return refused(unrecorded)
 	}
 	activation := pane.Status.Activation.Process
 	if activation == nil || pane.Status.ProcessSession == nil {
-		return claudeProcessProof{}, false
+		return refused(unrecorded)
 	}
 	binding := activation.Binding
 	current, provider, valid := reg.CurrentProcessActivation(binding)
 	if !valid || provider != "claude" {
-		return claudeProcessProof{}, false
+		return refused(unrecorded)
+	}
+	if err := checkClaudeRegisteredProcess(current.Child, diagnostics.ClaudeRegistrationEvidenceProviderProcess); err != nil {
+		return refused(err)
 	}
 	process, supervisor, err := localipc.Process(current.Child.PID)
-	if err != nil || process != current.Child {
-		return claudeProcessProof{}, false
+	if err != nil {
+		return refused(err)
 	}
 	_, hostPID, err := localipc.Process(supervisor)
 	if err != nil {
-		return claudeProcessProof{}, false
+		return refused(err)
+	}
+	if err := checkClaudeRegisteredProcess(current.HostProcess, diagnostics.ClaudeRegistrationEvidenceHostProcess); err != nil {
+		return refused(err)
 	}
 	hostProcess, _, err := localipc.Process(hostPID)
-	if err != nil || hostProcess != current.HostProcess {
-		return claudeProcessProof{}, false
+	if err != nil {
+		return refused(err)
+	}
+	if process != current.Child || hostProcess != current.HostProcess {
+		return refused(claudeRegistrationGone(diagnostics.ClaudeRegistrationEvidenceHostProcess))
 	}
 	socket := processClaudeHostSocket(registryPath, pane.Metadata.UID, binding.Generation)
 	identity, err := localipc.InspectOwnedSocket(socket)
-	if err != nil {
-		return claudeProcessProof{}, false
+	if err := checkClaudeRegisteredSocket(socket, true, err, diagnostics.ClaudeRegistrationEvidenceHostSocket); err != nil {
+		return refused(err)
 	}
 	proof := claudeProcessProof{Binding: processSchemaBinding(binding), Process: process, Session: pane.Status.ProcessSession.SessionID, Socket: socket, HostProcess: hostProcess, HostSocket: identity}
 	_, err = lookupClaudeProcessRegistration(proof)
-	return proof, err == nil
-
+	return proof, err
 }
 
 func lookupClaudeProcessRegistration(proof claudeProcessProof) (*coremetadata.ClaudeRegistration, error) {
@@ -1159,8 +1189,7 @@ func processClaudeRouteJudge(registryPath string, proof claudeProcessProof) func
 	return func(reg coremetadata.Registry, agentUID string) (coremetadata.AgentRouteRef, string, error) {
 		current := proof
 		if agentUID != proof.Binding.Agent {
-			route, reason := resolveClaudePeerRoute(registryPath, reg, agentUID)
-			return route, reason, nil
+			return judgeClaudePeerRoute(registryPath, reg, agentUID)
 		}
 		registration, err := lookupClaudeProcessRegistration(current)
 		if err != nil {

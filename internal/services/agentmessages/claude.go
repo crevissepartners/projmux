@@ -146,9 +146,14 @@ func (a ClaudeAdapter) submit(ctx context.Context, registryPath string, route co
 		}
 		// The helper has the message and may only be late. It knows how the
 		// message ended, so it is asked; the message itself is not sent again.
-		if ended, statusErr := a.Status(ctx, registryPath, route, envelope.MessageRef); statusErr == nil &&
-			ended.State.Terminal() && ended.State != agentdelivery.StateStale {
-			return ended, nil
+		// Only its record of this very message says that: a refusal of the
+		// question itself names no message.
+		if response, statusErr := a.askStatus(ctx, registryPath, route, target, envelope.MessageRef); statusErr == nil &&
+			response.Delivery.MessageRef == envelope.MessageRef {
+			if ended, valid := ClaudeResponseDelivery(envelope.MessageRef, response); valid &&
+				ended.State.Terminal() && ended.State != agentdelivery.StateStale {
+				return ended, nil
+			}
 		}
 		return ambiguousClaudeDelivery(envelope.MessageRef), nil
 	}
@@ -158,7 +163,7 @@ func (a ClaudeAdapter) submit(ctx context.Context, registryPath string, route co
 	}
 	// Only a refusal that names no write can be brought again.
 	delivery.Unjudged = response.Unjudged && !delivery.Ambiguous &&
-		(delivery.State == agentdelivery.StateStale || delivery.State == agentdelivery.StateFailed)
+		(delivery.State == agentdelivery.StateStale || delivery.State == agentdelivery.StateFailed || delivery.State == agentdelivery.StateRefused)
 	return delivery, nil
 }
 
@@ -167,22 +172,32 @@ func (a ClaudeAdapter) Status(ctx context.Context, registryPath string, route co
 	if !ok {
 		return agentdelivery.Delivery{}, errors.New("claude target authority is unavailable")
 	}
-	callCtx, cancel := context.WithTimeout(ctx, localipc.Deadline)
-	defer cancel()
-	response, err := requestClaudeCoordination(callCtx, registryPath, route, claudeCoordinationRequest{
-		Version: claudeCoordinationVersion, Operation: "status", Target: target, MessageRef: messageRef,
-	})
-	if err != nil && claudeadapter.CoordinationCallOutcome(callCtx, err) != claudeadapter.ProbeUnanswered {
+	response, err := a.askStatus(ctx, registryPath, route, target, messageRef)
+	if err != nil {
 		return agentdelivery.Delivery{}, err
-	}
-	if err != nil || response.Unjudged {
-		return agentdelivery.Delivery{}, ProbeUnansweredError{Probe: "coordination status"}
 	}
 	delivery, valid := ClaudeResponseDelivery(messageRef, response)
 	if !valid {
 		return agentdelivery.Delivery{}, errors.New("claude coordination response is invalid")
 	}
 	return delivery, nil
+}
+
+// askStatus asks the helper once. An answer that decided nothing is an
+// unanswered probe.
+func (ClaudeAdapter) askStatus(ctx context.Context, registryPath string, route coremetadata.AgentRouteRef, target claudeCoordinationTarget, messageRef string) (ClaudeResponse, error) {
+	callCtx, cancel := context.WithTimeout(ctx, localipc.Deadline)
+	defer cancel()
+	response, err := requestClaudeCoordination(callCtx, registryPath, route, claudeCoordinationRequest{
+		Version: claudeCoordinationVersion, Operation: "status", Target: target, MessageRef: messageRef,
+	})
+	if err != nil && claudeadapter.CoordinationCallOutcome(callCtx, err) != claudeadapter.ProbeUnanswered {
+		return ClaudeResponse{}, err
+	}
+	if err != nil || response.Unjudged {
+		return ClaudeResponse{}, ProbeUnansweredError{Probe: "coordination status"}
+	}
+	return response, nil
 }
 
 func ClaudeResponseDelivery(messageRef string, response ClaudeResponse) (agentdelivery.Delivery, bool) {

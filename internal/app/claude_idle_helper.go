@@ -258,7 +258,8 @@ func newClaudeIdleStart(served *claudeServedRegistration) ([]byte, error) {
 		start.Direct = append(start.Direct, claudeIdleDirect{Request: string(asked), Parent: ask.parent, Answer: string(answer)})
 	}
 	for operation, response := range map[string]claudeCoordinationResponse{
-		"":               {Kind: "refused"},
+		// No worker looked at the request.
+		"":               {Kind: "refused", Unjudged: true},
 		"explicit-reply": {Kind: "reply-refused", Reason: "broker-reply-store-unavailable"},
 	} {
 		response.Version = claudeCoordinationVersion

@@ -509,6 +509,10 @@ func (p *Handle) beginTurnLocked(turn, origin string) {
 // written; whether the CLI folded them in or queued them is unproven, so they
 // carry to the next provider-opened turn.
 func (p *Handle) endTurnLocked() {
+	if p.unwrittenTurn != "" {
+		p.forgetUnwrittenTurnLocked(p.unwrittenTurn)
+		p.unwrittenTurn = ""
+	}
 	p.carriedJoined = p.joined
 	p.turn, p.turnOrigin, p.turnOpen = "", "", false
 	p.idle.touch(true) // the end of a turn, not of a quiet time
@@ -582,6 +586,11 @@ func (p *Handle) reserveClaudeMessage(ctx context.Context, a Authority, turn str
 	}
 	if p.firstInputWriting {
 		return TurnAdmission{}, ErrBusy
+	}
+	if turn != "" && turn == p.unwrittenTurn {
+		// The turn that Claude opened under this message's operation is its
+		// own. The message was not written, and may come again once it ends.
+		return TurnAdmission{}, ErrClaudeTurnActive
 	}
 	_, reserved := p.joinedMessages[turn]
 	if p.adapter != nil || turn == "" || len(turn) > 256 || p.usedTurns[turn] || reserved {
@@ -689,6 +698,7 @@ func (p *Handle) FinishClaudeMessage(ctx context.Context, a Authority, turn stri
 				// it is Claude's own. Keep it, with its joined inputs, pending
 				// controls and interrupt, until its actual result.
 				p.turnOrigin = TurnOriginProvider
+				p.unwrittenTurn = turn
 				raw, _ := json.Marshal(map[string]any{"attribution": "provider", "refusedMessage": turn})
 				p.emitLocked("provider-turn-started", raw, nil)
 			} else {

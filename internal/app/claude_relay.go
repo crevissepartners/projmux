@@ -197,7 +197,7 @@ func (w *claudeRelayWorker) build(handoff claudeRelayHandoff, handoffRoute func(
 		leasePath: handoff.LeasePath, leaseIdentity: handoff.LeaseIdentity,
 		coordinationPath: handoff.CoordinationPath, coordinationIdentity: handoff.CoordinationIdentity,
 		providerIdentity: handoff.ProviderIdentity, resolveRoute: processClaudeRouteResolver(bootstrap.RegistryPath, *bootstrap.ProcessProof)}
-	broker.resolveRoute = w.served.resolveRoute
+	broker.resolveRoute, broker.judgeRoute = w.served.resolveRoute, claudeHelperRouteJudge(bootstrap)
 	broker.handoffRoute = handoffRoute
 	if err := w.start(); err != nil {
 		if claudeRegistrationEvidence(err) == "" {

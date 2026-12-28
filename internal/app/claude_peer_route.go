@@ -7,6 +7,25 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 )
 
+// claudeRouteJudge resolves an Agent's route. A refusal that comes with an error
+// without evidence judged nothing.
+type claudeRouteJudge func(coremetadata.Registry, string) (coremetadata.AgentRouteRef, string, error)
+
+// claudeHelperRouteJudge judges for a helper the routes that its resolver
+// resolves.
+func claudeHelperRouteJudge(bootstrap claudeEndpointBootstrap) claudeRouteJudge {
+	if proof := bootstrap.ProcessProof; proof != nil {
+		return processClaudeRouteJudge(bootstrap.RegistryPath, *proof)
+	}
+	return func(reg coremetadata.Registry, agentUID string) (coremetadata.AgentRouteRef, string, error) {
+		if agentUID == bootstrap.AgentUID {
+			route, reason := coremetadata.ResolveAgentRoute(reg, agentUID)
+			return route, reason, nil
+		}
+		return judgeClaudePeerRoute(bootstrap.RegistryPath, reg, agentUID)
+	}
+}
+
 // tmuxClaudeRouteResolver is a tmux Claude helper's resolver. Its own Agent is
 // proved by its tmux registration alone; a peer may be process-hosted and
 // shares the process helper's resolver.
@@ -26,29 +45,34 @@ func tmuxClaudeRouteResolver(registryPath, self string) func(coremetadata.Regist
 // registration for Claude, the host validate for Codex. The Registry alone
 // selects the Agent; no envelope or payload value chooses the authority.
 func resolveClaudePeerRoute(registryPath string, reg coremetadata.Registry, agentUID string) (coremetadata.AgentRouteRef, string) {
+	route, reason, _ := judgeClaudePeerRoute(registryPath, reg, agentUID)
+	return route, reason
+}
+
+func judgeClaudePeerRoute(registryPath string, reg coremetadata.Registry, agentUID string) (coremetadata.AgentRouteRef, string, error) {
 	route, reason := coremetadata.ResolveAgentRoute(reg, agentUID)
 	if reason == "" {
-		return route, reason
+		return route, reason, nil
 	}
 	agent, found := reg.Agent(agentUID)
 	if !found || !processAgentAnswers(reg, *agent) {
-		return route, reason
+		return route, reason, nil
 	}
 	switch agent.Spec.Provider {
 	case aiModeClaude:
-		proof, ok := discoverProcessClaudeProof(registryPath, reg, agentUID)
-		if !ok || proof.Binding.Agent != agentUID {
-			return coremetadata.AgentRouteRef{}, "process Claude authority is unavailable"
+		proof, err := judgeProcessClaudeProof(registryPath, reg, agentUID)
+		if err != nil || proof.Binding.Agent != agentUID {
+			return coremetadata.AgentRouteRef{}, "process Claude authority is unavailable", err
 		}
-		return processClaudeRouteResolver(registryPath, proof)(reg, agentUID)
+		return processClaudeRouteJudge(registryPath, proof)(reg, agentUID)
 	case aiModeCodex:
 		ctx, cancel := context.WithTimeout(context.Background(), localipc.Deadline)
 		defer cancel()
 		route, err := resolveLiveProcessCodexRoute(ctx, registryPath, reg, agentUID)
 		if err != nil {
-			return coremetadata.AgentRouteRef{}, "process Codex authority is unavailable"
+			return coremetadata.AgentRouteRef{}, "process Codex authority is unavailable", nil
 		}
-		return route, ""
+		return route, "", nil
 	}
-	return route, reason
+	return route, reason, nil
 }

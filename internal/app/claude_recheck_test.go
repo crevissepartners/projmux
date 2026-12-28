@@ -120,6 +120,8 @@ func startScriptedHelper(t *testing.T, script map[string][]string) *scriptedHelp
 			response.Kind = "stale"
 		case step == scriptUnjudged && request.Operation == "submit":
 			response.Kind, response.Delivery, response.Unjudged = "failed", failed, true
+		case step == "denied":
+			response.Kind = "refused"
 		case step == scriptUnjudged:
 			response.Kind, response.Unjudged = "stale", true
 		case step == "refused":
@@ -186,10 +188,12 @@ func TestClaudeSubmitToAHelperThatDecidesNothing(t *testing.T) {
 		{"unjudged then delivered", []string{scriptUnjudged, scriptOK}, nil, agentdelivery.StateDelivered, "provider-pipe-full-frame", false, 2, 0},
 		{"unjudged twice", []string{scriptUnjudged}, nil, agentdelivery.StateHeld, agentmessages.HoldReasonUnconfirmed, false, 2, 0},
 		{"unjudged then changed", []string{scriptUnjudged, scriptStale}, nil, agentdelivery.StateStale, "target-activation-stale", false, 2, 0},
+		{"denied", []string{"denied", scriptOK}, nil, agentdelivery.StateRefused, "provider-refused", false, 1, 0},
 		{"changed", []string{scriptStale, scriptOK}, nil, agentdelivery.StateStale, "target-activation-stale", false, 1, 0},
 		{"refused", []string{"refused", scriptOK}, nil, agentdelivery.StateFailed, "provider-prewrite-refused", false, 1, 0},
 		{"late answer, delivered", []string{scriptSilent}, nil, agentdelivery.StateDelivered, "provider-pipe-full-frame", false, 1, 1},
 		{"late answer, unknown", []string{scriptSilent}, []string{"unknown"}, agentdelivery.StateFailed, "provider-handoff-outcome-unknown", true, 1, 1},
+		{"lost answer, status denied", []string{scriptClose}, []string{"denied"}, agentdelivery.StateFailed, "provider-handoff-outcome-unknown", true, 1, 1},
 		{"lost answer, unjudged", []string{scriptClose}, []string{scriptUnjudged}, agentdelivery.StateFailed, "provider-handoff-outcome-unknown", true, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -236,7 +240,7 @@ func TestClaudeDeliveryStateIsCheckedOnceMore(t *testing.T) {
 		{"gone", []error{gone, nil}, gone, 1},
 	} {
 		checks := 0
-		got := settleClaudeState(func() error { checks++; return tc.answers[checks-1] })
+		got := settleClaudeCheck(func() error { checks++; return tc.answers[checks-1] }, claudeUnjudged)
 		if !errors.Is(got, tc.want) || checks != tc.checks {
 			t.Errorf("%s: %v after %d checks", tc.name, got, checks)
 		}
@@ -448,5 +452,65 @@ func TestAgentMessageStatusEndsNothingWithoutProof(t *testing.T) {
 				t.Fatalf("record = %+v, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// A host that answers an input without judging it reserved nothing; one that did
+// not answer says neither.
+func TestClaudeReservationTheHostDidNotJudge(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name     string
+		answer   claudeProcessCheckResult
+		err      error
+		unjudged bool
+	}{
+		{"not judged before the input", claudeProcessCheckResult{Unjudged: true}, nil, true},
+		{"input not judged", claudeProcessCheckResult{Valid: true, Unjudged: true}, nil, true},
+		{"not admitted", claudeProcessCheckResult{Valid: true}, nil, false},
+		{"no answer", claudeProcessCheckResult{}, localipc.ErrFrameReadDeadline, false},
+	} {
+		hub := qualifiedPushHub(now)
+		setFrameBudgetReplyExecutable(hub)
+		native, broker := &qualificationPosterRecorder{}, &journalingClaudeDialogueBroker{}
+		poster := &processClaudeProviderPoster{native: native, state: func() error { return nil },
+			ask: func(claudeProcessProof, claudeProcessCheck) (claudeProcessCheckResult, error) {
+				return tc.answer, tc.err
+			}}
+		got := hub.submitPush(dialogueEnvelope("message-host", now.Add(time.Minute)), broker, poster)
+		if got.State != agentdelivery.StateFailed || got.Unjudged != tc.unjudged || native.calls != 0 || broker.handoffs != 0 {
+			t.Errorf("%s: %+v writes=%d handoffs=%d", tc.name, got, native.calls, broker.handoffs)
+		}
+	}
+}
+
+// unjudgedFenceBroker cannot judge the route the first unjudged times.
+type unjudgedFenceBroker struct {
+	journalingClaudeDialogueBroker
+	unjudged int
+}
+
+func (b *unjudgedFenceBroker) CurrentJournaled(coremessage.Envelope) error {
+	b.journaled++
+	if b.journaled <= b.unjudged {
+		return errClaudeRouteUnjudged
+	}
+	return nil
+}
+
+// Past the durable handoff the sender cannot bring the message again, so the
+// fence itself asks once more.
+func TestClaudeFenceAfterTheHandoffIsAskedOnceMore(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	for _, tc := range []struct{ unjudged, writes int }{{1, 1}, {2, 0}} {
+		hub := qualifiedPushHub(now)
+		poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+		broker := &unjudgedFenceBroker{unjudged: tc.unjudged}
+		got := hub.submitPush(dialogueEnvelope("message-fence", now.Add(time.Minute)), broker, poster)
+		if delivered := got.State == agentdelivery.StateDelivered; delivered != (tc.writes == 1) || poster.calls != tc.writes || broker.handoffs != 1 || broker.journaled != 2 || got.Ambiguous {
+			t.Errorf("unjudged %d times: %+v writes=%d fences=%d", tc.unjudged, got, poster.calls, broker.journaled)
+		}
 	}
 }

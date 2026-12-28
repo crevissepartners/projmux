@@ -160,37 +160,40 @@ type Handle struct {
 	interrupt              string
 	interruptAck           bool
 	usedTurns              map[string]bool
-	usedTurnOrder          []string
-	compaction             *Compaction
-	compactionItem         string // Provider identities of compaction.
-	compactionTurn         string
-	asyncQuestions         []AsyncQuestion
-	asyncQuestionTimer     *time.Timer
-	asyncTimerGeneration   uint64
-	requests               map[string]Request
-	usedRequests           map[string]bool
-	seq                    uint64
-	droppedThrough         uint64
-	events                 []Event
-	critical               []Event
-	diagnostics            []byte
-	failure                string
-	exit                   *Exit
-	pid                    int
-	supervisorPID          int
-	stdin                  *os.File
-	lifetime               *os.File
-	ready                  chan struct{}
-	done                   chan struct{}
-	statusDone             chan struct{}
-	spawnErr               error
-	providerStartRejected  bool
-	beforeSupervisor       bool
-	completionSucceeded    bool
-	stopOnce               sync.Once
-	ownerStopped           bool
-	adapter                providerAdapter
-	completionContext      context.Context
+	// unwrittenTurn is the current turn's operation when that operation was a
+	// peer message proven unwritten and Claude kept the turn as its own.
+	unwrittenTurn         string
+	usedTurnOrder         []string
+	compaction            *Compaction
+	compactionItem        string // Provider identities of compaction.
+	compactionTurn        string
+	asyncQuestions        []AsyncQuestion
+	asyncQuestionTimer    *time.Timer
+	asyncTimerGeneration  uint64
+	requests              map[string]Request
+	usedRequests          map[string]bool
+	seq                   uint64
+	droppedThrough        uint64
+	events                []Event
+	critical              []Event
+	diagnostics           []byte
+	failure               string
+	exit                  *Exit
+	pid                   int
+	supervisorPID         int
+	stdin                 *os.File
+	lifetime              *os.File
+	ready                 chan struct{}
+	done                  chan struct{}
+	statusDone            chan struct{}
+	spawnErr              error
+	providerStartRejected bool
+	beforeSupervisor      bool
+	completionSucceeded   bool
+	stopOnce              sync.Once
+	ownerStopped          bool
+	adapter               providerAdapter
+	completionContext     context.Context
 
 	messageReservationTimer *time.Timer
 	idle                    claudeIdle

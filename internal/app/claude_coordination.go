@@ -221,6 +221,9 @@ type liveClaudeDialogueBroker struct {
 	store        *messagestore.Store
 	pushStore    *messagestore.Store
 	resolveRoute func(coremetadata.Registry, string) (coremetadata.AgentRouteRef, string)
+	// judgeRoute, when set, resolves in resolveRoute's place for a push, and
+	// tells a refusal that judged the route from one that could not.
+	judgeRoute claudeRouteJudge
 	// handoffRoute, when set, journals which envelope end MarkHandoff, or a
 	// process target's proof before its reservation, could not prove. The
 	// receipt reason stays the known zero-write reason of that step.
@@ -298,12 +301,21 @@ func (b *liveClaudeDialogueBroker) current(envelope coremessage.Envelope) (corem
 		if resolve == nil {
 			resolve = coremetadata.ResolveAgentRoute
 		}
-		route, reason := resolve(registry, expected.AgentUID)
+		judge := b.judgeRoute
+		if judge == nil {
+			judge = func(reg coremetadata.Registry, agentUID string) (coremetadata.AgentRouteRef, string, error) {
+				route, reason := resolve(reg, agentUID)
+				return route, reason, nil
+			}
+		}
+		route, reason, failed := judge(registry, expected.AgentUID)
 		if reason != "" && i == len(routes)-1 && !envelope.Operator() && envelope.ReplyTo != "" && deferredReplyTargetCurrent(b.registryPath, registry, expected) {
 			continue
 		}
 		if reason != "" {
-			return registry, unproven(i, diagnostics.ClaudeHandoffStageRouteUnresolved), false
+			end := unproven(i, diagnostics.ClaudeHandoffStageRouteUnresolved)
+			end.unjudged = claudeUnjudged(failed)
+			return registry, end, false
 		}
 		if !messageRouteAccepts(route, expected) {
 			return registry, unproven(i, diagnostics.ClaudeHandoffStageRouteFenceMismatch), false
@@ -321,9 +333,10 @@ func (b *liveClaudeDialogueBroker) current(envelope coremessage.Envelope) (corem
 				{authority.Process, diagnostics.ClaudeHandoffStageProviderProcessMismatch},
 				{authority.LeaseProcess, diagnostics.ClaudeHandoffStageLeaseHelperProcessMismatch},
 			} {
-				actual, _, err := localipc.Process(process.identity.PID)
-				if err != nil || actual != process.identity {
-					return registry, unproven(i, process.stage), false
+				if err := checkClaudeRegisteredProcess(process.identity, diagnostics.ClaudeRegistrationEvidenceProviderProcess); err != nil {
+					end := unproven(i, process.stage)
+					end.unjudged = claudeUnjudged(err)
+					return registry, end, false
 				}
 			}
 			// Avoid probing this helper recursively. Its poster owns the target
