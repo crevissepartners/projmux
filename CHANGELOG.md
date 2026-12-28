@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.19.7](https://github.com/crevissepartners/projmux/compare/v0.19.6...v0.19.7) (2026-12-28)
+
+
+### Features
+
+* **agent:** detach agent relaunch by default when the default host is process ([#1916](https://github.com/crevissepartners/projmux/issues/1916)) ([a4e4852](https://github.com/crevissepartners/projmux/commit/a4e485289820042a2eeeba5a49c29059d741dc56))
+* **profile:** create a Default Agent profile on a first install ([#1915](https://github.com/crevissepartners/projmux/issues/1915)) ([1ff1bcc](https://github.com/crevissepartners/projmux/commit/1ff1bcc6fca94e946db698fcc05eca8532af7b4d))
+
+
+### Bug Fixes
+
+* **agent:** ask a late Claude helper once more instead of ending the message ([#1914](https://github.com/crevissepartners/projmux/issues/1914)) ([70c71f8](https://github.com/crevissepartners/projmux/commit/70c71f803b87d469979978c843d425e04cca243b))
+* **agent:** report a healthy process Claude as available in agent capabilities ([#1911](https://github.com/crevissepartners/projmux/issues/1911)) ([bf4f422](https://github.com/crevissepartners/projmux/commit/bf4f422136ad949f9bf5b20a45ff5691a62c6e4e))
+* **agent:** stop, delete and unregister agents whose guard process is gone or still running ([#1913](https://github.com/crevissepartners/projmux/issues/1913)) ([37d1e1a](https://github.com/crevissepartners/projmux/commit/37d1e1aa075c00277d45fab608e20774c97ca338))
+
 ## [0.19.6](https://github.com/crevissepartners/projmux/compare/v0.19.5...v0.19.6) (2026-12-27)
 
 
