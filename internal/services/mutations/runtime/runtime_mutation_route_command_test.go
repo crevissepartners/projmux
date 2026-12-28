@@ -24,3 +24,17 @@ func TestMissingMarkerRecoveryQuotesTheSocketName(t *testing.T) {
 		}
 	}
 }
+
+func TestUnregisteredProjectRefusalQuotesTheRoot(t *testing.T) {
+	t.Parallel()
+
+	for root, want := range map[string]string{
+		"/srv/alpha":         "`projmux create project --root /srv/alpha`",
+		"/srv/my work/alpha": "`projmux create project --root '/srv/my work/alpha'`",
+	} {
+		create := &CreateExecution{Reconciler: &RegistryReconciler{DiscoverRoots: func() ([]string, error) { return []string{root}, nil }}}
+		if err := create.UnregisteredProjectRefusal("alpha", nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("root %q: %v, want %s", root, err, want)
+		}
+	}
+}

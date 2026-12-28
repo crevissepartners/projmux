@@ -17,6 +17,20 @@ func TestCommandWordLeavesPlainValuesAlone(t *testing.T) {
 	}
 }
 
+// Some of these read back bare in the shells the next test runs, so their
+// spelling is pinned here.
+func TestCommandWordQuotesWhatAShellMayChange(t *testing.T) {
+	t.Parallel()
+
+	for value, want := range map[string]string{
+		"": "''", "=ls": "'=ls'", "a^b": "'a^b'", "a\rb": "'a\rb'", "a\x1bb": "'a\x1bb'", "a b": "'a b'", "it's": `'it'\''s'`,
+	} {
+		if got := CommandWord(value); got != want {
+			t.Errorf("CommandWord(%q) = %q, want %q", value, got, want)
+		}
+	}
+}
+
 // A shell must hand each printed word back as the value it was made from. The
 // shells run without startup files, zsh once more with the option that makes
 // `^` a pattern.
