@@ -1745,9 +1745,9 @@ anything changes. The one exception is the app socket's name for an Agent with
 no Pane to stop, which starts the app server as a request with no socket at all
 does. The name is resolved below the `TMUX_TMPDIR` of the process at call time;
 when the source or destination is a process host, below the one `NewClient`
-captured, where the detached owner also starts a missing app server. No CLI
-command resumes an Agent on a named server other than the app's, so a failed Stop
-or resume on one leaves `Recovery` empty, and `Notices` names the server and the
+captured, where the detached owner also starts a missing app server. A CLI
+resume picks the server it runs in, so a failed Stop or resume of a request with
+a `SocketName` leaves `Recovery` empty, and `Notices` names the server and the
 SDK retry.
 `DryRun` asks no server. Process Agents and public CLI host moves are supported as described below. Configure explicit Home, Config, State and socket paths,
 and an absolute `Options.ProjmuxExecutable` from the same build.

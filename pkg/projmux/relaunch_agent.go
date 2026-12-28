@@ -261,9 +261,6 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 			}
 			out.Outcome = "stop-failed"
 			out.Recovery = strings.Replace(relaunchRecovery(q, target.Metadata.UID, p.Resume, false), "agent resume", "agent relaunch", 1)
-			if flag := " --socket " + runtime.ShellQuote(q.SocketName); q.SocketName != "" && !strings.HasSuffix(out.Recovery, flag) {
-				out.Recovery += flag
-			}
 			if retry := relaunchNamedSocketRetry(q, target.Metadata.UID, socket, false); retry != "" {
 				out.Recovery = ""
 				out.Notices = append(out.Notices, retry)
@@ -359,18 +356,21 @@ func relaunchNamedSocket(ctx context.Context, runner runtime.TmuxCommandRunner, 
 }
 
 // relaunchNamedSocketRetry is what replaces the recovery command of a relaunch
-// that named a socket, or empty when a command does recover it. The CLI resumes
-// on the server it runs in, else the app server, so no command starts the Agent
-// on another named server.
+// that named a socket, or empty for one that did not. The CLI resumes on the
+// server it runs in, else the app server, so no command is sure to start the
+// Agent on a named server, the app's included.
 func relaunchNamedSocketRetry(q core.RelaunchAgentRequest, uid, socket string, plain bool) string {
-	if q.SocketName == "" || q.SocketName == runtime.DefaultAppSocket {
+	if q.SocketName == "" {
 		return ""
 	}
 	settings := "the same settings"
 	if plain {
 		settings = "no settings change"
 	}
-	return fmt.Sprintf("No CLI command resumes Agent uid:%s on tmux socket %q (%s); call RelaunchAgent again with that SocketName and %s.", uid, q.SocketName, socket, settings)
+	if socket == "" {
+		socket = "no server was running"
+	}
+	return fmt.Sprintf("No CLI command is sure to resume Agent uid:%s on tmux socket %q (%s); call RelaunchAgent again with that SocketName and %s.", uid, q.SocketName, socket, settings)
 }
 
 func relaunchRefusal(err error) error {
@@ -502,10 +502,6 @@ func relaunchRecovery(q core.RelaunchAgentRequest, uid string, p runtime.AgentRe
 		if q.Effort != "" {
 			command += " --effort " + runtime.ShellQuote(q.Effort)
 		}
-	}
-	// Only `agent relaunch` takes --socket.
-	if q.SocketName != "" && strings.HasPrefix(command, "projmux agent relaunch ") {
-		command += " --socket " + runtime.ShellQuote(q.SocketName)
 	}
 	if q.SocketPath != "" {
 		command += " --socket-path " + runtime.ShellQuote(q.SocketPath)

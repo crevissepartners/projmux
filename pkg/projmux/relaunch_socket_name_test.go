@@ -194,26 +194,30 @@ func TestRelaunchBySocketNameRefusals(t *testing.T) {
 // A resume that fails on a named server says how to retry there: a CLI resume
 // would start the Agent on another server.
 func TestRelaunchBySocketNameFailedResumeNamesTheServer(t *testing.T) {
-	c, uid, servers := socketNameFixture(t, "alpha", "beta")
-	ctx := context.Background()
-	if _, err := c.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: "uid:" + uid, SocketName: "beta"}); err != nil {
-		t.Fatal(err)
-	}
-	cause := errors.New("injected session read failure")
-	out, err := c.relaunchAgent(ctx, core.RelaunchAgentRequest{Ref: "uid:" + uid, SocketName: "beta", Model: "opus", Confirm: true},
-		&failAfterKillRunner{cause: cause})
-	if !errors.Is(err, cause) || out.Outcome != "resume-failed" || !out.Stop.Committed || out.Recovery != "" {
-		t.Fatalf("outcome=%q committed=%t recovery=%q err=%v", out.Outcome, out.Stop.Committed, out.Recovery, err)
-	}
-	for _, text := range []string{err.Error(), strings.Join(out.Notices, "\n")} {
-		if strings.Contains(text, "projmux agent") || !strings.Contains(text, "uid:"+uid) || !strings.Contains(text, `"beta" (`+servers.path("beta")+")") {
-			t.Fatalf("retry guidance: %q", text)
-		}
-	}
-	// The retry it names works, on that server.
-	again, err := c.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: "uid:" + uid, SocketName: "beta", Model: "opus"})
-	if err != nil || !servers.has(t, "beta", again.NewPaneUID) {
-		t.Fatalf("retry: %q %v", again.Outcome, err)
+	for _, name := range []string{"beta", DefaultAppSocketName} {
+		t.Run(name, func(t *testing.T) {
+			c, uid, servers := socketNameFixture(t, "alpha", name)
+			ctx := context.Background()
+			if _, err := c.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: "uid:" + uid, SocketName: name}); err != nil {
+				t.Fatal(err)
+			}
+			cause := errors.New("injected session read failure")
+			out, err := c.relaunchAgent(ctx, core.RelaunchAgentRequest{Ref: "uid:" + uid, SocketName: name, Model: "opus", Confirm: true},
+				&failAfterKillRunner{cause: cause})
+			if !errors.Is(err, cause) || out.Outcome != "resume-failed" || !out.Stop.Committed || out.Recovery != "" {
+				t.Fatalf("outcome=%q committed=%t recovery=%q err=%v", out.Outcome, out.Stop.Committed, out.Recovery, err)
+			}
+			for _, text := range []string{err.Error(), strings.Join(out.Notices, "\n")} {
+				if strings.Contains(text, "projmux agent") || !strings.Contains(text, "uid:"+uid) || !strings.Contains(text, fmt.Sprintf("%q (", name)+servers.path(name)+")") {
+					t.Fatalf("retry guidance: %q", text)
+				}
+			}
+			// The retry it names works, on that server.
+			again, err := c.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: "uid:" + uid, SocketName: name, Model: "opus"})
+			if err != nil || !servers.has(t, name, again.NewPaneUID) {
+				t.Fatalf("retry: %q %v", again.Outcome, err)
+			}
+		})
 	}
 }
 
@@ -252,9 +256,8 @@ func TestRelaunchByAppSocketNameStartsTheAppServer(t *testing.T) {
 	}
 }
 
-// relaunchNamedSocket gives a Running Agent no fallback, and the recovery names
-// the socket on the one command that takes it.
-func TestRelaunchSocketNameResolutionAndRecovery(t *testing.T) {
+// An absent app server is a fallback only when no Pane must be stopped there.
+func TestRelaunchSocketNameResolution(t *testing.T) {
 	socketNameFixture(t)
 	ctx := context.Background()
 	if path, err := relaunchNamedSocket(ctx, tmux.ExecRunner{}, DefaultAppSocketName, false); path != "" || err != nil {
@@ -264,18 +267,6 @@ func TestRelaunchSocketNameResolutionAndRecovery(t *testing.T) {
 		var refusal *Refusal
 		if _, err := relaunchNamedSocket(ctx, tmux.ExecRunner{}, name, true); !errors.As(err, &refusal) || refusal.Code != CodeRuntimeServerUnavailable {
 			t.Fatalf("Running on an absent %s server: %v", name, err)
-		}
-	}
-	plan := runtime.AgentResumePlan{ProjectUID: "project", WindowUID: "window"}
-	for _, tc := range []struct {
-		req  core.RelaunchAgentRequest
-		want bool
-	}{
-		{core.RelaunchAgentRequest{SocketName: "beta"}, false},
-		{core.RelaunchAgentRequest{SocketName: "beta", Reset: []string{"model"}}, true},
-	} {
-		if got := relaunchRecovery(tc.req, "agent", plan, false); strings.HasSuffix(got, " --socket "+runtime.ShellQuote("beta")) != tc.want {
-			t.Errorf("recovery %q, want --socket %t", got, tc.want)
 		}
 	}
 }

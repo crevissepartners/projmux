@@ -32,8 +32,7 @@ type RelaunchAgentRequest struct {
 // the exact Agent and conversation when an immediate recovery is available.
 // Recovery is empty after a fresh phase refusal; inspect the error, notices and
 // receipt before further action. It is also empty when the request named a
-// socket other than the app socket: no CLI command resumes there, so Notices says
-// how to retry. Operations are never automatically replayed.
+// socket: a CLI resume picks its own server, so Notices says how to retry. Operations are never automatically replayed.
 //
 // CurrentModel and CurrentEffort are the model and effort the Agent records
 // from its last launch, the CLI's currentModel and currentEffort. They can
