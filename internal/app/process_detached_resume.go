@@ -317,9 +317,6 @@ func awaitDetachedRequestCleanup(command *createCommand, req processDetachedRequ
 	if req.Relaunch != nil {
 		return awaitDetachedRelaunchCleanup(command, req, owner, ready)
 	}
-	if req.Resume == nil {
-		return awaitDetachedStartupCleanup(command, owner, ready.Binding)
-	}
 	return mutationruntime.AwaitDetachedProcessResumeCleanup(command.store.snapshot, req.RegistryPath, mutationruntime.ProcessDetachedResumeRequest(*req.Resume), owner, ready.Binding)
 }
 

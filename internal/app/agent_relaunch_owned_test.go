@@ -24,7 +24,11 @@ import (
 // passes it.
 func init() {
 	if len(os.Args) == 3 && os.Args[1] == "internal" && os.Args[2] == "process-host-supervisor" {
-		if err := Run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		serve := func() error { return Run(os.Args[1:], os.Stdout, os.Stderr) }
+		if marker := heldProviderStartMarker(); marker != "" {
+			serve = func() error { return serveSupervisorHoldingItsStart(marker) }
+		}
+		if err := serve(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

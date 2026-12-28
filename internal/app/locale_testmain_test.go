@@ -26,6 +26,7 @@ import (
 // global projmux config (e.g. locale=ko-KR), which outranks the LANG rung below.
 func TestMain(m *testing.M) {
 	exitIfDetachedLockWaitChild()
+	exitIfDetachedLeftoverChild()
 	exitIfClaudeProcessFixtureChild()
 	exitIfCodexProcessFixtureChild()
 	exitIfSettingsLayerGuardChild()
