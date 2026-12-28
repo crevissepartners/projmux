@@ -191,12 +191,12 @@ func TestCodexUserDeliveryRejectsAuthorityBeforeWire(t *testing.T) {
 }
 
 func TestCodexUserDeliveryUncertainStopsOwnedChild(t *testing.T) {
-	h := testHost(t, func(_ *Transactions, l *Limits) { l.Startup = 300 * time.Millisecond })
-	c, _, log := codexStart(t, h, "codex-steer-stall")
+	c, _, log := codexStart(t, testHost(t, nil), "codex-steer-stall")
 	a := codexAuthority(c)
 	if _, e := c.DeliverUserTurn(context.Background(), a, "start", "hold"); e != nil {
 		t.Fatal(e)
 	}
+	shortenStartup(c.handle, 300*time.Millisecond)
 	r, e := c.DeliverUserTurn(context.Background(), a, "steer", "more")
 	if e == nil || r != (UserTurnDelivery{WriteAttempted: true}) {
 		t.Fatalf("unknown=%+v %v", r, e)

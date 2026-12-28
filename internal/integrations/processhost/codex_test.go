@@ -418,7 +418,12 @@ func codexStart(t *testing.T, host *Host, mode string) (*CodexHandle, Launch, st
 	}
 	return c, launch, log
 }
-func codexAuthority(c *CodexHandle) Authority { return authority(c.handle) }
+
+// shortenStartup leaves p a short time for its next provider call. A test must
+// not give its host that limit: Startup also bounds the supervisor's own
+// preparation, which a busy machine can make slow.
+func shortenStartup(p *Handle, limit time.Duration) { p.host.limits.Startup = limit }
+func codexAuthority(c *CodexHandle) Authority       { return authority(c.handle) }
 func codexWire(t *testing.T, path string) []map[string]json.RawMessage {
 	t.Helper()
 	f, err := os.Open(path)
@@ -582,21 +587,37 @@ func TestCodexTurnsQuestionsApprovalsInterrupt(t *testing.T) {
 	}
 }
 func TestCodexInitializationFailureRollsBackOnlyOwnedChild(t *testing.T) {
-	for _, mode := range []string{"codex-model-mismatch", "codex-effort-mismatch", "codex-policy-mismatch", "codex-handshake-stall", "CAS"} {
+	casLost := errors.New("CAS lost")
+	for _, tc := range []struct {
+		mode string
+		want error
+	}{
+		{"codex-model-mismatch", codexappserver.ErrSettingsNotApplied},
+		{"codex-effort-mismatch", codexappserver.ErrSettingsNotApplied},
+		{"codex-policy-mismatch", codexappserver.ErrPolicyMismatch},
+		{"codex-handshake-stall", context.DeadlineExceeded},
+		{"CAS", casLost},
+	} {
+		mode := tc.mode
 		t.Run(mode, func(t *testing.T) {
 			commits := 0
-			h := testHost(t, func(tx *Transactions, l *Limits) {
-				l.Startup = 100 * time.Millisecond
-				tx.Commit = func(context.Context, Binding, string) error { commits++; return errors.New("CAS lost") }
+			h := testHost(t, func(tx *Transactions, _ *Limits) {
+				tx.Commit = func(context.Context, Binding, string) error { commits++; return casLost }
 			})
 			providerMode := mode
 			if mode == "CAS" {
 				providerMode = "codex-normal"
 			}
 			launch := Launch{Binding: binding(), Command: fixtureCommand(providerMode)}
+			if mode == "codex-handshake-stall" {
+				launch.Spawned = &SpawnCallback{Publish: func(_ context.Context, p *Handle) error {
+					shortenStartup(p, 100*time.Millisecond)
+					return nil
+				}}
+			}
 			c, err := h.StartCodex(context.Background(), launch, codexSettings())
-			if err == nil || c == nil {
-				t.Fatalf("failed start=%v", err)
+			if !errors.Is(err, tc.want) || c == nil {
+				t.Fatalf("failed start=%v, want %v", err, tc.want)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
@@ -617,13 +638,16 @@ func TestCodexInitializationFailureRollsBackOnlyOwnedChild(t *testing.T) {
 func TestCodexBoundedStreamsWaitAndControl(t *testing.T) {
 	for _, mode := range []string{"codex-malformed", "codex-oversized", "codex-stdout-eof", "codex-turn-stall", "codex-blocked", "codex-backlog", "codex-normal"} {
 		t.Run(mode, func(t *testing.T) {
-			h := testHost(t, func(_ *Transactions, l *Limits) { l.Events = 8; l.Startup = 300 * time.Millisecond })
+			h := testHost(t, func(_ *Transactions, l *Limits) { l.Events = 8 })
 			launch := Launch{Binding: binding(), Command: fixtureCommand(mode)}
 			c, err := h.StartCodex(context.Background(), launch, codexSettings())
 			if c == nil {
 				t.Fatal(err)
 			}
 			if err == nil {
+				if mode != "codex-normal" {
+					shortenStartup(c.handle, 300*time.Millisecond)
+				}
 				prompt := "flood"
 				if mode == "codex-blocked" {
 					prompt = strings.Repeat("x", 256<<10)

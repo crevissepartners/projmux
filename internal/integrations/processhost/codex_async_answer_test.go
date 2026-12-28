@@ -79,10 +79,13 @@ func TestAsyncAnswerFramePreflightHasNoEffects(t *testing.T) {
 func TestAsyncAnswerNativeCallBoundaryIsConservative(t *testing.T) {
 	for _, mode := range []string{"codex-steer-refusal", "codex-steer-stall"} {
 		t.Run(mode, func(t *testing.T) {
-			c, _, _ := codexStart(t, testHost(t, func(_ *Transactions, l *Limits) { l.Startup = 300 * time.Millisecond }), mode)
+			c, _, _ := codexStart(t, testHost(t, nil), mode)
 			a := codexAuthority(c)
 			if err := c.Turn(context.Background(), a, "initial", "hold"); err != nil {
 				t.Fatal(err)
+			}
+			if mode == "codex-steer-stall" {
+				shortenStartup(c.handle, 300*time.Millisecond)
 			}
 			result, err := c.DeliverUserTurn(context.Background(), a, "answer", "explicit")
 			if err == nil || !result.WriteAttempted {
