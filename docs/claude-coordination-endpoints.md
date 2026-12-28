@@ -140,8 +140,9 @@ The frozen frame is the shape Claude Code `2.1.263` documents. The one
 precondition of a push is the exact current registration: an activation whose
 helper holds a live lease receives coordination without a further step. A
 helper started by another projmux version may not confirm that; the send is then
-refused, and `projmux agent relaunch uid:<agent>` starts a new helper on the same
-conversation.
+refused, and `projmux agent relaunch uid:<agent> --model <model>` starts a new
+helper on the same conversation. Name the model: without a setting to change,
+a relaunch leaves a running Agent and its old helper as they are.
 
 `agent message send` persists the exact immutable broker handoff before any
 provider byte. A missing, mismatched, or unwritable durable

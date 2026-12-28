@@ -463,9 +463,10 @@ func claudeLeaseProbeNextAction(agent coremetadata.Agent) string {
 // claudeUnqualifiedNextAction answers the branch whose lease is ready and whose
 // helper did not confirm that this Claude can receive a message. A current
 // helper always confirms it, so the helper is from another projmux version and
-// a relaunch, which starts a new one, is what replaces it.
+// a restart is what replaces it. The advice names --model because a relaunch
+// without a setting leaves a Running Agent whose settings match as it is.
 func claudeUnqualifiedNextAction(agent coremetadata.Agent) string {
-	return "the registration lease is ready, but the helper that holds it did not confirm that this Claude can receive a message; it was probably started by another projmux version. Run `projmux agent relaunch uid:" + agent.Metadata.UID + "` to start a new helper on the same conversation."
+	return "the registration lease is ready, but the helper that holds it did not confirm that this Claude can receive a message; it was probably started by another projmux version. Run `projmux agent relaunch uid:" + agent.Metadata.UID + " --model <model>` with the model it should use, to start a new helper on the same conversation; without --model a relaunch with nothing to change leaves the old helper running."
 }
 
 func (p Probes) RegistrationShape(registry coremetadata.Registry, agent coremetadata.Agent) coremetadata.ClaudeRegistrationShape {

@@ -16,7 +16,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/crevissepartners/projmux/internal/core/agentdelivery"
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
@@ -190,11 +189,6 @@ type claudeCoordinationServer struct {
 	*claudeCoordinationHandler
 	listener *localipc.Listener
 	done     chan struct{}
-}
-
-func claudeCoordinationCallPossiblyDispatched(err error) bool {
-	var callErr claudeCoordinationCallError
-	return errors.As(err, &callErr) && callErr.PossiblyDispatched
 }
 
 type claudeDialogueBroker interface {
@@ -509,10 +503,6 @@ func (b *liveClaudeDialogueBroker) MarkDelivered(envelope coremessage.Envelope, 
 			"the delivery did not reach delivered: state="+string(record.Delivery.State))
 	}
 	return nil
-}
-
-func validClaudeAssistantReply(value string) bool {
-	return value != "" && len(value) <= coremessage.MaxPayloadBytes && utf8.ValidString(value) && !strings.ContainsRune(value, '\x00')
 }
 
 func startClaudeCoordinationServerWithPoster(listener *localipc.Listener, route coremetadata.AgentRouteRef, state func() error,

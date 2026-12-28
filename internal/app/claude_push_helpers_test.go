@@ -1,11 +1,20 @@
 package app
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"sync"
 
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 )
+
+// conversationRefFor is the conversation ref the message service derives from a
+// first message, written out here so the stored value is checked, not reused.
+func conversationRefFor(messageRef string) string {
+	digest := sha256.Sum256([]byte(messageRef))
+	return fmt.Sprintf("conversation-%x", digest[:18])
+}
 
 // providerPosterRecorder stands in for the provider socket: it honours the
 // fence, records the content and answers with a fixed outcome.

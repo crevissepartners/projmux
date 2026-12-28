@@ -351,9 +351,10 @@ var claudeCoordinationBranchCases = []struct {
 		lease:        true,
 		registryPath: "/nonexistent/registry.json",
 		reason:       "Claude coordination is unqualified for the exact running provider version",
-		// The helper answers but does not confirm; a relaunch replaces it with
-		// one from this projmux, and it is callable while the Agent runs.
-		wants:   []string{"projmux agent relaunch uid:", "another projmux version"},
+		// The helper answers but does not confirm; a restart replaces it with
+		// one from this projmux. Only an explicit model restarts a Running
+		// Agent whose settings did not change.
+		wants:   []string{"projmux agent relaunch uid:", " --model <model>`", "another projmux version"},
 		rejects: []string{"--dialogue-reply-only", "projmux agent resume", "agent message qualify"},
 	},
 }

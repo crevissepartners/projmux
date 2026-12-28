@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -539,11 +538,6 @@ func codexCoordinationContent(envelope coremessage.Envelope) (string, error) {
 		return "", err
 	}
 	return string(body), nil
-}
-
-func conversationRefFor(messageRef string) string {
-	digest := sha256.Sum256([]byte(messageRef))
-	return fmt.Sprintf("conversation-%x", digest[:18])
 }
 
 func (c *agentCommand) runMessageStatus(args []string, stdout, stderr io.Writer) error {

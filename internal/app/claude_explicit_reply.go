@@ -65,17 +65,6 @@ func (b *liveClaudeDialogueBroker) ReplyStatus(originalRef string) (messagestore
 	return b.store.Reply(originalRef)
 }
 
-func knownZeroExplicitReply(broker claudeDialogueBroker, originalRef string) bool {
-	lookup, ok := broker.(interface {
-		ReplyStatus(string) (messagestore.Record, bool, error)
-	})
-	if !ok {
-		return false
-	}
-	record, found, err := lookup.ReplyStatus(originalRef)
-	return err == nil && found && messagestore.KnownZeroReply(record)
-}
-
 func (b *liveClaudeDialogueBroker) CommitReply(original, reply coremessage.Envelope) (bool, error) {
 	// The reply target is no longer pinned to Codex. Plain homogeneous sends
 	// already succeed through the broker, so refusing only their replies left a

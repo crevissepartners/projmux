@@ -483,9 +483,8 @@ func buildClaudeProviderPushFrame(token, content string) ([]byte, error) {
 	return frame, nil
 }
 
-// validClaudeProviderPushContent judges push content shape only. Its size is
-// bounded by the serialized frame budget, never by the reply payload limit that
-// validClaudeAssistantReply keeps for the reply tool argv body.
+// ValidClaudePushContent judges push content shape only. Its size is
+// bounded by the serialized frame budget, never by the reply payload limit.
 func ValidClaudePushContent(content string) bool {
 	return content != "" && utf8.ValidString(content) && !strings.ContainsRune(content, '\x00')
 }
