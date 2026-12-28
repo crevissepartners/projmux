@@ -615,14 +615,15 @@ and tmux Agents are never put to sleep. A sleeping Agent does not survive a
 reboot.
 
 A message the Agent sent keeps its provider running too, for as long as the
-message is `accepted` or `held`: delivery proves the sender as it was when it
-sent, so a message of a sender that slept meanwhile would end undelivered. This
+message is `accepted` or `held`: delivery usually proves the sender as it was
+when it sent, so a message of a sender that slept meanwhile could end
+undelivered. This
 applies to detached headless Claude and Codex senders alike, whatever the target
 is; the others never sleep. The Agent can sleep again once the message is
 `delivered`, `refused`, `stale`, `failed` or `expired`. Every message has a
 deadline of at most 24 hours, after which it no longer counts even if nobody
-read its receipt. `agent stop` is not held back: what the Agent sent and is
-still held then ends undelivered.
+read its receipt. `agent stop` is not held back, and it does not cancel what the
+Agent sent: a message still held then may be delivered or may end undelivered.
 
 A Codex conversation is stopped only when its rollout file exists, which the
 app-server writes with the first turn, so an Agent without a turn keeps running.
