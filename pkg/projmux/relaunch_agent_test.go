@@ -330,7 +330,7 @@ func TestRelaunchAgentSDKStopFailureEvidence(t *testing.T) {
 				if !phaseCause || !phaseDiagnostic || !stopNotice {
 					t.Fatalf("closed evidence lost: phaseCause=%t unwrapped=%t phaseDiagnostic=%t noticeCount=%d stopNotice=%t", phaseCause, cause != nil, phaseDiagnostic, len(out.Notices), stopNotice)
 				}
-			} else if !errors.Is(err, runner.stopCause) || len(out.Notices) != 0 {
+			} else if !errors.Is(err, runner.stopCause) || len(out.Notices) != 1 {
 				t.Fatalf("Stop cause/warning differs: stopCause=%t noticeCount=%d", errors.Is(err, runner.stopCause), len(out.Notices))
 			}
 			if out.Outcome != wantOutcome || out.AgentUID != plan.Target.Metadata.UID || out.PaneUID != plan.PaneUID || out.NewPaneUID != "" || out.Stop.Committed || out.Resume.PaneID != "" {
@@ -350,8 +350,8 @@ func TestRelaunchAgentSDKStopFailureEvidence(t *testing.T) {
 						}
 					}
 				}
-			} else if !strings.Contains(out.Recovery, "agent relaunch uid:"+plan.Target.Metadata.UID) || !strings.Contains(out.Recovery, runner.socket) || !strings.Contains(out.Recovery, "--model "+runtime.ShellQuote("opus")) {
-				t.Fatalf("exact recovery lost: %q", out.Recovery)
+			} else if out.Recovery != "" || out.Notices[0] != relaunchSocketPathRetry(plan.Target.Metadata.UID, runner.socket) {
+				t.Fatalf("socket retry guidance lost: recovery=%q notices=%q", out.Recovery, out.Notices)
 			}
 			if mode == "error" && !strings.Contains(err.Error(), runner.observeCause.Error()) {
 				t.Fatalf("unknown observation detail lost: %v", err)
@@ -464,6 +464,12 @@ func TestRelaunchAgentSDKNoStopFreshPhaseRefusal(t *testing.T) {
 	}
 }
 
+// relaunchSocketPathRetry is the guidance of a failed relaunch on socket, which
+// the Client's options chose here.
+func relaunchSocketPathRetry(uid, socket string) string {
+	return "No CLI command is sure to resume Agent uid:" + uid + " on tmux socket " + strconv.Quote(socket) + "; call RelaunchAgent again with that SocketPath and the same settings."
+}
+
 func TestRelaunchAgentSDKResumableFailureKeepsRecovery(t *testing.T) {
 	client, before, plan, runner := relaunchFailureFixture(t)
 	// Stop succeeds and commits Offline. The later resume transaction's runtime
@@ -476,11 +482,12 @@ func TestRelaunchAgentSDKResumableFailureKeepsRecovery(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.Code != CodeRelaunchExecutionFailed || !errors.Is(err, runner.observeCause) {
 		t.Fatalf("resumable failure cause lost: errorType=%T observationCause=%t", err, errors.Is(err, runner.observeCause))
 	}
-	if out.Outcome != "resume-failed" || !out.Stop.Committed || out.NewPaneUID != "" || out.Resume.PaneID != "" || len(out.Notices) != 0 {
+	if out.Outcome != "resume-failed" || !out.Stop.Committed || out.NewPaneUID != "" || out.Resume.PaneID != "" || len(out.Notices) != 1 {
 		t.Fatalf("resumable failure receipt changed: outcome=%s stopCommitted=%t newPaneEmpty=%t resumePaneEmpty=%t notices=%d", out.Outcome, out.Stop.Committed, out.NewPaneUID == "", out.Resume.PaneID == "", len(out.Notices))
 	}
-	if !strings.Contains(out.Recovery, "agent resume uid:"+plan.Target.Metadata.UID) || !strings.Contains(out.Recovery, runner.socket) || !strings.Contains(out.Recovery, "--model "+runtime.ShellQuote("opus")) || !strings.Contains(err.Error(), "recover with: "+out.Recovery) {
-		t.Fatal("resumable failure lost its existing exact recovery guidance")
+	retry := relaunchSocketPathRetry(plan.Target.Metadata.UID, runner.socket)
+	if out.Recovery != "" || out.Notices[0] != retry || !strings.HasSuffix(err.Error(), retry) {
+		t.Fatalf("socket retry guidance lost: recovery=%q notices=%q err=%v", out.Recovery, out.Notices, err)
 	}
 	if runner.stops != 1 || runner.resumes != 0 {
 		t.Fatalf("resumable failure replayed effects: Stop=%d physicalResume=%d", runner.stops, runner.resumes)
