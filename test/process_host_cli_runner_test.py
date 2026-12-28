@@ -85,12 +85,14 @@ class ProcessHostCLIRunnerTest(unittest.TestCase):
                 'const cliVariable = "PMX_TEST_CLI"\n\n'
                 "func copied(t *testing.T) string { return os.Getenv(cliVariable) }\n\n"
                 "func (f fixture) start(t *testing.T) { copied(t) }\n\n"
-                "var indirect = func(t *testing.T) { copied(t) }\n")
+                "var indirect = func(t *testing.T) { copied(t) }\n\n"
+                "var first, second = other, copied\n\n"
+                "var (\n\tthird, fourth = other, copied\n)\n")
             # A helper file without tests of its own is not a consumer.
             (directory / "helper_test.go").write_text(
                 "package app\n\nfunc helper(t *testing.T) { copied(t) }\n")
             extra = directory / "extra_test.go"
-            for body in ("copied(t)", "nested(t)", "fixture{}.start(t)", "indirect(t)", "helper(t)",
+            for body in ("copied(t)", "nested(t)", "fixture{}.start(t)", "indirect(t)", "helper(t)", "second(t)", "fourth(t)",
                          "each(t, copied)", "source := `\nfunc main() {\n}\n`\n\tcopied(t)"):
                 with self.subTest(body=body):
                     extra.write_text("package app\n\nfunc nested(t *testing.T) { copied(t) }\n\n"
@@ -101,6 +103,10 @@ class ProcessHostCLIRunnerTest(unittest.TestCase):
                 with self.subTest(body=body):
                     extra.write_text("package app\n\nfunc TestExtra(t *testing.T) {\n\t" + body + "\n}\n")
                     runner.check_fixture_files(root)
+            # The external test package has names of its own.
+            extra.write_text("package app_test\n\nfunc copied(t *testing.T) {}\n\n"
+                             "func TestExtra(t *testing.T) { copied(t) }\n")
+            runner.check_fixture_files(root)
 
     def test_timeout_partial_metadata_is_bounded_private_and_preserves_failure(self):
         sentinel = "private-timeout-fixture-sentinel"

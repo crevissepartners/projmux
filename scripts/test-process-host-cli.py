@@ -87,7 +87,7 @@ BATCHES = 3
 # inside them is read as code.
 GO_TEXT = re.compile(r'//[^\n]*|/\*.*?\*/|`[^`]*`|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])+\'', re.S)
 GO_DECLARATION = re.compile(
-    r"^(?:func[ \t]+(?P<receiver>\([^)]*\)[ \t]*)?(?P<func>\w+)|(?:var|const)[ \t]+(?P<value>\w+)"
+    r"^(?:func[ \t]+(?P<receiver>\([^)]*\)[ \t]*)?(?P<func>\w+)|(?:var|const)[ \t]+(?P<values>\w+(?:\s*,\s*\w+)*)"
     r"|(?:var|const)[ \t]*(?P<group>\()|type\b)", re.M)
 
 
@@ -115,9 +115,12 @@ def fixture_consumers(sources: dict[str, str]) -> set[str]:
             body = code[start.end():end]
             uses = {("." if dot else "") + name for dot, name in re.findall(r"(\.\s*)?\b([A-Za-z_]\w*)", body)}
             if start["group"]:
-                names = set(re.findall(r"(?m)^\t(\w+)", body))
+                lines = re.findall(r"(?m)^\t(\w+(?:\s*,\s*\w+)*)", body)
+                names = set(re.findall(r"\w+", " ".join(lines)))
+            elif start["values"]:
+                names = set(re.findall(r"\w+", start["values"]))
             else:
-                names = {("." if start["receiver"] else "") + (start["func"] or start["value"] or "")}
+                names = {("." if start["receiver"] else "") + (start["func"] or "")}
             if names & OPTIONAL_READERS and not uses & SKIPPING:
                 uses.discard("PMX_TEST_CLI")
             declarations.append((filename, names, uses))
@@ -132,9 +135,12 @@ def fixture_consumers(sources: dict[str, str]) -> set[str]:
 
 
 def check_fixture_files(root: Path) -> None:
-    packages: dict[Path, dict[str, str]] = {}
+    # A directory may hold two packages: app and its external app_test.
+    packages: dict[tuple, dict[str, str]] = {}
     for path in (root / "internal").rglob("*_test.go"):
-        packages.setdefault(path.parent, {})[str(path.relative_to(root))] = path.read_text()
+        source = path.read_text()
+        clause = re.search(r"(?m)^package[ \t]+(\w+)", GO_TEXT.sub(" ", source))
+        packages.setdefault((path.parent, clause and clause[1]), {})[str(path.relative_to(root))] = source
     discovered = set()
     for sources in packages.values():
         discovered |= {name for name, source in sources.items() if '"PMX_TEST_CLI"' in source}
