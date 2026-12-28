@@ -175,48 +175,50 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 	if err = conn.SetDeadline(time.Now().Add(processDetachedStartupTimeout)); err != nil {
 		return err
 	}
-	encoder := json.NewEncoder(conn)
 	decoder := json.NewDecoder(io.LimitReader(conn, processDetachedWireLimit))
 	identity, err := detachedOwnerIdentity(launcher, os.Getppid, localipc.Process, detachedLauncherEndTimeout)
 	if err != nil {
 		return err
 	}
-	if err = encoder.Encode(processDetachedReply{Owner: identity}); err != nil {
+	if err = json.NewEncoder(conn).Encode(processDetachedReply{Owner: identity}); err != nil {
 		return err
 	}
 	named = true
+	replies := &detachedOwnerReplies{Writer: conn}
+	defer func() { replies.finish(identity, failure) }()
+	encoder := json.NewEncoder(replies)
 	_ = handshake.Close()
 	var req processDetachedRequest
 	reader := json.NewDecoder(io.LimitReader(payload, processDetachedWireLimit))
 	reader.DisallowUnknownFields()
 	if err = reader.Decode(&req); err != nil {
-		return err
+		return detachedOwnerRequestUnreadable.because(err)
 	}
 	_ = payload.Close()
 	if req.RelaunchContext != nil {
 		if req.Context != nil || req.ResumeContext != nil || req.Resume != nil || req.Relaunch == nil || resume == nil {
-			return errors.New("process-detached-context-relaunch-only")
+			return detachedOwnerReason("process-detached-context-relaunch-only")
 		}
 		if err = command.bindProcessCreateContext(*req.RelaunchContext); err != nil {
-			return err
+			return detachedOwnerContextInvalid.because(err)
 		}
 		resume.bindProcessRelaunchContext(command, *req.RelaunchContext, *req.Relaunch)
 	}
 	if req.ResumeContext != nil {
 		if req.Context != nil || req.Resume == nil || req.Relaunch != nil || resume == nil {
-			return errors.New("process-detached-context-resume-only")
+			return detachedOwnerReason("process-detached-context-resume-only")
 		}
 		if err = command.bindProcessCreateContext(*req.ResumeContext); err != nil {
-			return err
+			return detachedOwnerContextInvalid.because(err)
 		}
 		resume.bindProcessResumeContext(command, *req.ResumeContext)
 	}
 	if req.Context != nil {
 		if req.Resume != nil || req.Relaunch != nil {
-			return errors.New("process-detached-context-create-only")
+			return detachedOwnerReason("process-detached-context-create-only")
 		}
 		if err = command.bindProcessCreateContext(*req.Context); err != nil {
-			return err
+			return detachedOwnerContextInvalid.because(err)
 		}
 	}
 	if err = bindDetachedCaller(command, req.Caller); err != nil {
@@ -229,13 +231,16 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 	// Detached creation cannot redirect the Registry to another domain.
 	stateDir, pathErr := command.store.stateDir()
 	if pathErr != nil {
-		return pathErr
+		return detachedOwnerRegistryUnreadable.because(pathErr)
 	}
 	if req.RegistryPath != intmetadata.PathFor(stateDir) {
-		return errors.New("process-detached-registry-mismatch")
+		return detachedOwnerReason("process-detached-registry-mismatch")
 	}
 	if req.Relaunch != nil {
-		if resume == nil || req.Resume != nil {
+		if req.Resume != nil {
+			return detachedOwnerRelaunchRequestInvalid
+		}
+		if resume == nil {
 			return errors.New("process-detached-relaunch-unavailable")
 		}
 		return runProcessDetachedRelaunchOwner(conn, encoder, decoder, req, identity, command, resume)
@@ -248,7 +253,7 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 	}
 	request, err := newProcessAgentCreateRequest(req.Options)
 	if err != nil {
-		return err
+		return detachedOwnerCreateRequestInvalid.because(err)
 	}
 	// Only the SDK's frozen-context request carries an operator creator, and
 	// that request has already withdrawn ambient provenance above. A Context
@@ -258,10 +263,10 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 	// not authentication.
 	if client := request.options.OperatorCreatorClient; client != "" {
 		if req.Context == nil {
-			return errors.New("process-detached-operator-creator-sdk-only")
+			return detachedOwnerReason("process-detached-operator-creator-sdk-only")
 		}
 		if err = command.recordOperatorCreator(client); err != nil {
-			return err
+			return detachedOwnerCreateRequestInvalid.because(err)
 		}
 	}
 	life, cancel := processForegroundLifetime()
@@ -351,6 +356,55 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 	return waitCreatedProcessAgent(life, cancel, &result, control, nil, log)
 }
 
+// detachedOwnerReason is a fixed code for why an owner that has named itself
+// ended before its first reply. The caller reads the code alone: the cause can
+// hold a path or a value of the request, and stays with the owner.
+type detachedOwnerReason string
+
+const (
+	detachedOwnerRequestUnreadable      detachedOwnerReason = "process-detached-request-unreadable"
+	detachedOwnerContextInvalid         detachedOwnerReason = "process-detached-context-invalid"
+	detachedOwnerRegistryUnreadable     detachedOwnerReason = "process-detached-registry-unreadable"
+	detachedOwnerCreateRequestInvalid   detachedOwnerReason = "process-detached-create-request-invalid"
+	detachedOwnerResumeRequestInvalid   detachedOwnerReason = "process-detached-resume-request-invalid"
+	detachedOwnerRelaunchRequestInvalid detachedOwnerReason = "process-detached-relaunch-request-invalid"
+	detachedOwnerStartFailed            detachedOwnerReason = "process-detached-owner-start-failed"
+)
+
+func (r detachedOwnerReason) Error() string { return string(r) }
+
+// because keeps the cause, and the code of a cause that already has one.
+func (r detachedOwnerReason) because(cause error) error {
+	var exact detachedOwnerReason
+	if errors.As(cause, &exact) {
+		return cause
+	}
+	return fmt.Errorf("%w: %w", r, cause)
+}
+
+// detachedOwnerReplies carries the replies of an owner that has named itself
+// and knows whether it has sent one.
+type detachedOwnerReplies struct {
+	io.Writer
+	answered bool
+}
+
+func (w *detachedOwnerReplies) Write(p []byte) (int, error) {
+	w.answered = true
+	return w.Writer.Write(p)
+}
+
+// finish sends why the owner ended if it has sent no reply. The caller would
+// read a bare EOF instead.
+func (w *detachedOwnerReplies) finish(owner coremetadata.ProcessIdentity, failure error) {
+	if failure == nil || w.answered {
+		return
+	}
+	reason := detachedOwnerStartFailed
+	_ = errors.As(failure, &reason)
+	_ = json.NewEncoder(w).Encode(processDetachedReply{Owner: owner, Error: reason.Error()})
+}
+
 // detachedOwnerIdentity reads the owner's identity once its launcher has ended.
 // That end gives the owner another parent, and an identity read across the
 // change proves nothing. Waiting for it first keeps it out of every later read
@@ -371,7 +425,7 @@ func detachedOwnerIdentity(launcher int, parent func() int, read func(int) (core
 func bindDetachedCaller(command *createCommand, caller coremetadata.ProcessIdentity) error {
 	current, _, err := localipc.Process(caller.PID)
 	if err != nil || current != caller || int64(caller.OwnerUID) != int64(os.Getuid()) {
-		return errors.New("process-detached-caller-identity-invalid")
+		return detachedOwnerReason("process-detached-caller-identity-invalid")
 	}
 	ancestors := func() ([]coremetadata.ProcessIdentity, error) {
 		current, _, err := localipc.Process(caller.PID)

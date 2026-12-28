@@ -39,7 +39,7 @@ func (c *createCommand) bindProcessCreateContext(frozen mutationruntime.ProcessC
 	}
 	actual, err := os.Stat(current)
 	if err != nil || !os.SameFile(want, actual) {
-		return errors.New("process-detached-executable-mismatch")
+		return detachedOwnerReason("process-detached-executable-mismatch")
 	}
 	frozen.Environment = slices.Clone(frozen.Environment)
 	c.processCreateContext = &frozen
@@ -61,7 +61,7 @@ func (c *createCommand) bindProcessCreateContext(frozen mutationruntime.ProcessC
 	}, updateConvergent: storage.UpdateConvergent, updateConvergentContext: storage.UpdateConvergentContext, mutator: intmetadata.DefaultMutator, stateDir: func() (string, error) { return frozen.Paths.StateDir, nil }}
 	ai, ok := c.agents.(*aiCommand)
 	if !ok {
-		return errors.New("process-detached-launch-adapter-unavailable")
+		return detachedOwnerReason("process-detached-launch-adapter-unavailable")
 	}
 	ai.processCreateContext = &frozen
 	ai.homeDir, ai.lookupEnv = c.homeDir, lookup

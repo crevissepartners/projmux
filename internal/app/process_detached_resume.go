@@ -106,7 +106,7 @@ func runProcessDetachedResumeOwner(conn net.Conn, encoder *json.Encoder, decoder
 	}
 	request, err := newProcessAgentResumeRequest(wire.options())
 	if err != nil {
-		return err
+		return detachedOwnerResumeRequestInvalid.because(err)
 	}
 	candidate, refused, err := c.readProcessResumeCandidate(request)
 	if err != nil {
