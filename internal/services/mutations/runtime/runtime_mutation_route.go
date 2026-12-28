@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/crevissepartners/projmux/internal/core/terminaltext"
 	inttmux "github.com/crevissepartners/projmux/internal/integrations/tmux"
 	"github.com/crevissepartners/projmux/internal/integrations/tmuxopts"
 )
@@ -39,7 +40,7 @@ func (e *RuntimeMutationMarkerError) Error() string {
 	if e.LogicalSocket == "" {
 		return "runtime mutation route: app-owned server has no logical socket marker (partial marker state); run `projmux doctor --section runtime` to identify the exact recovery route"
 	}
-	return fmt.Sprintf("runtime mutation route: app-owned server has no logical socket marker (partial marker state); recovery: run `projmux config apply --socket %s`, then retry", e.LogicalSocket)
+	return fmt.Sprintf("runtime mutation route: app-owned server has no logical socket marker (partial marker state); recovery: run `projmux config apply --socket %s`, then retry", terminaltext.CommandWord(e.LogicalSocket))
 }
 
 func MissingRuntimeMutationMarker(socketName string) error {
