@@ -262,6 +262,12 @@ behind it and the same release delivers both in order. A host built before this
 keeps answering `stale`, which still ends the message. A lost answer to the push
 itself stays an unknown outcome.
 
+A Codex target in a tmux Pane is checked the same way but never holds a message.
+When a check was late or judged nothing, the whole admission is made once more,
+with the binding, the turn state and both ends read again. If that decides
+nothing either, the message ends `failed` with `codex-turn-push-refused`: no turn
+was written, and the message can be sent again.
+
 A Codex target is not held for its operator. An observation older than the 30-minute
 interaction freshness window reads as `unknown` and does not block.
 

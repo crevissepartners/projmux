@@ -385,14 +385,14 @@ func (s *Store) LoadReadOnly() (coremetadata.Registry, error) {
 			}
 			return coremetadata.NewRegistry(), nil
 		}
-		return coremetadata.Registry{}, fmt.Errorf("metadata: stat registry %s: %w", s.path, err)
+		return coremetadata.Registry{}, readFailure(fmt.Errorf("metadata: stat registry %s: %w", s.path, err))
 	}
 	registry, _, _, err := s.readWithoutRepair()
 	if err != nil {
 		return coremetadata.Registry{}, err
 	}
 	if err := registry.Validate(); err != nil {
-		return coremetadata.Registry{}, err
+		return coremetadata.Registry{}, readFailure(err)
 	}
 	return registry, nil
 }
@@ -417,7 +417,7 @@ func (s *Store) LoadDegradedReadOnly() (coremetadata.Registry, error) {
 			}
 			return coremetadata.NewRegistry(), nil
 		}
-		return coremetadata.Registry{}, fmt.Errorf("metadata: stat registry %s: %w", s.path, err)
+		return coremetadata.Registry{}, readFailure(fmt.Errorf("metadata: stat registry %s: %w", s.path, err))
 	}
 	registry, _, _, err := s.readWithoutRepair()
 	return registry, err
@@ -663,6 +663,11 @@ func (s *Store) readWithoutRepair() (coremetadata.Registry, int, bool, error) {
 }
 
 func (s *Store) readWithoutRepairWithReport() (coremetadata.Registry, int, bool, coremetadata.MigrationReport, error) {
+	registry, version, existed, report, err := s.readContent()
+	return registry, version, existed, report, readFailure(err)
+}
+
+func (s *Store) readContent() (coremetadata.Registry, int, bool, coremetadata.MigrationReport, error) {
 	data, err := os.ReadFile(s.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -726,9 +731,9 @@ func (s *Store) initialized() (bool, error) {
 			return false, nil
 		}
 		if errors.Is(err, fs.ErrPermission) {
-			return false, fmt.Errorf("metadata: stat initialized marker %s: %w: %w", s.markerPath, ErrRegistryPermission, err)
+			return false, readFailure(fmt.Errorf("metadata: stat initialized marker %s: %w: %w", s.markerPath, ErrRegistryPermission, err))
 		}
-		return false, fmt.Errorf("metadata: stat initialized marker %s: %w", s.markerPath, err)
+		return false, readFailure(fmt.Errorf("metadata: stat initialized marker %s: %w", s.markerPath, err))
 	}
 	return true, nil
 }
@@ -737,8 +742,8 @@ func (s *Store) initialized() (bool, error) {
 // message is actionable without this store choosing a recovery for the
 // operator. Restoring a copy is deliberately a separate, reviewed decision.
 func (s *Store) stateLossError(state string) error {
-	return fmt.Errorf("metadata: %w: %s records a completed registry write but %s is %s; restore a verified copy from %s, or remove the marker to accept an empty registry",
-		ErrRegistryStateLost, s.markerPath, s.path, state, s.recoveryDir)
+	return readFailure(fmt.Errorf("metadata: %w: %s records a completed registry write but %s is %s; restore a verified copy from %s, or remove the marker to accept an empty registry",
+		ErrRegistryStateLost, s.markerPath, s.path, state, s.recoveryDir))
 }
 
 // refuseDegradedMutation classifies a damaged Registry into one actionable
@@ -760,7 +765,7 @@ func (s *Store) refuseDegradedMutation() error {
 	} else {
 		mode.Cause = registry.Validate()
 	}
-	return mode.Error()
+	return readFailure(mode.Error())
 }
 
 // mapDegradedMutationError closes the race between the lock-free gate and the
@@ -773,10 +778,10 @@ func (s *Store) mapDegradedMutationError(fallback error) error {
 		mode := inspection.DegradedMode()
 		mode.Cause = fallback
 		if degraded := mode.Error(); degraded != nil {
-			return degraded
+			return readFailure(degraded)
 		}
 	}
-	return fallback
+	return readFailure(fallback)
 }
 
 func (s *Store) write(registry coremetadata.Registry, migrating bool, onDiskVersion int, report coremetadata.MigrationReport) error {

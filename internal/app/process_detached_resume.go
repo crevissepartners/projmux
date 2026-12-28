@@ -177,7 +177,7 @@ func encodeDetachedResumeError(encoder *json.Encoder, owner coremetadata.Process
 }
 
 func encodeDetachedResumeErrorProof(encoder *json.Encoder, owner coremetadata.ProcessIdentity, binding processhost.Binding, err error, noEffects bool) error {
-	reply := processDetachedReply{Owner: owner, Binding: binding, Error: err.Error(), ErrorCode: processResumeErrorCode(err)}
+	reply := processDetachedReply{Owner: owner, Binding: binding, Error: detachedReplyText(err), ErrorCode: processResumeErrorCode(err)}
 	if noEffects {
 		reply.Phase = mutationruntime.ProcessDetachedResumeRefusedBeforeReservation
 	}

@@ -10,7 +10,9 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agentcontrol"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
+	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -90,9 +92,15 @@ type codexControlEpoch struct {
 	// Peer callbacks read the stored envelope and claim before provider bytes.
 	// Neither may call the target control socket while this epoch is locked.
 	peerEnvelope func(context.Context, string) (string, error)
-	peerClaim    func(string) error
-	peerUsed     map[string]bool
-	peerPrune    func(context.Context) error
+	// checkBinding is current with its reason, for a peer message.
+	checkBinding func(context.Context, codexLifecycleIdentity) error
+	// peerUndecided and peerReadAt belong to the request being answered: a check
+	// that proved nothing refused it before its claim, and its thread was read.
+	peerUndecided bool
+	peerReadAt    time.Time
+	peerClaim     func(string) error
+	peerUsed      map[string]bool
+	peerPrune     func(context.Context) error
 }
 
 func newCodexControlEpoch(wire agentControlWire, identity codexLifecycleIdentity, epoch string, snapshot codexappserver.LifecycleSnapshot, current func(codexLifecycleIdentity) bool) *codexControlEpoch {
@@ -330,13 +338,85 @@ func (e *codexControlEpoch) ApplyNotification(notification codexappserver.Notifi
 	return nil
 }
 
+// Handle answers one request. A peer message whose check decided nothing is
+// admitted once more from the start: the epoch is unlocked in between, and the
+// binding, the turn state and both ends of the message are read again. When too
+// little time is left for that, the first answer goes out while it still can.
 func (e *codexControlEpoch) Handle(ctx context.Context, request agentControlRequest) agentControlResponse {
+	response, pause := e.handleOnce(ctx, request)
+	if pause <= 0 {
+		return response
+	}
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline)/2 < pause {
+		return response
+	}
+	timer := time.NewTimer(pause)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return response
+	case <-timer.C:
+	}
+	response, _ = e.handleOnce(ctx, request)
+	return response
+}
+
+// handleOnce also returns how long to wait before asking again, or zero when
+// the answer is final. The broker refuses a second read of a thread that comes
+// too soon after the first, so the wait ends no earlier than that.
+func (e *codexControlEpoch) handleOnce(ctx context.Context, request agentControlRequest) (agentControlResponse, time.Duration) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.peerUndecided, e.peerReadAt = false, time.Time{}
+	response := e.handleLocked(ctx, request)
+	if !e.peerUndecided {
+		return response, 0
+	}
+	pause := claudeadapter.RecheckPause
+	if !e.peerReadAt.IsZero() {
+		pause = max(pause, codexbroker.LifecycleReadInterval-time.Since(e.peerReadAt))
+	}
+	return response, pause
+}
+
+// peerBinding checks the exact binding for a peer message, in at most half of
+// the time that is left, and returns the refusal when it is not proved.
+func (e *codexControlEpoch) peerBinding(ctx context.Context, changed string) *agentControlResponse {
+	var err error
+	switch {
+	case e.checkBinding != nil:
+		checks, done := processhost.CheckTime(ctx)
+		defer done()
+		err = e.checkBinding(checks, e.identity)
+	case e.current == nil || !e.current(e.identity):
+		err = processhost.ErrStale
+	}
+	if err == nil {
+		return nil
+	}
+	refusal := refusedControl("stale-binding", changed)
+	if processhost.Unjudged(err) {
+		refusal = e.undecidedPeer("the binding of the target")
+	}
+	return &refusal
+}
+
+// undecidedPeer refuses a peer message before its claim and its write because
+// what could not be checked, and lets Handle ask once more.
+func (e *codexControlEpoch) undecidedPeer(what string) agentControlResponse {
+	e.peerUndecided = true
+	return refusedControl("peer-invalid", what+" could not be checked now; nothing was written")
+}
+
+func (e *codexControlEpoch) handleLocked(ctx context.Context, request agentControlRequest) agentControlResponse {
 	if !e.active || request.Epoch == "" || request.Epoch != e.epoch || request.Identity != e.identity {
 		return refusedControl("stale-epoch", "exact Agent connection epoch is no longer active")
 	}
-	if e.current == nil || !e.current(e.identity) {
+	if request.Operation == agentControlOpPeer {
+		if refusal := e.peerBinding(ctx, "exact Agent binding or activation generation changed"); refusal != nil {
+			return *refusal
+		}
+	} else if e.current == nil || !e.current(e.identity) {
 		return refusedControl("stale-binding", "exact Agent binding or activation generation changed")
 	}
 	if e.wire == nil {
@@ -674,7 +754,10 @@ func (e *codexControlEpoch) peer(ctx context.Context, request agentControlReques
 	if !coremessage.ValidRef(request.RequestKey) || e.peerEnvelope == nil || e.peerClaim == nil {
 		return refusedControl("peer-invalid", "peer message admission is unavailable")
 	}
-	state := e.readTurnState(ctx, "peer context")
+	reads, done := processhost.CheckTime(ctx)
+	state := e.readTurnState(reads, "peer context")
+	done()
+	e.peerReadAt = time.Now()
 	if state.refusal != nil {
 		return *state.refusal
 	}
@@ -684,29 +767,46 @@ func (e *codexControlEpoch) peer(ctx context.Context, request agentControlReques
 	if ctx.Err() != nil {
 		return refusedControl("peer-invalid", "peer admission was cancelled before write")
 	}
-	if !e.current(e.identity) {
-		return refusedControl("stale-binding", "peer target generation changed")
+	if refusal := e.peerBinding(ctx, "peer target generation changed"); refusal != nil {
+		return *refusal
 	}
 	state.reconcile(e)
 	if !e.canStart() && !e.canMutateCurrentTurn() {
 		return refusedControl("no-active-turn", "peer thread state cannot take context")
 	}
 	if e.peerPrune != nil {
-		if err := e.peerPrune(ctx); err != nil {
+		checks, done := processhost.CheckTime(ctx)
+		err := e.peerPrune(checks)
+		done()
+		if errors.Is(err, errPeerRouteUndecided) {
+			return e.undecidedPeer("the settled messages of the target")
+		}
+		if err != nil {
 			return refusedControl("peer-claim-used", "peer claim store unavailable")
 		}
 	}
-	if ctx.Err() != nil || !e.current(e.identity) {
+	if ctx.Err() != nil {
 		return refusedControl("stale-binding", "peer admission no longer current before claim")
+	}
+	if refusal := e.peerBinding(ctx, "peer admission no longer current before claim"); refusal != nil {
+		return *refusal
 	}
 	// Pruning may inspect many settled receipts. Read the stored envelope and
 	// source/target authority after that work, immediately before claiming.
-	text, err := e.peerEnvelope(ctx, request.RequestKey)
+	checks, done := processhost.CheckTime(ctx)
+	text, err := e.peerEnvelope(checks, request.RequestKey)
+	done()
+	if errors.Is(err, errPeerRouteUndecided) {
+		return e.undecidedPeer("the source or target of the message")
+	}
 	if err != nil {
 		return refusedControl("peer-invalid", "stored peer authority or source/target generation is no longer current")
 	}
-	if ctx.Err() != nil || !e.current(e.identity) {
+	if ctx.Err() != nil {
 		return refusedControl("stale-binding", "peer admission no longer current before claim")
+	}
+	if refusal := e.peerBinding(ctx, "peer admission no longer current before claim"); refusal != nil {
+		return *refusal
 	}
 	if e.peerUsed == nil {
 		e.peerUsed = make(map[string]bool)
@@ -750,7 +850,12 @@ func (e *codexControlEpoch) peer(ctx context.Context, request agentControlReques
 	return agentControlResponse{OK: true, ThreadID: e.identity.ThreadID, TurnID: e.turnID, Acceptance: agentControlAcceptanceProvider, Delivery: agentControlDeliveryUnconfirmed}
 }
 
-var errCodexPeerClaimsFull = errors.New("codex peer unresolved claims full")
+var (
+	errCodexPeerClaimsFull = errors.New("codex peer unresolved claims full")
+	// errPeerRouteUndecided: a check of a stored message or of one of its ends
+	// was late or could not be made, and nothing proves that either changed.
+	errPeerRouteUndecided = errors.New("peer route undecided")
+)
 
 // configureCodexPeer uses fresh Registry authority and the peer-only read-only
 // source endpoint. It never requests a locked epoch status or main host socket.
@@ -759,13 +864,23 @@ func configureCodexPeer(e *codexControlEpoch, stateDir string, load func() (core
 	if len(exactRegistryPath) == 1 {
 		registryPath = exactRegistryPath[0]
 	}
-	store := messagestore.NewStore(stateDir)
+	// Another holder of the store lock can keep it past the time to answer.
+	read := func(ctx context.Context, ref string) (messagestore.Record, bool, error) {
+		store := messagestore.NewBoundedWaitStore(stateDir)
+		if deadline, ok := ctx.Deadline(); ok {
+			store.WithLockWait(max(time.Until(deadline), time.Nanosecond))
+		}
+		return store.Get(ref)
+	}
 	e.peerEnvelope = func(ctx context.Context, ref string) (string, error) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		record, found, err := store.Get(ref)
-		if err != nil || !found || record.Delivery.State.Terminal() {
+		record, found, err := read(ctx, ref)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", errPeerRouteUndecided, err)
+		}
+		if !found || record.Delivery.State.Terminal() {
 			return "", errors.New("peer record unavailable")
 		}
 		env := record.Envelope
@@ -774,13 +889,27 @@ func configureCodexPeer(e *codexControlEpoch, stateDir string, load func() (core
 		}
 		reg, err := load()
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("%w: %w", errPeerRouteUndecided, err)
 		}
-		for _, stored := range []coremessage.Route{env.Source, env.Target} {
-			route, err := resolveCodexPeerSourceRoute(ctx, registryPath, reg, stored.AgentUID)
-			if err != nil || !messageRouteAccepts(route, stored) {
+		// A proof about either end decides over a check that could not be made.
+		ends := []coremessage.Route{env.Source, env.Target}
+		for _, stored := range ends {
+			if messageRouteReplaced(reg, stored) {
 				return "", errors.New("peer route changed")
 			}
+		}
+		var undecided error
+		for _, stored := range ends {
+			route, err := resolveCodexPeerSourceRoute(ctx, registryPath, reg, stored.AgentUID)
+			switch {
+			case processhost.Unjudged(err):
+				undecided = fmt.Errorf("%w: %w", errPeerRouteUndecided, err)
+			case err != nil || !messageRouteAccepts(route, stored):
+				return "", errors.New("peer route changed")
+			}
+		}
+		if undecided != nil {
+			return "", undecided
 		}
 		return codexCoordinationContent(env)
 	}
@@ -790,14 +919,14 @@ func configureCodexPeer(e *codexControlEpoch, stateDir string, load func() (core
 		settled := make(map[string]bool)
 		check := func(ref string) (bool, error) {
 			if err := ctx.Err(); err != nil {
-				return false, err
+				return false, fmt.Errorf("%w: %w", errPeerRouteUndecided, err)
 			}
 			if value, ok := settled[ref]; ok {
 				return value, nil
 			}
-			r, found, err := store.Get(ref)
+			r, found, err := read(ctx, ref)
 			if err != nil {
-				return false, err
+				return false, fmt.Errorf("%w: %w", errPeerRouteUndecided, err)
 			}
 			value := found && r.Delivery.State.Terminal() && !r.Delivery.OutcomeUnknown
 			settled[ref] = value
@@ -821,7 +950,7 @@ func configureCodexPeer(e *codexControlEpoch, stateDir string, load func() (core
 		}
 		for _, entry := range entries {
 			if err := ctx.Err(); err != nil {
-				return err
+				return fmt.Errorf("%w: %w", errPeerRouteUndecided, err)
 			}
 			path := filepath.Join(dir, entry.Name())
 			body, err := os.ReadFile(path) // #nosec G304 -- private peer claim directory with hashed message filenames.

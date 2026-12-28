@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -287,7 +289,7 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 	result, err := command.startProcessAgent(startup, request)
 	fail := func(cause error) error {
 		cleanup := command.failProcessCreate(&result, cause)
-		_ = encoder.Encode(processDetachedReply{Owner: identity, Binding: result.Binding, Error: cleanup.Error(), ErrorCode: mutationruntime.ProcessCreateErrorCode(cause)})
+		_ = encoder.Encode(processDetachedReply{Owner: identity, Binding: result.Binding, Error: detachedReplyText(cleanup), ErrorCode: mutationruntime.ProcessCreateErrorCode(cause)})
 		return cleanup
 	}
 	if err != nil {
@@ -380,6 +382,38 @@ func (r detachedOwnerReason) because(cause error) error {
 		return cause
 	}
 	return fmt.Errorf("%w: %w", r, cause)
+}
+
+// detachedReplyText is the text of a failure as a create or resume reply sends
+// it. The text of a failed Registry read names absolute paths, so its code
+// stands in its place; the rest, such as what remains to clean up, is kept.
+func detachedReplyText(failure error) string {
+	var reads []string
+	var find func(error)
+	find = func(err error) {
+		if read, ok := err.(*intmetadata.ReadError); ok {
+			reads = append(reads, read.Error())
+			return
+		}
+		switch wrapped := err.(type) {
+		case interface{ Unwrap() error }:
+			if cause := wrapped.Unwrap(); cause != nil {
+				find(cause)
+			}
+		case interface{ Unwrap() []error }:
+			for _, cause := range wrapped.Unwrap() {
+				find(cause)
+			}
+		}
+	}
+	find(failure)
+	// One read failure can quote another, so the longest text goes first.
+	slices.SortFunc(reads, func(a, b string) int { return len(b) - len(a) })
+	text := failure.Error()
+	for _, read := range reads {
+		text = strings.ReplaceAll(text, read, detachedOwnerRegistryUnreadable.Error())
+	}
+	return text
 }
 
 // detachedOwnerReplies carries the replies of an owner that has named itself
