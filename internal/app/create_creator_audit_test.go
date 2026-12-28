@@ -44,6 +44,7 @@ var operatorCreatorSeams = map[string]bool{"OperatorAgentCreator": true, "Decide
 // newOperatorCreator, recordOperatorCreator or an operatorCreatorSeams entry,
 // or sets the process request's OperatorCreatorClient field, is a producer, and
 // every producer must be listed with that name in operatorCreatorProducers.
+// core.NewOperatorCreator is refused in internal/core/metadata too.
 func TestNoArgvPathBuildsAnOperatorCreator(t *testing.T) {
 	t.Parallel()
 	root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -83,13 +84,13 @@ func TestNoArgvPathBuildsAnOperatorCreator(t *testing.T) {
 			return err
 		}
 		scanned++
-		if filepath.Dir(filepath.FromSlash(relative)) == self {
+		inSelf := filepath.Dir(filepath.FromSlash(relative)) == self
+		if inSelf {
 			for _, declaration := range file.Decls {
 				if fn, ok := declaration.(*ast.FuncDecl); ok && fn.Name.Name == "OperatorCreatorAnnotations" {
 					definitionSeen = true
 				}
 			}
-			return nil
 		}
 		local := ""
 		for _, imported := range file.Imports {
@@ -101,6 +102,11 @@ func TestNoArgvPathBuildsAnOperatorCreator(t *testing.T) {
 			}
 		}
 		report := func(used string) {
+			// The package that defines the record may name its own parts, never
+			// the SDK's operator value.
+			if inSelf && used != "NewOperatorCreator" {
+				return
+			}
 			if seen[relative] == nil {
 				seen[relative] = map[string]bool{}
 			}
