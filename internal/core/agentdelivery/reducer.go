@@ -54,6 +54,10 @@ type Delivery struct {
 	WaiterRef  string `json:"waiterRef,omitempty"`
 	Reason     string `json:"reason,omitempty"`
 	Ambiguous  bool   `json:"ambiguous,omitempty"`
+	// Unjudged marks a zero-write failure of a check that could not judge now.
+	// The same message may be tried again. It travels beside the delivery,
+	// never inside it, and is never stored.
+	Unjudged bool `json:"-"`
 }
 
 type Event struct {

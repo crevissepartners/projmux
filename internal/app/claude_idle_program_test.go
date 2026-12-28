@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -258,8 +259,8 @@ func TestClaudeIdleProgramOutlivesItsWorker(t *testing.T) {
 		retry   bool
 	}{
 		{frame: "ready", retry: true},
-		// The host gives one message one reservation, even if nothing was written.
-		{frame: "host reserve-before-handoff"},
+		// Its reservation is ended as unwritten, so the message may come again.
+		{frame: "host reserve-before-handoff", retry: true},
 		{frame: "mark", unknown: true},
 		{frame: "host finish", unknown: true, written: 1},
 		{frame: "resp", written: 1},
@@ -280,8 +281,8 @@ func TestClaudeIdleProgramOutlivesItsWorker(t *testing.T) {
 				t.Errorf("%s: %+v, %v; want delivered", test.frame, response, err)
 			}
 		default:
-			if err != nil || response.Kind != "refused" {
-				t.Errorf("%s: %+v, %v; want refused", test.frame, response, err)
+			if err != nil || response.Kind != "refused" || !response.Unjudged {
+				t.Errorf("%s: %+v, %v; want refused and unjudged", test.frame, response, err)
 			}
 		}
 		if _, err := os.Lstat(stop); err == nil {
@@ -425,4 +426,31 @@ func TestClaudeIdleProgramEndsWithItsProvider(t *testing.T) {
 	if _, err := os.Lstat(lease); err == nil {
 		t.Error("the lease socket is left")
 	}
+}
+
+// A program whose projmux cannot judge the registration says so to a readiness
+// asker, and is ready again once it can.
+func TestClaudeIdleProgramSaysThatItCouldNotJudge(t *testing.T) {
+	f := newClaudeIdleProgramFixture(t)
+	registry, err := os.ReadFile(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.Dial("unix", claudeadapter.LeaseSocket(f.path, f.route.PaneUID, f.route.Generation, f.target.Authority.RegistrationGeneration))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(leaseTestWatch))
+	var answer [1]byte
+	if _, err := io.ReadFull(conn, answer[:]); err != nil || answer[0] != claudeadapter.LeaseUnjudged {
+		t.Fatalf("answer = %v, %v; want unjudged", answer, err)
+	}
+	if err := os.WriteFile(f.path, registry, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.eventually(t, "the lease to be ready again", func() bool { return probeClaudeRegistrationLease(f.path, f.route) })
 }

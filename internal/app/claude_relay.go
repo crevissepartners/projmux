@@ -197,7 +197,7 @@ func (w *claudeRelayWorker) build(handoff claudeRelayHandoff, handoffRoute func(
 		leasePath: handoff.LeasePath, leaseIdentity: handoff.LeaseIdentity,
 		coordinationPath: handoff.CoordinationPath, coordinationIdentity: handoff.CoordinationIdentity,
 		providerIdentity: handoff.ProviderIdentity, resolveRoute: processClaudeRouteResolver(bootstrap.RegistryPath, *bootstrap.ProcessProof)}
-	broker.resolveRoute = w.served.resolveRoute
+	broker.resolveRoute, broker.judgeRoute = w.served.resolveRoute, claudeHelperRouteJudge(bootstrap)
 	broker.handoffRoute = handoffRoute
 	if err := w.start(); err != nil {
 		if claudeRegistrationEvidence(err) == "" {
@@ -209,7 +209,12 @@ func (w *claudeRelayWorker) build(handoff claudeRelayHandoff, handoffRoute func(
 	poster.ask = w.askHost
 	poster.native = claudeRelayNativePoster{claudeProviderPoster: poster.native, worker: w, poster: poster}
 	w.handler = &claudeCoordinationHandler{hub: newClaudeCoordinationHub(), route: w.served.route, broker: claudeRelayBroker{broker, w}, poster: poster,
-		current: func() bool { return w.over == nil && w.served.current() }}
+		state: func() error {
+			if w.over != nil {
+				return w.over
+			}
+			return w.served.state()
+		}}
 	return nil
 }
 

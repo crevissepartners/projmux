@@ -25,7 +25,8 @@ func (heldLeaseConnection) Close() error { return nil }
 // leaseHelperFixture answers on a real socket with the production readiness
 // answer, as this test process. It holds each connection until the asker closes
 // it, so no lookup races the helper. With closeFirst the first connection is
-// instead closed at once, as production does, and then sent on closed.
+// instead closed at once, as a helper that ran out of holds does, and then sent
+// on closed.
 func leaseHelperFixture(t *testing.T, closeFirst bool) (string, coremetadata.ProcessIdentity, <-chan struct{}) {
 	t.Helper()
 	// A short root keeps the address inside Darwin's sun_path.
@@ -48,11 +49,11 @@ func leaseHelperFixture(t *testing.T, closeFirst bool) (string, coremetadata.Pro
 				return
 			}
 			if first {
-				answerClaudeLeaseReadiness(connection, func() bool { return true }, time.Now)
+				answerClaudeLeaseReadiness(connection, func() error { return nil }, time.Now)
 				closed <- struct{}{}
 				continue
 			}
-			answerClaudeLeaseReadiness(heldLeaseConnection{connection}, func() bool { return true }, time.Now)
+			answerClaudeLeaseReadiness(heldLeaseConnection{connection}, func() error { return nil }, time.Now)
 			served.Go(func() {
 				_ = connection.SetReadDeadline(time.Now().Add(5 * time.Second))
 				_, _ = io.Copy(io.Discard, connection)

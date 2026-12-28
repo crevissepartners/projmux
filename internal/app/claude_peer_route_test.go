@@ -234,7 +234,7 @@ func TestClaudeProcessHelperReservationNamesUnprovenSource(t *testing.T) {
 		hub := newClaudeCoordinationHub()
 		setFrameBudgetReplyExecutable(hub)
 		native := &frameBudgetRecordingPoster{token: "token"}
-		poster := &processClaudeProviderPoster{proof: f.claudeProof, native: native, current: func() bool { return true }}
+		poster := &processClaudeProviderPoster{proof: f.claudeProof, native: native, state: func() error { return nil }}
 		before, _ := f.claude.handle.Observe(f.claude.binding)
 		delivery := hub.submitPush(envelope, broker, poster)
 		if delivery.State != agentdelivery.StateFailed || delivery.Reason != "provider-prewrite-refused" || delivery.Ambiguous || native.calls != 0 {

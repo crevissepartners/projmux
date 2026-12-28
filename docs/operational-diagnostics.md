@@ -391,7 +391,8 @@ zero write into an outcome-unknown failure. The record carries only:
   dialed connection before its peer could be read), `lease-readiness-stale`,
   `lease-readiness-unanswered`, `lease-not-ready`, `lease-target-invalid`,
   `lease-probe-stale`, `lease-probe-unanswered`, `lease-probe-not-ready`, or
-  `lease-unclassified`. `unanswered` means that step's client bound expired;
+  `lease-unclassified`. `unanswered` means that step's client bound expired, or the
+  helper answered that it could not judge its registration, twice in a row;
   `stale` means it was refused. Outside the route proof, on the target end:
   `registry-unreadable`, `handoff-store-refused`, or a check of the target
   helper's own, `target-not-current`, `reservation-refused`,

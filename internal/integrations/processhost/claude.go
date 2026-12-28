@@ -509,6 +509,10 @@ func (p *Handle) beginTurnLocked(turn, origin string) {
 // written; whether the CLI folded them in or queued them is unproven, so they
 // carry to the next provider-opened turn.
 func (p *Handle) endTurnLocked() {
+	if p.unwrittenTurn != "" {
+		p.forgetUnwrittenTurnLocked(p.unwrittenTurn)
+		p.unwrittenTurn = ""
+	}
 	p.carriedJoined = p.joined
 	p.turn, p.turnOrigin, p.turnOpen = "", "", false
 	p.idle.touch(true) // the end of a turn, not of a quiet time
@@ -555,6 +559,12 @@ func (p *Handle) providerTurnFrameLocked() {
 	}
 }
 
+// Unjudged reports a refusal that judged nothing: the ownership check failed for
+// another reason than what this package refuses by name.
+func Unjudged(err error) bool {
+	return err != nil && !errors.Is(err, ErrStale) && !errors.Is(err, ErrClosed) && !errors.Is(err, ErrBusy)
+}
+
 // ErrClaudeTurnActive proves reservation refused before any provider write.
 var ErrClaudeTurnActive = fmt.Errorf("claude turn active: %w", ErrBusy)
 
@@ -582,6 +592,11 @@ func (p *Handle) reserveClaudeMessage(ctx context.Context, a Authority, turn str
 	}
 	if p.firstInputWriting {
 		return TurnAdmission{}, ErrBusy
+	}
+	if turn != "" && turn == p.unwrittenTurn {
+		// The turn that Claude opened under this message's operation is its
+		// own. The message was not written, and may come again once it ends.
+		return TurnAdmission{}, ErrClaudeTurnActive
 	}
 	_, reserved := p.joinedMessages[turn]
 	if p.adapter != nil || turn == "" || len(turn) > 256 || p.usedTurns[turn] || reserved {
@@ -614,20 +629,24 @@ func (p *Handle) reserveClaudeMessage(ctx context.Context, a Authority, turn str
 	p.carriedJoined = nil
 	p.messageReservation = "awaiting-message-handoff"
 	p.messageOutcomeRecorded = false
+	p.unsettledMessage = turn
 	p.startMessageReservationTimerLocked(turn)
 	p.emitLocked("message-reserved", nil, nil)
 	return TurnAdmission{Turn: turn, Origin: TurnOriginMessage}, nil
 }
 
 // FinishClaudeMessage records a proven write outcome, never provider completion.
-// A definite zero-write releases the reservation but keeps the operation ID
-// consumed; a turn Claude has visibly opened stays admitted as a provider turn
+// A definite zero-write releases the reservation and the operation ID, so that
+// the same message can be brought again; a turn Claude has visibly opened stays admitted as a provider turn
 // until its actual result. Uncertain delivery expires visibly but keeps turn admission fenced
 // until an actual result or exit; expiry never infers provider completion.
+//
+// The reservation was admitted on a whole check. Ending it grants nothing, so an
+// ownership check that could not be made does not keep it.
 func (p *Handle) FinishClaudeMessage(ctx context.Context, a Authority, turn string, written, uncertain bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err := p.admitLocked(ctx, a); err != nil {
+	if err := p.admitLocked(ctx, a); err != nil && !Unjudged(err) {
 		return err
 	}
 	_, joinedReservation := p.joinedMessages[turn]
@@ -651,6 +670,7 @@ func (p *Handle) FinishClaudeMessage(ctx context.Context, a Authority, turn stri
 			p.joined = slices.DeleteFunc(p.joined, func(op string) bool { return op == turn })
 			p.carriedJoined = slices.DeleteFunc(p.carriedJoined, func(op string) bool { return op == turn })
 			p.unattributed = slices.DeleteFunc(p.unattributed, func(op string) bool { return op == turn })
+			p.forgetUnwrittenTurnLocked(turn)
 			if p.turn == reservation.turn {
 				p.joinedBytes -= reservation.bytes
 				delete(p.joinedBudget, turn)
@@ -661,7 +681,15 @@ func (p *Handle) FinishClaudeMessage(ctx context.Context, a Authority, turn stri
 		return nil
 	}
 	// The stream can complete before the helper reports its write outcome.
+	unsettled := p.unsettledMessage == turn
+	if unsettled {
+		p.unsettledMessage = ""
+	}
 	if p.turn != turn || p.messageOutcomeRecorded {
+		if unsettled && p.turn != turn && !written && !uncertain {
+			// The turn that ended was Claude's own.
+			p.forgetUnwrittenTurnLocked(turn)
+		}
 		return nil
 	}
 	if p.messageReservation == "" {
@@ -688,10 +716,12 @@ func (p *Handle) FinishClaudeMessage(ctx context.Context, a Authority, turn stri
 				// it is Claude's own. Keep it, with its joined inputs, pending
 				// controls and interrupt, until its actual result.
 				p.turnOrigin = TurnOriginProvider
+				p.unwrittenTurn = turn
 				raw, _ := json.Marshal(map[string]any{"attribution": "provider", "refusedMessage": turn})
 				p.emitLocked("provider-turn-started", raw, nil)
 			} else {
 				p.endTurnLocked()
+				p.forgetUnwrittenTurnLocked(turn)
 			}
 		}
 	}

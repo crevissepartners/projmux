@@ -15,6 +15,7 @@ import (
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 
+	"github.com/crevissepartners/projmux/internal/diagnostics"
 	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 )
 
@@ -84,13 +85,13 @@ func TestClaudeLeaseReadinessAnswersAfterASlowCurrentCheck(t *testing.T) {
 	t.Run("slow current check still answers", func(t *testing.T) {
 		clock := time.Unix(1_000, 0)
 		conn := &recordingReadinessConn{now: &clock}
-		current := func() bool {
+		state := func() error {
 			conn.calls = append(conn.calls, "current")
 			// Under load current() outlasted the accept-loop cadence many times over.
 			clock = clock.Add(10 * claudeEndpointPollInterval)
-			return true
+			return nil
 		}
-		answerClaudeLeaseReadiness(conn, current, func() time.Time { return clock })
+		answerClaudeLeaseReadiness(conn, state, func() time.Time { return clock })
 		if got := strings.Join(conn.calls, ","); got != "current,deadline,write,close" {
 			t.Fatalf("calls = %s, want the check before any deadline", got)
 		}
@@ -104,7 +105,10 @@ func TestClaudeLeaseReadinessAnswersAfterASlowCurrentCheck(t *testing.T) {
 	t.Run("stale lease closes without answering", func(t *testing.T) {
 		clock := time.Unix(1_000, 0)
 		conn := &recordingReadinessConn{now: &clock}
-		answerClaudeLeaseReadiness(conn, func() bool { conn.calls = append(conn.calls, "current"); return false },
+		answerClaudeLeaseReadiness(conn, func() error {
+			conn.calls = append(conn.calls, "current")
+			return claudeRegistrationGone(diagnostics.ClaudeRegistrationEvidenceProviderProcess)
+		},
 			func() time.Time { return clock })
 		if got := strings.Join(conn.calls, ","); got != "current,close" || len(conn.written) != 0 {
 			t.Fatalf("calls = %s written = %q, want a close without the readiness byte", got, conn.written)

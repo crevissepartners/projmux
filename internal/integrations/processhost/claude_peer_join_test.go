@@ -141,6 +141,16 @@ func TestClaudeNativePeerSharesBudgetAndSettlesLateOutcomes(t *testing.T) {
 			if after.Turn == "" || after.Turn == before.Turn {
 				t.Fatal("late finish changed provider turn", after)
 			}
+			if outcome == "zero" {
+				// Nothing of it was written, so the same message may come again,
+				// and is consumed once it is.
+				if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != nil {
+					t.Fatal("unwritten operation stayed consumed", err)
+				}
+				if err := p.FinishClaudeMessage(context.Background(), a, "peer", true, false); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != ErrStale {
 				t.Fatal("retried finished operation", err)
 			}
@@ -213,5 +223,92 @@ func TestClaudeNativePeerCountSharesOperatorLimit(t *testing.T) {
 	}
 	if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "ninth-peer", 1); err != ErrClaudeTurnActive {
 		t.Fatal("peer exceeded mixed count", err)
+	}
+}
+
+// The same holds for a message that opened its own turn: a proven zero-write
+// leaves its operation free, and a written or an unknown one never does.
+func TestClaudePeerMessageComesAgainOnlyAfterAZeroWrite(t *testing.T) {
+	for _, outcome := range []string{"written", "unknown", "zero"} {
+		t.Run(outcome, func(t *testing.T) {
+			p := start(t, testHost(t, nil), "normal")
+			a := bound(t, p)
+			if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.FinishClaudeMessage(context.Background(), a, "peer", outcome == "written", outcome == "unknown"); err != nil {
+				t.Fatal(err)
+			}
+			_, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1)
+			if outcome == "zero" && err != nil {
+				t.Fatal("unwritten operation stayed consumed", err)
+			}
+			if outcome != "zero" && err != ErrStale {
+				t.Fatal("operation was admitted twice", err)
+			}
+		})
+	}
+}
+
+// Claude may open a turn of its own under a reservation that ends unwritten. The
+// message waits for that turn, and may come again after it.
+func TestClaudePeerMessageWaitsForTheTurnItNeverEntered(t *testing.T) {
+	p := start(t, testHost(t, nil), "normal")
+	a := bound(t, p)
+	if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != nil {
+		t.Fatal(err)
+	}
+	fixtureFrame(t, p, map[string]any{"type": "fixture-provider-output"})
+	observeUntil(t, p, func(Snapshot) bool { return turnOpen(p) })
+	if err := p.FinishClaudeMessage(context.Background(), a, "peer", false, false); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := p.Observe(binding())
+	if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != ErrClaudeTurnActive {
+		t.Fatal("not told to wait", err)
+	}
+	if after, _ := p.Observe(binding()); after.Turn != before.Turn || after.Turn == "" || after.Sequence != before.Sequence {
+		t.Fatal("waiting changed the turn", after)
+	}
+	fixtureFrame(t, p, map[string]any{"type": "fixture-result"})
+	observeUntil(t, p, func(s Snapshot) bool { return s.Turn == "" })
+	if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != nil {
+		t.Fatal("unwritten operation stayed consumed", err)
+	}
+	if err := p.FinishClaudeMessage(context.Background(), a, "peer", true, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Claude's own turn may also end before the helper says how the write ended.
+// Only the first word on it counts, and only a zero-write frees the operation.
+func TestClaudePeerMessageSettlesAfterTheTurn(t *testing.T) {
+	for _, outcome := range []string{"written", "unknown", "zero"} {
+		t.Run(outcome, func(t *testing.T) {
+			p := start(t, testHost(t, nil), "normal")
+			a := bound(t, p)
+			if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != nil {
+				t.Fatal(err)
+			}
+			fixtureFrame(t, p, map[string]any{"type": "fixture-provider-output"})
+			observeUntil(t, p, func(Snapshot) bool { return turnOpen(p) })
+			fixtureFrame(t, p, map[string]any{"type": "fixture-result"})
+			observeUntil(t, p, func(s Snapshot) bool { return s.Turn == "" })
+			if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != ErrStale {
+				t.Fatal("admitted before its outcome was known", err)
+			}
+			if err := p.FinishClaudeMessage(context.Background(), a, "peer", outcome == "written", outcome == "unknown"); err != nil {
+				t.Fatal(err)
+			}
+			want := ErrStale
+			if outcome == "zero" {
+				want = nil
+			} else if err := p.FinishClaudeMessage(context.Background(), a, "peer", false, false); err != nil {
+				t.Fatal("a later word on it", err)
+			}
+			if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != want {
+				t.Fatalf("reserved again: %v, want %v", err, want)
+			}
+		})
 	}
 }

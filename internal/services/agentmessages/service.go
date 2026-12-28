@@ -137,7 +137,11 @@ func (s Service) Status(ctx context.Context, ref string) (Receipt, error) {
 		if ctx.Err() != nil {
 			return ReceiptFor(r), ctx.Err()
 		}
-		r, _, err = stale("target-activation-stale")
+		if routeErr != nil && RouteUndecided(ctx, s.RegistryPath, reg, *target, r.Envelope.Target, routeErr) {
+			r, err = s.undecided(r)
+		} else {
+			r, _, err = stale("target-activation-stale")
+		}
 	} else if r.Delivery.State == message.StateHeld {
 		r, found, err = s.Store.Status(ref, s.clock())
 		if err == nil && !found {
@@ -165,11 +169,28 @@ func (s Service) Status(ctx context.Context, ref string) (Receipt, error) {
 	return ReceiptFor(r), nil
 }
 
+// undecided answers a status read that learned nothing of the message. Not
+// knowing is no reason to end the receipt: a later read asks again, and the
+// deadline still ends it.
+func (s Service) undecided(r store.Record) (store.Record, error) {
+	current, found, err := s.Store.Status(r.Envelope.MessageRef, s.clock())
+	if err == nil && !found {
+		err = store.ErrNotFound
+	}
+	if err != nil {
+		return r, err
+	}
+	return current, nil
+}
+
 // refreshClaude projects what the provider knows of a record. A status read
 // holds no dispatch lock, so what it concludes is applied only while the record
 // is still the one that was judged.
 func (s Service) refreshClaude(ctx context.Context, route metadata.AgentRouteRef, r store.Record) (store.Record, error) {
 	private, statusErr := s.ClaudeStatus(ctx, route, r.Envelope.MessageRef)
+	if statusErr != nil && unansweredProbe(statusErr) {
+		return s.undecided(r)
+	}
 	return s.projectClaude(r, private, statusErr, s.applyUnlessMoved)
 }
 

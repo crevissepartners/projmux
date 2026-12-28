@@ -181,12 +181,14 @@ type claudeCoordinationHandler struct {
 	tool    *claudeReplyToolGate
 	// Serialize reply commits without making official hooks wait for each other.
 	// A concurrent boundary announces invalidation before trying this mutex.
-	hookMu  sync.Mutex
-	hub     *claudeCoordinationHub
-	route   coremetadata.AgentRouteRef
-	current func() bool
-	broker  claudeDialogueBroker
-	poster  claudeProviderPoster
+	hookMu sync.Mutex
+	hub    *claudeCoordinationHub
+	route  coremetadata.AgentRouteRef
+	// state is nil while the registration is current. A failure without
+	// evidence judged nothing.
+	state  func() error
+	broker claudeDialogueBroker
+	poster claudeProviderPoster
 }
 
 // claudeCoordinationServer serves a handler on its socket.
@@ -219,6 +221,9 @@ type liveClaudeDialogueBroker struct {
 	store        *messagestore.Store
 	pushStore    *messagestore.Store
 	resolveRoute func(coremetadata.Registry, string) (coremetadata.AgentRouteRef, string)
+	// judgeRoute, when set, resolves in resolveRoute's place for a push, and
+	// tells a refusal that judged the route from one that could not.
+	judgeRoute claudeRouteJudge
 	// handoffRoute, when set, journals which envelope end MarkHandoff, or a
 	// process target's proof before its reservation, could not prove. The
 	// receipt reason stays the known zero-write reason of that step.
@@ -251,6 +256,21 @@ type claudeUnprovenRoute struct {
 	agentUID string
 	side     diagnostics.ClaudeHandoffRouteSide
 	stage    diagnostics.ClaudeHandoffRouteStage
+	// unjudged: the step could not judge that end now. Anything else is a proof
+	// or a refusal that asking again would not change.
+	unjudged bool
+}
+
+// errClaudeRouteUnjudged is a refusal by a check that could not judge now, with
+// nothing written. The same message may be tried again.
+var errClaudeRouteUnjudged = errors.New("the envelope route could not be judged now")
+
+// refusal is what an unproved route is refused with.
+func (u *claudeUnprovenRoute) refusal() error {
+	if u != nil && u.unjudged {
+		return errClaudeRouteUnjudged
+	}
+	return coremessage.EnvelopeRefusal(coremessage.ReasonRouteInvalid, "the envelope route is no longer current")
 }
 
 // current is Current that also names the envelope end which failed to prove,
@@ -264,7 +284,7 @@ func (b *liveClaudeDialogueBroker) current(envelope coremessage.Envelope) (corem
 	registry, err := intmetadata.NewStore(b.registryPath).LoadDegradedReadOnlyReused()
 	if err != nil {
 		return coremetadata.Registry{}, &claudeUnprovenRoute{agentUID: envelope.Target.AgentUID,
-			side: diagnostics.ClaudeHandoffTargetUnproven, stage: diagnostics.ClaudeHandoffStageRegistryUnreadable}, false
+			side: diagnostics.ClaudeHandoffTargetUnproven, stage: diagnostics.ClaudeHandoffStageRegistryUnreadable, unjudged: true}, false
 	}
 	routes := []coremessage.Route{envelope.Source, envelope.Target}
 	if envelope.Operator() {
@@ -281,12 +301,21 @@ func (b *liveClaudeDialogueBroker) current(envelope coremessage.Envelope) (corem
 		if resolve == nil {
 			resolve = coremetadata.ResolveAgentRoute
 		}
-		route, reason := resolve(registry, expected.AgentUID)
+		judge := b.judgeRoute
+		if judge == nil {
+			judge = func(reg coremetadata.Registry, agentUID string) (coremetadata.AgentRouteRef, string, error) {
+				route, reason := resolve(reg, agentUID)
+				return route, reason, nil
+			}
+		}
+		route, reason, failed := judge(registry, expected.AgentUID)
 		if reason != "" && i == len(routes)-1 && !envelope.Operator() && envelope.ReplyTo != "" && deferredReplyTargetCurrent(b.registryPath, registry, expected) {
 			continue
 		}
 		if reason != "" {
-			return registry, unproven(i, diagnostics.ClaudeHandoffStageRouteUnresolved), false
+			end := unproven(i, diagnostics.ClaudeHandoffStageRouteUnresolved)
+			end.unjudged = claudeUnjudged(failed)
+			return registry, end, false
 		}
 		if !messageRouteAccepts(route, expected) {
 			return registry, unproven(i, diagnostics.ClaudeHandoffStageRouteFenceMismatch), false
@@ -304,16 +333,19 @@ func (b *liveClaudeDialogueBroker) current(envelope coremessage.Envelope) (corem
 				{authority.Process, diagnostics.ClaudeHandoffStageProviderProcessMismatch},
 				{authority.LeaseProcess, diagnostics.ClaudeHandoffStageLeaseHelperProcessMismatch},
 			} {
-				actual, _, err := localipc.Process(process.identity.PID)
-				if err != nil || actual != process.identity {
-					return registry, unproven(i, process.stage), false
+				if err := checkClaudeRegisteredProcess(process.identity, diagnostics.ClaudeRegistrationEvidenceProviderProcess); err != nil {
+					end := unproven(i, process.stage)
+					end.unjudged = claudeUnjudged(err)
+					return registry, end, false
 				}
 			}
 			// Avoid probing this helper recursively. Its poster owns the target
 			// lease/socket check, including the source==target case.
 			if expected == envelope.Source && expected != envelope.Target {
 				if outcome, step := classifyClaudeRegistrationLeaseStep(b.registryPath, route); outcome != claudeProbeReady {
-					return registry, unproven(i, claudeHandoffLeaseStage(outcome, step)), false
+					end := unproven(i, claudeHandoffLeaseStage(outcome, step))
+					end.unjudged = outcome == claudeProbeUnanswered
+					return registry, end, false
 				}
 			}
 		}
@@ -345,11 +377,15 @@ func (b *liveClaudeDialogueBroker) MarkHandoff(envelope coremessage.Envelope) er
 	registry, unproven, ok := b.current(envelope)
 	if !ok {
 		b.recordHandoffRoute(registry, unproven)
-		return coremessage.EnvelopeRefusal(coremessage.ReasonRouteInvalid, "the envelope route is no longer current")
+		return unproven.refusal()
 	}
 	_, _, err := b.pushStore.MarkHandoffMatching(envelope, "claude-coordination")
 	if err != nil {
 		b.recordTargetRefusal(registry, envelope, diagnostics.ClaudeHandoffStageStoreRefused)
+		if errors.Is(err, messagestore.ErrBusy) {
+			// The lock was never had, so the handoff was not recorded.
+			return errClaudeRouteUnjudged
+		}
 	}
 	return err
 }
@@ -358,7 +394,7 @@ func (b *liveClaudeDialogueBroker) MarkHandoff(envelope coremessage.Envelope) er
 // MarkHandoff: a proof failing in a fence before the provider write, and a
 // check of the target helper's own. Neither changes a receipt.
 type claudeHandoffJournal interface {
-	CurrentJournaled(coremessage.Envelope) bool
+	CurrentJournaled(coremessage.Envelope) error
 	RecordTargetRefusal(coremessage.Envelope, diagnostics.ClaudeHandoffRouteStage)
 }
 
@@ -379,13 +415,15 @@ func (b *liveClaudeDialogueBroker) recordTargetRefusal(registry coremetadata.Reg
 
 // CurrentJournaled is Current for a fence before the provider write. A failed
 // proof journals the unproved end exactly as MarkHandoff does; the receipt
-// keeps the fence's zero-write reason.
-func (b *liveClaudeDialogueBroker) CurrentJournaled(envelope coremessage.Envelope) bool {
+// keeps the fence's zero-write reason. A proof that could not judge now is
+// errClaudeRouteUnjudged.
+func (b *liveClaudeDialogueBroker) CurrentJournaled(envelope coremessage.Envelope) error {
 	registry, unproven, ok := b.current(envelope)
 	if !ok {
 		b.recordHandoffRoute(registry, unproven)
+		return unproven.refusal()
 	}
-	return ok
+	return nil
 }
 
 func (b *liveClaudeDialogueBroker) recordHandoffRoute(registry coremetadata.Registry, unproven *claudeUnprovenRoute) {
@@ -483,10 +521,10 @@ func validClaudeAssistantReply(value string) bool {
 	return value != "" && len(value) <= coremessage.MaxPayloadBytes && utf8.ValidString(value) && !strings.ContainsRune(value, '\x00')
 }
 
-func startClaudeCoordinationServerWithPoster(listener *localipc.Listener, route coremetadata.AgentRouteRef, current func() bool,
+func startClaudeCoordinationServerWithPoster(listener *localipc.Listener, route coremetadata.AgentRouteRef, state func() error,
 	broker claudeDialogueBroker, poster claudeProviderPoster, tool ...*claudeReplyToolGate,
 ) *claudeCoordinationServer {
-	handler := &claudeCoordinationHandler{hub: newClaudeCoordinationHub(), route: route, current: current,
+	handler := &claudeCoordinationHandler{hub: newClaudeCoordinationHub(), route: route, state: state,
 		broker: broker, poster: poster}
 	if len(tool) == 1 && tool[0] != nil {
 		handler.tool = tool[0]
@@ -530,8 +568,11 @@ func (s *claudeCoordinationServer) handle(conn *net.UnixConn) {
 func (s *claudeCoordinationHandler) answer(request claudeCoordinationRequest, readErr error,
 	peerProcess func() (coremetadata.ProcessIdentity, int, error),
 ) *claudeCoordinationResponse {
-	if readErr != nil || request.Version != claudeCoordinationVersion || !request.Target.Matches(s.route) || !s.current() {
+	if readErr != nil || request.Version != claudeCoordinationVersion || !request.Target.Matches(s.route) {
 		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "stale"}
+	}
+	if err := s.state(); err != nil {
+		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "stale", Unjudged: claudeUnjudged(err)}
 	}
 	peer, parent, err := peerProcess()
 	if err != nil || int64(peer.OwnerUID) != int64(os.Getuid()) {
@@ -599,7 +640,8 @@ func (s *claudeCoordinationHandler) answer(request claudeCoordinationRequest, re
 			return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "refused"}
 		}
 		delivery := s.hub.submitPush(*request.Envelope, s.broker, s.poster)
-		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: string(delivery.State), Delivery: delivery}
+		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: string(delivery.State), Delivery: delivery,
+			Unjudged: delivery.Unjudged}
 	case "user-prompt":
 		if parent != authority.Process.PID || request.SessionID != authority.SessionID {
 			return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "refused"}

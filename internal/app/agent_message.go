@@ -78,19 +78,13 @@ func (r liveAgentMessageRouteResolver) coordinationEligible(route coremetadata.A
 // absent: its process, sockets, or helper no longer prove the activation.
 var errClaudeLeaseStale = errors.New("claude registration lease is stale or unavailable")
 
-// claudeProbeUnansweredError is the refusal when a live peer's helper did not
-// answer within a client bound. It names a retry, never a cleanup.
-type claudeProbeUnansweredError struct{ probe string }
-
-func (e claudeProbeUnansweredError) Error() string {
-	return "claude " + e.probe + " did not answer in time; the Agent may be alive but busy under load, so retry the send and do not delete the Agent on this refusal"
-}
+type claudeProbeUnansweredError = agentmessages.ProbeUnansweredError
 
 // claudeProbeRefusal maps a failed probe outcome to its honest refusal.
 func claudeProbeRefusal(outcome claudeProbeOutcome, probe string) error {
 	switch outcome {
 	case claudeProbeUnanswered:
-		return claudeProbeUnansweredError{probe: probe}
+		return claudeProbeUnansweredError{Probe: probe}
 	case claudeProbeUnqualified:
 		return errors.New("claude coordination requires exact-version isolated qualification; use agent message qualify")
 	default:

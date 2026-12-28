@@ -70,8 +70,7 @@ func New(o Options) Service {
 		return resolveLiveRoute(ctx, o.RegistryPath, reg, a, true)
 	}
 	s.RouteRefusalPrefix = func(role string, err error) string {
-		var unanswered probeUnanswered
-		if errors.As(err, &unanswered) {
+		if unansweredProbe(err) {
 			return role + " Agent readiness is unconfirmed"
 		}
 		return role + " Agent is not eligible"
@@ -136,17 +135,26 @@ func RequireCapability(action string, a metadata.Agent) error {
 	return nil
 }
 
-type probeUnanswered struct{ probe string }
+// ProbeUnansweredError is the refusal when a live peer's helper did not answer
+// within a client bound, or answered that it could not judge now. It names a
+// retry, never a cleanup.
+type ProbeUnansweredError struct{ Probe string }
 
-func (e probeUnanswered) Error() string {
-	return "claude " + e.probe + " did not answer in time; the Agent may be alive but busy under load, so retry the send and do not delete the Agent on this refusal"
+func (e ProbeUnansweredError) Error() string {
+	return "claude " + e.Probe + " did not answer in time; the Agent may be alive but busy under load, so retry the send and do not delete the Agent on this refusal"
 }
+
+func unansweredProbe(err error) bool {
+	var unanswered ProbeUnansweredError
+	return errors.As(err, &unanswered)
+}
+
 func probeError(outcome claude.ProbeOutcome, probe string) error {
 	switch outcome {
 	case claude.ProbeReady:
 		return nil
 	case claude.ProbeUnanswered:
-		return probeUnanswered{probe}
+		return ProbeUnansweredError{Probe: probe}
 	case claude.ProbeUnqualified:
 		return errors.New("claude coordination requires exact-version isolated qualification; use agent message qualify")
 	default:
