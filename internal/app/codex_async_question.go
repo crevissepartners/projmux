@@ -10,6 +10,7 @@ import (
 
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"github.com/crevissepartners/projmux/internal/integrations/processquestions"
 )
 
 func codexAsyncQuestionID(b processhost.Binding, r processhost.Request) string {
@@ -57,7 +58,7 @@ func captureAsyncQuestions(b processhost.Binding, snap processhost.Snapshot, rec
 		retained[id] = true
 		existing, found, err := store.Get(id)
 		if err != nil {
-			return err
+			return &processquestions.UnreadableSavedError{Cause: err}
 		}
 		if !found {
 			if q.Closed || (!q.Deadline.IsZero() && !time.Now().Before(q.Deadline)) {
@@ -103,7 +104,7 @@ func captureAsyncQuestions(b processhost.Binding, snap processhost.Snapshot, rec
 	}
 	all, err := store.List(b.Agent)
 	if err != nil {
-		return err
+		return &processquestions.UnreadableSavedError{Cause: err}
 	}
 	for _, record := range all {
 		// A retiring controller owns only its generation and endpoint. A new
@@ -142,7 +143,7 @@ func asyncQuestionView(id string, r processhost.Request, store *agentquestion.St
 	}
 	record, found, err := store.AsyncStore().Get(id)
 	if err != nil {
-		return ExactProcessQuestion{}, err
+		return ExactProcessQuestion{}, &processquestions.UnreadableSavedError{Cause: err}
 	}
 	if !found {
 		if proof != nil && (proof.Closed || (!proof.Deadline.IsZero() && !time.Now().Before(proof.Deadline))) {

@@ -337,8 +337,10 @@ tmux; no host is inferred from the config. `Name` and `Labels` are the
 Window's; `Agent.Name` and `Agent.Labels` are the Agent's. The Agent has its
 name from the start, so its first session history row records it. Empty
 `Agent.Name` generates one, the Agent's UID. The preflight and the create both
-refuse an invalid name (`CodeResourceNameInvalid`) and a name another Agent of
-the Project already has (`CodeResourceNameConflict`) before anything is created.
+refuse an invalid name (`CodeResourceNameInvalid`) and a taken one
+(`CodeResourceNameConflict`) before anything is created. A name is taken when
+another Agent of the Project has it, or a Pane has `<name>-pane`, the name the
+Agent's Pane gets.
 
 The Agent half is checked by the validator `CreateAgent` runs, so its refusals
 keep `CreateAgent`'s `Code` and words, and `Creator` and `Operator` follow
@@ -1416,7 +1418,9 @@ context. CLI async-message records keep their independent Agent-UID policy
 and answerability. A saved file that cannot be read hides only its own
 questions: `UnreadableDeliveries` names it, as in
 [stored questions](#stored-questions), and the read fails only when none of the
-three files can be read. For a process Agent whose saved source cannot be
+three files can be read. `ExactQuestions` then holds the questions the host could
+read without the damaged file; a host started by an earlier version still
+refuses the read with `CodeQuestionStale`. For a process Agent whose saved source cannot be
 opened at all, no file is read, all three are named, and a successful exact read
 remains available. No provider is started. This API does not batch reads or set a polling timeout; callers own
 batch deadlines, concurrency limits and per-Agent unavailable reporting.
@@ -3500,7 +3504,8 @@ order they are joined in.
 ### Reading a cause
 
 `IsResource*` and the other cause reads return `true` only when the error chain
-holds the matching cause. A `*Refusal` with a given `Code` may hold no cause, so
+holds the matching cause. The exception is `IsResourceNotFound`, which is also
+`true` for every `*Refusal` with the `Code` `resource-not-found`. Any other `*Refusal` with a given `Code` may hold no cause, so
 do not infer whether a cause is present from the `Code` alone. Two examples:
 
 - A `CreateWindow` request with `Name` `.` is refused with `resource-name-invalid`

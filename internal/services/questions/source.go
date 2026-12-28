@@ -2,6 +2,7 @@ package questions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -136,10 +137,13 @@ func (c Service) ListWithSource(ctx context.Context, agent coremetadata.Agent) (
 			return stale()
 		}
 		list.ExactQuestions, err = c.Dispatcher.ReadExactProcessQuestions(ctx, agent.Metadata.UID)
-		if err != nil {
-			if ctx.Err() != nil {
-				return List{}, ctx.Err()
-			}
+		if err != nil && ctx.Err() != nil {
+			return List{}, ctx.Err()
+		}
+		// A host that could not read a saved file still answers with the other
+		// questions. It must be a file this read names; anything else is stale.
+		var unreadable *processquestions.UnreadableSavedError
+		if err != nil && (!errors.As(err, &unreadable) || st != nil && len(saved.unreadable) == 0) {
 			return stale()
 		}
 	}

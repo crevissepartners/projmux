@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -508,5 +509,47 @@ func TestWindowIntentProcessReceipt(t *testing.T) {
 	}
 	if string(got.Operation) != "create.window" || strings.Join(ops, " ") != "Window/win-a/created agent/agent-a/created" || strings.Join(got.SelectedWindowUIDs, " ") != "win-a" || got.Profile == nil || got.Profile.Name != "coder" {
 		t.Fatalf("receipt %s %v %v %+v", got.Operation, ops, got.SelectedWindowUIDs, got.Profile)
+	}
+}
+
+// The Agent's Pane takes a name derived from the Agent's, so an ordinary Pane
+// that has it refuses the Agent name before any tmux object exists.
+func TestWindowIntentRefusesTakenAgentPaneName(t *testing.T) {
+	f := newWindowIntentFixture(t)
+	ctx := context.Background()
+	shell, err := f.c.CreateWindowFromIntent(ctx, f.intent(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.c.CreatePane(ctx, core.CreatePaneRequest{Project: "uid:" + f.project, Window: "uid:" + shell.Window.Metadata.UID, Name: "reviewer-pane"}); err != nil {
+		t.Fatal(err)
+	}
+	windowNumber := func(paneID string) int {
+		t.Helper()
+		n, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(f.run("display-message", "-p", "-t", paneID, "#{window_id}")), "@"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := windowNumber(shell.PaneID)
+	onTmux := f.intent(&core.WindowIntentAgent{Name: "reviewer", Provider: "claude"})
+	onProcess := onTmux
+	onProcess.Host, onProcess.Detach = "process", true
+	_, tmuxPreview := f.c.PreflightWindowIntent(ctx, onTmux)
+	_, processPreview := f.c.PreflightWindowIntent(ctx, onProcess)
+	_, created := f.c.CreateWindowFromIntent(ctx, onTmux)
+	for _, err := range []error{tmuxPreview, processPreview, created} {
+		var refusal *Refusal
+		if !errors.As(err, &refusal) || refusal.Code != CodeResourceNameConflict {
+			t.Fatalf("taken Agent Pane name: %v", err)
+		}
+	}
+	next, err := f.c.CreateWindowFromIntent(ctx, f.intent(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := windowNumber(next.PaneID); after != before+1 {
+		t.Fatalf("a refused create made a tmux window: @%d then @%d", before, after)
 	}
 }

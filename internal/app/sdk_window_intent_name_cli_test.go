@@ -86,3 +86,50 @@ func TestSDKWindowIntentAgentNameInFirstSessionRowProcess(t *testing.T) {
 		})
 	}
 }
+
+// Two creates that both pass the preflight race for one Agent name: the
+// reservation that loses keeps the code of a taken name.
+func TestSDKWindowIntentAgentNameRaceProcess(t *testing.T) {
+	f := newProcessCreateCLI(t)
+	c, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: filepath.Join(f.root, "config", "projmux"), StateDir: filepath.Join(f.root, "state", "projmux"), ProjmuxExecutable: f.binary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	type answer struct {
+		result core.WindowIntentResult
+		err    error
+	}
+	answers, start := make(chan answer, 2), make(chan struct{})
+	for _, window := range []string{"first", "second"} {
+		go func() {
+			<-start
+			result, err := c.CreateWindowFromIntent(ctx, core.WindowCreateIntent{Project: "uid:" + f.project, Name: window, Host: "process", Detach: true,
+				Agent: &core.WindowIntentAgent{Name: "reviewer", Provider: "claude", Profile: "none", Model: "stub-model", Effort: "low", Payload: []string{"initial task"}}})
+			answers <- answer{result, err}
+		}()
+	}
+	close(start)
+	created := 0
+	for range 2 {
+		got := <-answers
+		if got.result.Agent != nil {
+			if _, err := c.StopAgent(ctx, core.StopAgentRequest{Ref: "uid:" + got.result.Agent.Metadata.UID, Binding: got.result.Binding}); err != nil {
+				_ = os.WriteFile(filepath.Join(f.root, firstInputCleanupPending), []byte("window intent race Stop unconfirmed"), 0600)
+				t.Errorf("cleanup %v", err)
+			}
+		}
+		if got.err == nil {
+			created++
+			continue
+		}
+		var refusal *projmux.Refusal
+		if !errors.As(got.err, &refusal) || refusal.Code != projmux.CodeResourceNameConflict {
+			t.Errorf("losing create: %v", got.err)
+		}
+	}
+	if created != 1 {
+		t.Errorf("%d creates succeeded, want 1", created)
+	}
+}

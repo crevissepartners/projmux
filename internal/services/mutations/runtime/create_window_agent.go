@@ -50,7 +50,7 @@ func (c *AgentCreation) WindowOperation(scope CreateScope, req WindowAgentReques
 		// The payload is the Agent's initial task. The shell only anchors the
 		// Agent's split, so it starts with no command.
 		work.Payload = nil
-		// An Agent name that is taken refuses here, before any runtime object
+		// A taken Agent name, or its derived Pane name, refuses here, before any runtime object
 		// exists, as a taken Window name does.
 		if err := working.CheckNewAgentName(project.Metadata.UID, req.Agent.Name); err != nil {
 			return MapMetadataError(err)

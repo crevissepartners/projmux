@@ -360,11 +360,7 @@ func (c *AgentCreation) Operation(scope CreateScope, flags AgentCreateRequest, s
 }
 
 func DerivedAgentPaneName(agentName string) string {
-	derived := agentName + "-pane"
-	if coremetadata.ValidateName(derived) != nil {
-		return ""
-	}
-	return derived
+	return coremetadata.AgentPaneName(agentName)
 }
 
 func ActivationStateForPayload(payload []string) coremetadata.AgentActivationState {

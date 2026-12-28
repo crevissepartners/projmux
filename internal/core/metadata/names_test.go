@@ -263,3 +263,37 @@ func TestExplicitNameCollisionFailsWithoutAnImplicitSuffix(t *testing.T) {
 		t.Fatalf("owner = %q, want uid-a", owner)
 	}
 }
+
+// CheckNewAgentName refuses with the error the creation of the Agent and its
+// Pane gives, and an Agent name whose derived Pane name is too long is free.
+func TestCheckNewAgentNameMatchesCreation(t *testing.T) {
+	t.Parallel()
+
+	m := testMutator(dirSet{"/src/projmux": true})
+	reg := NewRegistry()
+	registered, err := registerFixture(m, &reg, "/src/projmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, window := registered.Project.Metadata.UID, registered.Windows[0].Metadata.UID
+	create := func(reg *Registry, name string) error {
+		agent, err := m.CreateAgent(reg, window, CreateAgentOptions{Name: name, Provider: "codex"})
+		if err == nil {
+			_, err = m.AttachAgentPane(reg, agent.Metadata.UID, BootstrapPane{Name: AgentPaneName(name)}, "")
+		}
+		return err
+	}
+	if err := create(&reg, "taken"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.RenamePane(&reg, registered.Panes[0].Metadata.UID, "reviewer-pane"); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]error{"taken": ErrNameConflict, "reviewer": ErrNameConflict, ".": ErrInvalidName, "free": nil, strings.Repeat("a", 60): nil} {
+		scratch := reg.Clone()
+		checked, created := reg.CheckNewAgentName(project, name), create(&scratch, name)
+		if !errors.Is(checked, want) || (checked == nil) != (created == nil) || checked != nil && checked.Error() != created.Error() {
+			t.Errorf("%q: check %v, creation %v", name, checked, created)
+		}
+	}
+}

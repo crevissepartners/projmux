@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -79,8 +80,12 @@ func processQuestionPrompts(provider string, request processhost.Request) ([]age
 	}
 	return agentquestion.ParseQuestions(input.Questions)
 }
+
+// exactQuestionViews skips a question whose saved record cannot be read and
+// returns an UnreadableSavedError with the views of the others.
 func exactQuestionViews(provider string, records map[string]processhost.Request, native map[string]bool, store *agentquestion.Store, snapshots ...processhost.Snapshot) ([]ExactProcessQuestion, error) {
 	views := []ExactProcessQuestion{}
+	var unreadable error
 	for id, r := range records {
 		if provider == aiModeCodex && r.Kind == "async-question" {
 			var snap *processhost.Snapshot
@@ -90,6 +95,10 @@ func exactQuestionViews(provider string, records map[string]processhost.Request,
 				return nil, processhost.ErrStale
 			}
 			view, err := asyncQuestionView(id, r, store, snap)
+			if savedQuestionsUnreadable(err) {
+				unreadable = err
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -111,7 +120,8 @@ func exactQuestionViews(provider string, records map[string]processhost.Request,
 		if !native[id] {
 			record, found, err := store.Get(id)
 			if err != nil {
-				return nil, err
+				unreadable = &processquestions.UnreadableSavedError{Cause: err}
+				continue
 			}
 			if !found {
 				return nil, agentquestion.ErrNotFound
@@ -126,7 +136,12 @@ func exactQuestionViews(provider string, records map[string]processhost.Request,
 		views = append(views, view)
 	}
 	sort.Slice(views, func(i, j int) bool { return views[i].QuestionID < views[j].QuestionID })
-	return views, nil
+	return views, unreadable
+}
+
+func savedQuestionsUnreadable(err error) bool {
+	var unreadable *processquestions.UnreadableSavedError
+	return errors.As(err, &unreadable)
 }
 func exactQuestionRequest(provider string, r processQuestionRequest, records map[string]processhost.Request, native map[string]bool, store *agentquestion.Store) (processhost.Request, []agentquestion.Question, agentquestion.Record, error) {
 	request, ok := records[r.QuestionID]
@@ -186,11 +201,12 @@ func (c *claudeProcessControl) exactQuestions(ctx context.Context, r processQues
 	} else if err != nil {
 		return nil, err
 	}
-	if err = captureExactQuestions(aiModeClaude, c.binding, snap, &c.records, &c.nativeQuestions, c.questionAnswering, c.questions, c.questionWindow, c.now); err != nil {
+	if err = captureExactQuestions(aiModeClaude, c.binding, snap, &c.records, &c.nativeQuestions, c.questionAnswering, c.questions, c.questionWindow, c.now); err != nil && (!r.isList() || !savedQuestionsUnreadable(err)) {
 		return nil, err
 	}
 	if r.QuestionID == "" {
-		return exactQuestionViews(aiModeClaude, c.records, c.nativeQuestions, c.questions)
+		views, viewErr := exactQuestionViews(aiModeClaude, c.records, c.nativeQuestions, c.questions)
+		return views, cmp.Or(viewErr, err)
 	}
 	if r.Action == "decline" {
 		return nil, &asyncAnswerError{receipt: processquestions.AnswerReceipt{QuestionID: r.QuestionID, Delivery: "async", Code: "question-decline-unsupported"}, cause: errors.New("question-decline-unsupported")}
@@ -244,11 +260,12 @@ func (c *codexProcessControl) exactQuestions(ctx context.Context, r processQuest
 	if r.isList() && snap.GoingToSleep() {
 		return []ExactProcessQuestion{}, nil
 	}
-	if err = captureExactQuestions(aiModeCodex, c.endpoint.binding, snap, &c.records, &c.nativeQuestions, c.questionAnswering, c.questions, c.questionWindow, c.now); err != nil {
+	if err = captureExactQuestions(aiModeCodex, c.endpoint.binding, snap, &c.records, &c.nativeQuestions, c.questionAnswering, c.questions, c.questionWindow, c.now); err != nil && (!r.isList() || !savedQuestionsUnreadable(err)) {
 		return nil, err
 	}
 	if r.QuestionID == "" {
-		return exactQuestionViews(aiModeCodex, c.records, c.nativeQuestions, c.questions, snap)
+		views, viewErr := exactQuestionViews(aiModeCodex, c.records, c.nativeQuestions, c.questions, snap)
+		return views, cmp.Or(viewErr, err)
 	}
 	if request, ok := c.records[r.QuestionID]; ok && request.Kind == "async-question" {
 		return c.answerAsyncQuestion(ctx, r, snap)
@@ -288,7 +305,7 @@ func applyExactProcessQuestions(ctx context.Context, peer coremetadata.ProcessId
 		return result
 	}
 	var views []ExactProcessQuestion
-	invalidAnswer := false
+	invalidAnswer, unreadable := false, false
 	var receipt *processquestions.AnswerReceipt
 	result = controlProcessForeground(ctx, peer, processForegroundRequest{Authority: processhost.Authority{Binding: r.Binding}}, func(ctx context.Context, a processhost.Authority) error { return current(ctx, a.Binding) }, func() error {
 		var err error
@@ -300,19 +317,26 @@ func applyExactProcessQuestions(ctx context.Context, peer coremetadata.ProcessId
 			return async.cause
 		}
 		invalidAnswer = errors.Is(err, agentquestion.ErrInvalidAnswer)
+		unreadable = r.isList() && savedQuestionsUnreadable(err)
 		return err
 	})
 	// Return only redacted question metadata, never selections or provider response.
 	result.InvalidAnswer = invalidAnswer
+	result.UnreadableSaved = unreadable
 	result.Questions = views
 	result.QuestionReceipt = receipt
 	return result
 }
 
 // Query admission is question-only: it never consumes an approval or message.
+// A saved file that cannot be read does not stop the capture of the questions
+// that do not need it; it is returned as an UnreadableSavedError at the end.
 func captureExactQuestions(provider string, b processhost.Binding, snap processhost.Snapshot, records *map[string]processhost.Request, native *map[string]bool, resolver func() config.AgentQuestionAnswering, store *agentquestion.Store, window time.Duration, now func() time.Time) error {
+	var unreadable error
 	if provider == aiModeCodex {
-		if err := captureAsyncQuestions(b, snap, records, store, window); err != nil {
+		if err := captureAsyncQuestions(b, snap, records, store, window); savedQuestionsUnreadable(err) {
+			unreadable = err
+		} else if err != nil {
 			return err
 		}
 	}
@@ -344,6 +368,10 @@ func captureExactQuestions(provider string, b processhost.Binding, snap processh
 				recordProvider = provider
 			}
 			if _, err = store.Create(agentquestion.Record{ID: id, Provider: recordProvider, AgentUID: b.Agent, PaneUID: b.Pane, SessionID: r.Session, Generation: b.Generation, RequestID: r.ID, Questions: questions, CreatedAt: created, Deadline: created.Add(window)}); err != nil {
+				if _, _, readErr := store.Get(id); readErr != nil {
+					unreadable = &processquestions.UnreadableSavedError{Cause: err}
+					continue
+				}
 				return err
 			}
 		}
@@ -362,7 +390,7 @@ func captureExactQuestions(provider string, b processhost.Binding, snap processh
 			delete(*native, id)
 		}
 	}
-	return nil
+	return unreadable
 }
 
 // Conversation identity is checked on the reader and again against the host's

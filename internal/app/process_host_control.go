@@ -64,8 +64,12 @@ func (t processForegroundToken) request() processhost.Request {
 }
 
 type processForegroundResult struct {
-	Accepted            bool
-	InvalidAnswer       bool
+	Accepted      bool
+	InvalidAnswer bool
+	// UnreadableSaved marks a refused question list that still carries the
+	// questions read without a damaged saved file. An older client reads the
+	// refusal as stale.
+	UnreadableSaved     bool                            `json:",omitempty"`
 	Questions           []ExactProcessQuestion          `json:",omitempty"`
 	QuestionReceipt     *processquestions.AnswerReceipt `json:",omitempty"`
 	Stale, Busy, Closed bool
