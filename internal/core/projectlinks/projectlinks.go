@@ -657,6 +657,10 @@ func openProjectLinksFile(dir, name string) (*os.File, error) {
 		return nil, err
 	}
 	defer root.Close()
+	// A path that cannot be inspected keeps the Stat error it has shown.
+	if _, err := root.Stat(name); err != nil {
+		return nil, err
+	}
 	file, _, err := state.OpenRegular(root, name)
 	return file, err
 }

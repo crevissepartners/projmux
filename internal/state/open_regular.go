@@ -22,7 +22,8 @@ var ErrNotRegular = errors.New("not a regular file")
 // again on the opened file, so a FIFO swapped in between the two cannot make
 // it wait either. A symlink that stays inside root is followed; a caller that
 // refuses links checks Lstat first. Anything that is not a regular file is
-// ErrNotRegular, and every other error reads as the one root.Open gives.
+// ErrNotRegular. Other errors name the operation openat, as those of root.Open
+// do, also when the first check is what failed.
 func OpenRegular(root *os.Root, name string) (*os.File, fs.FileInfo, error) {
 	notRegular := &fs.PathError{Op: "openat", Path: name, Err: ErrNotRegular}
 	info, err := root.Stat(name)

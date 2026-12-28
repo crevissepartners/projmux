@@ -58,7 +58,7 @@ func (s ProjectStore) Load(uid string) (Guidance, error) {
 	}
 	defer root.Close()
 	name := filepath.Base(path)
-	file, _, err := state.OpenRegular(root, name)
+	file, err := openRegular(root, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Guidance{Source: SourceOff}, nil
 	}

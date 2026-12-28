@@ -39,3 +39,24 @@ func TestWriteSnapshotReplacesAFIFO(t *testing.T) {
 		t.Fatalf("snapshot = %v, %v, want a regular file", info, err)
 	}
 }
+
+// TestEscapingLinkErrorKeepsItsText pins the error of an instructions file
+// that is a symlink out of the instructions directory.
+func TestEscapingLinkErrorKeepsItsText(t *testing.T) {
+	t.Parallel()
+	s, _, _ := newTestStore(t)
+	path, err := s.Path("x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), path); err != nil {
+		t.Fatal(err)
+	}
+	const want = `read instructions "x": openat x.md: path escapes from parent`
+	if _, err := s.Load("x"); err == nil || err.Error() != want {
+		t.Fatalf("Load = %v, want %s", err, want)
+	}
+}

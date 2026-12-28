@@ -36,25 +36,27 @@ var fileOpeners = map[string]bool{
 // something other than a stored user file. A file the user names on the
 // command line may be a FIFO on purpose, such as a shell's <(command).
 var otherOpens = map[string]int{
-	"internal/app/agent_guidance.go runGuidanceEdit":          1, // --file
-	"internal/app/link_rules.go Run":                          1, // --file
-	"internal/app/personacmd/persona.go OpenFileUnderParent":  1, // the helper itself
-	"internal/app/personacmd/persona.go runEdit":              2, // the temporary copy given to the editor
-	"internal/app/personacmd/persona.go runSet":               1, // --file
-	"internal/app/profile.go runInspect":                      1, // --file
-	"internal/app/profile.go runSet":                          1, // --file
-	"internal/services/agentguidance/agentguidance.go Read":   1, // the store's own ReadFile
-	"internal/services/agentguidance/agentguidance.go Write":  1, // the store's own WriteFile
-	"internal/services/agentguidance/project.go ReadProject":  1, // the store's own ReadFile
-	"internal/services/agentguidance/project.go WriteProject": 1, // the store's own WriteFile
-	"pkg/projmux/relaunch_agent.go relaunchCodexProbe":        1, // a connection to the Codex app server
+	"internal/app/agent_guidance.go runGuidanceEdit":                                        1, // --file
+	"internal/app/link_rules.go Run":                                                        1, // --file
+	"internal/app/personacmd/persona.go OpenFileUnderParent":                                1, // the helper itself
+	"internal/app/personacmd/persona.go runEdit":                                            2, // the temporary copy given to the editor
+	"internal/app/personacmd/persona.go runSet":                                             1, // --file
+	"internal/app/profile.go runInspect":                                                    1, // --file
+	"internal/app/profile.go runSet":                                                        1, // --file
+	"internal/services/agentguidance/agentguidance.go Read":                                 1, // the store's own ReadFile
+	"internal/services/agentguidance/agentguidance.go Write":                                1, // the store's own WriteFile
+	"internal/services/agentguidance/project.go ReadProject":                                1, // the store's own ReadFile
+	"internal/services/mutations/runtime/process_deferred_launch_read.go ReadDeferredState": 1, // a private state file
+	"internal/services/agentguidance/project.go WriteProject":                               1, // the store's own WriteFile
+	"pkg/projmux/relaunch_agent.go relaunchCodexProbe":                                      1, // a connection to the Codex app server
 }
 
 // TestUserFilesAreOpenedOnlyThroughOpenRegular keeps every open of a profile,
 // an instructions file, agent guidance, Project link rules, or a snapshot of
 // them going through OpenRegular, so none can wait on a FIFO. It reads the
-// store packages and every file that imports one of them, the only code that
-// can ask a store where its files are.
+// store packages, every file that imports one of them and so can ask a store
+// where its files are, and every file that names snapshotFlag and so can take
+// a snapshot's path from the arguments of a launch.
 //
 // When it fails, open the file with OpenRegular. Add to otherOpens only an
 // open of something else.
@@ -105,7 +107,7 @@ func TestUserFilesAreOpenedOnlyThroughOpenRegular(t *testing.T) {
 }
 
 // userFileOpens returns the position of every use of fileOpeners in the files
-// that belong to or import one of userFileStores, keyed by "file function".
+// touchesUserFileStore selects, keyed by "file function".
 // Three uses cannot wait on a FIFO and are left out: opening ".", creating
 // with O_EXCL, and reading an embed.FS.
 func userFileOpens(fset *token.FileSet, files map[string]*ast.File) map[string][]string {
@@ -167,7 +169,23 @@ func userFileOpens(fset *token.FileSet, files map[string]*ast.File) map[string][
 	return opens
 }
 
+// snapshotFlag is the Claude flag that carries the path of an instructions,
+// guidance or link rules snapshot. The code that reads launch arguments names
+// it beside --settings, which carries a profile settings snapshot.
+const snapshotFlag = "--append-system-prompt-file"
+
+// touchesUserFileStore reports whether file belongs to or imports one of
+// userFileStores, or names snapshotFlag.
 func touchesUserFileStore(name string, file *ast.File) bool {
+	names := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		literal, ok := n.(*ast.BasicLit)
+		names = names || ok && literal.Kind == token.STRING && strings.Contains(literal.Value, snapshotFlag)
+		return !names
+	})
+	if names {
+		return true
+	}
 	for _, store := range userFileStores {
 		if strings.HasPrefix(name, store+"/") {
 			return true
@@ -246,6 +264,8 @@ func TestUserFileOpensFindsEachWayAroundOpenRegular(t *testing.T) {
 		{"package variable", "internal/core/profile/new.go", `var open = os.Open`, 1},
 		{"store user", "internal/app/new.go", store + `func f() { os.ReadFile(store.Path(name)) }`, 1},
 		{"command line helper", "internal/app/new.go", store + `func f() { personacmd.OpenFileUnderParent(path) }`, 1},
+
+		{"launch arguments", "internal/app/new.go", `func f() { if arg == "--append-system-prompt-file" { os.Open(next) } }`, 1},
 
 		{"OpenRegular", "internal/core/profile/new.go", `func f() { state.OpenRegular(root, name) }`, 0},
 		{"directory", "internal/core/profile/new.go", `func f() { root.Open(".") }`, 0},

@@ -79,7 +79,7 @@ func (v editState) revision() string {
 
 // editPartRead keeps reads bounded and confines symlinks to the config root.
 func editPartRead(root *os.Root, name string) ([]byte, bool, error) {
-	f, _, err := state.OpenRegular(root, name)
+	f, err := openRegular(root, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
