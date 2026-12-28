@@ -34,6 +34,27 @@ func TestQuestionsSyncClosedVocabularyAndShape(t *testing.T) {
 	}
 }
 
+func TestControlsSyncClosedVocabularyAndShape(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), "operations.jsonl"))
+	recorder := NewLifecycleRecorder(store, "op-fixture", "test", MuxBackend())
+	want := []string{"controls.sync.lock-timeout", "controls.sync.io", "controls.sync.unverified", "controls.sync.recovered"}
+	for _, kind := range []string{"lock-timeout", "io", "unverified"} {
+		recorder.RecordControlsSync("agent-fixture", kind, false)
+	}
+	recorder.RecordControlsSync("agent-fixture", "", true)
+	recorder.RecordControlsSync("agent-fixture", "unreadable", false)
+	recorder.RecordControlsSync("agent-fixture", "/private/path", false)
+	events, err := store.Read()
+	if err != nil || len(events) != len(want) {
+		t.Fatalf("events=%+v err=%v", events, err)
+	}
+	for i, event := range events {
+		if event.Code != want[i] || event.Event != "agent.controls.sync" {
+			t.Fatalf("event %d = %+v", i, event)
+		}
+	}
+}
+
 func TestApprovalsSyncClosedVocabularyAndShape(t *testing.T) {
 	store := NewStore(filepath.Join(t.TempDir(), "operations.jsonl"))
 	recorder := NewLifecycleRecorder(store, "op-fixture", "test", MuxBackend())

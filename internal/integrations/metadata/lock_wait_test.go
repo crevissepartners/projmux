@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -69,5 +70,22 @@ func TestGiveUpLockWaitNamesWhatIsWaitedFor(t *testing.T) {
 				t.Errorf("gave up %d times, want once", givenUp)
 			}
 		})
+	}
+}
+
+func TestLockHeldSeesOnlyAWriterThatHoldsTheLock(t *testing.T) {
+	store := NewStore(filepath.Join(t.TempDir(), "metadata", "registry.json"))
+	if store.LockHeld() {
+		t.Fatal("a lock file nobody made is held")
+	}
+	holdRegistryFlock(t, store)
+	if !store.LockHeld() {
+		t.Fatal("a held lock is free")
+	}
+	releaseRegistryFlock(t, store)
+	for range 2 { // The probe leaves no lock of its own.
+		if store.LockHeld() {
+			t.Fatal("a released lock is held")
+		}
 	}
 }

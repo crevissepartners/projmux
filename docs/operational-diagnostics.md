@@ -1030,8 +1030,18 @@ or `questions.sync.close` with level/result `error`, then
 
 An owner that cannot read the saved approval file journals `agent.approvals.sync`
 the same way, with `approvals.sync.unreadable` and then
-`approvals.sync.recovered`. No raw error text, file path, question or approval
-content is logged.
+`approvals.sync.recovered`.
+
+Every other failure that proves nothing about the run is journaled as
+`agent.controls.sync`: a process or Registry check that could not be made, a
+Registry write, or a question or approval that could not be saved into a
+readable file. `code` is `controls.sync.lock-timeout` for a lock that stayed
+busy, `controls.sync.io` for file IO, or `controls.sync.unverified` for anything
+else, and then `controls.sync.recovered`. What such a failure means for the
+Agent is in [Failed checks](process-host-operations.md#failed-checks). Older
+journal readers skip this event.
+
+No raw error text, file path, question or approval content is logged.
 
 ## Headless attention write recovery
 
@@ -1051,9 +1061,9 @@ retry one second after completion even if the provider snapshot stays unchanged;
 snapshot changes during a write coalesce. A caught-up idle owner does not poll
 attention. Existing two-second attention lock and notification lock budgets,
 notification IDs, and cursor commit ordering are unchanged. The in-flight
-write does not block provider Stop or actual Wait. Control response writes,
-Registry writes, generation abandonment, and attention stale/closed authority
-errors retain their failure behavior. The final projection after provider exit
+write does not block provider Stop or actual Wait. Only proof that the run is
+over, a stale or closed authority, stops the provider here, as in every other
+synchronization. The final projection after provider exit
 retains its existing error handling.
 
 ### Closed command outcome reasons

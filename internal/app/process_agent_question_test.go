@@ -408,7 +408,8 @@ func TestExactQuestionErrorPreservesCapturedMaps(t *testing.T) {
 		}
 		if !native {
 			record, found, err := f.control.questions.Get(id)
-			if err != nil || !found || record.Disposition != "direct-answer-uncertain" || len(record.Answers) != 0 {
+			// The host still holds the request, so the answer reached nobody.
+			if err != nil || !found || record.State != agentquestion.StateWaiting || record.Disposition != "" || len(record.Answers) != 0 {
 				t.Fatal(record, found, err)
 			}
 		}

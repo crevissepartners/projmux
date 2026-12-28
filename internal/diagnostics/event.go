@@ -163,7 +163,7 @@ var (
 	// every other family.
 	allowedLevels     = stringSet("info", "warn", "error")
 	allowedComponents = stringSet("cli", "runtime", "session-state", "notify", "focus", "ai", "resource", "usage", "topology", "create", "agent", "registry", "mutation", codexBrokerComponent)
-	allowedEvents     = stringSet("command.outcome", "lifecycle.start", "lifecycle.outcome", sessionStateOutcomeEvent, "notify.transition", "focus.transition", "ai.watcher.transition", "ai.ingest.outcome", "resource.sampler.outcome", "usage.collect.outcome", "topology.outcome", "topology.agent.skipped", teardownDecisionEvent, ownerStopEvent, agentGoalEvent, agentSubagentEvent, agentSleepEvent, attentionSyncEvent, questionsSyncEvent, approvalsSyncEvent, surfaceUnshownEvent, createOutcomeEvent, agentMessageForeignSourceEvent, codexObserverFallbackEvent, claudeRegistrationEvent, claudeHandoffRouteEvent, registryLockAcquisitionEvent, codexBrokerRefusalEvent, mutationLockSummaryEvent, mutationLockWaitEvent)
+	allowedEvents     = stringSet("command.outcome", "lifecycle.start", "lifecycle.outcome", sessionStateOutcomeEvent, "notify.transition", "focus.transition", "ai.watcher.transition", "ai.ingest.outcome", "resource.sampler.outcome", "usage.collect.outcome", "topology.outcome", "topology.agent.skipped", teardownDecisionEvent, ownerStopEvent, agentGoalEvent, agentSubagentEvent, agentSleepEvent, attentionSyncEvent, questionsSyncEvent, approvalsSyncEvent, controlsSyncEvent, surfaceUnshownEvent, createOutcomeEvent, agentMessageForeignSourceEvent, codexObserverFallbackEvent, claudeRegistrationEvent, claudeHandoffRouteEvent, registryLockAcquisitionEvent, codexBrokerRefusalEvent, mutationLockSummaryEvent, mutationLockWaitEvent)
 	allowedResults    = stringSet("started", "success", "error")
 	allowedKinds      = stringSet("usage", "exit", "runtime")
 	allowedBackends   = stringSet("tmux")
@@ -349,7 +349,7 @@ func validateEventShape(event Event, policies ...*MutationLockPolicy) error {
 	if err := validateApplyBreakdown(event); err != nil {
 		return err
 	}
-	if event.Event == questionsSyncEvent || event.Event == approvalsSyncEvent {
+	if event.Event == questionsSyncEvent || event.Event == approvalsSyncEvent || event.Event == controlsSyncEvent {
 		return validateSavedSyncEvent(event)
 	}
 	if event.Event == attentionSyncEvent {

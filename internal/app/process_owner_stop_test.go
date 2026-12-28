@@ -56,7 +56,7 @@ func TestProcessOwnedWaitOtherFailureHasCause(t *testing.T) {
 			if detached {
 				ctx = (processOwnerLifetime{}).withContext(ctx)
 			}
-			_, err := owner.waitProcessAgent(ctx, func(processhost.Snapshot) error { return errors.New("synchronization failed") })
+			_, err := owner.waitProcessAgent(ctx, func(processhost.Snapshot) error { return processhost.ErrStale })
 			if err == nil || h.stops.Load() != 1 {
 				t.Fatalf("err=%v stops=%d", err, h.stops.Load())
 			}
@@ -134,7 +134,7 @@ func TestProcessOwnerStopBlockedStderrDoesNotBlockWait(t *testing.T) {
 	owner := &processAgentCreateResult{Binding: b, Handle: h, Provider: aiModeCodex, registryPath: store.Path(), stopRecorder: recorder}
 	finished := make(chan error, 1)
 	go func() {
-		_, err := owner.waitProcessAgent(ctx, func(processhost.Snapshot) error { return errors.New("synchronization failed") })
+		_, err := owner.waitProcessAgent(ctx, func(processhost.Snapshot) error { return processhost.ErrStale })
 		finished <- err
 	}()
 	select {
