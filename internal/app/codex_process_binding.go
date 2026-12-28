@@ -96,7 +96,7 @@ func (e *codexProcessEndpoint) state(ctx context.Context, evidence coremetadata.
 	if snap.PID != e.evidence.Process.PID || (processhost.Authority{Binding: snap.Binding, Session: snap.Session, Connection: snap.Connection}) != e.authority() || snap.State != "ready" || snap.Connection != e.binding.Operation {
 		return processhost.ErrStale
 	}
-	child, parent, err := localipc.Process(snap.PID)
+	child, parent, err := codexChildProcess(snap.PID)
 	if err != nil {
 		return processReadRefusal(err)
 	}
@@ -112,6 +112,10 @@ func (e *codexProcessEndpoint) state(ctx context.Context, evidence coremetadata.
 	}
 	return checkProcessIdentity(e.evidence.HostProcess)
 }
+
+// codexChildProcess reads the provider's process for a route check. Tests
+// replace it.
+var codexChildProcess = localipc.Process
 
 // processReadRefusal reads a failed process lookup: only an absent process is a
 // proof.

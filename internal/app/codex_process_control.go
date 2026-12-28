@@ -57,10 +57,10 @@ func (c *codexProcessControl) sync(ctx context.Context) error {
 	return errors.Join(controlErr, attentionErr)
 }
 
-// syncControls returns a savedControlsRetryable error, after everything else is
-// synchronized, when a saved question or approval file cannot be read or an ended
-// question could not be closed. A question or approval in an unreadable file
-// stays pending and undecided for the next synchronization.
+// syncControls returns processRunEnded from its route check, which closes
+// what the run asked. A check of a live run that could not be made changes
+// nothing. Everything else that fails stays pending and undecided for the next
+// synchronization, and is returned after the rest is synchronized.
 func (c *codexProcessControl) syncControls(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -76,9 +76,14 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 		if observeErr != nil {
 			return errors.Join(err, observeErr)
 		}
+		// An ended provider needs no route: its records are closed either way.
+		if processhost.Unjudged(err) && (snap.State == "starting" || snap.State == "ready") {
+			return notJudged(err)
+		}
 		snap.State = "unknown"
-		if captureErr := c.captureAsyncSnapshot(snap); captureErr != nil && !savedQuestionsRetryable(captureErr) {
-			return errors.Join(err, captureErr)
+		captureErr := c.captureAsyncSnapshot(snap)
+		if savedQuestionsRetryable(captureErr) {
+			captureErr = nil
 		}
 		for id, r := range c.records {
 			if r.Kind == "async-question" {
@@ -90,16 +95,14 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 			delete(c.records, id)
 			delete(c.nativeQuestions, id)
 		}
-		return err
+		return errors.Join(err, captureErr)
 	}
 	snap, err := e.handle.Observe(e.binding)
 	if err != nil {
 		return err
 	}
 	var retry savedControlsRetry
-	if err = c.captureAsyncSnapshot(snap); err != nil && !retry.add(err) {
-		return err
-	}
+	retry.add(c.captureAsyncSnapshot(snap))
 	pending := make(map[string]bool, len(snap.Pending))
 	for id, r := range c.records {
 		if r.Kind == "async-question" {
@@ -114,14 +117,7 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 				c.records[id] = r
 				continue
 			}
-			captured, createErr := c.create(id, r)
-			if retry.add(createErr) {
-				continue
-			}
-			if createErr != nil {
-				return createErr
-			}
-			if !captured {
+			if retry.add(c.create(id, r)) {
 				continue
 			}
 			c.records[id] = r
@@ -130,8 +126,17 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 		if c.nativeQuestions[id] {
 			continue
 		}
-		if err = c.answer(ctx, id, r); err != nil && !retry.add(err) && !errors.Is(err, processhost.ErrStale) {
+		if err = c.answer(ctx, id, r); savedRecordGone(err) {
+			// Any answer went with it: ask once more.
+			err = c.create(id, r)
+		}
+		if errors.Is(err, processhost.ErrClosed) {
 			return err
+		}
+		// A stale token judges only itself: the next synchronization's route
+		// check judges the run.
+		if !processRunEnded(err) {
+			retry.add(err)
 		}
 	}
 	for id, r := range c.records {
@@ -146,10 +151,12 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 	}
 	return retry.err()
 }
-func (c *codexProcessControl) create(id string, r processhost.Request) (bool, error) {
+
+// create saves a pending request as waiting for the operator.
+func (c *codexProcessControl) create(id string, r processhost.Request) error {
 	var n codexappserver.Notification
 	if json.Unmarshal(r.Input, &n) != nil {
-		return false, errors.New("invalid codex process request")
+		return errors.New("invalid codex process request")
 	}
 	created := c.now().UTC()
 	e := c.endpoint
@@ -158,19 +165,18 @@ func (c *codexProcessControl) create(id string, r processhost.Request) (bool, er
 			Questions json.RawMessage `json:"questions"`
 		}
 		if json.Unmarshal(n.Params, &params) != nil {
-			return false, errors.New("invalid codex question input")
+			return errors.New("invalid codex question input")
 		}
-		_, err := c.questions.Create(agentquestion.Record{ID: id, Provider: "codex", AgentUID: e.binding.Agent, PaneUID: e.binding.Pane, SessionID: r.Session, Generation: e.binding.Generation, RequestID: r.ID, Questions: params.Questions, CreatedAt: created, Deadline: created.Add(c.questionWindow)})
-		return err == nil, unreadableSaved(err)
+		return createSavedQuestion(c.questions, agentquestion.Record{ID: id, Provider: "codex", AgentUID: e.binding.Agent, PaneUID: e.binding.Pane, SessionID: r.Session, Generation: e.binding.Generation, RequestID: r.ID, Questions: params.Questions, CreatedAt: created, Deadline: created.Add(c.questionWindow)})
 	}
-	_, err := c.approvals.Create(agentapproval.Record{ID: id, AgentUID: e.binding.Agent, PaneUID: e.binding.Pane, SessionID: r.Session, ToolName: r.Tool, ToolInput: n.Params, CreatedAt: created, Deadline: created.Add(c.approvalWindow)})
-	if errors.Is(err, agentapproval.ErrCommittedNotSynced) {
-		return true, nil
-	}
-	return err == nil, err
+	return createSavedApproval(c.approvals, agentapproval.Record{ID: id, AgentUID: e.binding.Agent, PaneUID: e.binding.Pane, SessionID: r.Session, ToolName: r.Tool, ToolInput: n.Params, CreatedAt: created, Deadline: created.Add(c.approvalWindow)})
 }
+
+// answer hands a settled record to the provider. A request without its record
+// has no answer; savedRecordGone then reports the error.
 func (c *codexProcessControl) answer(ctx context.Context, id string, r processhost.Request) error {
 	e := c.endpoint
+	observe := func() (processhost.Snapshot, error) { return e.handle.Observe(e.binding) }
 	if r.Kind == "question" {
 		record, found, err := c.questions.Get(id)
 		if err != nil {
@@ -179,12 +185,15 @@ func (c *codexProcessControl) answer(ctx context.Context, id string, r processho
 		if !found {
 			return agentquestion.ErrNotFound
 		}
+		if record.DirectPending() {
+			return unreadableSaved(c.questions.ReopenDirect(record))
+		}
 		if record.State == agentquestion.StateAnswered {
 			selections, err := processCodexSelections(record)
 			if err != nil {
 				return err
 			}
-			return e.handle.RespondQuestion(ctx, e.authority(), r, selections)
+			return settleResponse(r, observe, e.handle.RespondQuestion(ctx, e.authority(), r, selections))
 		}
 		if record.State.Terminal() {
 			return e.handle.Expire(e.authority(), r)
@@ -214,7 +223,7 @@ func (c *codexProcessControl) answer(ctx context.Context, id string, r processho
 		if !ok {
 			return processhost.ErrStale
 		}
-		return e.handle.RespondApproval(ctx, e.authority(), r, decision)
+		return settleResponse(r, observe, e.handle.RespondApproval(ctx, e.authority(), r, decision))
 	}
 	if record.State != agentapproval.StateWaiting {
 		return e.handle.Expire(e.authority(), r)

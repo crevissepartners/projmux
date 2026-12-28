@@ -421,15 +421,20 @@ func TestCodexAsyncViewPruneRaceRequiresTerminalProof(t *testing.T) {
 	if string(before) != string(after) {
 		t.Fatal("view recreated pruned record")
 	}
-	// An active known loss remains an error in both capture and view.
+	// The view only reports an active known loss. Capture asks the question once
+	// more, inside the deadline the host already keeps.
 	records[id] = q.Request
 	snap.AsyncQuestions[0].Closed = false
 	snap.AsyncQuestions[0].Deadline = now.Add(time.Hour)
-	if err = captureAsyncQuestions(b, snap, &records, store, time.Hour); !errors.Is(err, agentquestion.ErrNotFound) {
-		t.Fatal("active missing ignored", err)
-	}
 	if _, err = exactQuestionViews(aiModeCodex, records, nil, store, snap); !errors.Is(err, agentquestion.ErrNotFound) {
 		t.Fatal("active view missing ignored", err)
+	}
+	if err = captureAsyncQuestions(b, snap, &records, store, 2*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	clock = now
+	if again, found, err := sidecar.Get(id); err != nil || !found || again.State != agentquestion.StateWaiting || !again.Deadline.Equal(now.Add(time.Hour)) {
+		t.Fatalf("active loss not asked again: %+v %v %v", again, found, err)
 	}
 	snap.AsyncQuestions[0].Closed = true
 	if err = os.WriteFile(sidecar.Path(), []byte("malformed"), 0600); err != nil {

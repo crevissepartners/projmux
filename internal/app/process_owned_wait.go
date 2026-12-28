@@ -237,7 +237,7 @@ func (w processOwnedWait) runGeneration(ctx context.Context, end context.CancelF
 	}
 	// A closed authority still closes answer records and projects termination.
 	controlErr := w.controls(context.Background())
-	if errors.Is(controlErr, processhost.ErrClosed) || errors.Is(controlErr, processhost.ErrStale) || savedControlsRetryable(controlErr) {
+	if errors.Is(controlErr, processhost.ErrClosed) || errors.Is(controlErr, processhost.ErrStale) || savedQuestionsRetryable(controlErr) || savedApprovalsUnreadable(controlErr) {
 		controlErr = nil
 	}
 	if err := errors.Join(waitErr, controlErr, w.attention()); err != nil {

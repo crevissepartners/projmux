@@ -106,10 +106,7 @@ func (r *processAgentResumeResult) resumeSynchronization(creator *createCommand)
 		return nil, nil, nil, err
 	}
 	return func(snapshot processhost.Snapshot) error {
-		if err := r.owner.recordProcessSnapshot(snapshot); err != nil {
-			return err
-		}
-		return control.syncControls(context.Background())
+		return synchronizeProcessRun(&r.owner, snapshot, func() error { return control.syncControls(context.Background()) })
 	}, control.syncControls, func() error { return control.attention.sync(r.Handle, r.Binding) }, nil
 }
 

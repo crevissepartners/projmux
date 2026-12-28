@@ -9,6 +9,7 @@ import (
 const (
 	questionsSyncEvent = "agent.questions.sync"
 	approvalsSyncEvent = "agent.approvals.sync"
+	controlsSyncEvent  = "agent.controls.sync"
 )
 
 // RecordQuestionsSync records why an owner starts to synchronize saved
@@ -22,6 +23,13 @@ func (r *LifecycleRecorder) RecordQuestionsSync(agentUID, kind string, recovered
 // file again because it cannot be read, and that it caught up.
 func (r *LifecycleRecorder) RecordApprovalsSync(agentUID string, recovered bool) {
 	r.recordSavedSync(approvalsSyncEvent, agentUID, "unreadable", recovered)
+}
+
+// RecordControlsSync records why an owner tries a synchronization again whose
+// failure proved nothing about its run, and that it caught up. The owner
+// supplies a closed classification; raw errors never enter the log.
+func (r *LifecycleRecorder) RecordControlsSync(agentUID, kind string, recovered bool) {
+	r.recordSavedSync(controlsSyncEvent, agentUID, kind, recovered)
 }
 
 func (r *LifecycleRecorder) recordSavedSync(name, agentUID, kind string, recovered bool) {
@@ -47,8 +55,10 @@ func savedSyncCode(name, kind string) string {
 
 func validateSavedSyncEvent(event Event) error {
 	switch {
-	case event.Code == savedSyncCode(event.Event, "unreadable"),
-		event.Event == questionsSyncEvent && event.Code == savedSyncCode(event.Event, "close"):
+	case event.Event != controlsSyncEvent && event.Code == savedSyncCode(event.Event, "unreadable"),
+		event.Event == questionsSyncEvent && event.Code == savedSyncCode(event.Event, "close"),
+		event.Event == controlsSyncEvent && (event.Code == savedSyncCode(event.Event, "lock-timeout") ||
+			event.Code == savedSyncCode(event.Event, "io") || event.Code == savedSyncCode(event.Event, "unverified")):
 		if event.Level != "error" || event.Result != "error" {
 			return fmt.Errorf("invalid saved sync failure")
 		}
