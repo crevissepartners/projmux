@@ -33,10 +33,11 @@ func (s *Store) beginLockWait(cause string) (end func()) {
 	}
 }
 
-// CurrentLockWait returns the longest wait of this process that has lasted at
-// least held. A process that must end before the wait does can say with it what
-// it was waiting for.
-func CurrentLockWait(held time.Duration) (LockWait, bool) {
+// GiveUpLockWait returns the longest wait of this process that has lasted at
+// least held, so that a process that must end before the wait does can say what
+// it was waiting for. It calls giveUp while that wait cannot end: a transaction
+// granted the lock afterwards already sees what giveUp did.
+func GiveUpLockWait(held time.Duration, giveUp func()) (LockWait, bool) {
 	lockWaits.Lock()
 	defer lockWaits.Unlock()
 	var longest *LockWait
@@ -48,6 +49,7 @@ func CurrentLockWait(held time.Duration) (LockWait, bool) {
 	if longest == nil {
 		return LockWait{}, false
 	}
+	giveUp()
 	return *longest, true
 }
 

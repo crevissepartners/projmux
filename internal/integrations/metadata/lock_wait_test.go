@@ -13,7 +13,7 @@ import (
 )
 
 // Both layers of the lock are seen while they are waited for, and not after.
-func TestCurrentLockWaitNamesWhatIsWaitedFor(t *testing.T) {
+func TestGiveUpLockWaitNamesWhatIsWaitedFor(t *testing.T) {
 	for cause, hold := range map[string]func(t *testing.T, store *Store) (release func()){
 		lockHeldByWriter: func(t *testing.T, store *Store) func() {
 			holdRegistryFlock(t, store)
@@ -40,16 +40,17 @@ func TestCurrentLockWaitNamesWhatIsWaitedFor(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { _, err := store.Update(keep); done <- err }()
 			var wait LockWait
+			givenUp := 0
 			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
 				var waiting bool
-				if wait, waiting = CurrentLockWait(20 * time.Millisecond); waiting {
+				if wait, waiting = GiveUpLockWait(20*time.Millisecond, func() { givenUp++ }); waiting {
 					break
 				}
 				if time.Now().After(deadline) {
 					t.Fatal("the wait was never seen")
 				}
 			}
-			if _, waiting := CurrentLockWait(time.Hour); waiting {
+			if _, waiting := GiveUpLockWait(time.Hour, func() { givenUp++ }); waiting {
 				t.Error("a short wait counted as a long one")
 			}
 			err := wait.Err()
@@ -61,8 +62,11 @@ func TestCurrentLockWaitNamesWhatIsWaitedFor(t *testing.T) {
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
-			if _, waiting := CurrentLockWait(0); waiting {
+			if _, waiting := GiveUpLockWait(0, func() { givenUp++ }); waiting {
 				t.Error("an ended wait is still seen")
+			}
+			if givenUp != 1 {
+				t.Errorf("gave up %d times, want once", givenUp)
 			}
 		})
 	}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/crevissepartners/projmux/internal/cli"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/diagnostics"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
@@ -260,12 +261,14 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 		}
 		return runProcessDetachedRelaunchOwner(conn, encoder, decoder, req, identity, command, resume)
 	}
-	go replies.reportLockWait(identity, started.Add(detachedLockWaitReportAfter), detachedLockWaitReportHeld)
+	watch := func(giveUp func()) {
+		go replies.reportLockWait(identity, started.Add(detachedLockWaitReportAfter), detachedLockWaitReportHeld, giveUp)
+	}
 	if req.Resume != nil {
 		if resume == nil {
 			return errors.New("process-detached-resume-unavailable")
 		}
-		return runProcessDetachedResumeOwner(conn, encoder, decoder, req, identity, resume)
+		return runProcessDetachedResumeOwner(conn, encoder, decoder, req, identity, resume, watch)
 	}
 	request, err := newProcessAgentCreateRequest(req.Options)
 	if err != nil {
@@ -288,6 +291,8 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 	life, cancel := processForegroundLifetime()
 	life = (processOwnerLifetime{}).withContext(life)
 	defer cancel()
+	life, giveUp := withDetachedGiveUp(life)
+	watch(giveUp)
 	// A sleeping create wakes through the resume command, in the same context.
 	if resume != nil {
 		if req.Context != nil {
@@ -485,26 +490,34 @@ func (w *detachedOwnerReplies) finish(owner coremetadata.ProcessIdentity, failur
 	_ = json.NewEncoder(w.Writer).Encode(processDetachedReply{Owner: owner, Error: reason.Error()})
 }
 
+// withDetachedGiveUp lets a lock wait end the startup. Unlike the cancel of the
+// owner's lifetime it keeps the signal handler, so the caller's SIGTERM still
+// finds an owner that cleans up.
+func withDetachedGiveUp(life context.Context) (context.Context, func()) {
+	life, cancel := context.WithCancelCause(life)
+	return life, func() { cancel(processStopCause(diagnostics.OwnerStopOther)) }
+}
+
 // reportLockWait answers with a long wait for the Registry lock, if at some time
-// from start on there is one and the startup is not settled yet. The caller then
-// ends the startup as it does at its deadline, and knows why. Any other slow
-// startup is left to that deadline.
-func (w *detachedOwnerReplies) reportLockWait(owner coremetadata.ProcessIdentity, start time.Time, held time.Duration) {
+// from start on there is one and the startup is not settled yet. giveUp ends the
+// startup before the lock can be granted, so a released lock starts nothing the
+// caller no longer waits for. Any other slow startup is left to the deadline.
+func (w *detachedOwnerReplies) reportLockWait(owner coremetadata.ProcessIdentity, start time.Time, held time.Duration, giveUp func()) {
 	for time.Sleep(time.Until(start)); ; time.Sleep(50 * time.Millisecond) {
-		if w.tryReportLockWait(owner, held) {
+		if w.tryReportLockWait(owner, held, giveUp) {
 			return
 		}
 	}
 }
 
 // tryReportLockWait reports true once there is nothing left to watch for.
-func (w *detachedOwnerReplies) tryReportLockWait(owner coremetadata.ProcessIdentity, held time.Duration) bool {
+func (w *detachedOwnerReplies) tryReportLockWait(owner coremetadata.ProcessIdentity, held time.Duration, giveUp func()) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.settled {
 		return true
 	}
-	wait, waiting := intmetadata.CurrentLockWait(held)
+	wait, waiting := intmetadata.GiveUpLockWait(held, giveUp)
 	if !waiting {
 		return false
 	}

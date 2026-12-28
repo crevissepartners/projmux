@@ -76,7 +76,7 @@ func TestDetachedOwnerReportsALockWaitUntilTheStartupIsSettled(t *testing.T) {
 		done <- err
 	}()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
-		if _, waiting := intmetadata.CurrentLockWait(0); waiting {
+		if _, waiting := intmetadata.GiveUpLockWait(0, func() {}); waiting {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -87,16 +87,18 @@ func TestDetachedOwnerReportsALockWaitUntilTheStartupIsSettled(t *testing.T) {
 	binding := processhost.Binding{Agent: "agent-new", Generation: "generation-new"}
 	starting := processDetachedReply{Owner: owner, Binding: binding, Phase: "starting"}
 
+	givenUp := 0
+	giveUp := func() { givenUp++ }
 	var sent bytes.Buffer
 	replies := &detachedOwnerReplies{Writer: &sent}
 	if err := json.NewEncoder(replies).Encode(starting); err != nil {
 		t.Fatal(err)
 	}
 	sent.Reset()
-	if replies.tryReportLockWait(owner, time.Hour) || sent.Len() != 0 {
+	if replies.tryReportLockWait(owner, time.Hour, giveUp) || sent.Len() != 0 {
 		t.Fatalf("a short wait was reported: %q", &sent)
 	}
-	if !replies.tryReportLockWait(owner, 0) {
+	if !replies.tryReportLockWait(owner, 0, giveUp) {
 		t.Fatal("the wait was not reported")
 	}
 	var reply processDetachedReply
@@ -108,7 +110,7 @@ func TestDetachedOwnerReportsALockWaitUntilTheStartupIsSettled(t *testing.T) {
 		t.Errorf("a reply after the report = %v", err)
 	}
 	replies.finish(owner, errors.New("ended"))
-	if !replies.tryReportLockWait(owner, 0) || sent.Len() != 0 {
+	if !replies.tryReportLockWait(owner, 0, giveUp) || sent.Len() != 0 {
 		t.Errorf("sent after the report: %q", &sent)
 	}
 
@@ -117,8 +119,11 @@ func TestDetachedOwnerReportsALockWaitUntilTheStartupIsSettled(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent.Reset()
-	if !settled.tryReportLockWait(owner, 0) || sent.Len() != 0 {
+	if !settled.tryReportLockWait(owner, 0, giveUp) || sent.Len() != 0 {
 		t.Errorf("a settled startup reported a wait: %q", &sent)
+	}
+	if givenUp != 1 {
+		t.Errorf("gave up %d times, want once", givenUp)
 	}
 	release()
 	if err := <-done; err != nil {
