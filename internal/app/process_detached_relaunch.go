@@ -220,13 +220,13 @@ func (s *processDetachedRelaunchSession) finishOwned(ctx context.Context, cancel
 		return rollback(err)
 	}
 	// The relaunch wrote its notices to no one; the caller reads them here.
-	var output, notices bytes.Buffer
-	writeProcessNotices(&notices, owned.owner.Notices)
+	var output bytes.Buffer
+	notices := processNoticeText(owned.owner.Notices)
 	if err := writeAgentRelaunchResult(&output, request, result); err != nil {
 		return rollback(err)
 	}
 	raw, _ := json.Marshal(result)
-	reply := processDetachedReply{Relaunch: raw, Owner: s.identity, Binding: owned.Binding, Stdout: output.String(), Stderr: notices.String() + fmt.Sprintf("agent uid:%s pane uid:%s runtime=process foreground=detached\n", owned.Binding.Agent, owned.Binding.Pane)}
+	reply := processDetachedReply{Relaunch: raw, Owner: s.identity, Binding: owned.Binding, Stdout: output.String(), Notices: notices, Stderr: notices + fmt.Sprintf("agent uid:%s pane uid:%s runtime=process foreground=detached\n", owned.Binding.Agent, owned.Binding.Pane)}
 	if owned.Previous.MayBeTruncated {
 		reply.Stderr += processRelaunchHostLostNotice + "\n"
 	}
@@ -268,13 +268,13 @@ func (s *processDetachedRelaunchSession) finishClaim(ctx context.Context, cancel
 	if result.Restart {
 		result.Outcome = personaOutcomeRestarted
 	}
-	var output, told bytes.Buffer
-	writeProcessNotices(&told, notices)
+	var output bytes.Buffer
+	told := processNoticeText(notices)
 	if err := writeAgentRelaunchResult(&output, request, result); err != nil {
 		return fail(err)
 	}
 	raw, _ := json.Marshal(result)
-	reply := processDetachedReply{Relaunch: raw, Owner: s.identity, Binding: binding, Claim: &claim.record, Stdout: output.String(), Stderr: told.String() + fmt.Sprintf("agent uid:%s pane uid:%s runtime=process foreground=detached claim=waiting\n", binding.Agent, binding.Pane)}
+	reply := processDetachedReply{Relaunch: raw, Owner: s.identity, Binding: binding, Claim: &claim.record, Stdout: output.String(), Notices: told, Stderr: told + fmt.Sprintf("agent uid:%s pane uid:%s runtime=process foreground=detached claim=waiting\n", binding.Agent, binding.Pane)}
 	if err := s.encoder.Encode(reply); err != nil {
 		return fail(err)
 	}

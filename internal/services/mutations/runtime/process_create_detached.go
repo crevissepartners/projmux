@@ -14,6 +14,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -46,10 +47,12 @@ type ProcessDetachedReply struct {
 	Owner                 coremetadata.ProcessIdentity
 	Binding               processhost.Binding
 	Stdout, Stderr, Error string
-	Phase                 string
-	Claim                 json.RawMessage         `json:",omitempty"`
-	Result                *ProcessCreateCommitted `json:",omitempty"`
-	ErrorCode             string                  `json:",omitempty"`
+	// Notices is the part of Stderr whose loss must not undo the startup.
+	Notices   string `json:",omitempty"`
+	Phase     string
+	Claim     json.RawMessage         `json:",omitempty"`
+	Result    *ProcessCreateCommitted `json:",omitempty"`
+	ErrorCode string                  `json:",omitempty"`
 	// Only Launch can certify that a resume refusal came from a complete
 	// initial owner reply, not a partial reply or one after startup.
 	initialResumeRefusal bool
@@ -262,7 +265,7 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 		return ready, err
 	}
 
-	if _, err = io.WriteString(stderr, ready.Stderr); err != nil {
+	if err = writeDetachedReplyStderr(stderr, ready); err != nil {
 		return ready, err
 	}
 	if _, err = io.WriteString(stdout, ready.Stdout); err != nil {
@@ -282,6 +285,28 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 	}
 	failed = false
 	return ready, nil
+}
+
+// writeDetachedReplyStderr writes the owner's stderr in its order. Only a
+// failure to write something other than its notices is an error.
+func writeDetachedReplyStderr(stderr io.Writer, reply ProcessDetachedReply) error {
+	before, after, found := strings.Cut(reply.Stderr, reply.Notices)
+	if reply.Notices == "" || !found {
+		_, err := io.WriteString(stderr, reply.Stderr)
+		return err
+	}
+	if before != "" {
+		if _, err := io.WriteString(stderr, before); err != nil {
+			return err
+		}
+	}
+	_, _ = io.WriteString(stderr, reply.Notices)
+	if after != "" {
+		if _, err := io.WriteString(stderr, after); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func closeDetachedRequest(conn net.Conn) {

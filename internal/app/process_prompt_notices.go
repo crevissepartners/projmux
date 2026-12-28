@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"io"
+	"strings"
 )
 
 // processPromptParts are the agent guidance and the label link rules one
@@ -55,6 +56,14 @@ func writeProcessNotices(stderr io.Writer, notices []string) {
 	for _, notice := range notices {
 		fmt.Fprintln(stderr, notice)
 	}
+}
+
+// processNoticeText is what writeProcessNotices writes. A detached owner marks it
+// in its reply, so that the caller too can lose it without undoing the start.
+func processNoticeText(notices []string) string {
+	var text strings.Builder
+	writeProcessNotices(&text, notices)
+	return text.String()
 }
 
 // unreadablePromptParts looks at the current agent guidance and link rules of a

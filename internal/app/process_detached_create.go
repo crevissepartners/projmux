@@ -70,6 +70,7 @@ type processDetachedReply struct {
 	Owner                 coremetadata.ProcessIdentity
 	Binding               processhost.Binding
 	Stdout, Stderr, Error string
+	Notices               string `json:",omitempty"`
 	Phase                 string
 	Claim                 *deferredClaimRecord                    `json:",omitempty"`
 	Result                *mutationruntime.ProcessCreateCommitted `json:",omitempty"`
@@ -345,7 +346,7 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 	}
 	output := display.Bytes()
 	errorsOutput := notices.Bytes()
-	reply := processDetachedReply{Owner: identity, Binding: result.Binding, Stdout: string(output), Stderr: string(errorsOutput)}
+	reply := processDetachedReply{Owner: identity, Binding: result.Binding, Stdout: string(output), Stderr: string(errorsOutput), Notices: processNoticeText(result.Notices)}
 	if req.Context != nil {
 		committed, err := command.processCreateCommitted(result)
 		if err != nil {

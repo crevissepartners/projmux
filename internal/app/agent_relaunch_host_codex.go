@@ -504,5 +504,8 @@ func (c *agentCommand) startTmuxCodexTransfer(ctx context.Context, cancel contex
 	result.SettingsApplication = preparedAgentSettingsApplication(agentApplicationSource{provider: aiModeCodex, host: "process", settings: settings, guidance: recipe.guidance, links: recipe.links, workspace: recipe.workspace, annotations: recipe.annotations})
 	owned.settingsApplication = result.SettingsApplication
 	result.NewPaneUID, result.Outcome = binding.Pane, personaOutcomeRestarted
+	// A detached owner writes to no one here; its reply carries the notices.
+	owned.owner.Notices = managedBaseFallbackNotices(settings)
+	writeProcessNotices(stderr, owned.owner.Notices)
 	return c.finishOwnedHostTransfer(ctx, cancel, &owned, sync, result, source.request, stdout, stderr, fail)
 }

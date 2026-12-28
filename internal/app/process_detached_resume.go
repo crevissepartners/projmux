@@ -146,7 +146,7 @@ func runProcessDetachedResumeOwner(conn net.Conn, encoder *json.Encoder, decoder
 	if err = writeResumePrevious(&notices, req.Output, result.Previous); err != nil {
 		return fail(err)
 	}
-	reply := processDetachedReply{Owner: identity, Binding: result.Binding, Stdout: output.String(), Stderr: notices.String()}
+	reply := processDetachedReply{Owner: identity, Binding: result.Binding, Stdout: output.String(), Stderr: notices.String(), Notices: processNoticeText(result.owner.Notices)}
 	if req.ResumeContext != nil {
 		reply.Result, err = processResumeCommitted(c, metadataProcessBinding(result.Binding), result.owner.Notices)
 		if err != nil {

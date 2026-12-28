@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,12 +16,15 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/agentguidance"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/projectlinks"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
 // promptNoticeReasons are the reason tokens of every notice about a part of the
 // system prompt that a launch could not read.
 var promptNoticeReasons = []string{agentGuidanceReasonUnavailable, projectLinksReasonUnavailable, projectGuidanceReasonUnavailable}
+
+const codexNotRefreshedLine = "codex-managed-base-not-refreshed: continuing with the last confirmed managed instructions\n"
 
 // breakPromptFiles makes the agent guidance and the link rules of f's Project
 // unreadable, and returns the lines a tmux launch of agent name writes for them.
@@ -217,10 +221,137 @@ func TestProcessResumeAndRelaunchTellUnreadablePromptPartsActualCLI(t *testing.T
 	})
 }
 
+// noticeRejectingWriter fails on every write that holds a prompt notice.
+type noticeRejectingWriter struct{ kept bytes.Buffer }
+
+func (w *noticeRejectingWriter) Write(raw []byte) (int, error) {
+	if slices.ContainsFunc(promptNoticeReasons, func(reason string) bool { return bytes.Contains(raw, []byte(reason)) }) {
+		return 0, errDetachedOutputFixture
+	}
+	return w.kept.Write(raw)
+}
+
+// A caller that cannot write only the notices keeps the detached Agent.
+func TestDetachedProcessStartSurvivesUnwritableNoticesActualCLI(t *testing.T) {
+	copiedCLI(t, "PMX_TEST_CLI")
+	f := deferredResumeCLIFixture(t, aiModeClaude)
+	breakPromptFiles(t, f, "owned")
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	// With no output asked for, the notices are all that reaches stderr.
+	full := func(t *testing.T, args ...string) {
+		t.Helper()
+		device, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+		if err != nil {
+			t.Skip("no /dev/full")
+		}
+		defer device.Close()
+		cmd := exec.CommandContext(ctx, f.binary, args...)
+		cmd.Stderr = device
+		if out, err := cmd.Output(); err != nil {
+			t.Fatalf("%v: %v %s", args, err, out)
+		}
+	}
+	agents := func(t *testing.T) []coremetadata.Agent {
+		t.Helper()
+		reg, err := f.store.LoadReadOnly()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reg.Agents
+	}
+	stop := func(t *testing.T, ref string) {
+		t.Helper()
+		awaitDetachedRelaunchInitialConversation(t, ctx, f, ref)
+		detachedResumeCLI(t, ctx, f, "agent", "stop", ref)
+	}
+	t.Run("create", func(t *testing.T) {
+		full(t, f.args("--profile", "none", "--detach", "-o", "none", "--", "initial")...)
+		created := agents(t)
+		if len(created) != 1 {
+			t.Fatalf("agents = %d, want 1", len(created))
+		}
+		stop(t, "uid:"+created[0].Metadata.UID)
+	})
+	if len(agents(t)) == 0 {
+		// The create took its Agent back, or there is no such device here.
+		stdout, _ := detachedResumeCLISplit(t, ctx, f, f.args("--profile", "none", "--detach", "--", "initial")...)
+		stop(t, strings.Fields(stdout)[1])
+	}
+	ref := "uid:" + agents(t)[0].Metadata.UID
+	cleanupDetachedResume(t, f, ref)
+	t.Run("resume", func(t *testing.T) {
+		full(t, "agent", "resume", ref, "--detach", "-o", "none", "--", "again")
+		stop(t, ref)
+	})
+	for _, prompt := range [][]string{{"--", "again"}, nil} {
+		name := map[bool]string{true: "relaunch waiting for its first input", false: "relaunch"}[prompt == nil]
+		t.Run(name, func(t *testing.T) {
+			reg, err := f.store.LoadReadOnly()
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent, _ := reg.Agent(strings.TrimPrefix(ref, "uid:"))
+			wire := processDetachedRelaunchRequest{Source: agent.Clone(), Args: append([]string{ref, "--detach", "--yes"}, prompt...)}
+			if pane, found := reg.Pane(agent.Status.PaneRef); found {
+				clone := pane.Clone()
+				wire.Pane = &clone
+			}
+			caller, _, err := localipc.Process(os.Getpid())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stdout bytes.Buffer
+			var stderr noticeRejectingWriter
+			_, err = mutationruntime.LaunchDetachedProcessRelaunch(ctx, f.binary, mutationruntime.ProcessDetachedRelaunchEnvelope{Relaunch: &wire, Caller: caller, RegistryPath: f.store.Path()}, f.store.LoadReadOnly, &stdout, &stderr, nil, false)
+			if err != nil {
+				t.Fatalf("relaunch: %v", err)
+			}
+			if !strings.Contains(stderr.kept.String(), "foreground=detached") {
+				t.Errorf("the rest of stderr is lost: %q", stderr.kept.String())
+			}
+			if prompt != nil {
+				stop(t, ref)
+			}
+		})
+	}
+}
+
+// A Codex Agent that moves from tmux to a process says the same line once.
+func TestCodexHostMoveTellsUnrefreshedInstructionsActualCLI(t *testing.T) {
+	copiedCLI(t, "PMX_TEST_CLI")
+	for _, detach := range []bool{false, true} {
+		name := map[bool]string{false: "foreground", true: "detached"}[detach]
+		t.Run(name, func(t *testing.T) {
+			f, source, _, socket := codexHostMoveCLIFixture(t)
+			breakPromptFiles(t, f, source.Metadata.Name)
+			ref := "uid:" + source.Metadata.UID
+			cleanupDetachedResume(t, f, ref)
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			args := []string{"--host", "process", "--socket-path", socket, "--yes"}
+			var stdout, stderr string
+			if detach {
+				stdout, stderr = detachedResumeCLISplit(t, ctx, f, append([]string{"agent", "relaunch", ref, "--detach"}, args...)...)
+			} else {
+				run, _ := startProcessRelaunchCLI(t, ctx, f, ref, args...)
+				awaitProcessResumeRecord(t, ctx, f, ref, func(r *coremetadata.ProcessSessionRecord) bool {
+					return r.ThreadID == "process-thread" && r.TurnID == ""
+				})
+				run.shutdown(t)
+				stderr = run.stderr.String()
+			}
+			if got := strings.Count(stderr, codexNotRefreshedLine); got != 1 {
+				t.Errorf("the line appears %d times, want 1: %q", got, stderr)
+			}
+			checkPromptNotices(t, stdout, stderr, nil)
+		})
+	}
+}
+
 // A Codex resume and relaunch keep the last confirmed managed instructions when
 // they cannot read the current ones, and say so once in the words of tmux.
 func TestProcessCodexTellsUnrefreshedInstructionsActualCLI(t *testing.T) {
-	const line = "codex-managed-base-not-refreshed: continuing with the last confirmed managed instructions\n"
 	f := deferredResumeCLIFixture(t, aiModeCodex)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -241,7 +372,7 @@ func TestProcessCodexTellsUnrefreshedInstructionsActualCLI(t *testing.T) {
 			if broken {
 				want = 1
 			}
-			if got := strings.Count(stderr, line); got != want {
+			if got := strings.Count(stderr, codexNotRefreshedLine); got != want {
 				t.Errorf("%s broken=%t: the line appears %d times, want %d: %q", verb[1], broken, got, want, stderr)
 			}
 			checkPromptNotices(t, stdout, stderr, nil)
