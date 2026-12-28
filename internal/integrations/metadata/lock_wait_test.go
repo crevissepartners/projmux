@@ -83,7 +83,9 @@ func TestLockHeldSeesOnlyAWriterThatHoldsTheLock(t *testing.T) {
 		t.Fatal("a held lock is free")
 	}
 	releaseRegistryFlock(t, store)
-	if store.LockHeld() || store.LockHeld() {
-		t.Fatal("a released lock, or the probe's own, is held")
+	for range 2 { // The probe leaves no lock of its own.
+		if store.LockHeld() {
+			t.Fatal("a released lock is held")
+		}
 	}
 }
