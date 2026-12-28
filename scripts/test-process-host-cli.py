@@ -95,7 +95,7 @@ GO_DECLARATION = re.compile(
 # These read PMX_TEST_CLI but do not skip without it: the first falls back to
 # the test binary, the second runs only in a child of a test that has it. Their
 # callers run in `make test`, so using them alone does not need this gate.
-OPTIONAL_READERS = {"newProcessCodexFixtureInDomain", "runProcessSupervisorOwnerFixture"}
+OPTIONAL_READERS = {"newProcessCodexFixtureWithOwnerContext", "runProcessSupervisorOwnerFixture"}
 SKIPPING = {".Skip", ".Skipf", ".SkipNow", "copiedCLI"}
 
 

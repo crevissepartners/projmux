@@ -123,7 +123,6 @@ func refuseRegistryWrites(t *testing.T, path string) (allow func()) {
 func TestProcessProviderSurvivesOneFailedSessionBinding(t *testing.T) {
 	for _, provider := range []string{aiModeClaude, aiModeCodex} {
 		t.Run(provider, func(t *testing.T) {
-			t.Parallel()
 			var allow func()
 			fault := &bindFault{before: func(path string, _ processhost.Binding, write int) {
 				switch write {
@@ -149,7 +148,6 @@ func TestProcessProviderSurvivesOneFailedSessionBinding(t *testing.T) {
 
 // Codex writes the endpoint of a bound thread in a second transaction.
 func TestCodexProviderSurvivesOneFailedEndpointRecord(t *testing.T) {
-	t.Parallel()
 	fault := &bindFault{after: func(path string, _ processhost.Binding, _ int) {
 		allow := refuseRegistryWrites(t, path)
 		time.AfterFunc(300*time.Millisecond, allow)
@@ -179,7 +177,6 @@ func takeSeat(t *testing.T, path string, b processhost.Binding) {
 func TestProcessProviderEndsWhenAnotherRunTookTheSeatWhileBinding(t *testing.T) {
 	for _, provider := range []string{aiModeClaude, aiModeCodex} {
 		t.Run(provider, func(t *testing.T) {
-			t.Parallel()
 			var allow func()
 			fault := &bindFault{before: func(path string, b processhost.Binding, write int) {
 				switch write {
@@ -207,7 +204,6 @@ func TestProcessProviderEndsWhenAnotherRunTookTheSeatWhileBinding(t *testing.T) 
 // A run that ends while its binding still fails keeps its conversation, also
 // when its SessionStart could not be written either.
 func TestClaudeConversationSurvivesAnEndBeforeItsBinding(t *testing.T) {
-	t.Parallel()
 	var allow func()
 	tried := make(chan struct{})
 	fault := &bindFault{before: func(path string, _ processhost.Binding, write int) {
