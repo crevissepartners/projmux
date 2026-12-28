@@ -6,6 +6,7 @@ import (
 
 	"github.com/crevissepartners/projmux/internal/core/agentdelivery"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
+	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 )
 
 const claudeNativePeerJoinedReason = "provider-native-peer-joined"
@@ -95,9 +96,22 @@ func (h *claudeCoordinationHub) submitPush(envelope claudeCoordinationEnvelope, 
 	// A fence proof that fails journals its end, and a check of this helper's
 	// own that refuses journals its stage.
 	journal, _ := broker.(claudeHandoffJournal)
+	unjudged := false
 	prove := func() bool { return broker.Current(*envelope.BrokerEnvelope) }
 	if journal != nil {
-		prove = func() bool { return journal.CurrentJournaled(*envelope.BrokerEnvelope) }
+		prove = func() bool {
+			err := journal.CurrentJournaled(*envelope.BrokerEnvelope)
+			unjudged = errors.Is(err, errClaudeRouteUnjudged)
+			return err == nil
+		}
+	}
+	// retry answers a refusal that judged nothing and wrote nothing, neither to
+	// the provider nor to the durable record. This helper forgets the message,
+	// so that the sender may bring the same one again.
+	retry := func(refusal agentdelivery.Delivery) agentdelivery.Delivery {
+		delete(h.messages, envelope.MessageRef)
+		refusal.Unjudged = true
+		return refusal
 	}
 	refused := func(outcome claudeProviderPostOutcome) {
 		if journal != nil && outcome.Refused != "" && envelope.BrokerEnvelope != nil {
@@ -123,16 +137,26 @@ func (h *claudeCoordinationHub) submitPush(envelope claudeCoordinationEnvelope, 
 			refused(outcome)
 			message.delivery = agentdelivery.Delivery{State: agentdelivery.StateFailed, MessageRef: envelope.MessageRef,
 				WaiterRef: newCoordinationRef("push"), Reason: outcome.Reason}
+			if unjudged || outcome.Unjudged {
+				return retry(message.delivery)
+			}
 			return message.delivery
 		}
 	}
-	if envelope.BrokerEnvelope == nil || broker == nil || broker.MarkHandoff(*envelope.BrokerEnvelope) != nil {
+	handoffErr := errors.New("claude coordination broker is unavailable")
+	if envelope.BrokerEnvelope != nil && broker != nil {
+		handoffErr = broker.MarkHandoff(*envelope.BrokerEnvelope)
+	}
+	if handoffErr != nil {
 		message.delivery, _ = agentdelivery.Reduce(message.delivery, agentdelivery.Event{
 			Kind: agentdelivery.EventFail, MessageRef: envelope.MessageRef, Reason: "broker-handoff-persist-failed",
 			OutcomeKnown: true,
 		})
 		if process {
 			_, _ = processPoster.exchange(content, "finish", claudeProviderPostOutcome{})
+		}
+		if errors.Is(handoffErr, errClaudeRouteUnjudged) {
+			return retry(message.delivery)
 		}
 		return message.delivery
 	}
@@ -177,7 +201,9 @@ func (h *claudeCoordinationHub) submitPush(envelope claudeCoordinationEnvelope, 
 	if joined {
 		reasons = []string{claudeNativePeerJoinedReason}
 	}
-	if broker.MarkDelivered(*envelope.BrokerEnvelope, h.now(), reasons...) != nil {
+	// The frame is written. A store too busy to record that changes nothing of
+	// it: the sender records the answer, and a later status asks this helper.
+	if err := broker.MarkDelivered(*envelope.BrokerEnvelope, h.now(), reasons...); err != nil && !errors.Is(err, messagestore.ErrBusy) {
 		message.delivery, _ = agentdelivery.Reduce(message.delivery, agentdelivery.Event{
 			Kind: agentdelivery.EventFail, MessageRef: envelope.MessageRef, WaiterRef: handoffRef,
 			Reason: "broker-delivery-persist-failed",

@@ -41,6 +41,11 @@ func claudeRegistrationEvidence(err error) diagnostics.ClaudeRegistrationEvidenc
 	return ""
 }
 
+// claudeUnjudged reports a check that failed without proving anything.
+func claudeUnjudged(err error) bool {
+	return err != nil && claudeRegistrationEvidence(err) == ""
+}
+
 // checkClaudeRegisteredProcess reads whether want is still the process at its
 // pid. Only an absent process and another birth are proofs.
 func checkClaudeRegisteredProcess(want coremetadata.ProcessIdentity, evidence diagnostics.ClaudeRegistrationEvidence) error {

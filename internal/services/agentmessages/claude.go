@@ -22,6 +22,10 @@ const (
 	coordinationFrameSchemaVersion = 2
 	claudeNativePeerJoinedReason   = "provider-native-peer-joined"
 	claudeHoldReasonTurnActive     = "target-turn-active"
+	// HoldReasonUnconfirmed holds a message whose target's helper was too late
+	// or could not judge when the message was brought to it. Nothing of the
+	// message was written.
+	HoldReasonUnconfirmed = "target-unconfirmed"
 )
 
 type ClaudeAdapter struct{ Executable func() (string, error) }
@@ -86,7 +90,36 @@ func (e claudeCoordinationEnvelope) valid(now time.Time, route coremetadata.Agen
 		!e.Deadline.After(now.Add(coremessage.MaxTTL))
 }
 
+// Submit brings one message to the target's helper. A try that provably wrote
+// nothing because the helper was late or could not judge is made once more; if
+// that decides nothing either, the message is held, to be brought again later.
 func (a ClaudeAdapter) Submit(ctx context.Context, registryPath string, route coremetadata.AgentRouteRef, envelope coremessage.Envelope) (agentdelivery.Delivery, error) {
+	delivery, err := a.submit(ctx, registryPath, route, envelope)
+	if err != nil || !delivery.Unjudged {
+		return delivery, err
+	}
+	if pauseRecheck(ctx) {
+		delivery, err = a.submit(ctx, registryPath, route, envelope)
+		if err != nil || !delivery.Unjudged {
+			return delivery, err
+		}
+	}
+	return agentdelivery.Delivery{MessageRef: envelope.MessageRef, State: agentdelivery.StateHeld, Reason: HoldReasonUnconfirmed}, nil
+}
+
+// pauseRecheck waits before a second try and reports whether to make it.
+func pauseRecheck(ctx context.Context) bool {
+	timer := time.NewTimer(claudeadapter.RecheckPause)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func (a ClaudeAdapter) submit(ctx context.Context, registryPath string, route coremetadata.AgentRouteRef, envelope coremessage.Envelope) (agentdelivery.Delivery, error) {
 	target, ok := claudeadapter.TargetForRoute(route)
 	if !ok {
 		return agentdelivery.Delivery{}, errors.New("claude target authority is unavailable")
@@ -109,7 +142,13 @@ func (a ClaudeAdapter) Submit(ctx context.Context, registryPath string, route co
 	if err != nil {
 		if !claudeCoordinationCallPossiblyDispatched(err) {
 			return agentdelivery.Delivery{MessageRef: envelope.MessageRef, State: agentdelivery.StateFailed,
-				Reason: "provider-prewrite-refused"}, nil
+				Reason: "provider-prewrite-refused", Unjudged: claudeadapter.CoordinationCallOutcome(callCtx, err) == claudeadapter.ProbeUnanswered}, nil
+		}
+		// The helper has the message and may only be late. It knows how the
+		// message ended, so it is asked; the message itself is not sent again.
+		if ended, statusErr := a.Status(ctx, registryPath, route, envelope.MessageRef); statusErr == nil &&
+			ended.State.Terminal() && ended.State != agentdelivery.StateStale {
+			return ended, nil
 		}
 		return ambiguousClaudeDelivery(envelope.MessageRef), nil
 	}
@@ -117,6 +156,9 @@ func (a ClaudeAdapter) Submit(ctx context.Context, registryPath string, route co
 	if !valid {
 		return ambiguousClaudeDelivery(envelope.MessageRef), nil
 	}
+	// Only a refusal that names no write can be brought again.
+	delivery.Unjudged = response.Unjudged && !delivery.Ambiguous &&
+		(delivery.State == agentdelivery.StateStale || delivery.State == agentdelivery.StateFailed)
 	return delivery, nil
 }
 
@@ -130,8 +172,11 @@ func (a ClaudeAdapter) Status(ctx context.Context, registryPath string, route co
 	response, err := requestClaudeCoordination(callCtx, registryPath, route, claudeCoordinationRequest{
 		Version: claudeCoordinationVersion, Operation: "status", Target: target, MessageRef: messageRef,
 	})
-	if err != nil {
+	if err != nil && claudeadapter.CoordinationCallOutcome(callCtx, err) != claudeadapter.ProbeUnanswered {
 		return agentdelivery.Delivery{}, err
+	}
+	if err != nil || response.Unjudged {
+		return agentdelivery.Delivery{}, ProbeUnansweredError{Probe: "coordination status"}
 	}
 	delivery, valid := ClaudeResponseDelivery(messageRef, response)
 	if !valid {
@@ -281,12 +326,23 @@ func (a ClaudeAdapter) ExplicitReply(ctx context.Context, registryPath string,
 		return "", false, coremessage.EnvelopeRefusal(coremessage.ReasonRouteInvalid,
 			"the reply source route names no Claude coordination target")
 	}
-	ctx, cancel := context.WithTimeout(ctx, localipc.Deadline)
-	defer cancel()
-	response, err := requestClaudeCoordination(ctx, registryPath, source, claudeCoordinationRequest{
-		Version: claudeCoordinationVersion, Operation: "explicit-reply", Target: target,
-		SessionID: target.Authority.SessionID, ReplyEnvelope: &reply,
-	})
+	ask := func() (ClaudeResponse, error) {
+		ctx, cancel := context.WithTimeout(ctx, localipc.Deadline)
+		defer cancel()
+		return requestClaudeCoordination(ctx, registryPath, source, claudeCoordinationRequest{
+			Version: claudeCoordinationVersion, Operation: "explicit-reply", Target: target,
+			SessionID: target.Authority.SessionID, ReplyEnvelope: &reply,
+		})
+	}
+	response, err := ask()
+	// A helper that could not judge its registration has not looked at the
+	// reply, so the reply is brought once more.
+	if err == nil && response.Unjudged && pauseRecheck(ctx) {
+		response, err = ask()
+	}
+	if err == nil && response.Unjudged {
+		return "", false, ProbeUnansweredError{Probe: "reply coordination"}
+	}
 	if err != nil || response.Version != claudeCoordinationVersion || response.AutoResend {
 		return "", false, &ReplyUncertainError{Err: fmt.Errorf("replyRef=%s: explicit-reply-outcome-unknown; inspect message status; do not resend", reply.MessageRef)}
 	}

@@ -133,8 +133,15 @@ func TestClaudeMessageReservationReleaseAndUncertainty(t *testing.T) {
 			}
 			turn(t, p, "next", "ordinary")
 			observeUntil(t, p, func(s Snapshot) bool { return s.Turn == "" })
-			if err := p.ReserveClaudeMessage(context.Background(), a, "message-1"); err != ErrStale {
-				t.Fatal("released ID replayed", err)
+			// An uncertain message may have been written, so its ID is spent. One
+			// proven unwritten may come again; the durable record is what keeps a
+			// message past its handoff from coming back.
+			want := ErrStale
+			if !uncertain {
+				want = nil
+			}
+			if err := p.ReserveClaudeMessage(context.Background(), a, "message-1"); err != want {
+				t.Fatalf("released ID reserved again: %v, want %v", err, want)
 			}
 		})
 	}

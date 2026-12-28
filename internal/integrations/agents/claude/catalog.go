@@ -25,6 +25,14 @@ const (
 	LeaseReadinessReadTimeout      = 350 * time.Millisecond
 	LeaseCoordinationProbeTimeout  = 300 * time.Millisecond
 	CoordinationEligibilityTimeout = 200 * time.Millisecond
+	// RecheckPause is the wait before a check that decided nothing is made the
+	// one more time it gets.
+	RecheckPause = 100 * time.Millisecond
+
+	// The byte a readiness helper answers with. An older asker reads any byte
+	// but LeaseReady as not ready, as it reads a close without one.
+	LeaseReady    = 1
+	LeaseUnjudged = 2
 )
 
 // RegistrationLease and CoordinationEligible only read Projmux's local helper.
@@ -72,6 +80,11 @@ type CoordinationResponse[ToolEvidence, Qualification, ToolResult, Delivery, Rep
 	Ambiguous        bool           `json:"ambiguous,omitempty"`
 	ToolResult       *ToolResult    `json:"toolResult,omitempty"`
 	AutoResend       bool           `json:"autoResend"`
+	// Unjudged marks a refusal the helper answered because it could not judge
+	// now, not because the registration ended. Nothing was written for it. The
+	// kind and reason stay what they were, so an older asker reads the refusal
+	// it always read.
+	Unjudged bool `json:"unjudged,omitempty"`
 }
 
 type SocketIdentity struct {
@@ -211,7 +224,8 @@ const (
 	// ProbeStale: identity, socket, or peer checks failed, nothing listened,
 	// the helper closed without answering, or it answered not current.
 	ProbeStale
-	// ProbeUnanswered: a live helper did not answer within a client bound.
+	// ProbeUnanswered: a live helper did not answer within a client bound, or
+	// answered that it could not judge its registration now. It proves nothing.
 	ProbeUnanswered
 	// ProbeUnqualified: the helper answered that coordination is not qualified.
 	ProbeUnqualified
@@ -252,10 +266,25 @@ func ClassifyRegistrationLease(registryPath string, route coremetadata.AgentRout
 	return outcome
 }
 
+// askTwice asks once more when the first answer decided nothing. Every other
+// outcome is final at once. The probes write nothing, so asking again is safe.
+func askTwice(ask func() (ProbeOutcome, LeaseStep)) (ProbeOutcome, LeaseStep) {
+	outcome, step := ask()
+	if outcome != ProbeUnanswered {
+		return outcome, step
+	}
+	time.Sleep(RecheckPause)
+	return ask()
+}
+
 // ClassifyRegistrationLeaseStep is ClassifyRegistrationLease that also names
-// the step which decided a failed outcome. It runs the same checks, reads,
-// and bounded waits in the same order; naming the step adds none.
+// the step which decided a failed outcome. An unanswered probe is made once
+// more, every check included, so a peer that ended meanwhile is still stale.
 func ClassifyRegistrationLeaseStep(registryPath string, route coremetadata.AgentRouteRef) (ProbeOutcome, LeaseStep) {
+	return askTwice(func() (ProbeOutcome, LeaseStep) { return probeRegistrationLease(registryPath, route) })
+}
+
+func probeRegistrationLease(registryPath string, route coremetadata.AgentRouteRef) (ProbeOutcome, LeaseStep) {
 	authority, ok := route.Authority().(coremetadata.ClaudeAuthorityRef)
 	if !ok || !authority.Valid() {
 		return ProbeStale, LeaseStepAuthority
@@ -282,7 +311,10 @@ func ClassifyRegistrationLeaseStep(registryPath string, route coremetadata.Agent
 	if _, err := io.ReadFull(connection, ready[:]); err != nil {
 		return claudeProbeWaitOutcome(err), LeaseStepReadiness
 	}
-	if ready[0] != 1 {
+	if ready[0] == LeaseUnjudged {
+		return ProbeUnanswered, LeaseStepReadiness
+	}
+	if ready[0] != LeaseReady {
 		return ProbeStale, LeaseStepNotReady
 	}
 	target, ok := TargetForRoute(route)
@@ -297,6 +329,9 @@ func ClassifyRegistrationLeaseStep(registryPath string, route coremetadata.Agent
 	if err != nil {
 		return CoordinationCallOutcome(ctx, err), LeaseStepCoordination
 	}
+	if response.Unjudged {
+		return ProbeUnanswered, LeaseStepCoordination
+	}
 	if response.Kind != "ready" {
 		return ProbeStale, LeaseStepCoordinationNotReady
 	}
@@ -307,10 +342,12 @@ func ClassifyRegistrationLeaseStep(registryPath string, route coremetadata.Agent
 // connection only when lookup names its peer as exactly helper. On ProbeReady
 // the caller owns the connection. Production passes PeerProcess as lookup.
 //
-// The helper answers and closes without waiting for the asker, so on Darwin it
-// can be gone before the lookup, which then names nobody. Only that case dials
-// again, at most leaseDialAttempts times inside the one LeaseDialTimeout; the
-// new connection has to pass the same comparison.
+// The helper keeps an answered connection open until the asker closes it, for a
+// bounded time and number, because Darwin names no peer once the other end has
+// closed. A helper that ran out of either, or one from before it did so, can
+// still be gone before the lookup. Only that case dials again, at most
+// leaseDialAttempts times inside the one LeaseDialTimeout; the new connection
+// has to pass the same comparison.
 func DialLeaseHelper(path string, helper coremetadata.ProcessIdentity, lookup func(*net.UnixConn) (coremetadata.ProcessIdentity, error)) (net.Conn, ProbeOutcome, LeaseStep) {
 	dialer := net.Dialer{Deadline: time.Now().Add(LeaseDialTimeout)}
 	for attempt := 1; ; attempt++ {
@@ -368,6 +405,13 @@ func ClassifyCoordinationEligibility(registryPath string, route coremetadata.Age
 	if !ok {
 		return ProbeStale
 	}
+	outcome, _ := askTwice(func() (ProbeOutcome, LeaseStep) {
+		return probeCoordinationEligibility(registryPath, route, target), LeaseStepCoordination
+	})
+	return outcome
+}
+
+func probeCoordinationEligibility(registryPath string, route coremetadata.AgentRouteRef, target CoordinationTarget) ProbeOutcome {
 	ctx, cancel := context.WithTimeout(context.Background(), CoordinationEligibilityTimeout)
 	defer cancel()
 	response, err := CallCoordination[json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage](ctx, registryPath, route, CoordinationRequest[json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage]{
@@ -375,6 +419,9 @@ func ClassifyCoordinationEligibility(registryPath string, route coremetadata.Age
 	})
 	if err != nil {
 		return CoordinationCallOutcome(ctx, err)
+	}
+	if response.Unjudged {
+		return ProbeUnanswered
 	}
 	if response.Kind == "stale" {
 		return ProbeStale

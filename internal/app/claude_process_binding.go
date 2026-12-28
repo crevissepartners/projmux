@@ -872,7 +872,9 @@ type processClaudeProviderPoster struct {
 	proof                  claudeProcessProof
 	registrationGeneration string
 	native                 claudeProviderPoster
-	current                func() bool
+	// state is nil while the registration is current. A failure without
+	// evidence judged nothing.
+	state func() error
 	// ask, when set, makes the host round trip in askClaudeProcessHost's place.
 	ask func(claudeProcessProof, claudeProcessCheck) (claudeProcessCheckResult, error)
 }
@@ -901,8 +903,12 @@ func (p *processClaudeProviderPoster) exchange(content, phase string, outcome cl
 
 func (p *processClaudeProviderPoster) reserve(content string, fence func() bool, beforeHandoff bool) (claudeProviderPostOutcome, error) {
 	refused := claudeProviderPostOutcome{Reason: "provider-prewrite-refused"}
-	if p.current == nil || !p.current() || p.native == nil {
+	if p.state == nil || p.native == nil {
 		refused.Refused = diagnostics.ClaudeHandoffStageTargetNotCurrent
+		return refused, processhost.ErrStale
+	}
+	if err := p.state(); err != nil {
+		refused.Refused, refused.Unjudged = diagnostics.ClaudeHandoffStageTargetNotCurrent, claudeUnjudged(err)
 		return refused, processhost.ErrStale
 	}
 	if fence != nil && !fence() {

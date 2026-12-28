@@ -620,8 +620,8 @@ func (p *Handle) reserveClaudeMessage(ctx context.Context, a Authority, turn str
 }
 
 // FinishClaudeMessage records a proven write outcome, never provider completion.
-// A definite zero-write releases the reservation but keeps the operation ID
-// consumed; a turn Claude has visibly opened stays admitted as a provider turn
+// A definite zero-write releases the reservation and the operation ID, so that
+// the same message can be brought again; a turn Claude has visibly opened stays admitted as a provider turn
 // until its actual result. Uncertain delivery expires visibly but keeps turn admission fenced
 // until an actual result or exit; expiry never infers provider completion.
 func (p *Handle) FinishClaudeMessage(ctx context.Context, a Authority, turn string, written, uncertain bool) error {
@@ -651,6 +651,7 @@ func (p *Handle) FinishClaudeMessage(ctx context.Context, a Authority, turn stri
 			p.joined = slices.DeleteFunc(p.joined, func(op string) bool { return op == turn })
 			p.carriedJoined = slices.DeleteFunc(p.carriedJoined, func(op string) bool { return op == turn })
 			p.unattributed = slices.DeleteFunc(p.unattributed, func(op string) bool { return op == turn })
+			p.forgetUnwrittenTurnLocked(turn)
 			if p.turn == reservation.turn {
 				p.joinedBytes -= reservation.bytes
 				delete(p.joinedBudget, turn)
@@ -692,6 +693,7 @@ func (p *Handle) FinishClaudeMessage(ctx context.Context, a Authority, turn stri
 				p.emitLocked("provider-turn-started", raw, nil)
 			} else {
 				p.endTurnLocked()
+				p.forgetUnwrittenTurnLocked(turn)
 			}
 		}
 	}

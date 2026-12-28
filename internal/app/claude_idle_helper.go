@@ -235,7 +235,7 @@ func newClaudeIdleStart(served *claudeServedRegistration) ([]byte, error) {
 		Provider: aiModeClaude, Authority: authority}
 	// These answers are the handler's own, for the callers' own requests. They
 	// change nothing here, and no worker keeps a trace of them.
-	handler := &claudeCoordinationHandler{hub: newClaudeCoordinationHub(), route: served.route, poster: served.processPoster(), current: func() bool { return true }}
+	handler := &claudeCoordinationHandler{hub: newClaudeCoordinationHub(), route: served.route, poster: served.processPoster(), state: func() error { return nil }}
 	for _, ask := range []struct {
 		operation, session string
 		parent             int

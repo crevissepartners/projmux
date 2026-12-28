@@ -324,8 +324,9 @@ func (h *unknownHelper) ready() (bool, error) {
 	}
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	n, err := conn.Read(make([]byte, 1))
-	return n == 1, err
+	var answer [1]byte
+	n, err := conn.Read(answer[:])
+	return n == 1 && answer[0] == claudeadapter.LeaseReady, err
 }
 
 // requireStays fails when the helper ends within wait, or no longer answers

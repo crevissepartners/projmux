@@ -1,6 +1,8 @@
 package app
 
 import (
+	"time"
+
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
@@ -99,8 +101,32 @@ func (r *claudeServedRegistration) registryState(read func() (coremetadata.Regis
 
 // current is the strict check of readiness and delivery. It judges the
 // Registry it has just read, and decodes it only when those bytes changed.
-func (r *claudeServedRegistration) current() bool {
-	return r.identityState() == nil && r.registryState(r.store.LoadDegradedReadOnlyReused) == nil
+func (r *claudeServedRegistration) current() bool { return r.state() == nil }
+
+// state is current with its reason: a failure without evidence judged nothing.
+func (r *claudeServedRegistration) state() error {
+	if err := r.identityState(); err != nil {
+		return err
+	}
+	return r.registryState(r.store.LoadDegradedReadOnlyReused)
+}
+
+// claudeStateRecheckWithin bounds the first check that a delivery repeats: the
+// sender waits, and a check that already took longer is a host out of time.
+const claudeStateRecheckWithin = 500 * time.Millisecond
+
+// settledState is state for a delivery: a check that judged nothing is made
+// once more, a proof is final.
+func (r *claudeServedRegistration) settledState() error { return settleClaudeState(r.state) }
+
+func settleClaudeState(state func() error) error {
+	begun := time.Now()
+	err := state()
+	if !claudeUnjudged(err) || time.Since(begun) > claudeStateRecheckWithin {
+		return err
+	}
+	time.Sleep(claudeadapter.RecheckPause)
+	return state()
 }
 
 // idleRegistryRead returns the read of the helper's own idle check.
@@ -123,11 +149,11 @@ func (r *claudeServedRegistration) idleRegistryRead() func() (coremetadata.Regis
 // nativePoster writes to the registered provider's own socket.
 func (r *claudeServedRegistration) nativePoster() *liveClaudeProviderPoster {
 	return &liveClaudeProviderPoster{socket: r.bootstrap.Socket, token: r.bootstrap.Token, socketIdentity: r.providerIdentity,
-		process: r.bootstrap.Registration.Authority.Process, current: r.current}
+		process: r.bootstrap.Registration.Authority.Process, current: func() bool { return r.settledState() == nil }}
 }
 
 // processPoster is the native poster behind the host's admission.
 func (r *claudeServedRegistration) processPoster() *processClaudeProviderPoster {
 	return &processClaudeProviderPoster{proof: *r.bootstrap.ProcessProof,
-		registrationGeneration: r.bootstrap.Registration.Authority.RegistrationGeneration, native: r.nativePoster(), current: r.current}
+		registrationGeneration: r.bootstrap.Registration.Authority.RegistrationGeneration, native: r.nativePoster(), state: r.settledState}
 }

@@ -62,10 +62,11 @@ const claudeEndpointReadinessWriteDeadline = time.Second
 //	eligibility        p90  60.3ms  max 123.3ms  -> 186ms -> stays 200ms
 //
 // Cost: identity and socket checks run before every bound, so a dead peer is
-// refused without waiting. A live helper that never answers is refused after
-// dial + readiness read (550ms). One ResolveTarget on a slow but healthy peer can
-// wait up to lease + lease + eligibility (1,900ms, was 1,400ms). This is a margin
-// over the measured distribution, not a proof for heavier load.
+// refused without waiting. A probe whose bound expired is made once more, so the
+// bounds need no margin for heavier load: a live helper that never answers is
+// refused after twice dial + readiness read (1,200ms with the pause), and one
+// ResolveTarget on a slow peer can wait up to twice lease + lease + eligibility
+// (4,100ms with the pauses).
 const (
 	claudeLeaseDialTimeout               = claudeadapter.LeaseDialTimeout
 	claudeLeaseReadinessReadTimeout      = claudeadapter.LeaseReadinessReadTimeout
@@ -856,7 +857,7 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 		leasePath: leasePath, leaseIdentity: leaseIdentity,
 		coordinationPath: coordinationListener.Path, coordinationIdentity: coordinationIdentity,
 		providerIdentity: socketIdentity, resolveRoute: resolveRoute}
-	current := served.current
+	state := served.state
 	idleRegistryRead := served.idleRegistryRead()
 	idleRegistry := claudeEndpointIdleRegistryGate{stat: func() (intmetadata.RegistryFileIdentity, error) { return idle.stat(store) },
 		now: idle.now, floor: idle.floor}
@@ -885,7 +886,7 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 	}
 	var coordination *claudeCoordinationServer
 	serveCoordination := func() {
-		coordination = startClaudeCoordinationServerWithPoster(coordinationListener, expectedRoute, current, dialogueBroker, providerPoster, replyTool)
+		coordination = startClaudeCoordinationServerWithPoster(coordinationListener, expectedRoute, state, dialogueBroker, providerPoster, replyTool)
 		coordinationListenerOwned = false
 	}
 	defer func() { coordination.Close() }()
@@ -896,7 +897,7 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 		runtime.UnlockOSThread()
 		serveCoordination()
 	}
-	if !current() {
+	if state() != nil {
 		return diagnostics.ClaudeRegistrationStaleBeforeAck
 	}
 	// Record already succeeded, so a failed write means only that the hook
@@ -949,7 +950,7 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 			}
 			return diagnostics.ClaudeRegistrationEndedAcceptFailed
 		}
-		holds.serve(connection, current, time.Now)
+		holds.serve(connection, state, time.Now)
 	}
 }
 
@@ -974,9 +975,9 @@ type claudeLeaseHolds struct {
 
 // serve answers one accepted lease connection. A connection that got no byte
 // closes at once.
-func (h *claudeLeaseHolds) serve(connection *net.UnixConn, current func() bool, now func() time.Time) {
+func (h *claudeLeaseHolds) serve(connection *net.UnixConn, state func() error, now func() time.Time) {
 	answered := &claudeAnsweredLease{UnixConn: connection, holds: h}
-	answerClaudeLeaseReadiness(answered, current, now)
+	answerClaudeLeaseReadiness(answered, state, now)
 }
 
 // claudeAnsweredLease turns the close that follows a written answer into a hold.
@@ -1129,16 +1130,21 @@ type claudeLeaseReadinessConn interface {
 	Close() error
 }
 
-// answerClaudeLeaseReadiness evaluates current() before arming any deadline, so
-// a slow check delays the answer instead of cancelling it. A connection closed
-// without the byte therefore means the helper judged its lease not current.
-func answerClaudeLeaseReadiness(connection claudeLeaseReadinessConn, current func() bool, now func() time.Time) {
+// answerClaudeLeaseReadiness evaluates state() before arming any deadline, so a
+// slow check delays the answer instead of cancelling it. A check that judged
+// nothing is answered as such. A connection closed without a byte therefore
+// means the helper proved its lease not current.
+func answerClaudeLeaseReadiness(connection claudeLeaseReadinessConn, state func() error, now func() time.Time) {
 	defer connection.Close()
-	if !current() {
-		return
+	answer := byte(claudeadapter.LeaseReady)
+	if err := state(); err != nil {
+		if !claudeUnjudged(err) {
+			return
+		}
+		answer = claudeadapter.LeaseUnjudged
 	}
 	_ = connection.SetWriteDeadline(now().Add(claudeEndpointReadinessWriteDeadline))
-	_, _ = connection.Write([]byte{1})
+	_, _ = connection.Write([]byte{answer})
 }
 
 // claudeProbeOutcome separates a peer that did not answer within a client bound

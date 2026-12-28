@@ -463,7 +463,7 @@ func TestAgentMessageReleaseOrderReblockExpiryAndStale(t *testing.T) {
 		// The deadline lies past the retry window, so the window ends first
 		// and the record is left held rather than expired.
 		f.putHeld(t, "message-release-busy", f.now.Add(-time.Minute), f.now.Add(time.Hour))
-		f.routeErr = claudeProbeUnansweredError{probe: "registration lease probe"}
+		f.routeErr = claudeProbeUnansweredError{Probe: "registration lease probe"}
 		f.installFakeSleep()
 		if err := f.cmd.releaseHeldMessages(f.claudeUID); err != nil {
 			t.Fatal(err)
@@ -496,7 +496,7 @@ func TestAgentMessageReleaseOrderReblockExpiryAndStale(t *testing.T) {
 // helper did not answer its probe or the Registry could not be read, is judged
 // again in place after a backoff wait, inside one bounded retry window.
 func TestAgentMessageReleaseRejudgesAfterAnUndecidableRead(t *testing.T) {
-	unanswered := claudeProbeUnansweredError{probe: "registration lease probe"}
+	unanswered := claudeProbeUnansweredError{Probe: "registration lease probe"}
 	sumWaits := func(waits []time.Duration) time.Duration {
 		var sum time.Duration
 		for _, wait := range waits {

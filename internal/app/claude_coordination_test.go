@@ -138,7 +138,7 @@ func newClaudeCoordinationTestFixture(t *testing.T) *claudeCoordinationTestFixtu
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := startClaudeCoordinationServerWithPoster(listener, route, func() bool { return true }, nil, nil)
+	server := startClaudeCoordinationServerWithPoster(listener, route, func() error { return nil }, nil, nil)
 	t.Cleanup(func() {
 		server.Close()
 		_ = os.RemoveAll(claudeadapter.ActivationLeaseDir(registryPath, h.paneUID, h.envGeneration))

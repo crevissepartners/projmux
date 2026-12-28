@@ -141,6 +141,16 @@ func TestClaudeNativePeerSharesBudgetAndSettlesLateOutcomes(t *testing.T) {
 			if after.Turn == "" || after.Turn == before.Turn {
 				t.Fatal("late finish changed provider turn", after)
 			}
+			if outcome == "zero" {
+				// Nothing of it was written, so the same message may come again,
+				// and is consumed once it is.
+				if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != nil {
+					t.Fatal("unwritten operation stayed consumed", err)
+				}
+				if err := p.FinishClaudeMessage(context.Background(), a, "peer", true, false); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != ErrStale {
 				t.Fatal("retried finished operation", err)
 			}
@@ -213,5 +223,29 @@ func TestClaudeNativePeerCountSharesOperatorLimit(t *testing.T) {
 	}
 	if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "ninth-peer", 1); err != ErrClaudeTurnActive {
 		t.Fatal("peer exceeded mixed count", err)
+	}
+}
+
+// The same holds for a message that opened its own turn: a proven zero-write
+// leaves its operation free, and a written or an unknown one never does.
+func TestClaudePeerMessageComesAgainOnlyAfterAZeroWrite(t *testing.T) {
+	for _, outcome := range []string{"written", "unknown", "zero"} {
+		t.Run(outcome, func(t *testing.T) {
+			p := start(t, testHost(t, nil), "normal")
+			a := bound(t, p)
+			if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.FinishClaudeMessage(context.Background(), a, "peer", outcome == "written", outcome == "unknown"); err != nil {
+				t.Fatal(err)
+			}
+			_, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1)
+			if outcome == "zero" && err != nil {
+				t.Fatal("unwritten operation stayed consumed", err)
+			}
+			if outcome != "zero" && err != ErrStale {
+				t.Fatal("operation was admitted twice", err)
+			}
+		})
 	}
 }
