@@ -191,6 +191,47 @@ func TestRelaunchBySocketNameRefusals(t *testing.T) {
 	}
 }
 
+// A resume that fails on a named server says how to retry there: a CLI resume
+// would start the Agent on another server.
+func TestRelaunchBySocketNameFailedResumeNamesTheServer(t *testing.T) {
+	c, uid, servers := socketNameFixture(t, "alpha", "beta")
+	ctx := context.Background()
+	if _, err := c.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: "uid:" + uid, SocketName: "beta"}); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("injected session read failure")
+	out, err := c.relaunchAgent(ctx, core.RelaunchAgentRequest{Ref: "uid:" + uid, SocketName: "beta", Model: "opus", Confirm: true},
+		&failAfterKillRunner{cause: cause})
+	if !errors.Is(err, cause) || out.Outcome != "resume-failed" || !out.Stop.Committed || out.Recovery != "" {
+		t.Fatalf("outcome=%q committed=%t recovery=%q err=%v", out.Outcome, out.Stop.Committed, out.Recovery, err)
+	}
+	for _, text := range []string{err.Error(), strings.Join(out.Notices, "\n")} {
+		if strings.Contains(text, "projmux agent") || !strings.Contains(text, "uid:"+uid) || !strings.Contains(text, `"beta" (`+servers.path("beta")+")") {
+			t.Fatalf("retry guidance: %q", text)
+		}
+	}
+	// The retry it names works, on that server.
+	again, err := c.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: "uid:" + uid, SocketName: "beta", Model: "opus"})
+	if err != nil || !servers.has(t, "beta", again.NewPaneUID) {
+		t.Fatalf("retry: %q %v", again.Outcome, err)
+	}
+}
+
+// failAfterKillRunner is the real runner until the Agent Pane is closed; then
+// session lists fail.
+type failAfterKillRunner struct {
+	killed bool
+	cause  error
+}
+
+func (r *failAfterKillRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if r.killed && slices.Contains(args, "list-sessions") {
+		return nil, r.cause
+	}
+	r.killed = r.killed || slices.Contains(args, "kill-pane")
+	return tmux.ExecRunner{}.Run(ctx, name, args...)
+}
+
 // The app socket's name with no server on it starts that server for an Offline
 // Agent, as a request with no socket at all does.
 func TestRelaunchByAppSocketNameStartsTheAppServer(t *testing.T) {

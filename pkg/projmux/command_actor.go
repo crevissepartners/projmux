@@ -34,7 +34,7 @@ type CommandActorRequest struct {
 }
 
 // ReadCommandActor names the Agent that ran a command, by the judgment the CLI
-// records as the actor of its own operations: the tmux Pane the process runs in
+// records as the actor of its own stops, resumes and relaunches: the tmux Pane the process runs in
 // first, then its process ancestors. Both uids are set or both are empty, and
 // Basis always says what was read. With no proven Agent it returns empty uids
 // and no error: evidence that is missing or refused is a Basis, never a guess.

@@ -81,7 +81,8 @@ func TestPublicResumeAgentKeepsLabels(t *testing.T) {
 
 // RelaunchAgent moves an Agent between hosts and back without changing the
 // labels a caller set. Both moves name the tmux socket, which replaces a Client
-// path no server is on.
+// path no server is on. The name is looked up in the TMUX_TMPDIR NewClient
+// captured, as the owner does, not in one the process moved to since.
 func TestPublicRelaunchAgentKeepsLabels(t *testing.T) {
 	copiedCLI(t, "PMX_TEST_CLI")
 	f, source, _, _ := hostMoveCLIFixture(t)
@@ -99,6 +100,7 @@ func TestPublicRelaunchAgentKeepsLabels(t *testing.T) {
 	defer done()
 	ref := "uid:" + uid
 	cleanupDetachedResume(t, f, ref)
+	t.Setenv("TMUX_TMPDIR", t.TempDir())
 	moved, err := client.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: ref, Host: "process", Detach: true, Confirm: true, SocketName: projmux.DefaultAppSocketName, Prompt: "continue"})
 	if err != nil {
 		t.Fatal(err)

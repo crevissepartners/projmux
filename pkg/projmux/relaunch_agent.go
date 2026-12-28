@@ -116,7 +116,7 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 		if verdict.ProcessSource && q.Host != "tmux" {
 			q.SocketPath = requestSocket
 		}
-		return c.relaunchProcessAgent(ctx, q, target.Clone(), reg, verdict.PendingTransfer, runner)
+		return c.relaunchProcessAgent(ctx, q, target.Clone(), reg, verdict.PendingTransfer)
 	}
 
 	refuse := func(reason, detail string) error {
@@ -264,6 +264,10 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 			if flag := " --socket " + runtime.ShellQuote(q.SocketName); q.SocketName != "" && !strings.HasSuffix(out.Recovery, flag) {
 				out.Recovery += flag
 			}
+			if retry := relaunchNamedSocketRetry(q, target.Metadata.UID, socket, false); retry != "" {
+				out.Recovery = ""
+				out.Notices = append(out.Notices, retry)
+			}
 			if live == runtime.AgentRestartUnknown {
 				return &Refusal{Code: CodeRelaunchStopUnknown, message: "could not observe whether the managed Pane is still alive: " + fmt.Sprint(observe), cause: err}
 			}
@@ -312,6 +316,10 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 				return &Refusal{Code: CodeRelaunchExecutionFailed, message: detail, cause: err}
 			}
 			plain := errors.Is(err, codexappserver.ErrSettingsNotApplied) || errors.Is(err, codexappserver.ErrPolicyMismatch)
+			if retry := relaunchNamedSocketRetry(q, target.Metadata.UID, socket, plain); retry != "" {
+				out.Notices = append(out.Notices, retry)
+				return &Refusal{Code: CodeRelaunchExecutionFailed, message: "Agent did not resume; inspect the receipt. " + retry, cause: err}
+			}
 			out.Recovery = relaunchRecovery(q, target.Metadata.UID, p.Resume, plain)
 			return &Refusal{Code: CodeRelaunchExecutionFailed, message: "Agent did not resume; inspect the receipt and recover with: " + out.Recovery, cause: err}
 		},
@@ -348,6 +356,21 @@ func relaunchNamedSocket(ctx context.Context, runner runtime.TmuxCommandRunner, 
 		return "", nil
 	}
 	return "", &Refusal{Code: CodeRuntimeServerUnavailable, message: "agent relaunch: " + err.Error() + "; nothing was changed", cause: err}
+}
+
+// relaunchNamedSocketRetry is what replaces the recovery command of a relaunch
+// that named a socket, or empty when a command does recover it. The CLI resumes
+// on the server it runs in, else the app server, so no command starts the Agent
+// on another named server.
+func relaunchNamedSocketRetry(q core.RelaunchAgentRequest, uid, socket string, plain bool) string {
+	if q.SocketName == "" || q.SocketName == runtime.DefaultAppSocket {
+		return ""
+	}
+	settings := "the same settings"
+	if plain {
+		settings = "no settings change"
+	}
+	return fmt.Sprintf("No CLI command resumes Agent uid:%s on tmux socket %q (%s); call RelaunchAgent again with that SocketName and %s.", uid, q.SocketName, socket, settings)
 }
 
 func relaunchRefusal(err error) error {

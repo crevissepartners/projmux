@@ -34,7 +34,7 @@ func (e *RelaunchProcessError) Unwrap() error { return e.cause }
 
 // A pending Codex host transfer skips the request shape rules of an ordinary
 // process relaunch: the executable's CLI code answers every request first.
-func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentRequest, target m.Agent, reg m.Registry, pendingTransfer bool, runner runtime.TmuxCommandRunner) (out core.RelaunchAgentResult, err error) {
+func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentRequest, target m.Agent, reg m.Registry, pendingTransfer bool) (out core.RelaunchAgentResult, err error) {
 	current := "tmux"
 	pane, ambiguous := runtime.ProcessAgentPane(reg, target.Metadata.UID)
 	if ambiguous {
@@ -91,9 +91,10 @@ func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentR
 	socketName, socketPath := q.SocketName, q.SocketPath
 	if socketName != "" && !q.DryRun {
 		// The owner starts the tmux destination on a path, so it gets the one
-		// server the name reaches now.
+		// server the name reaches now. The name is looked up in the environment
+		// NewClient captured, which the owner starts a missing app server in.
 		running := current == "tmux" && target.Status.Phase == m.PhaseRunning
-		if socketPath, err = relaunchNamedSocket(ctx, runner, socketName, running); err != nil {
+		if socketPath, err = relaunchNamedSocket(ctx, cliTmuxRunner{frozenTurnRunner{c}}, socketName, running); err != nil {
 			return out, err
 		}
 		if socketPath != "" {
@@ -170,7 +171,7 @@ func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentR
 			// of the plan is made before the deleted row is written back.
 			preview := q
 			preview.DryRun = true
-			if planned, err := c.relaunchProcessAgent(ctx, preview, target, reg, pendingTransfer, runner); err != nil {
+			if planned, err := c.relaunchProcessAgent(ctx, preview, target, reg, pendingTransfer); err != nil {
 				planned.DryRun = false
 				return planned, err
 			}

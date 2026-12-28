@@ -16,7 +16,7 @@ import (
 )
 
 // The public read names the Agent the CLI records as the actor of its own
-// operations, for the same process in the same place. Both sides use their
+// stops, resumes and relaunches, for the same process in the same place. Both sides use their
 // production sources: this test process, its real parents, and a `tmux` program
 // that answers the one query about the ambient Pane.
 func TestReadCommandActorEqualsCLIActor(t *testing.T) {
