@@ -270,6 +270,64 @@ func TestDetachedCreateNamesWhatItsOwnerLeftCLI(t *testing.T) {
 	}
 }
 
+// The same holds once the provider is recorded: for an Agent that its label
+// protects, and for a Registry that can no longer be read.
+func TestDetachedCreateCancelledInItsHookNamesWhatRemainsCLI(t *testing.T) {
+	copiedCLI(t, "PMX_TEST_CLI")
+	for _, broken := range []bool{false, true} {
+		t.Run(map[bool]string{false: "protected", true: "unreadable Registry"}[broken], func(t *testing.T) {
+			f := newDetachedLeftover(t, aiModeClaude)
+			marker := filepath.Join(f.root, "hook-started")
+			f.config(t, "[hooks.post-create]\nruntime = \"process\"\nrun = "+fmt.Sprintf("%q", "printf 1 > "+marker+"; sleep 20")+"\n")
+			args := createWindowArgs(f.args)
+			if !broken {
+				args = append([]string{"create", "agent", "--label", coremetadata.LabelProtected + "=true"}, args[2:]...)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			var agent coremetadata.Agent
+			var ended time.Time
+			out, err := heldProviderStart{f, f.binary, marker}.during(t, ctx, args, func(caller *os.Process, _ int) {
+				agent = mustRegistry(t, f.processCreateCLI).Agents[0]
+				if broken {
+					if err := os.WriteFile(f.store.Path(), []byte("{"), 0600); err != nil {
+						t.Error(err)
+					}
+				}
+				ended = time.Now()
+				if err := caller.Signal(syscall.SIGTERM); err != nil {
+					t.Error(err)
+				}
+			})
+			took := time.Since(ended)
+			t.Logf("%s: %v\n%s", took, err, out)
+			for _, want := range []string{"process-detached-cleanup-unconfirmed: remaining agent uid:" + agent.Metadata.UID + " pane uid:" + agent.Status.PaneRef, "it said: ", "remaining window uid:"} {
+				if err == nil || !strings.Contains(out, want) {
+					t.Errorf("err = %v, output does not contain %q", err, want)
+				}
+			}
+			if strings.Contains(out, filepath.Join(f.root, "state")) || took > 8*time.Second {
+				t.Errorf("output names the state directory, or came after %s", took)
+			}
+		})
+	}
+}
+
+// A Registry that cannot be read before the create is refused without its path.
+func TestDetachedCreateHidesThePathOfAnUnreadableRegistryCLI(t *testing.T) {
+	f := newDetachedLeftover(t, aiModeClaude)
+	if err := os.WriteFile(f.store.Path(), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	started := time.Now()
+	out, err := exec.CommandContext(ctx, f.binary, f.args...).CombinedOutput()
+	if err == nil || !bytes.Contains(out, []byte(detachedOwnerRegistryUnreadable)) || bytes.Contains(out, []byte(filepath.Join(f.root, "state"))) || time.Since(started) > 8*time.Second {
+		t.Errorf("after %s: %v\n%s", time.Since(started), err, out)
+	}
+}
+
 func createWindowArgs(args []string) []string {
 	for i := range args {
 		if args[i] == "--window" {

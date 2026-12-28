@@ -158,36 +158,44 @@ func TestProcessControlClosesEndedApprovalAfterDamagedFile(t *testing.T) {
 	})
 }
 
-// Only a failed read is retried. A new approval a readable file refuses still
-// fails the synchronization, also beside a damaged file, and an ended one that
-// cannot be closed for another reason is dropped.
-func TestProcessControlRetriesOnlyUnreadableApprovals(t *testing.T) {
+// A new approval a readable file refuses stays pending and proves nothing about
+// the run, also beside a damaged file; it is saved once it can be. An ended one
+// that cannot be closed for another reason is dropped.
+func TestProcessControlRetriesRefusedApprovals(t *testing.T) {
 	ctx := context.Background()
-	refused := func(t *testing.T, sync func(context.Context) error, approvals *agentapproval.Store) {
+	refused := func(t *testing.T, sync func(context.Context) error, approvals *agentapproval.Store, agent string) {
 		t.Helper()
 		if _, err := approvals.Close("permission-0000000000000000", "fixture"); !errors.Is(err, agentapproval.ErrNotFound) {
 			t.Fatal(err) // This makes the lock file.
 		}
-		refuseSavedLock(t, approvals.Path())
-		if err := sync(ctx); !errors.Is(err, os.ErrPermission) || savedControlsRetryable(err) {
+		allow := refuseSavedLock(t, approvals.Path())
+		if err := sync(ctx); !errors.Is(err, os.ErrPermission) || !errors.Is(err, processhost.ErrNotJudged) || processRunEnded(err) {
 			t.Fatalf("refused create: %v", err)
 		}
-		damageSavedFile(t, approvals.Path())
-		if err := sync(ctx); !errors.Is(err, os.ErrPermission) || savedControlsRetryable(err) {
+		restore := damageSavedFile(t, approvals.Path())
+		if err := sync(ctx); !errors.Is(err, os.ErrPermission) || !errors.Is(err, processhost.ErrNotJudged) || processRunEnded(err) {
 			t.Fatalf("refused create beside a damaged file: %v", err)
+		}
+		restore()
+		allow()
+		if err := sync(ctx); err != nil {
+			t.Fatalf("allowed create: %v", err)
+		}
+		if a, err := approvals.List(agent); err != nil || len(a) != 1 || a[0].State != agentapproval.StateWaiting {
+			t.Fatalf("approvals %+v %v", a, err)
 		}
 	}
 	t.Run("create-"+aiModeClaude, func(t *testing.T) {
 		f := newProcessClaudeFixture(t, nil)
 		f.turn(t, "first", "permission")
 		f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 1 })
-		refused(t, f.control.syncControls, f.control.approvals)
+		refused(t, f.control.syncControls, f.control.approvals, f.binding.Agent)
 	})
 	t.Run("create-"+aiModeCodex, func(t *testing.T) {
 		f := newProcessCodexFixture(t, nil)
 		f.turn(t, "first", "controls")
 		f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 2 })
-		refused(t, f.control.syncControls, f.control.approvals)
+		refused(t, f.control.syncControls, f.control.approvals, f.endpoint.binding.Agent)
 	})
 	t.Run("close", func(t *testing.T) {
 		f, snap, _ := pendingApprovalFixture(t)

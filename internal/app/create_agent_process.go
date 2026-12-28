@@ -59,7 +59,9 @@ type processAgentCreateResult struct {
 	waitReceipt        *coremetadata.TerminationEvidence
 	waitRecorded       bool
 	recorded           *processRecordedSnapshot
-	creator            creatorRecord
+	// lockTimeout is the last snapshot record's ErrLockTimeout.
+	lockTimeout error
+	creator     creatorRecord
 	// generationChecks spaces owned Wait generation checks; zero is the default.
 	generationChecks processGenerationSchedule
 	stopRecorder     *processOwnerStopRecorder
@@ -432,8 +434,7 @@ func processRecordedControl(request processhost.Request) coremetadata.ProcessRec
 const processOwnedRecheck = 100 * time.Millisecond
 
 // processSavedControlRetry spaces the synchronizations of an owner with no
-// pending control while a saved question or approval file cannot be read or an
-// ended question could not be closed.
+// pending control while the last one left something undone.
 const processSavedControlRetry = time.Second
 
 // processChangeHandle is an owned Handle that reports its Snapshot changes.
@@ -444,7 +445,8 @@ type processChangeHandle interface {
 // waitProcessAgent owns shutdown and persists only actual supervisor Wait.
 // It wakes for child exit, the end of ctx, a Handle change (synchronized at
 // the end of its coalescing window), and a recheck only while a control is
-// pending or a saved question or approval file cannot be read: an idle owner does not wake.
+// pending or the last synchronization left something undone: an idle owner does
+// not wake.
 // When ctx ends it keeps synchronizing for one more recheck interval and
 // synchronizes once more before it stops the provider, as the poll it replaces
 // did, so a first turn that has just started still records its conversation.
@@ -482,9 +484,9 @@ func (r *processAgentCreateResult) waitProcessAgentWithAttention(ctx context.Con
 	var attentionDone <-chan error
 	var retryAttention <-chan time.Time
 	attentionDirty, attentionFailed := false, false
-	// These are set while saved questions or approvals wait for another
-	// synchronization.
-	retryingQuestions, retryingApprovals := false, false
+	// These are set while saved questions, saved approvals or anything else
+	// wait for another synchronization.
+	retryingQuestions, retryingApprovals, retryingUnverified := false, false, false
 	var attentionSnapshot processhost.Snapshot
 	attentionSeen := false
 	startAttention := func() {
@@ -565,12 +567,12 @@ func (r *processAgentCreateResult) waitProcessAgentWithAttention(ctx context.Con
 				continue
 			}
 			failure = syncSnapshot(snapshot)
-			// A saved question or approval file that cannot be read hides what
-			// it holds and decides none of it; it is no reason to stop the
-			// provider, nor is an ended question whose record was not closed.
-			// All are synchronized again until they succeed.
+			// Only proof that this run is over stops the provider. A failure
+			// that proves nothing decides nothing, and is synchronized again
+			// until it succeeds.
 			questions, approvals := savedQuestionsRetryable(failure), savedApprovalsUnreadable(failure)
-			retry := questions || approvals
+			unverified := failure != nil && (errors.Is(failure, processhost.ErrNotJudged) || !questions && !approvals)
+			retry := failure != nil && !processRunEnded(failure)
 			if retry || failure == nil {
 				if questions != retryingQuestions {
 					r.stopRecorder.recordSavedQuestions(failure, !questions)
@@ -580,8 +582,13 @@ func (r *processAgentCreateResult) waitProcessAgentWithAttention(ctx context.Con
 					r.stopRecorder.recordSavedApprovals(!approvals)
 					retryingApprovals = approvals
 				}
+				if unverified != retryingUnverified {
+					r.stopRecorder.recordUnverified(failure, !unverified)
+					retryingUnverified = unverified
+				}
 			}
-			if retry {
+			// The last synchronization has no next one that would report it.
+			if retry && (!unverified || !ending) {
 				failure = nil
 			}
 			if failure == nil && !ending && (!attentionSeen || !reflect.DeepEqual(attentionSnapshot, snapshot)) {
@@ -634,14 +641,14 @@ func (r *processAgentCreateResult) waitProcessAgentWithAttention(ctx context.Con
 			go func(checked chan<- error) { checked <- r.checkGeneration(waitCtx, generations) }(checked)
 		case err := <-checked:
 			checked = nil
-			if errors.Is(err, processhost.ErrStale) {
+			if processRunEnded(err) {
 				abandoned = fmt.Errorf("%w: %w", errProcessGenerationAbandoned, err)
 				continue
 			}
 			startCheck()
 		case err := <-attentionDone:
 			attentionDone = nil
-			if err != nil && (errors.Is(err, processhost.ErrStale) || errors.Is(err, processhost.ErrClosed) || !processAttentionRetryable(err)) {
+			if processRunEnded(err) {
 				failure = err
 			} else if err != nil {
 				if !attentionFailed {
@@ -742,6 +749,9 @@ func (r *processAgentCreateResult) recordProcessSnapshot(snapshot processhost.Sn
 	for _, request := range snapshot.Pending {
 		record.Pending = append(record.Pending, processRecordedControl(request))
 	}
+	if r.lockTimeout != nil && intmetadata.NewStore(r.registryPath).LockHeld() {
+		return r.lockTimeout
+	}
 	err := updateProcessAgentSession(r.registryPath, r.Binding, nil, true, snapshot.Session != "", nil, func(reg *coremetadata.Registry) error {
 		activation, _, current := reg.CurrentProcessActivation(record.Binding)
 		if !current {
@@ -758,8 +768,11 @@ func (r *processAgentCreateResult) recordProcessSnapshot(snapshot processhost.Sn
 		}
 		return nil
 	})
+	r.lockTimeout = nil
 	if err == nil {
 		r.recorded = &fields
+	} else if errors.Is(err, intmetadata.ErrLockTimeout) {
+		r.lockTimeout = err
 	}
 	return err
 }
@@ -780,7 +793,7 @@ func (c *createCommand) rollbackProcessAgent(result *processAgentCreateResult) e
 		cancel()
 		snapshot, err := result.waitProcessAgent(ctx, nil)
 		_, ended := snapshot.Termination(time.Time{})
-		unrecorded = err != nil && errors.Is(err, processhost.ErrStale) && ended && snapshot.Binding == result.Binding
+		unrecorded = processRunEnded(err) && ended && snapshot.Binding == result.Binding
 		if err != nil && !unrecorded {
 			return processCreateCleanupError(*result, err)
 		}
@@ -937,10 +950,7 @@ func (c *createCommand) runProcessAgentCLI(flags resourceCreateFlags, stdout, st
 
 func waitCreatedProcessAgent(ctx context.Context, cancel context.CancelFunc, result *processAgentCreateResult, control processCreateControl, trigger processOwnerTrigger, stderr io.Writer) error {
 	return processOwnedWait{owner: result, binding: result.Binding, changed: func(snapshot processhost.Snapshot) error {
-		if err := result.recordProcessSnapshot(snapshot); err != nil {
-			return err
-		}
-		return control.syncControls(context.WithoutCancel(ctx))
+		return synchronizeProcessRun(result, snapshot, func() error { return control.syncControls(context.WithoutCancel(ctx)) })
 	}, controls: control.syncControls, attention: func() error { return control.attention.sync(result.Handle, result.Binding) },
 		endedElsewhere: true, fail: func(err error) error { return processCreateCleanupError(*result, err) }}.run(ctx, cancel, trigger, stderr)
 }

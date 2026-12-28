@@ -371,7 +371,10 @@ question and approval stores. IDs derive from binding, connection and the scalar
 request ID; identical hook/stream observations produce one question, and stale,
 expired or duplicate answers write no provider response. Configured windows and
 safe decision selection retain their existing owners. Timeout or disconnect never
-automatically allows a request.
+automatically allows a request. Only a stale or closed authority ends the owner's
+synchronization; `ErrNotJudged` and every other failure leave pending requests
+undecided for the next one, and a pending request whose record is gone is saved
+as waiting again.
 
 The internal endpoint preserves the exact owning-host loopback for messages.
 Short-lived foreground clients use the per-user boundary: a 0700 directory,

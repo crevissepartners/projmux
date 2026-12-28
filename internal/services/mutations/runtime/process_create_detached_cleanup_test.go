@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -19,6 +20,10 @@ func TestDetachedCreateCleanupNamesAnUnstartedReservation(t *testing.T) {
 	name := reg.Agents[0].Metadata.Name
 	owner := endedProcess(t)
 	empty := m.Registry{}
+	kept, _, _ := stopFixture()
+	writeStopWait(&kept)
+	kept.Agents[0].Status.Phase = m.PhaseOffline
+	unreadable := errors.New("malformed /private/state/registry.json")
 	lockWait := ProcessDetachedReply{Error: ProcessDetachedRegistryLockWait + ": lock on metadata/registry.json.lock"}
 	for _, tc := range []struct {
 		name         string
@@ -27,7 +32,13 @@ func TestDetachedCreateCleanupNamesAnUnstartedReservation(t *testing.T) {
 		request      string
 		want         string
 		found        processhost.Binding
+		load         error
 	}{
+		{name: "kept with its Wait", later: ProcessDetachedReply{Error: "agent-protected", Binding: binding}, reg: kept, want: "it said: agent-protected", found: binding},
+		{name: "kept with its Wait, already told", ready: ProcessDetachedReply{Error: "agent-protected", Binding: binding}, reg: kept, found: binding},
+		{name: "unreadable", later: ProcessDetachedReply{Error: "canceled", Binding: binding}, load: unreadable, want: "remaining agent uid:" + binding.Agent, found: binding},
+		{name: "unreadable, not named", load: unreadable, want: "the Registry cannot be read"},
+		{name: "unreadable, refused before a reservation", ready: ProcessDetachedReply{Error: "refused"}, load: unreadable},
 		{name: "named with the refusal", ready: ProcessDetachedReply{Error: "refused", Binding: binding}, reg: reg, want: "remaining agent uid:" + binding.Agent, found: binding},
 		{name: "named afterwards", later: ProcessDetachedReply{Error: "canceled", Binding: binding}, reg: reg, want: "its owner has ended; it said: canceled", found: binding},
 		{name: "named after a lock wait", ready: lockWait, later: ProcessDetachedReply{Error: "canceled", Binding: binding}, reg: reg, want: "remaining agent uid:" + binding.Agent, found: binding},
@@ -45,12 +56,12 @@ func TestDetachedCreateCleanupNamesAnUnstartedReservation(t *testing.T) {
 				later <- tc.later
 			}
 			close(later)
-			cleanup := DetachedCreateCleanup{Load: func() (m.Registry, error) { return tc.reg.Clone(), nil }, Before: tc.before, Name: tc.request}
+			cleanup := DetachedCreateCleanup{Load: func() (m.Registry, error) { return tc.reg.Clone(), tc.load }, Before: tc.before, Name: tc.request}
 			found, err := cleanup.Await(owner, tc.ready, later)
 			if found != tc.found || (err == nil) != (tc.want == "") {
 				t.Fatalf("found %+v, err = %v", found, err)
 			}
-			if err != nil && !strings.Contains(err.Error(), tc.want) {
+			if err != nil && (!strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "/private/")) {
 				t.Errorf("err = %v, want %q", err, tc.want)
 			}
 		})

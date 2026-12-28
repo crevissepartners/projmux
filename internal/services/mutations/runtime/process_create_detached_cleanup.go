@@ -18,7 +18,10 @@ import (
 // cleaned up, so it says nothing about what is left.
 const ProcessDetachedRegistryLockWait = "process-detached-registry-lock-wait"
 
-var errDetachedOwnerEnded = errors.New("its owner has ended")
+var (
+	errDetachedOwnerEnded         = errors.New("its owner has ended")
+	errDetachedOwnerEndedUnproven = errors.New("its owner has ended and the Registry cannot be read")
+)
 
 // DetachedCreateCleanup is the caller's side of a failed detached create. It
 // observes what the owner left and never changes it.
@@ -31,8 +34,9 @@ type DetachedCreateCleanup struct {
 	Name   string
 }
 
-// Await returns once the owner has ended and its generation is rolled back or
-// has its durable Wait. Otherwise it names what remains: at once when the owner
+// Await returns once the owner has ended and its generation is rolled back. An
+// Agent that the owner kept with its durable Wait remains too, and is passed
+// over only if the caller's own refusal already names it. Otherwise it names what remains: at once when the owner
 // has ended, since nobody else finishes its cleanup, and at the timeout when it
 // has not. Sending TERM alone never establishes success. later delivers what
 // the owner sends after the startup failed.
@@ -58,6 +62,9 @@ func (c DetachedCreateCleanup) Await(owner coremetadata.ProcessIdentity, ready P
 			case <-ctx.Done():
 			}
 		}
+		if gone && concluded && binding.Agent == "" {
+			return binding, nil
+		}
 		reg, err := c.Load()
 		if err == nil && binding.Agent == "" {
 			binding = detachedOwnerBinding(reg, owner)
@@ -66,15 +73,18 @@ func (c DetachedCreateCleanup) Await(owner coremetadata.ProcessIdentity, ready P
 		if err == nil && binding.Agent == "" && !concluded {
 			unnamed = c.unnamedReservations(reg)
 		}
-		if gone && err == nil {
-			if detachedCreateSettled(reg, binding) && len(unnamed) == 0 {
+		if gone && err != nil {
+			return binding, detachedCreateRemains(gone, owner, binding, nil, said, errDetachedOwnerEndedUnproven)
+		}
+		if gone {
+			if detachedCreateSettled(reg, binding, detachedCreateConcluded(ready)) && len(unnamed) == 0 {
 				return binding, nil
 			}
-			return binding, detachedCreateRemains(reg, owner, binding, unnamed, said, errDetachedOwnerEnded)
+			return binding, detachedCreateRemains(gone, owner, binding, unnamed, said, errDetachedOwnerEnded)
 		}
 		select {
 		case <-ctx.Done():
-			return binding, detachedCreateRemains(reg, owner, binding, unnamed, said, ctx.Err())
+			return binding, detachedCreateRemains(gone, owner, binding, unnamed, said, ctx.Err())
 		case <-ticker.C:
 		}
 	}
@@ -96,13 +106,13 @@ func detachedOwnerBinding(reg coremetadata.Registry, owner coremetadata.ProcessI
 	return processhost.Binding{}
 }
 
-func detachedCreateSettled(reg coremetadata.Registry, binding processhost.Binding) bool {
+func detachedCreateSettled(reg coremetadata.Registry, binding processhost.Binding, told bool) bool {
 	if binding.Agent == "" {
 		return true
 	}
 	agent, exists := reg.Agent(binding.Agent)
 	pane, present := reg.Pane(binding.Pane)
-	if exists && present && pane.Status.ProcessSession != nil && pane.Status.ProcessSession.Binding == processCreateSchemaBinding(binding) {
+	if told && exists && present && pane.Status.ProcessSession != nil && pane.Status.ProcessSession.Binding == processCreateSchemaBinding(binding) {
 		return agent.Status.Phase == coremetadata.PhaseOffline && coremetadata.MatchesProcessWait(pane.Status.ProcessSession.Binding, pane.Status.LastTermination) && coremetadata.SameProcessWait(pane.Status.LastTermination, agent.Status.LastTermination)
 	}
 	return !exists && !present
@@ -125,14 +135,14 @@ func (c DetachedCreateCleanup) unnamedReservations(reg coremetadata.Registry) []
 	})
 }
 
-func detachedCreateRemains(reg coremetadata.Registry, owner coremetadata.ProcessIdentity, binding processhost.Binding, unnamed []coremetadata.Pane, said string, cause error) error {
+func detachedCreateRemains(gone bool, owner coremetadata.ProcessIdentity, binding processhost.Binding, unnamed []coremetadata.Pane, said string, cause error) error {
 	if said != "" {
 		cause = fmt.Errorf("%w; it said: %s", cause, said)
 	}
 	if binding.Agent != "" {
-		// Only a recorded provider can be stopped.
+		// Only an owner that still runs can stop its provider.
 		cleanup := "agent stop"
-		if pane, ok := reg.Pane(binding.Pane); ok && pane.Status.Activation.IsZero() {
+		if gone {
 			cleanup = "delete agent"
 		}
 		return fmt.Errorf("process-detached-cleanup-unconfirmed: remaining agent uid:%s pane uid:%s; inspect with projmux describe agent uid:%s; cleanup: projmux %s uid:%s: %w", binding.Agent, binding.Pane, binding.Agent, cleanup, binding.Agent, cause)

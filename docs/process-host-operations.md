@@ -515,6 +515,44 @@ ls "${XDG_STATE_HOME:-$HOME/.local/state}"/projmux/process-attention.json.damage
 rm "${XDG_STATE_HOME:-$HOME/.local/state}"/projmux/process-attention.json.damaged-*
 ```
 
+## Failed checks
+
+The owner stops its provider only on proof that this run is over: the Registry
+holds another generation of the Agent, the recorded process is gone or its pid
+belongs to another process, or the provider's control is closed. A check or a
+write that merely failed proves nothing. A Registry that cannot be read or
+written, a lock that stays busy, a process that cannot be inspected and a
+question or approval that cannot be saved all leave the provider running, and
+the owner tries again on its own, a second or less after each try.
+
+Meanwhile nothing is decided. A pending question or approval is neither answered
+nor closed, and an answer you already gave is delivered once the check succeeds.
+A provider that waits for one stays in its turn. Until the failure ends:
+
+- `projmux attention list` and the notification still say that the Agent waits.
+- A request that could not be saved yet is not in `agent approval list` or
+  `agent question list`, so it cannot be answered yet. `PendingControls` still
+  counts it.
+- While the Registry cannot be written, `PendingControls` keeps its last recorded
+  count. `agent stop` ends the provider but reports
+  `agent-stop-wait-unconfirmed`, because the end cannot be recorded either.
+- While the Registry cannot be read, commands that read it fail, `attention list`
+  and `agent stop` among them.
+- `projmux diagnostics log --component agent` shows why the owner retries; see
+  [saved question and approval retries](operational-diagnostics.md#saved-question-and-approval-retries).
+- While the provider's process cannot be inspected, the host may refuse an
+  explicit `agent stop` too, because it cannot confirm what it would stop.
+- When only the question or approval file fails, `agent stop` works as usual.
+
+When the saved record of a pending question or approval is gone, an answer it
+held is gone too and is never assumed. The owner saves the request again as
+waiting, and you are asked once more. A blocking question or approval gets a new
+answer window; an async question keeps its deadline.
+
+An answer the host took but failed to write is never repeated, because the
+provider may have read part of it, so the owner stops that provider. An answer
+the host refused before it took the request stays pending like the rest.
+
 ## Damaged question file
 
 Saved questions live in
@@ -526,8 +564,8 @@ write over the file. A deadline already set is not extended. Approvals and the q
 host reads the file again on its own, at least once a second, and continues once
 it is valid. `agent question list` fails while the file is damaged; an SDK
 source read names the file in `UnreadableDeliveries`. A failure to save a new
-question into a readable file still ends the Agent; a failure to close the
-record of an ended one does not, and is tried again.
+question into a readable file, or to close the record of an ended one, is tried
+again as well.
 
 The owner journals why it retries and that it caught up; see
 [saved question and approval retries](operational-diagnostics.md#saved-question-and-approval-retries).
@@ -541,8 +579,8 @@ stay pending, neither allowed nor denied, and projmux does not write over the
 file. A deadline already set is not extended. Questions work as before. The host
 reads the file again on its own, at least once a second, and continues once it is
 valid. `agent approval list` and `agent approval answer` fail while the file is
-damaged. A failure to save a new approval into a readable file still ends the
-Agent.
+damaged. A failure to save a new approval into a readable file is tried again as
+well.
 
 The owner journals that it retries and that it caught up; see
 [saved question and approval retries](operational-diagnostics.md#saved-question-and-approval-retries).

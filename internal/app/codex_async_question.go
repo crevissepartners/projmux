@@ -67,9 +67,8 @@ func captureAsyncQuestions(b processhost.Binding, snap processhost.Snapshot, rec
 				delete(*records, id)
 				continue
 			}
-			if _, known := (*records)[id]; known {
-				return agentquestion.ErrNotFound
-			}
+			// A record that is gone while its question is open is asked once
+			// more, inside the deadline the host already keeps.
 			deadline := q.Deadline
 			if deadline.IsZero() {
 				deadline = q.CreatedAt.Add(window)

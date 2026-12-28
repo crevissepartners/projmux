@@ -398,26 +398,42 @@ func (s *Store) BeginDirect(expected Record) (Record, error) {
 // FinishDirect settles only the exact admission receipt. Losing the receipt,
 // including through an older writer's pruning, is an error, never success.
 func (s *Store) FinishDirect(receipt Record, accepted bool) error {
+	disposition := "direct-answer-uncertain"
+	if accepted {
+		disposition = string(CloseReasonAnsweredDirect)
+	}
+	return s.settleDirect(receipt, StateClosed, disposition)
+}
+
+// ReopenDirect takes back the exact admission receipt of an answer that was
+// proved not to have reached the provider: the question waits again, until the
+// deadline it already had.
+func (s *Store) ReopenDirect(receipt Record) error {
+	return s.settleDirect(receipt, StateWaiting, "")
+}
+
+// DirectPending reports a question claimed by BeginDirect and not yet settled.
+func (r Record) DirectPending() bool {
+	return r.State == StateClosed && r.Disposition == "direct-answer-pending"
+}
+
+func (s *Store) settleDirect(receipt Record, state State, disposition string) error {
 	return s.withLock(lockWait, func() error {
-		state, err := s.loadLocked()
+		disk, err := s.loadLocked()
 		if err != nil {
 			return err
 		}
-		index := findRecord(state.Records, receipt.ID, receipt.AgentUID)
+		index := findRecord(disk.Records, receipt.ID, receipt.AgentUID)
 		if index < 0 {
 			return ErrNotFound
 		}
-		record := state.Records[index]
-		if receipt.State != StateClosed || receipt.Disposition != "direct-answer-pending" || !reflect.DeepEqual(record, receipt) {
+		record := disk.Records[index]
+		if !receipt.DirectPending() || !reflect.DeepEqual(record, receipt) {
 			return ErrNotPending
 		}
-		record.Disposition = "direct-answer-uncertain"
-		if accepted {
-			record.Disposition = string(CloseReasonAnsweredDirect)
-		}
-		record.UpdatedAt = s.clock()
-		state.Records[index] = record
-		return s.writeLocked(state)
+		record.State, record.Disposition, record.UpdatedAt = state, disposition, s.clock()
+		disk.Records[index] = record
+		return s.writeLocked(disk)
 	})
 }
 

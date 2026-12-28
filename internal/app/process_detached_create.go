@@ -135,7 +135,8 @@ func launchProcessDetached(ctx context.Context, executable string, request proce
 	if request.Resume == nil {
 		before, err := command.store.snapshot()
 		if err != nil {
-			return err
+			// As the owner would answer: without the path of the state directory.
+			return errors.New(detachedReplyText(err))
 		}
 		launcher.CleanupCreate = mutationruntime.DetachedCreateCleanup{Load: command.store.snapshot, Before: before, Name: request.Options.Name}.Await
 	}

@@ -187,7 +187,7 @@ func TestOversizedResponseExpiresWithoutWireAllow(t *testing.T) {
 	turn(t, p, "q", "question")
 	s := observeUntil(t, p, func(s Snapshot) bool { return len(s.Pending) == 1 })
 	err := p.Respond(context.Background(), authority(p), s.Pending[0], Response{Answers: map[string]string{"Color?": strings.Repeat("x", 2048)}})
-	if err == nil || hasEvent(p, "control-answered") || !hasEvent(p, "control-expired") {
+	if !errors.Is(err, ErrClosed) || hasEvent(p, "control-answered") || !hasEvent(p, "control-expired") {
 		t.Fatal("oversized response lost terminal state", err)
 	}
 	if err := p.Respond(context.Background(), authority(p), s.Pending[0], Response{Answers: map[string]string{"Color?": "blue"}}); err != ErrStale {
