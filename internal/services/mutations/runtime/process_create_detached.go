@@ -132,6 +132,12 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 		<-done
 		return ready, processDetachedIdentityFailure(ctx, deadline, err)
 	}
+	if !identity.Owner.Valid() && identity.Error != "" {
+		// The launcher or owner ended before it had an identity to send.
+		_ = launcher.Process.Kill()
+		<-done
+		return ready, processDetachedIdentityFailure(ctx, deadline, errors.New(identity.Error))
+	}
 	if !identity.Owner.Valid() || int64(identity.Owner.OwnerUID) != int64(os.Getuid()) {
 		_ = launcher.Process.Kill()
 		<-done
