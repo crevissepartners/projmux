@@ -25,6 +25,16 @@ func (s Store) load(process bool) (result Guidance, loadErr error) {
 	return s.loadCurrent(process)
 }
 
+// CheckProcess reports why LoadProcess could not read the guidance now. Unlike
+// LoadProcess it leaves a migration that is still to be done alone.
+func (s Store) CheckProcess() error {
+	if _, err := s.loadMigration(); err != nil {
+		return err
+	}
+	_, err := s.loadCurrent(true)
+	return err
+}
+
 func (s Store) loadCurrent(process bool) (Guidance, error) {
 	settings, explicit, err := s.LoadSettings()
 	if err != nil {

@@ -46,7 +46,7 @@ func (c *agentCommand) startDeferredRelaunch(ctx context.Context, cancel context
 	// in-process consumer; every other detached request keeps its waiting claim.
 	session := detachedRelaunchSession(ctx)
 	if session != nil && !request.prepare {
-		return session.finishClaim(ctx, cancel, c, claim, record, previous, result, request)
+		return session.finishClaim(ctx, cancel, c, claim, record, previous, result, request, recipe.notices)
 	}
 	if c.hostTransferResult != nil {
 		refuse := func(cause error) error {

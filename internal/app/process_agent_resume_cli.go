@@ -33,7 +33,7 @@ func (c *agentCommand) runProcessResumeCLI(agent coremetadata.Agent, flags resou
 	if paneCandidate.Record.Provider == aiModeClaude && strings.TrimSpace(strings.Join(prompt, " ")) == "" {
 		return usageError("agent resume: process Claude requires -- <prompt>; stream-json emits init only after the first user frame")
 	}
-	options := processAgentResumeOptions{Agent: selector.Ref{Kind: coremetadata.KindAgent, UID: agent.Metadata.UID}, Model: model, Effort: effort, allowHostLost: true}
+	options := processAgentResumeOptions{Agent: selector.Ref{Kind: coremetadata.KindAgent, UID: agent.Metadata.UID}, Model: model, Effort: effort, allowHostLost: true, tellsCaller: true}
 	if len(prompt) > 0 {
 		options.Prompt = processResumeFirstFrame{Kind: "user", Text: strings.Join(prompt, " ")}
 	}
@@ -115,9 +115,7 @@ func (r *processAgentResumeResult) writeResumeResult(creator *createCommand, std
 	if len(detached) > 0 && detached[0] {
 		ownershipMode = "detached"
 	}
-	if err := writeSplitCWDNotices(stderr, r.owner.Notices); err != nil {
-		return err
-	}
+	writeProcessNotices(stderr, r.owner.Notices)
 	if mode != cli.OutputModeNone {
 		ownership := stderr
 		if mode == cli.OutputModeDefault {

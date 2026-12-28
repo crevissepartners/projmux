@@ -35,7 +35,11 @@ type processAgentResumeOptions struct {
 	promptPartsPrepared bool // relaunch already froze its prompt-part recipe.
 	allowHostLost       bool // Explicit CLI resume and private consumers opt in.
 	requireHostLost     bool // Only a detached SDK resume with HostLost=require sets this.
-	claim               *deferredProcessClaim
+	// tellsCaller is set when somebody reads this resume's notices. Only then may
+	// it go ahead without agent guidance or link rules it cannot read; the wake of
+	// a detached claim has no reader and keeps to the recorded snapshots.
+	tellsCaller bool
+	claim       *deferredProcessClaim
 }
 type processAgentResumeRequest struct{ options processAgentResumeOptions }
 type processAgentResumeResult struct {
@@ -196,9 +200,9 @@ func (c *agentCommand) resumeProcessAgent(ctx context.Context, request processAg
 		result.previousAnnotations = maps.Clone(candidate.Agent.Metadata.Annotations)
 		result.reservedSettings = &settingsPlan
 	}
-	if notice := settingsPlan.projectGuidance.notice(candidate.Agent.Metadata.Name); notice != "" {
-		result.owner.Notices = append(result.owner.Notices, notice)
-	}
+	links := settingsPlan.unread.links
+	links.project = settingsPlan.projectGuidance
+	result.owner.Notices = append(processPromptNotices(candidate.Agent.Metadata.Name, links, settingsPlan.unread.guidance), managedBaseFallbackNotices(settingsPlan)...)
 	result.owner.endedAttention = endedAttention
 	var managedOwner managedCodexBaseOwner
 	if settingsPlan.managedBase != nil {
@@ -573,7 +577,11 @@ func (c *agentCommand) planProcessResume(candidate processResumeCandidate, opts 
 	if provider != aiModeCodex && settingsPlan.snapshotErr != nil {
 		return processhost.Command{}, config, settingsPlan, settingsPlan.snapshotErr
 	}
+	if provider == aiModeClaude && opts.tellsCaller {
+		settingsPlan.unread = ai.unreadablePromptParts(project.Metadata.UID)
+	}
 	annotations := projectGuidance.resumeLaunchAnnotations(settingsPlan.launchAnnotations(candidate.Agent.Metadata.Annotations))
+	annotations = settingsPlan.unread.guidance.resumeLaunchAnnotations(settingsPlan.unread.links.resumeLaunchAnnotations(annotations))
 	model := settingsPlan.resolution.New.Model.Value
 	effort := annotations[coremetadata.AnnotationAgentEffort]
 	if err := requireLaunchOptions("agent resume", provider, model, effort, "nothing was changed"); err != nil {
@@ -594,13 +602,22 @@ func (c *agentCommand) planProcessResume(candidate processResumeCandidate, opts 
 		if unavailable != nil {
 			return processhost.Command{}, config, settingsPlan, unavailable
 		}
+		// A recorded snapshot of the rules or the guidance that is gone is told and
+		// left out the same way; one of the Project instructions still refuses.
 		instructions, err := ai.resumeProjectSystemPromptFile(provider, annotations, persona)
-		if err != nil {
+		var projectPart *mutationruntime.ProjectGuidanceUnavailable
+		if err != nil && (!opts.tellsCaller || errors.As(err, &projectPart)) {
 			return processhost.Command{}, config, settingsPlan, err
 		}
-		instructions, err = ai.resumeGuidanceSystemPromptFile(provider, annotations, instructions)
 		if err != nil {
+			settingsPlan.unread.links = projectLinksLaunch{active: true, unavailable: err}
+		}
+		instructions, err = ai.resumeGuidanceSystemPromptFile(provider, annotations, instructions)
+		if err != nil && !opts.tellsCaller {
 			return processhost.Command{}, config, settingsPlan, err
+		}
+		if err != nil {
+			settingsPlan.unread.guidance = agentGuidanceLaunch{active: true, unavailable: err}
 		}
 		command, err := ai.PlanProcessClaudeCommand(workspace, processClaudeLaunchOptions{Model: model, Effort: effort, SettingsFile: settings, InstructionsFile: instructions})
 		if err == nil {

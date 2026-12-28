@@ -90,7 +90,7 @@ func frozenAgentSettingsApplication(record *deferredLaunchRecord, pending bool) 
 }
 
 func processAgentSettingsApplication(provider string, settings agentSettingsLaunch, command processhost.Command, annotations map[string]string) *agentSettingsApplication {
-	return preparedAgentSettingsApplication(agentApplicationSource{provider: provider, host: "process", settings: settings, annotations: annotations, workspace: coremetadata.AgentWorkspace{CWD: command.Dir}, snapshot: true})
+	return preparedAgentSettingsApplication(agentApplicationSource{provider: provider, host: "process", settings: settings, guidance: settings.unread.guidance, links: settings.unread.links, annotations: annotations, workspace: coremetadata.AgentWorkspace{CWD: command.Dir}, snapshot: true})
 }
 
 func lifecycleText(key string) string {

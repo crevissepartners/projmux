@@ -20,7 +20,7 @@ func (c *agentCommand) runDeferredResumeCLI(agent coremetadata.Agent, flags reso
 	}
 	ctx, cancel := processForegroundLifetime()
 	defer cancel()
-	options := processAgentResumeOptions{Agent: selector.Ref{Kind: coremetadata.KindAgent, UID: agent.Metadata.UID}, Model: model, Effort: effort}
+	options := processAgentResumeOptions{Agent: selector.Ref{Kind: coremetadata.KindAgent, UID: agent.Metadata.UID}, Model: model, Effort: effort, tellsCaller: true}
 	claim, err := c.claimDeferredProcessAgent(ctx, options)
 	if err != nil {
 		return err

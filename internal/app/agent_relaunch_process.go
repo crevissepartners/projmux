@@ -32,6 +32,8 @@ type processRelaunchRecipe struct {
 	links       projectLinksLaunch
 	annotations map[string]string
 	workspace   coremetadata.AgentWorkspace
+	// notices name the prompt parts this relaunch goes ahead without.
+	notices []string
 }
 
 type processRelaunchLaunch struct {
@@ -108,11 +110,7 @@ func (c *agentCommand) runProcessRelaunch(reg coremetadata.Registry, target core
 	if err != nil {
 		return err
 	}
-	if notice := recipe.links.project.notice(target.Metadata.Name); notice != "" {
-		if _, err := fmt.Fprintln(stderr, notice); err != nil {
-			return err
-		}
-	}
+	writeProcessNotices(stderr, recipe.notices)
 	ctx, cancel, release := c.hostTransferLifetime()
 	defer release()
 	candidate, err := c.stopProcessRelaunch(ctx, reg, target, pane, request, recipe.restart)
@@ -248,7 +246,14 @@ func (c *agentCommand) planProcessRelaunchRecipe(reg coremetadata.Registry, targ
 	if ai.findAgentBinary(provider) == "" {
 		return processRelaunchRecipe{}, refuse(relaunchReasonNoConversation, ai.missingAgentRunnerMessage(provider))
 	}
-	return processRelaunchRecipe{restart: restart, guidance: guidance, links: links, annotations: annotations, workspace: workspace}, nil
+	recipe := processRelaunchRecipe{restart: restart, guidance: guidance, links: links, annotations: annotations, workspace: workspace}
+	if provider == aiModeCodex {
+		// Codex keeps the guidance and rules of its last confirmed managed base.
+		recipe.notices = processPromptNotices(target.Metadata.Name, projectLinksLaunch{project: links.project}, agentGuidanceLaunch{})
+	} else {
+		recipe.notices = processPromptNotices(target.Metadata.Name, links, guidance)
+	}
+	return recipe, nil
 }
 
 func (r processRelaunchRecipe) result(target coremetadata.Agent, pane coremetadata.Pane, request agentRelaunchRequest) agentRelaunchResult {
@@ -376,6 +381,7 @@ func (c *agentCommand) startProcessRelaunch(ctx context.Context, cancel context.
 	}
 	owned := c.processResumeResult(candidate, binding, intmetadata.PathFor(state))
 	owned.owner.endedAttention = endedAttention
+	owned.owner.Notices = append(slices.Clone(recipe.notices), managedBaseFallbackNotices(launch.applicationSettings)...)
 	fail := func(cause error) error {
 		diagnostic := codexappserver.Diagnostic(cause)
 		if recipe.restart.provider == aiModeCodex && diagnostic.Method == "thread/resume" && diagnostic.RPCCode != nil && *diagnostic.RPCCode == -32600 {

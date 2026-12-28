@@ -215,6 +215,7 @@ func (c *agentCommand) moveTmuxClaudeToProcess(reg coremetadata.Registry, target
 	if err != nil {
 		return err
 	}
+	writeProcessNotices(stderr, recipe.notices)
 	ctx, cancel, release := c.hostTransferLifetime()
 	defer release()
 	if err = c.stopTmuxTransfer(ctx, target, *pane, request); err != nil {
@@ -376,7 +377,7 @@ func (c *agentCommand) startTmuxTransfer(ctx context.Context, cancel context.Can
 	if err != nil {
 		return err
 	}
-	owned := processAgentResumeResult{Binding: binding, owner: processAgentCreateResult{Binding: binding, Provider: aiModeClaude, registryPath: intmetadata.PathFor(state), Created: createResult{kind: coremetadata.KindAgent, uid: binding.Agent, name: source.retired.Metadata.Name, windowUID: binding.Window}}}
+	owned := processAgentResumeResult{Binding: binding, owner: processAgentCreateResult{Binding: binding, Provider: aiModeClaude, registryPath: intmetadata.PathFor(state), Notices: recipe.notices, Created: createResult{kind: coremetadata.KindAgent, uid: binding.Agent, name: source.retired.Metadata.Name, windowUID: binding.Window}}}
 	fail := func(cause error) error {
 		if owned.Handle != nil && !owned.hasNoChild() {
 			stopped, stopCancel := context.WithCancel(context.Background())

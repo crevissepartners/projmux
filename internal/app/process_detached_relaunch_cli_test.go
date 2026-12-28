@@ -206,10 +206,12 @@ func TestDetachedProcessRelaunchHostTransferCLI(t *testing.T) {
 	defer cancel()
 	ref := "uid:" + source.Metadata.UID
 	cleanupDetachedResume(t, f, ref)
-	out := detachedResumeCLI(t, ctx, f, "agent", "relaunch", ref, "--host", "process", "--detach", "--socket-path", socket, "--yes", "--", "continue")
-	if !bytes.Contains(out, []byte("foreground=detached")) {
-		t.Fatal(string(out))
+	want := breakPromptFiles(t, f, source.Metadata.Name)
+	stdout, stderr := detachedResumeCLISplit(t, ctx, f, "agent", "relaunch", ref, "--host", "process", "--detach", "--socket-path", socket, "--yes", "--", "continue")
+	if !strings.Contains(stderr, "foreground=detached") {
+		t.Fatal(stdout, stderr)
 	}
+	checkPromptNotices(t, stdout, stderr, want)
 	next := awaitProcessResumeRecord(t, ctx, f, ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
 	if next.Binding.AgentUID != source.Metadata.UID || next.SessionID != source.Status.SessionRef.ConversationID() {
 		t.Fatal("transfer replaced source")

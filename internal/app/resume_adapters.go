@@ -66,6 +66,8 @@ type agentSettingsLaunch struct {
 	snapshot func() error
 	// snapshotErr is why the new instructions snapshot could not be written.
 	snapshotErr error
+	// unread is set by planProcessResume only, on its result.
+	unread processPromptParts
 }
 
 // agentSettingsRequest is what one launch asks of an Agent's layers: the

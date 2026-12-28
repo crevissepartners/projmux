@@ -146,9 +146,7 @@ func (c *createCommand) startProcessAgent(ctx context.Context, request processAg
 	path := intmetadata.PathFor(stateDir)
 	result.registryPath = path
 	ctx, result.stopRecorder = newProcessOwnerStop(ctx, path, result.Binding)
-	if notice := plan.flags.projectLinks.notice(result.Created.name); notice != "" {
-		result.Notices = append(result.Notices, notice)
-	}
+	result.Notices = append(result.Notices, processPromptNotices(result.Created.name, plan.flags.projectLinks, plan.flags.agentGuidance)...)
 	executable, err := c.processCreateExecutable()
 	if err != nil {
 		return result, err
@@ -1025,9 +1023,7 @@ func submitProcessInitialPrompt(ctx context.Context, result processAgentCreateRe
 }
 
 func (c *createCommand) writeProcessCreateResult(stdout, stderr io.Writer, mode cli.OutputMode, result processAgentCreateResult, detached ...bool) error {
-	if err := writeSplitCWDNotices(stderr, result.Notices); err != nil {
-		return err
-	}
+	writeProcessNotices(stderr, result.Notices)
 	if mode != cli.OutputModeNone {
 		ownership := stderr
 		if mode == cli.OutputModeDefault {

@@ -253,6 +253,20 @@ func (c *GuidanceService) PlanProcessAgentGuidance() AgentGuidanceLaunch {
 	return c.LoadAgentGuidanceWith(agentguidance.Store.LoadProcess)
 }
 
+// UnreadableProcessAgentGuidance is the active launch of process agent guidance
+// that cannot be read now, or the zero launch. It neither migrates guidance nor
+// writes a snapshot.
+func (c *GuidanceService) UnreadableProcessAgentGuidance() AgentGuidanceLaunch {
+	paths, err := c.Paths()
+	if err == nil {
+		err = agentguidance.NewDefaultStore(paths).CheckProcess()
+	}
+	if err == nil {
+		return AgentGuidanceLaunch{}
+	}
+	return AgentGuidanceLaunch{Active: true, Unavailable: err}
+}
+
 func (c *GuidanceService) LoadAgentGuidanceWith(load func(agentguidance.Store) (agentguidance.Guidance, error)) AgentGuidanceLaunch {
 	launch := AgentGuidanceLaunch{Active: true}
 	paths, err := c.Paths()
@@ -577,6 +591,23 @@ func (c *GuidanceService) LoadProjectLinks(project coremetadata.Project) Project
 	}
 	launch.Digest, launch.SnapshotPath, launch.Text = snapshot.Digest, snapshot.Path, rendered
 	return launch
+}
+
+// UnreadableProjectLinks is the active launch of the link rules of the Project
+// projectUID names that cannot be read now, or the zero launch. It writes no
+// snapshot.
+func (c *GuidanceService) UnreadableProjectLinks(projectUID string) ProjectLinksLaunch {
+	if !coremetadata.IsProjectUIDShaped(projectUID) {
+		return ProjectLinksLaunch{}
+	}
+	paths, err := c.Paths()
+	if err == nil {
+		_, err = projectlinks.NewDefaultStore(paths).Load(projectUID)
+	}
+	if err == nil {
+		return ProjectLinksLaunch{}
+	}
+	return ProjectLinksLaunch{Active: true, Unavailable: err}
 }
 
 func ProjectLinksNotice(label string, err error) string {

@@ -219,12 +219,14 @@ func (s *processDetachedRelaunchSession) finishOwned(ctx context.Context, cancel
 	if err := s.encoder.Encode(processDetachedReply{Owner: s.identity, Binding: owned.Binding, Phase: "starting"}); err != nil {
 		return rollback(err)
 	}
-	var output bytes.Buffer
+	// The relaunch wrote its notices to no one; the caller reads them here.
+	var output, notices bytes.Buffer
+	writeProcessNotices(&notices, owned.owner.Notices)
 	if err := writeAgentRelaunchResult(&output, request, result); err != nil {
 		return rollback(err)
 	}
 	raw, _ := json.Marshal(result)
-	reply := processDetachedReply{Relaunch: raw, Owner: s.identity, Binding: owned.Binding, Stdout: output.String(), Stderr: fmt.Sprintf("agent uid:%s pane uid:%s runtime=process foreground=detached\n", owned.Binding.Agent, owned.Binding.Pane)}
+	reply := processDetachedReply{Relaunch: raw, Owner: s.identity, Binding: owned.Binding, Stdout: output.String(), Stderr: notices.String() + fmt.Sprintf("agent uid:%s pane uid:%s runtime=process foreground=detached\n", owned.Binding.Agent, owned.Binding.Pane)}
 	if owned.Previous.MayBeTruncated {
 		reply.Stderr += processRelaunchHostLostNotice + "\n"
 	}
@@ -252,7 +254,7 @@ func (s *processDetachedRelaunchSession) finishOwned(ctx context.Context, cancel
 	return processRelaunchOwnedWait(owned, sync).run(ctx, cancel, nil, log)
 }
 
-func (s *processDetachedRelaunchSession) finishClaim(ctx context.Context, cancel context.CancelFunc, c *agentCommand, claim *deferredProcessClaim, record, previous *deferredLaunchRecord, result agentRelaunchResult, request agentRelaunchRequest) error {
+func (s *processDetachedRelaunchSession) finishClaim(ctx context.Context, cancel context.CancelFunc, c *agentCommand, claim *deferredProcessClaim, record, previous *deferredLaunchRecord, result agentRelaunchResult, request agentRelaunchRequest, notices []string) error {
 	binding := processSchemaBinding(claim.record.Binding)
 	fail := func(cause error) error {
 		cancel()
@@ -266,12 +268,13 @@ func (s *processDetachedRelaunchSession) finishClaim(ctx context.Context, cancel
 	if result.Restart {
 		result.Outcome = personaOutcomeRestarted
 	}
-	var output bytes.Buffer
+	var output, told bytes.Buffer
+	writeProcessNotices(&told, notices)
 	if err := writeAgentRelaunchResult(&output, request, result); err != nil {
 		return fail(err)
 	}
 	raw, _ := json.Marshal(result)
-	reply := processDetachedReply{Relaunch: raw, Owner: s.identity, Binding: binding, Claim: &claim.record, Stdout: output.String(), Stderr: fmt.Sprintf("agent uid:%s pane uid:%s runtime=process foreground=detached claim=waiting\n", binding.Agent, binding.Pane)}
+	reply := processDetachedReply{Relaunch: raw, Owner: s.identity, Binding: binding, Claim: &claim.record, Stdout: output.String(), Stderr: told.String() + fmt.Sprintf("agent uid:%s pane uid:%s runtime=process foreground=detached claim=waiting\n", binding.Agent, binding.Pane)}
 	if err := s.encoder.Encode(reply); err != nil {
 		return fail(err)
 	}

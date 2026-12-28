@@ -26,6 +26,7 @@ FILES = (
     "process_detached_lock_wait_cli_test.go",
     "process_detached_resume_cli_test.go",
     "process_detached_state_path_test.go",
+    "process_guidance_notices_cli_test.go",
     "sdk_resume_process_cli_test.go",
     "sdk_host_lost_verdict_cli_test.go",
     "sdk_relaunch_process_cli_test.go",

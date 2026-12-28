@@ -1883,6 +1883,10 @@ or update any app-owned fragment; apps manage their own fragments separately.
   the Agent: it starts without the guidance, one
   `agent-guidance-unavailable` line on stderr says so, and nothing is
   recorded.
+- A process Claude Agent says the same about its guidance and link rules on
+  create, `agent resume` and `agent relaunch`; with `--detach` the caller reads
+  the lines. When a waiting or sleeping detached Agent wakes, no one reads them,
+  so it starts with the guidance and rules it recorded.
 - A Codex Agent receives the guidance on a fresh create that starts its own
   thread (a create with a prompt): the guidance, a short paragraph projmux
   writes for that Agent, the instructions, Project common instructions and the

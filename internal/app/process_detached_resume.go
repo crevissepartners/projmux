@@ -28,7 +28,7 @@ import (
 type processDetachedResumeRequest mutationruntime.ProcessDetachedResumeRequest
 
 func (r processDetachedResumeRequest) options() processAgentResumeOptions {
-	opts := processAgentResumeOptions{Agent: selector.Ref{Kind: coremetadata.KindAgent, UID: r.Agent}, Model: r.Model, Effort: r.Effort, Prompt: r.Prompt, allowHostLost: !r.WaitForPeer}
+	opts := processAgentResumeOptions{Agent: selector.Ref{Kind: coremetadata.KindAgent, UID: r.Agent}, Model: r.Model, Effort: r.Effort, Prompt: r.Prompt, allowHostLost: !r.WaitForPeer, tellsCaller: !r.WaitForPeer}
 	// An SDK host-lost policy replaces the default admission; empty keeps it.
 	switch r.HostLostPolicy {
 	case mutationruntime.ProcessResumeHostLostRefuse:
