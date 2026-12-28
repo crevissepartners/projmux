@@ -160,10 +160,10 @@ func runProcessDetachedRelaunchOwner(conn net.Conn, encoder *json.Encoder, decod
 	wire := req.Relaunch
 	request, err := parseAgentRelaunchArgs(wire.Args, io.Discard)
 	if err != nil {
-		return err
+		return detachedOwnerRelaunchRequestInvalid.because(err)
 	}
 	if (req.RelaunchContext == nil && (!request.detach || request.dryRun)) || request.agentRef != "uid:"+wire.Source.Metadata.UID {
-		return errors.New("process-detached-relaunch-request-invalid")
+		return detachedOwnerRelaunchRequestInvalid
 	}
 	request.allowHostLost = wire.AllowHostLost
 	request.prepare = wire.Prepare
@@ -173,7 +173,7 @@ func runProcessDetachedRelaunchOwner(conn net.Conn, encoder *json.Encoder, decod
 	}
 	reg, err := command.loadRegistry()
 	if err != nil {
-		return err
+		return detachedOwnerRegistryUnreadable.because(err)
 	}
 	target, found := reg.Agent(wire.Source.Metadata.UID)
 	if !found || !detachedRelaunchSourceEqual(target, &wire.Source) {
