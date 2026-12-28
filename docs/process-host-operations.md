@@ -348,7 +348,7 @@ stopping the provider now would lose. Nothing is stopped or put to sleep by this
 | --- | --- |
 | `turn` | A turn is running |
 | `request` | Unanswered permissions and questions |
-| `message` | Peer messages being handed over, or accepted and held for the Agent |
+| `message` | Peer messages being handed over, accepted or held for the Agent, or sent by this generation of it and not yet ended |
 | `background` | Claude: background Bash, Monitor and subagent tasks. Codex: commands still running after their turn, and spawned agents that have not finished |
 | `wakeup` | A scheduled wake-up, or a goal that continues by itself. Claude: a `ScheduleWakeup` that has not fired. Codex: an `active` goal |
 | `cron` | Claude only. Cron jobs by ID, including those in the working directory's `.claude/scheduled_tasks.json`. A one-shot job stops counting 90 seconds after both its time and the last turn |
@@ -613,6 +613,17 @@ input wakes the same conversation in a new generation. Any
 running. Foreground owners, SDK or embedding consumers that hold the lifetime
 and tmux Agents are never put to sleep. A sleeping Agent does not survive a
 reboot.
+
+A message the Agent sent keeps its provider running too, for as long as the
+message is `accepted` or `held`: delivery usually proves the sender as it was
+when it sent, so a message of a sender that slept meanwhile could end
+undelivered. This
+applies to detached headless Claude and Codex senders alike, whatever the target
+is; the others never sleep. The Agent can sleep again once the message is
+`delivered`, `refused`, `stale`, `failed` or `expired`. Every message has a
+deadline of at most 24 hours, after which it no longer counts even if nobody
+read its receipt. `agent stop` is not held back, and it does not cancel what the
+Agent sent: a message still held then may be delivered or may end undelivered.
 
 A Codex conversation is stopped only when its rollout file exists, which the
 app-server writes with the first turn, so an Agent without a turn keeps running.

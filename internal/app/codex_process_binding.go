@@ -432,11 +432,12 @@ const (
 )
 
 // idleReport is the owner's judgment of its own provider. The host does not see
-// the message store, so the owner counts the messages still on their way.
+// the message store, so the owner counts the messages still on their way, to the
+// Agent and from it.
 func (e *codexProcessEndpoint) idleReport(ctx context.Context, binding processhost.Binding) *processhost.IdleReport {
 	held := -1
 	store := messagestore.NewBoundedWaitStore(filepath.Dir(filepath.Dir(e.registryPath))).WithLockWait(codexIdleStoreWait)
-	if count, err := store.Unsettled(binding.Agent, time.Now()); err == nil {
+	if count, err := store.KeepsAwake(binding.Agent, binding.Pane, binding.Generation, time.Now()); err == nil {
 		held = count
 	}
 	bounded, cancel := context.WithTimeout(ctx, codexIdleReadLimit)

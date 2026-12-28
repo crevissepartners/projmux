@@ -128,7 +128,7 @@ func (s *processIdleSleeper) stop(w *processIdleWatch, handle processIdleHandle,
 		LockTargetDispatch(string, time.Duration) (func(), error)
 	})
 	store, counts := s.agents.messageStore.(interface {
-		Unsettled(string, time.Time) (int, error)
+		KeepsAwake(uid, pane, generation string, now time.Time) (int, error)
 	})
 	if !ok || !counts || !s.canWake(binding, handle) || !s.agents.closeLeftoverClaim(binding) {
 		return false
@@ -137,7 +137,7 @@ func (s *processIdleSleeper) stop(w *processIdleWatch, handle processIdleHandle,
 	if err != nil {
 		return false
 	}
-	held, err := store.Unsettled(binding.Agent, s.agents.messageClock())
+	held, err := store.KeepsAwake(binding.Agent, binding.Pane, binding.Generation, s.agents.messageClock())
 	if err != nil {
 		held = -1
 	}

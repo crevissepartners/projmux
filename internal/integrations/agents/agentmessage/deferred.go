@@ -103,6 +103,23 @@ func (s *Store) ReleaseDeferred(old, next coremessage.Route, reason, skip string
 // Unsettled counts the messages for an Agent that may still be handed to it:
 // accepted or held, and not past their deadline.
 func (s *Store) Unsettled(uid string, now time.Time) (int, error) {
+	return s.countUnsettled(now, func(envelope coremessage.Envelope) bool { return envelope.Target.AgentUID == uid })
+}
+
+// KeepsAwake counts the messages that would be lost if the given generation of
+// an Agent went to sleep: those for the Agent, as Unsettled counts them, and
+// those this generation sent, which are delivered only while it still runs. A
+// message an earlier generation sent gains nothing from this one. Every message
+// has a deadline, so none counts for ever.
+func (s *Store) KeepsAwake(uid, pane, generation string, now time.Time) (int, error) {
+	return s.countUnsettled(now, func(envelope coremessage.Envelope) bool {
+		source := envelope.Source
+		return envelope.Target.AgentUID == uid ||
+			source.AgentUID == uid && source.PaneUID == pane && source.ActivationGeneration == generation
+	})
+}
+
+func (s *Store) countUnsettled(now time.Time, counts func(coremessage.Envelope) bool) (int, error) {
 	count := 0
 	err := s.withLock(func() error {
 		state, err := s.loadLocked()
@@ -110,7 +127,7 @@ func (s *Store) Unsettled(uid string, now time.Time) (int, error) {
 			return err
 		}
 		for _, record := range state.Records {
-			if record.Envelope.Target.AgentUID == uid && !record.Delivery.State.Terminal() && record.Envelope.Deadline.After(now) {
+			if counts(record.Envelope) && !record.Delivery.State.Terminal() && record.Envelope.Deadline.After(now) {
 				count++
 			}
 		}
