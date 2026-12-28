@@ -132,6 +132,14 @@ func launchProcessDetached(ctx context.Context, executable string, request proce
 	}, Cleanup: func(owner coremetadata.ProcessIdentity, ready mutationruntime.ProcessDetachedReply) error {
 		return awaitDetachedRequestCleanup(command, request, owner, convert(ready))
 	}}
+	if request.Resume == nil {
+		before, err := command.store.snapshot()
+		if err != nil {
+			// As the owner would answer: without the path of the state directory.
+			return errors.New(detachedReplyText(err))
+		}
+		launcher.CleanupCreate = mutationruntime.DetachedCreateCleanup{Load: command.store.snapshot, Before: before, Name: request.Options.Name}.Await
+	}
 	if request.Context != nil {
 		launcher.Environment = request.Context.Environment
 		launcher.PayloadDir = request.Context.Paths.StateDir
@@ -308,6 +316,9 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 	result, err := command.startProcessAgent(startup, request)
 	fail := func(cause error) error {
 		cleanup := command.failProcessCreate(&result, cause)
+		// The startup's own deadline may have passed. The caller still waits to
+		// read what this cleanup left.
+		_ = conn.SetWriteDeadline(time.Now().Add(localipc.Deadline))
 		_ = encoder.Encode(processDetachedReply{Owner: identity, Binding: result.Binding, Error: detachedReplyText(cleanup), ErrorCode: mutationruntime.ProcessCreateErrorCode(cause)})
 		return cleanup
 	}
@@ -389,7 +400,7 @@ const (
 	detachedOwnerCreateRequestInvalid   detachedOwnerReason = "process-detached-create-request-invalid"
 	detachedOwnerResumeRequestInvalid   detachedOwnerReason = "process-detached-resume-request-invalid"
 	detachedOwnerRelaunchRequestInvalid detachedOwnerReason = "process-detached-relaunch-request-invalid"
-	detachedOwnerRegistryLockWait       detachedOwnerReason = "process-detached-registry-lock-wait"
+	detachedOwnerRegistryLockWait       detachedOwnerReason = mutationruntime.ProcessDetachedRegistryLockWait
 	detachedOwnerStartFailed            detachedOwnerReason = "process-detached-owner-start-failed"
 )
 
@@ -460,15 +471,17 @@ type detachedOwnerReplies struct {
 func (w *detachedOwnerReplies) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.reported {
+	var reply struct {
+		Phase, Error string
+		Binding      processhost.Binding
+	}
+	read := json.Unmarshal(p, &reply) == nil
+	// Only what the startup's cleanup left may follow the report.
+	if w.reported && (!read || reply.Error == "") {
 		return 0, detachedOwnerRegistryLockWait
 	}
 	w.answered = true
-	var reply struct {
-		Phase   string
-		Binding processhost.Binding
-	}
-	if json.Unmarshal(p, &reply) == nil && reply.Phase == "starting" {
+	if read && reply.Phase == "starting" {
 		w.starting = reply.Binding
 	} else {
 		w.settled = true
@@ -621,11 +634,4 @@ func (l *processDetachedLog) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return n, nil
-}
-
-// A failed startup is not reported cleaned up merely because TERM was sent.
-// Observe exact owner retirement and, when known, the reserved generation's
-// rollback or durable Wait before returning; retain exact recovery references.
-func awaitDetachedStartupCleanup(command *createCommand, owner coremetadata.ProcessIdentity, binding processhost.Binding) error {
-	return mutationruntime.AwaitDetachedProcessCreateCleanup(command.store.snapshot, owner, binding)
 }
