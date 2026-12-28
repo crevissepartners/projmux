@@ -184,11 +184,16 @@ func processBusyReason(err error) string {
 
 func controlProcessForeground(ctx context.Context, peer coremetadata.ProcessIdentity, request processForegroundRequest, current func(context.Context, processhost.Authority) error, apply func() error) processForegroundResult {
 	result := processForegroundResult{Stale: true}
-	if ctx.Err() != nil || !peer.Valid() || int64(peer.OwnerUID) != int64(os.Getuid()) {
+	if !peer.Valid() || int64(peer.OwnerUID) != int64(os.Getuid()) {
+		return result
+	}
+	if ctx.Err() != nil {
+		result.Unjudged = true
 		return result
 	}
 	identity, _, err := localipc.Process(peer.PID)
 	if err != nil || identity != peer {
+		result.Unjudged = err != nil && !errors.Is(err, localipc.ErrProcessAbsent)
 		return result
 	}
 	if err = current(ctx, request.Authority); errors.Is(err, processhost.ErrClaudeGoingToSleep) {

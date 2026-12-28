@@ -138,10 +138,11 @@ func (c *agentCommand) pushProcessCodexCoordination(record messagestore.Record, 
 		return callLiveProcessCodex(ctx, c.messagePaths.registryPath, evidence, request)
 	}
 	result, err := push()
-	if err == nil && result.Unjudged && agentmessages.PauseRecheck(context.Background()) {
+	undecided := func() bool { return agentmessages.ProcessPushUndecided(result.Unjudged, err) }
+	if undecided() && agentmessages.PauseRecheck(context.Background()) {
 		result, err = push()
 	}
-	if err == nil && result.Unjudged {
+	if undecided() {
 		held, _, err := c.messageStore.Apply(record.Envelope.MessageRef, c.publicMessageEvent(record, coremessage.EventHold, agentmessages.HoldReasonUnconfirmed, false))
 		if err != nil {
 			return record, err

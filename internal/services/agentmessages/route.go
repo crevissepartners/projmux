@@ -84,6 +84,16 @@ func ProcessHostGone(err error) bool {
 			errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT))
 }
 
+// ProcessPushUndecided reports that a push to a process host proved nothing and
+// wrote nothing: the host said so, or the push failed before it was sent. A lost
+// answer is not such an end.
+func ProcessPushUndecided(unjudged bool, err error) bool {
+	if err == nil {
+		return unjudged
+	}
+	return errors.Is(err, processhost.ErrNotJudged) || localipc.NotSent(err) && !ProcessHostGone(err)
+}
+
 func exchangeCodex(ctx context.Context, path string, e metadata.CodexProcessRouteEvidence, req peerForeground) (peerForegroundResult, error) {
 	socket := claude.ActivationLeaseDir(path, e.PaneUID, e.Generation) + "/codex-host.sock"
 	identity, err := localipc.InspectOwnedSocket(socket)
@@ -138,10 +148,11 @@ func (s Service) pushProcessCodex(ctx context.Context, r store.Record, route met
 	}
 	request := peerForeground{Action: "peer-message", MessageRef: r.Envelope.MessageRef, Authority: processhost.Authority{Binding: schemaBinding(pane.Status.ProcessSession.Binding), Session: evidence.ThreadID, Connection: evidence.Connection}}
 	result, err := exchangeCodex(ctx, s.RegistryPath, evidence, request)
-	if err == nil && result.Unjudged && PauseRecheck(ctx) {
+	undecided := func() bool { return ProcessPushUndecided(result.Unjudged, err) }
+	if undecided() && PauseRecheck(ctx) {
 		result, err = exchangeCodex(ctx, s.RegistryPath, evidence, request)
 	}
-	if err == nil && result.Unjudged {
+	if undecided() {
 		held, _, err := s.Store.Apply(r.Envelope.MessageRef, s.event(r, message.EventHold, HoldReasonUnconfirmed, false))
 		if err != nil {
 			return r, err

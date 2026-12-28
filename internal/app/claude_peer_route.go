@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
@@ -50,6 +51,11 @@ func resolveClaudePeerRoute(registryPath string, reg coremetadata.Registry, agen
 	return route, reason
 }
 
+// claudePeerCheckTime bounds one judgment of a message's other end. A helper
+// makes up to three before its handoff, and its own answer must still reach a
+// sender that waits localipc.Deadline.
+const claudePeerCheckTime = localipc.Deadline / 4
+
 func judgeClaudePeerRoute(registryPath string, reg coremetadata.Registry, agentUID string) (coremetadata.AgentRouteRef, string, error) {
 	route, reason := coremetadata.ResolveAgentRoute(reg, agentUID)
 	if reason == "" {
@@ -61,13 +67,13 @@ func judgeClaudePeerRoute(registryPath string, reg coremetadata.Registry, agentU
 	}
 	switch agent.Spec.Provider {
 	case aiModeClaude:
-		proof, err := judgeProcessClaudeProof(registryPath, reg, agentUID)
+		proof, err := judgeProcessClaudeProofBy(registryPath, reg, agentUID, time.Now().Add(claudePeerCheckTime))
 		if err != nil || proof.Binding.Agent != agentUID {
 			return coremetadata.AgentRouteRef{}, "process Claude authority is unavailable", err
 		}
 		return processClaudeRouteJudge(registryPath, proof)(reg, agentUID)
 	case aiModeCodex:
-		ctx, cancel := context.WithTimeout(context.Background(), localipc.Deadline)
+		ctx, cancel := context.WithTimeout(context.Background(), claudePeerCheckTime)
 		defer cancel()
 		route, err := resolveLiveProcessCodexRoute(ctx, registryPath, reg, agentUID)
 		if err != nil {

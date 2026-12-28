@@ -36,6 +36,9 @@ type claudeProcessProof struct {
 	HostProcess coremetadata.ProcessIdentity
 	HostSocket  localipc.SocketIdentity
 	Session     string
+	// by bounds every exchange with the host, if set. It never leaves the
+	// process.
+	by time.Time
 }
 
 func (claudeProcessProof) String() string   { return "[private process binding]" }
@@ -1016,7 +1019,11 @@ func dialProcessClaudeHost(proof claudeProcessProof) (*net.UnixConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	_ = conn.SetDeadline(time.Now().Add(localipc.Deadline))
+	deadline := time.Now().Add(localipc.Deadline)
+	if !proof.by.IsZero() && proof.by.Before(deadline) {
+		deadline = proof.by
+	}
+	_ = conn.SetDeadline(deadline)
 	peer, _, err := settledClaudeProcessPeer(conn)
 	if err != nil {
 		_ = conn.Close()
@@ -1156,6 +1163,12 @@ func discoverProcessClaudeProof(registryPath string, reg coremetadata.Registry, 
 // judgeProcessClaudeProof is discoverProcessClaudeProof with its reason: a
 // failure without evidence judged nothing.
 func judgeProcessClaudeProof(registryPath string, reg coremetadata.Registry, agentUID string) (claudeProcessProof, error) {
+	return judgeProcessClaudeProofBy(registryPath, reg, agentUID, time.Time{})
+}
+
+// judgeProcessClaudeProofBy is judgeProcessClaudeProof whose host exchanges, and
+// those made with the proof it returns, end by the given time.
+func judgeProcessClaudeProofBy(registryPath string, reg coremetadata.Registry, agentUID string, by time.Time) (claudeProcessProof, error) {
 	refused := func(err error) (claudeProcessProof, error) { return claudeProcessProof{}, err }
 	unrecorded := claudeRegistrationGone(diagnostics.ClaudeRegistrationEvidenceRegistryRoute)
 	agent, ok := reg.Agent(agentUID)
@@ -1201,7 +1214,7 @@ func judgeProcessClaudeProof(registryPath string, reg coremetadata.Registry, age
 	if err := checkClaudeRegisteredSocket(socket, true, err, diagnostics.ClaudeRegistrationEvidenceHostSocket); err != nil {
 		return refused(err)
 	}
-	proof := claudeProcessProof{Binding: processSchemaBinding(binding), Process: process, Session: pane.Status.ProcessSession.SessionID, Socket: socket, HostProcess: hostProcess, HostSocket: identity}
+	proof := claudeProcessProof{Binding: processSchemaBinding(binding), Process: process, Session: pane.Status.ProcessSession.SessionID, Socket: socket, HostProcess: hostProcess, HostSocket: identity, by: by}
 	_, err = lookupClaudeProcessRegistration(proof)
 	return proof, err
 }

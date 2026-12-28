@@ -40,9 +40,21 @@ func processCodexMessageRoute(ctx context.Context, e *codexProcessEndpoint) (cor
 	return coremessage.Route{AgentUID: route.AgentUID, PaneUID: route.PaneUID, ActivationGeneration: route.Generation, Provider: "codex", Incarnation: route.Incarnation()}, nil
 }
 
-func (m *codexProcessMessages) peerSourceRoute(ctx context.Context, target *codexProcessEndpoint, uid string) (coremessage.Route, error) {
+// codexMessageRouteOf is processCodexMessageRoute for an end that a message names.
+// An endpoint of another activation than that end's is stale without a check.
+func codexMessageRouteOf(ctx context.Context, e *codexProcessEndpoint, end coremessage.Route) (coremessage.Route, error) {
+	if e != nil && (e.binding.Pane != end.PaneUID || e.binding.Generation != end.ActivationGeneration) {
+		return coremessage.Route{}, processhost.ErrStale
+	}
+	return processCodexMessageRoute(ctx, e)
+}
+
+// peerSourceRoute resolves the source of a message as it is now. An Agent that
+// runs another activation is stale before anything is asked.
+func (m *codexProcessMessages) peerSourceRoute(ctx context.Context, target *codexProcessEndpoint, source coremessage.Route) (coremessage.Route, error) {
+	uid := source.AgentUID
 	if local := m.endpoints[uid]; local != nil {
-		return processCodexMessageRoute(ctx, local)
+		return codexMessageRouteOf(ctx, local, source)
 	}
 	// Receiver-local override avoids changing the creation owner's closure.
 	// Production endpoints always carry their exact Registry path.
@@ -50,6 +62,9 @@ func (m *codexProcessMessages) peerSourceRoute(ctx context.Context, target *code
 		reg, err := intmetadata.NewStore(target.registryPath).LoadDegradedReadOnly()
 		if err != nil {
 			return coremessage.Route{}, err
+		}
+		if messageRouteReplaced(reg, source) {
+			return coremessage.Route{}, processhost.ErrStale
 		}
 		route, err := resolveCodexPeerSourceRoute(ctx, target.registryPath, reg, uid)
 		if err != nil {
@@ -157,9 +172,11 @@ func (m *codexProcessMessages) receive(ctx context.Context, target *codexProcess
 	if envelope.AcceptedAt.After(observedAt) {
 		return codexProcessReceipt{}, coremessage.EnvelopeRefusal(coremessage.ReasonQualificationInvalid, "message acceptance is in the future")
 	}
-	to, err := processCodexMessageRoute(ctx, target)
+	checks, done := processhost.CheckTime(ctx)
+	defer done()
+	to, err := codexMessageRouteOf(checks, target, envelope.Target)
 	kind, reason, unknown := coremessage.EventDeliver, "host-turn-accepted", false
-	from, sourceErr := m.peerSourceRoute(ctx, target, envelope.Source.AgentUID)
+	from, sourceErr := m.peerSourceRoute(checks, target, envelope.Source)
 	routeErr := codexPeerRouteRefusal(envelope, to, err, from, sourceErr)
 	previous, known := m.outcomes[messageRef]
 	switch {
@@ -194,8 +211,8 @@ func (m *codexProcessMessages) receive(ctx context.Context, target *codexProcess
 			if envelope.Authority != coremessage.PeerAuthority() || envelope.Origin != (coremessage.Origin{}) || envelope.Validate() != nil || !envelope.Deadline.After(now().UTC()) {
 				return processhost.ErrStale
 			}
-			freshTo, targetErr := processCodexMessageRoute(ctx, target)
-			freshFrom, sourceErr := m.peerSourceRoute(ctx, target, envelope.Source.AgentUID)
+			freshTo, targetErr := codexMessageRouteOf(ctx, target, envelope.Target)
+			freshFrom, sourceErr := m.peerSourceRoute(ctx, target, envelope.Source)
 			return codexPeerRouteRefusal(envelope, freshTo, targetErr, freshFrom, sourceErr)
 		})
 		if errors.Is(turnErr, processhost.ErrNotJudged) {

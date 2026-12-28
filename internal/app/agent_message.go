@@ -719,6 +719,17 @@ func messageRouteAccepts(route coremetadata.AgentRouteRef, stored coremessage.Ro
 	return expected == stored && route.AcceptsIncarnation(stored.Incarnation)
 }
 
+// messageRouteReplaced reports that the Registry records another activation for
+// the Agent of stored. That is a proof, whatever a live check could not judge.
+func messageRouteReplaced(registry coremetadata.Registry, stored coremessage.Route) bool {
+	agent, found := registry.Agent(stored.AgentUID)
+	if !found {
+		return true
+	}
+	pane, found := registry.Pane(agent.Status.PaneRef)
+	return !found || pane.Metadata.UID != stored.PaneUID || pane.Status.Activation.Generation != stored.ActivationGeneration
+}
+
 func (c *agentCommand) publicMessageEvent(record messagestore.Record, kind coremessage.EventKind, reason string, unknown bool) coremessage.Event {
 	return coremessage.Event{Kind: kind, MessageRef: record.Envelope.MessageRef,
 		ConversationRef: record.Envelope.ConversationRef, Target: record.Envelope.Target,

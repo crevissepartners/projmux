@@ -316,6 +316,9 @@ type codexProcessExchangeResult struct {
 	Receipt *codexProcessReceipt
 }
 
+// codexHostPeer reads who asks a Codex host. Tests replace it.
+var codexHostPeer = localipc.PeerProcess
+
 func (e *codexProcessEndpoint) serve(ctx context.Context) {
 	for {
 		conn, err := e.listener.Unix.AcceptUnix()
@@ -341,8 +344,13 @@ func (e *codexProcessEndpoint) exchange(ctx context.Context, conn *net.UnixConn)
 	}
 	// Message orchestration retains its owning-host peer boundary. Foreground
 	// control separately requires per-user credentials and current exact authority.
-	peer, _, err := localipc.PeerProcess(conn)
+	peer, _, err := codexHostPeer(conn)
 	if err != nil {
+		// Who asks is not known, so nothing was done for it. Only a route check
+		// and a peer message are asked again for that answer.
+		if request.Foreground != nil && (request.Foreground.Action == "validate" || request.Foreground.Action == "peer-message") {
+			_ = localipc.WriteJSON(conn, processForegroundResult{Stale: true, Unjudged: true})
+		}
 		return
 	}
 	switch {

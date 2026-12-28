@@ -221,7 +221,8 @@ func (s Service) DeliverOrHold(ctx context.Context, r store.Record, a metadata.A
 		if err != nil {
 			return updated, err
 		}
-		if updated.Delivery.State == message.StateHeld {
+		// A Codex host that held the message itself brings it on its own.
+		if updated.Delivery.State == message.StateHeld && (a.Spec.Provider == "claude" || updated.Delivery.Reason == HoldReasonUnconfirmed) {
 			return updated, release()
 		}
 		return updated, nil

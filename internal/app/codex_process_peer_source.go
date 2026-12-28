@@ -96,7 +96,10 @@ func (s *codexPeerSource) exchange(ctx context.Context, e *codexProcessEndpoint,
 		_ = localipc.WriteJSON(conn, result)
 		return
 	}
-	peer, _, err := localipc.PeerProcess(conn)
+	peer, _, err := codexHostPeer(conn)
+	if err != nil {
+		result.Unjudged = true
+	}
 	if err == nil && request.Foreground != nil && s.current() {
 		want := codexProcessExchange{Foreground: &processForegroundRequest{Action: "validate", Authority: e.authority()}}
 		// An exact closed shape excludes every mutation, prompt and mixed field.

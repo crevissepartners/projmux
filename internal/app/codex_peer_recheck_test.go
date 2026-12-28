@@ -14,6 +14,7 @@ import (
 
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/diagnostics"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
@@ -219,5 +220,192 @@ func TestLiveCodexRouteTellsALateHostFromAGoneOne(t *testing.T) {
 				t.Fatalf("refusal %v, unjudged %v, want %v", err, processhost.Unjudged(err), tc.unjudged)
 			}
 		})
+	}
+}
+
+// pushPeerMessage stores one message to the Codex of f and brings it there.
+func pushPeerMessage(t *testing.T, f *processCodexFixture, source coremessage.Route) (stored coremessage.Delivery, writes int, took time.Duration) {
+	t.Helper()
+	store := messagestore.NewStore(f.root)
+	f.endpoint.messages.Store(&codexProcessMessages{store: store, endpoints: map[string]*codexProcessEndpoint{f.endpoint.binding.Agent: f.endpoint}})
+	route, err := f.endpoint.route(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	record, _, err := store.PutAccepted(coremessage.Envelope{Version: coremessage.Version, MessageRef: "message-peer-check", ConversationRef: "conversation-peer-check",
+		Source: source, Target: publicMessageRoute(route), Authority: coremessage.PeerAuthority(), Payload: "peer text", AcceptedAt: now, Deadline: now.Add(time.Minute)}, "codex-inbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &agentCommand{messageStore: store, messagePaths: agentMessagePaths{registryPath: f.path, loadRegistry: f.store.LoadDegradedReadOnly}}
+	started := time.Now()
+	_, _ = c.pushProcessCodexCoordination(record, route)
+	took = time.Since(started)
+	record, _, err = store.Get(record.Envelope.MessageRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, frame := range f.wire(t) {
+		if strings.Contains(string(frame["params"]), "peer text") {
+			writes++
+		}
+	}
+	return record.Delivery, writes, took
+}
+
+// A Codex source whose host takes the connection and never answers uses up no
+// more than the time its check has, so the target still answers its sender.
+func TestCodexMessageWhoseCodexSourceIsSilentIsHeld(t *testing.T) {
+	t.Parallel()
+	f := newProcessCodexPeerFixture(t, nil)
+	sender := secondPeerSourceFixture(t, f)
+	source, err := processCodexMessageRoute(t.Context(), sender.endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := sender.endpoint.peerSource
+	if err := s.close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	silent, err := localipc.Listen(s.listener.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	got, writes, took := pushPeerMessage(t, f, source)
+	if got.State != coremessage.StateHeld || got.Reason != agentmessages.HoldReasonUnconfirmed || writes != 0 {
+		t.Fatalf("%+v after %s with %d writes", got, took, writes)
+	}
+}
+
+// A message of an earlier activation of its source is stale at the first look,
+// also while the helper of the current one cannot judge.
+func TestCodexMessageOfAReplacedSourceIsStaleWhateverItsHelperSays(t *testing.T) {
+	t.Parallel()
+	for _, answer := range []string{scriptUnjudged, scriptSilent} {
+		t.Run(answer, func(t *testing.T) {
+			t.Parallel()
+			f := newProcessCodexPeerFixture(t, nil)
+			source := publicMessageRoute(scriptedClaudeSource(t, f, answer))
+			source.ActivationGeneration = "generation-earlier"
+			if got, writes, _ := pushPeerMessage(t, f, source); got.State != coremessage.StateStale || got.Reason != "stale-binding" || writes != 0 {
+				t.Fatalf("%+v with %d writes", got, writes)
+			}
+		})
+	}
+}
+
+// A host that could not read who brings a message has done nothing with it. The
+// message is brought again, and held if that does not help either.
+func TestCodexHostThatCannotReadItsPeerIsAskedAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		unread int32
+		state  coremessage.State
+		writes int
+	}{
+		{"once", 1, coremessage.StateDelivered, 1},
+		{"twice", 2, coremessage.StateHeld, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Replaced before any host starts and put back after they end.
+			var unread atomic.Int32
+			original := codexHostPeer
+			t.Cleanup(func() { codexHostPeer = original })
+			codexHostPeer = func(conn *net.UnixConn) (coremetadata.ProcessIdentity, int, error) {
+				if unread.Add(-1) >= 0 {
+					return coremetadata.ProcessIdentity{}, 0, errors.New("the peer could not be read")
+				}
+				return original(conn)
+			}
+			f := newProcessCodexPeerFixture(t, nil)
+			source := publicMessageRoute(scriptedClaudeSource(t, f, scriptOK))
+			unread.Store(tc.unread)
+			if got, writes, _ := pushPeerMessage(t, f, source); got.State != tc.state || writes != tc.writes {
+				t.Fatalf("%+v with %d writes", got, writes)
+			}
+		})
+	}
+}
+
+// A Claude helper whose message comes from a silent Codex learns within the time
+// of one check that nothing was judged. An earlier activation is a proof still.
+func TestClaudeHelperJudgesASilentCodexSourceInTime(t *testing.T) {
+	t.Parallel()
+	f := newProcessCodexPeerFixture(t, nil)
+	source, err := processCodexMessageRoute(t.Context(), f.endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.endpoint.listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	silent, err := localipc.Listen(f.endpoint.listener.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	broker, err := newLiveClaudeDialogueBroker(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broker.handoffRoute = func(diagnostics.ClaudeHandoffRouteRecord) {}
+	broker.judgeRoute = func(reg coremetadata.Registry, uid string) (coremetadata.AgentRouteRef, string, error) {
+		return judgeClaudePeerRoute(f.path, reg, uid)
+	}
+	envelope := *dialogueEnvelope("message-silent-codex", time.Now().Add(time.Minute)).BrokerEnvelope
+	envelope.Source = source
+	started := time.Now()
+	if err := broker.CurrentJournaled(envelope); !errors.Is(err, errClaudeRouteUnjudged) || time.Since(started) >= localipc.Deadline/2 {
+		t.Fatalf("%v after %s", err, time.Since(started))
+	}
+	envelope.Source.ActivationGeneration = "generation-earlier"
+	if err := broker.CurrentJournaled(envelope); err == nil || errors.Is(err, errClaudeRouteUnjudged) {
+		t.Fatalf("an earlier activation: %v", err)
+	}
+}
+
+// A push comes again only when it was never sent or its host says that it did
+// nothing. A push whose answer was lost does not.
+func TestProcessPushIsUndecidedOnlyBeforeItIsSent(t *testing.T) {
+	t.Parallel()
+	root := shortTempDomain(t)
+	listener, err := localipc.Listen(root + "/host.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	self, _, err := localipc.Process(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	push := func(ctx context.Context, host coremetadata.ProcessIdentity) error {
+		_, err := callProcessForeground(ctx, listener.Path, listener.Identity(), host, struct{}{})
+		return err
+	}
+	ended, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	short, cancelShort := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancelShort()
+	other := self
+	other.Start += "-other"
+	for _, tc := range []struct {
+		name     string
+		unjudged bool
+		err      error
+		want     bool
+	}{
+		{"answered unjudged", true, nil, true},
+		{"answered", false, nil, false},
+		{"never connected", false, push(ended, self), true},
+		{"peer unread", false, localipc.ErrPeerUnread, true},
+		{"peer unread at the caller", false, processhost.ErrNotJudged, true},
+		{"another host", false, push(t.Context(), other), false},
+		{"answer lost", false, push(short, self), false},
+	} {
+		if got := agentmessages.ProcessPushUndecided(tc.unjudged, tc.err); got != tc.want {
+			t.Errorf("%s (%v): undecided %v", tc.name, tc.err, got)
+		}
 	}
 }

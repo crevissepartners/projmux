@@ -463,6 +463,16 @@ func (c *codexAdapter) deliver(ctx context.Context, a Authority, operation, prom
 	return UserTurnDelivery{Mode: mode, Operation: operation, TurnID: turn, WriteAttempted: true}, nil
 }
 
+// CheckTime bounds the checks before a write to half of the time that ctx has
+// left, so that a check that ran out can still be answered in time.
+func CheckTime(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(deadline)/2)
+}
+
 // notWritten marks a peer message that was refused before its write by a check
 // that judged nothing.
 func notWritten(err error) error {
@@ -475,7 +485,9 @@ func notWritten(err error) error {
 func (c *codexAdapter) peer(ctx context.Context, a Authority, operation, prompt string, validate func(context.Context) error) (UserTurnDelivery, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.p.host.limits.Startup)
 	defer cancel()
-	if err := c.lock(ctx); err != nil {
+	before, done := CheckTime(ctx)
+	defer done()
+	if err := c.lock(before); err != nil {
 		return UserTurnDelivery{}, notWritten(err)
 	}
 	defer c.unlock()
@@ -484,7 +496,7 @@ func (c *codexAdapter) peer(ctx context.Context, a Authority, operation, prompt 
 	}
 	// Drain preceding notifications before selecting idle versus active. The
 	// control semaphore orders peer and operator writes, while the reader runs.
-	if err := c.flushNotifications(ctx); err != nil {
+	if err := c.flushNotifications(before); err != nil {
 		return UserTurnDelivery{}, notWritten(err)
 	}
 	p := c.p
@@ -498,7 +510,7 @@ func (c *codexAdapter) peer(ctx context.Context, a Authority, operation, prompt 
 	if validate == nil {
 		return UserTurnDelivery{}, ErrStale
 	}
-	if err := validate(ctx); err != nil {
+	if err := validate(before); err != nil {
 		return UserTurnDelivery{}, notWritten(err)
 	}
 	p.mu.Lock()
