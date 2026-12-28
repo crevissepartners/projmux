@@ -501,7 +501,7 @@ func TestRelaunchAgentSDKNativeCodexAndPostStopCancellation(t *testing.T) {
 			}
 			if lane == "sdk-cancel-failure" {
 				var refused *projmux.Refusal
-				if !errors.As(err, &refused) || refused.Code != projmux.CodeRelaunchExecutionFailed || !result.Stop.Committed || (result.Recovery == "" || !strings.Contains(result.Recovery, socket)) || a.Status.Phase != metadata.PhaseOffline || result.Outcome != "resume-failed" {
+				if !errors.As(err, &refused) || refused.Code != projmux.CodeRelaunchExecutionFailed || !result.Stop.Committed || result.Recovery != "" || !strings.Contains(strings.Join(result.Notices, "\n"), socket) || a.Status.Phase != metadata.PhaseOffline || result.Outcome != "resume-failed" {
 					t.Fatalf("lost partial failure %+v %v", result, err)
 				}
 				return

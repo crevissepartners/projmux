@@ -1748,9 +1748,9 @@ no Pane to stop, which starts the app server as a request with no socket at all
 does. The name is resolved below the `TMUX_TMPDIR` of the process at call time;
 when the source or destination is a process host, below the one `NewClient`
 captured, where the detached owner also starts a missing app server. A CLI
-resume picks the server it runs in, so a failed Stop or resume of a request with
-a `SocketName` leaves `Recovery` empty, and `Notices` names the server and the
-SDK retry.
+resume picks the server it runs in, so a failed Stop or resume on a socket,
+whether `SocketName`, `SocketPath` or `Options.SocketPath` chose it, leaves
+`Recovery` empty, and `Notices` names the socket and the SDK retry.
 `DryRun` asks no server. Process Agents and public CLI host moves are supported as described below. Configure explicit Home, Config, State and socket paths,
 and an absolute `Options.ProjmuxExecutable` from the same build.
 
@@ -1787,13 +1787,14 @@ resume leaves it nil. Process relaunches fill these fields from the CLI JSON.
 
 Inspect the result even when the call fails: `Stop` and `Resume` retain their
 receipts, `Outcome` distinguishes a failed Stop from failed resume, and `Recovery`
-names the exact target. A failed Stop is observed as alive, closed or unknown;
+names the exact target when the relaunch used no socket. A failed Stop is observed as alive, closed or unknown;
 closed can continue with a notice, while alive and unknown refuse success.
 If the fresh Registry phase then refuses resume, `Recovery` is empty.
 The error and notice identify the Agent and selected socket; when Stop was
 attempted, they also identify the old Pane.
 Inspect Registry and runtime state before further action; no immediate recovery
-command is available. Other resumable failures retain their recovery guidance.
+command is available. Other resumable failures name the recovery command or the
+SDK retry.
 Typed `*projmux.Refusal` codes and wrapped causes distinguish those results.
 Native Codex uses its existing same-thread settings-update/verification protocol;
 it never creates a new thread or turn as fallback. Do not automatically replay
