@@ -279,6 +279,9 @@ func newProcessClaudeFixtureWithOwnerContext(t *testing.T, command func(string, 
 		current = ownerCheck(path)
 	}
 	tx := processhost.Transactions{Reserve: current, Current: current, Commit: func(ctx context.Context, b processhost.Binding, session string) error { return current(ctx, b) }}
+	if commit, ok := ownerContext.Value(fixtureCommitKey{}).(fixtureCommit); ok {
+		tx.Commit = commit(path)
+	}
 	env := append(os.Environ(), "PMX_TEST_PROCESS_CLAUDE_CHILD=1", "PMX_TEST_PROCESS_BINARY="+binary, "PMX_TEST_PROCESS_ROOT="+root, "HOME="+root)
 	idleHelper := installClaudeIdleHelperFixture(t, root)
 	env = append(env, idleHelper...)

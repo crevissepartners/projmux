@@ -73,7 +73,12 @@ a descendant that deliberately escapes its owned group is outside this mechanism
 `Start` reserves the exact operation once. A retry must use the identical binding
 and launch. Spawn only yields `starting`; the first real user input triggers
 Claude init, and only an exact session plus a successful binding CAS yields
-`ready`. `Current` validates ownership before each control write. Callbacks must
+`ready`. A `Commit` that returns `ErrNotJudged` proved nothing: the launch stays
+`starting` and the same binding is tried again, one try at a time and at most a
+second apart, until it succeeds, is refused, or the launch ends. No Handle lock
+is held meanwhile, so `Stop` always works. Claude's output waits unread in its
+pipe; Codex's is kept in the usual bounded history, and nobody can answer it.
+`Current` validates ownership before each control write. Callbacks must
 honor their contexts; they must not retain registry locks while waiting for I/O.
 `Stop` closes control admission and expires pending requests, closes provider
 stdin, then closes the owner lifetime pipe. The supervisor waits up to `Grace`

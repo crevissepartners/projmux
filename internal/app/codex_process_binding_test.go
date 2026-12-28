@@ -137,6 +137,12 @@ func newProcessCodexFixtureWithEvents(t *testing.T, command func(string, string,
 // The caller owns domain, including when it outlives a deliberately killed helper.
 func newProcessCodexFixtureInDomain(t *testing.T, command func(string, string, []string) processhost.Command, events int, domain string, lifetime ...processOwnerLifetime) *processCodexFixture {
 	t.Helper()
+	return newProcessCodexFixtureWithOwnerContext(t, command, events, domain, context.Background(), lifetime...)
+}
+
+// ownerContext is the context the fixture's owner is started in.
+func newProcessCodexFixtureWithOwnerContext(t *testing.T, command func(string, string, []string) processhost.Command, events int, domain string, ownerContext context.Context, lifetime ...processOwnerLifetime) *processCodexFixture {
+	t.Helper()
 	// Keep copied supervisor/provider paths short on both supported platforms.
 	root := codexHostMoveFixtureShortState(t, domain)
 	t.Logf("isolated provider HOME=%s", root)
@@ -194,6 +200,10 @@ func newProcessCodexFixtureInDomain(t *testing.T, command func(string, string, [
 		return nil
 	}
 	tx := processhost.Transactions{Reserve: current, Current: current, Commit: func(ctx context.Context, b processhost.Binding, session string) error { return current(ctx, b) }}
+	commit, productCommit := ownerContext.Value(fixtureCommitKey{}).(fixtureCommit)
+	if productCommit {
+		tx.Commit = commit(path)
+	}
 	// Mark before the environment is copied: the supervisor and every snapshot
 	// taken from env must carry the guard's marked PATH.
 	if os.Getenv("PMX_TEST_CLI") != "" {
@@ -243,11 +253,20 @@ func newProcessCodexFixtureInDomain(t *testing.T, command func(string, string, [
 	if command != nil {
 		cmd = command(root, binary, env)
 	}
-	ctx := context.Background()
+	ctx := ownerContext
 	if len(lifetime) > 0 {
 		ctx = lifetime[0].withContext(ctx)
 	}
-	endpoint, err := startProcessCodex(ctx, host, processhost.Launch{Binding: b, Command: cmd}, cfg, path, nil)
+	launch := processhost.Launch{Binding: b, Command: cmd}
+	if productCommit {
+		// The product's Commit wants the child its spawn published.
+		launch.Spawned = processCodexCreateSpawn(path, b)
+	}
+	endpoint, err := startProcessCodex(ctx, host, launch, cfg, path, nil)
+	if failed, ok := ownerContext.Value(fixtureStartFailedKey{}).(*error); ok && err != nil {
+		*failed = err
+		return nil
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

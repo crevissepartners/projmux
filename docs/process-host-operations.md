@@ -78,7 +78,7 @@ These rules are public CLI contract for process-hosted Agents.
 
 - `create agent --host process` publicly creates a foreground-owned Claude or Codex Agent by default; stdin EOF and signals retain their existing provider Wait exit contract.
 - `create agent --host process --detach` (including `--create-window`) opts into an independent owner and returns exit 0 only after startup and an exact identity/binding handshake.
-- A detached create or resume has 30 seconds to start. One that is still waiting for the Registry lock after 25 seconds, and has waited for at least one second, fails then with `process-detached-registry-lock-wait`, which names the lock and, when it can be observed, the process that holds it; the command returns after its owner has cleaned up, as after any failed start. Any other slow startup ends at the 30-second deadline.
+- A detached create or resume has 30 seconds to start. One that is still waiting for the Registry lock after 25 seconds, and has waited for at least one second, fails then with `process-detached-registry-lock-wait`, which names the lock and, when it can be observed, the process that holds it; the command returns after its owner has cleaned up, as after any failed start. A start whose session binding still fails after 25 seconds ends the same way with `process-detached-session-binding-failed` and the cause; see [Failed session binding](#failed-session-binding). Any other slow startup ends at the 30-second deadline.
 - Its provider remains controllable after caller exit; later provider exit is observed through termination records.
 - `agent stop <exact-ref>` supports process Agents only, waits for actual provider Wait and owner retirement, and preserves Agent, Pane, and conversation.
 - `agent resume --detach` preserves Agent, Pane, and conversation with a fresh independent owner generation; Claude requires a prompt and Codex can reattach promptlessly.
@@ -551,6 +551,32 @@ answer window; an async question keeps its deadline.
 An answer the host took but failed to write is never repeated, because the
 provider may have read part of it, so the owner stops that provider. An answer
 the host refused before it took the request stays pending like the rest.
+
+### Failed session binding
+
+A new run binds its provider's conversation in the Registry once: Claude's when
+its first input opens the session, Codex's while the Agent starts. The same rule
+holds there. When that write fails, the provider keeps running and the owner
+tries again, a second or less after each try, one try at a time. The run ends
+only when the Registry refuses the conversation, for example because another run
+has taken the Agent's place, or when the provider itself ends. Until the write
+succeeds:
+
+- `projmux diagnostics log --component agent` shows `agent.controls.sync` once
+  when the owner starts to retry and once when it caught up.
+- `describe agent` shows no `SessionID` or `ThreadID` yet.
+- Claude's first turn runs, but what it asks is not taken from it yet: nothing is
+  allowed, denied or listed, and it waits. `agent turn start` is refused with
+  `turn-not-open`.
+- Codex is not controllable yet: `create agent` or `agent resume` has not
+  returned, and `agent turn start` and `agent stop` report
+  `process-host-unavailable`.
+
+To stop such a Claude Agent, use `agent stop`; while the Registry still cannot be
+written it ends the provider but reports `agent-stop-wait-unconfirmed`. To stop a
+foreground start that has not returned, interrupt the command. A detached create
+or resume that has not returned gives up by itself as described in the
+[lifecycle contract](#lifecycle-contract).
 
 ## Damaged question file
 

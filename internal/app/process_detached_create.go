@@ -261,7 +261,8 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 		}
 		return runProcessDetachedRelaunchOwner(conn, encoder, decoder, req, identity, command, resume)
 	}
-	watch := func(giveUp func()) {
+	watch := func(life context.Context, giveUp func()) {
+		replies.binding = processBindFailureOf(life)
 		go replies.reportLockWait(identity, started.Add(detachedLockWaitReportAfter), detachedLockWaitReportHeld, giveUp)
 	}
 	if req.Resume != nil {
@@ -292,7 +293,7 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 	life = (processOwnerLifetime{}).withContext(life)
 	defer cancel()
 	life, giveUp := withDetachedGiveUp(life)
-	watch(giveUp)
+	watch(life, giveUp)
 	// A sleeping create wakes through the resume command, in the same context.
 	if resume != nil {
 		if req.Context != nil {
@@ -390,6 +391,7 @@ const (
 	detachedOwnerResumeRequestInvalid   detachedOwnerReason = "process-detached-resume-request-invalid"
 	detachedOwnerRelaunchRequestInvalid detachedOwnerReason = "process-detached-relaunch-request-invalid"
 	detachedOwnerRegistryLockWait       detachedOwnerReason = "process-detached-registry-lock-wait"
+	detachedOwnerBindingFailed          detachedOwnerReason = "process-detached-session-binding-failed"
 	detachedOwnerStartFailed            detachedOwnerReason = "process-detached-owner-start-failed"
 )
 
@@ -453,15 +455,17 @@ type detachedOwnerReplies struct {
 	// the reply after that one settles the startup.
 	starting processhost.Binding
 	settled  bool
-	// reported means that reply was a lock wait, which ended the startup.
-	reported bool
+	// reported is why that reply ended the startup, if it did.
+	reported detachedOwnerReason
+	// binding is why this startup's session binding still fails.
+	binding *processBindFailure
 }
 
 func (w *detachedOwnerReplies) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.reported {
-		return 0, detachedOwnerRegistryLockWait
+	if w.reported != "" {
+		return 0, w.reported
 	}
 	w.answered = true
 	var reply struct {
@@ -490,18 +494,20 @@ func (w *detachedOwnerReplies) finish(owner coremetadata.ProcessIdentity, failur
 	_ = json.NewEncoder(w.Writer).Encode(processDetachedReply{Owner: owner, Error: reason.Error()})
 }
 
-// withDetachedGiveUp lets a lock wait end the startup. Unlike the cancel of the
+// withDetachedGiveUp lets a lock wait or a failing session binding end the
+// startup. Unlike the cancel of the
 // owner's lifetime it keeps the signal handler, so the caller's SIGTERM still
 // finds an owner that cleans up.
 func withDetachedGiveUp(life context.Context) (context.Context, func()) {
-	life, cancel := context.WithCancelCause(life)
+	life, cancel := context.WithCancelCause(context.WithValue(life, processBindFailureKey{}, new(processBindFailure)))
 	return life, func() { cancel(processStopCause(diagnostics.OwnerStopOther)) }
 }
 
 // reportLockWait answers with a long wait for the Registry lock, if at some time
 // from start on there is one and the startup is not settled yet. giveUp ends the
 // startup before the lock can be granted, so a released lock starts nothing the
-// caller no longer waits for. Any other slow startup is left to the deadline.
+// caller no longer waits for. A session binding that keeps failing is answered
+// the same way. Any other slow startup is left to the deadline.
 func (w *detachedOwnerReplies) reportLockWait(owner coremetadata.ProcessIdentity, start time.Time, held time.Duration, giveUp func()) {
 	for time.Sleep(time.Until(start)); ; time.Sleep(50 * time.Millisecond) {
 		if w.tryReportLockWait(owner, held, giveUp) {
@@ -517,12 +523,17 @@ func (w *detachedOwnerReplies) tryReportLockWait(owner coremetadata.ProcessIdent
 	if w.settled {
 		return true
 	}
-	wait, waiting := intmetadata.GiveUpLockWait(held, giveUp)
-	if !waiting {
+	reason, cause := detachedOwnerRegistryLockWait, error(nil)
+	if wait, waiting := intmetadata.GiveUpLockWait(held, giveUp); waiting {
+		cause = wait.Err()
+	} else if cause = w.binding.get(); cause != nil {
+		reason = detachedOwnerBindingFailed
+		giveUp()
+	} else {
 		return false
 	}
-	w.answered, w.settled, w.reported = true, true, true
-	text := detachedReplyText(fmt.Errorf("%w: %w", detachedOwnerRegistryLockWait, wait.Err()))
+	w.answered, w.settled, w.reported = true, true, reason
+	text := detachedReplyText(fmt.Errorf("%w: %w", reason, cause))
 	_ = json.NewEncoder(w.Writer).Encode(processDetachedReply{Owner: owner, Binding: w.starting, Error: text})
 	return true
 }

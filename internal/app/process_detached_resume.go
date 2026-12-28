@@ -97,7 +97,7 @@ func claimRegistryPath(command *createCommand) string {
 	return intmetadata.PathFor(state)
 }
 
-func runProcessDetachedResumeOwner(conn net.Conn, encoder *json.Encoder, decoder *json.Decoder, req processDetachedRequest, identity coremetadata.ProcessIdentity, c *agentCommand, watch func(giveUp func())) error {
+func runProcessDetachedResumeOwner(conn net.Conn, encoder *json.Encoder, decoder *json.Decoder, req processDetachedRequest, identity coremetadata.ProcessIdentity, c *agentCommand, watch func(life context.Context, giveUp func())) error {
 	wire := *req.Resume
 	if wire.PreparationAction != "" || wire.Preparation != nil || wire.HostLostPolicy != "" {
 		if err := validateSDKProcessResumeWire(wire); err != nil {
@@ -119,7 +119,7 @@ func runProcessDetachedResumeOwner(conn net.Conn, encoder *json.Encoder, decoder
 	defer cancel()
 	life = newProcessIdleSleeper(c).withContext((processOwnerLifetime{}).withContext(life))
 	life, giveUp := withDetachedGiveUp(life)
-	watch(giveUp)
+	watch(life, giveUp)
 	timer := time.AfterFunc(processDetachedStartupTimeout, cancel)
 	defer timer.Stop()
 	if wire.WaitForPeer {

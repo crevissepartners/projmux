@@ -171,17 +171,28 @@ func (p *Handle) initializeResume(ctx context.Context) error {
 	defer cancel()
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
+	limit := bounded.Done()
 	for {
-		s, _ = p.Observe(b)
+		p.mu.Lock()
+		s = p.snapshotLocked()
+		committing := p.committing != nil
+		p.mu.Unlock()
 		if s.State == "ready" && s.Session == p.launch.expectedResumeSession() {
 			return nil
 		}
 		if s.State != "starting" {
 			return errors.New("provider did not accept recorded session")
 		}
-		select {
-		case <-bounded.Done():
+		// The limit is for init. Once it came, only the caller's own end cuts
+		// the binding short.
+		if limit == nil && !committing {
 			return bounded.Err()
+		}
+		select {
+		case <-limit:
+			limit = nil
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-ticker.C:
 		}
 	}

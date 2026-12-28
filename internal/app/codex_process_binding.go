@@ -243,11 +243,6 @@ func startProcessCodexConversation(ctx context.Context, host *processhost.Host, 
 		rollback()
 		return endpoint, err
 	}
-	// Live kernel/provider checks stay outside the Registry transaction.
-	if !endpoint.current(ctx, endpoint.evidence) {
-		rollback()
-		return endpoint, processhost.ErrStale
-	}
 	b := endpoint.binding
 	activation := coremetadata.ProcessActivation{Binding: coremetadata.ProcessBinding{HostInstanceID: b.Host, ProjectUID: b.Project, WindowUID: b.Window, AgentUID: b.Agent, PaneUID: b.Pane, Generation: b.Generation, OperationID: b.Operation}, HostProcess: endpoint.evidence.HostProcess, Child: endpoint.evidence.Process}
 	obs := coremetadata.AgentSessionObservation{Provider: aiModeCodex, ThreadID: snap.Session}
@@ -273,26 +268,40 @@ func startProcessCodexConversation(ctx context.Context, host *processhost.Host, 
 		}
 		obs.Endpoint = &coremetadata.CodexEndpointRef{StateDomainID: domain, EndpointGenerationID: "codex-" + negotiated}
 	}
-	err = updateProcessAgentSession(registryPath, b, &obs, false, true, nil, func(reg *coremetadata.Registry) error {
-		if err := ctx.Err(); err != nil {
+	writer := processBindWriter{store: intmetadata.NewStore(registryPath)}
+	err = retryProcessBinding(ctx, endpoint.handle, b, func() error {
+		// Live kernel/provider checks stay outside the Registry transaction.
+		if err := endpoint.state(ctx, endpoint.evidence); processhost.Unjudged(err) {
+			return notJudged(err)
+		} else if err != nil {
+			return processhost.ErrStale
+		}
+		if err := writer.write(ctx, func(update processBindUpdate) error {
+			return updateProcessAgentSession(registryPath, b, &obs, false, true, update, func(reg *coremetadata.Registry) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				// Public creation reserved a Pending Agent before spawning. Publish the
+				// exact witnessed child before recording its ready thread on that same
+				// ownership generation; neither step adopts an existing provider.
+				if err := intmetadata.DefaultMutator().RecordProcessChild(reg, activation); err != nil {
+					return err
+				}
+				return intmetadata.DefaultMutator().RecordProcessActivation(reg, activation, endpoint.evidence.ThreadID)
+			})
+		}); err != nil {
 			return err
 		}
-		// Public creation reserved a Pending Agent before spawning. Publish the
-		// exact witnessed child before recording its ready thread on that same
-		// ownership generation; neither step adopts an existing provider.
-		if err := intmetadata.DefaultMutator().RecordProcessChild(reg, activation); err != nil {
-			return err
+		_, err := endpoint.route(ctx)
+		if processhost.Unjudged(err) {
+			return notJudged(err)
 		}
-		return intmetadata.DefaultMutator().RecordProcessActivation(reg, activation, endpoint.evidence.ThreadID)
+		return err
 	})
-	if err != nil {
-		rollback()
-		return endpoint, err
-	}
 	// The reservation belongs to the create/resume caller. Route rollback
 	// closes only this owned endpoint and child; the caller must persist actual
 	// Wait before discarding its Registry reservation, or retain unknown refs.
-	if _, err = endpoint.route(ctx); err != nil {
+	if err != nil {
 		rollback()
 		return endpoint, err
 	}

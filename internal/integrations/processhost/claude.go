@@ -99,7 +99,8 @@ func (p *Handle) observedClaudeHookLocked(ctx context.Context, binding Binding, 
 		return err
 	}
 	if binding != p.launch.Binding || p.adapter != nil || pid <= 0 || pid != p.pid || session == "" || len(session) > MaxClaudeSessionID ||
-		(p.session != "" && p.session != session) || (p.hookSession != "" && p.hookSession != session) {
+		(p.session != "" && p.session != session) || (p.hookSession != "" && p.hookSession != session) ||
+		(p.committing != nil && p.committing.session != session) {
 		return ErrStale
 	}
 	if p.state != "starting" && p.state != "ready" {
@@ -923,12 +924,12 @@ func (p *Handle) consumeFrame(raw, payload []byte) error {
 		if p.turn == "" {
 			return errors.New("init without session or first input")
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), p.host.limits.Startup)
-		defer cancel()
-		if err := p.host.tx.Commit(ctx, p.launch.Binding, frame.Session); err != nil {
-			return fmt.Errorf("binding CAS: %w", err)
+		// This is the only reader, so output waits in the provider's pipe
+		// while the binding is tried again: nothing it asks is taken yet.
+		if bound, err := p.commitSessionLocked(p.completionContext, frame.Session, nil); !bound {
+			return err
 		}
-		p.session, p.state, p.turnOpen = frame.Session, "ready", true
+		p.state, p.turnOpen = "ready", true
 		p.emitLocked("ready", nil, nil)
 	case "control_request":
 		if p.session == "" || frame.RequestID == "" {
@@ -1038,7 +1039,7 @@ func (p *Handle) awaitInitialization() {
 	case <-timer.C:
 	}
 	p.mu.Lock()
-	expired := p.state == "starting" && p.session == ""
+	expired := p.state == "starting" && p.session == "" && p.committing == nil
 	p.mu.Unlock()
 	if expired {
 		p.protocolFailure(errors.New("provider initialization timeout"))

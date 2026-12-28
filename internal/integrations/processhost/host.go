@@ -41,7 +41,9 @@ func (b Binding) valid(host string) bool {
 
 // Transactions validate the current ownership chain and reserve an operation,
 // then compare-and-set its session binding. Implementations must honor context
-// and must not hold registry locks while waiting for a provider.
+// and must not hold registry locks while waiting for a provider. A Commit that
+// failed without a judgment returns ErrNotJudged and is called again with the
+// same arguments; every other error refuses the session and ends the provider.
 type Transactions struct {
 	Reserve func(context.Context, Binding) error
 	Commit  func(context.Context, Binding, string) error
@@ -144,6 +146,7 @@ type Handle struct {
 	session                string
 	firstInputWriting      bool // Claude first frame owns stdin while mu is released.
 	hookSession            string
+	committing             *sessionCommit // A session binding is being written.
 	connection             string
 	turn                   string
 	turnOrigin             string
@@ -711,6 +714,9 @@ func (p *Handle) stopWithIntent(ownerInitiated bool) {
 				p.ownerStopped = ownerInitiated && p.failure == ""
 			}
 			p.state = "stopping"
+		}
+		if p.committing != nil {
+			p.committing.cancel()
 		}
 		p.expireLocked()
 		p.stopAsyncQuestionTimerLocked()

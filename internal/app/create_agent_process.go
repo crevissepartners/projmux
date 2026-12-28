@@ -372,18 +372,20 @@ func (c *createCommand) processCreateTransactions(path string) processhost.Trans
 		}
 		return nil
 	}
+	writer := processBindWriter{store: store}
 	return processhost.Transactions{Reserve: current, Current: current, Commit: func(ctx context.Context, b processhost.Binding, session string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := updateProcessAgentSession(path, b, nil, false, true, nil, func(reg *coremetadata.Registry) error {
-			activation, _, ok := reg.CurrentProcessActivation(metadataProcessBinding(b))
-			if !ok {
-				return processhost.ErrStale
-			}
-			return intmetadata.DefaultMutator().RecordProcessActivation(reg, activation, session)
+		return writer.write(ctx, func(update processBindUpdate) error {
+			return updateProcessAgentSession(path, b, nil, false, true, update, func(reg *coremetadata.Registry) error {
+				activation, _, ok := reg.CurrentProcessActivation(metadataProcessBinding(b))
+				if !ok {
+					return processhost.ErrStale
+				}
+				return intmetadata.DefaultMutator().RecordProcessActivation(reg, activation, session)
+			})
 		})
-		return err
 	}}
 }
 
@@ -718,6 +720,11 @@ func (r *processAgentCreateResult) persistProcessWait(snapshot processhost.Snaps
 		pane, _ := reg.Pane(r.Binding.Pane)
 		if r.Provider == aiModeClaude && snapshot.Session == "" && agent.Status.SessionRef == nil && pane.Status.ProcessSession.History == nil {
 			pane.Status.ProcessSession.SessionID = ""
+		}
+		// A run can end while its session binding is still being tried again.
+		// The conversation exists all the same.
+		if snapshot.Session != "" {
+			_ = intmetadata.DefaultMutator().RecordProcessActivation(reg, activation, snapshot.Session)
 		}
 		if err := mutationruntime.WriteProcessRetirement(r.registryPath, activation, &receipt); err != nil {
 			return err

@@ -293,8 +293,8 @@ func (c *codexAdapter) goingToSleep() error {
 	return nil
 }
 func (c *codexAdapter) unlock() { <-c.control }
-func (c *codexAdapter) initialize(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, c.p.host.limits.Startup)
+func (c *codexAdapter) initialize(startup context.Context) error {
+	ctx, cancel := context.WithTimeout(startup, c.p.host.limits.Startup)
 	defer cancel()
 	if err := c.lock(ctx); err != nil {
 		return err
@@ -347,10 +347,21 @@ func (c *codexAdapter) initialize(ctx context.Context) error {
 	if p.state != "starting" {
 		return ErrClosed
 	}
-	if err = p.host.tx.Commit(ctx, p.launch.Binding, thread.ThreadID); err != nil {
-		return fmt.Errorf("binding CAS: %w", err)
+	// The handshake budget is Codex's, not the Registry's. A resumed goal can
+	// run a turn while the binding is tried again: its frames are then read into
+	// the ordinary bounded history instead of the short reply queue. Nobody can
+	// answer them, as control stays locked here.
+	bound, err := p.commitSessionLocked(startup, thread.ThreadID, func() error {
+		p.session, c.awaitingReply = thread.ThreadID, false
+		return c.drainReplyLocked()
+	})
+	if err != nil {
+		return err
 	}
-	p.session, p.state = thread.ThreadID, "ready"
+	if !bound {
+		return ErrClosed
+	}
+	p.state = "ready"
 	c.idle.sandbox, c.idle.approval = c.client.ThreadPermissions()
 	c.idle.touch()
 	p.emitLocked("ready", nil, nil)
@@ -788,7 +799,7 @@ func (c *codexAdapter) consume(n codexappserver.Notification) error {
 	p := c.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.state != "ready" && !(p.state == "starting" && c.awaitingReply) {
+	if p.state != "ready" && !(p.state == "starting" && (c.awaitingReply || p.committing != nil)) {
 		return nil
 	}
 	c.observeIdleLocked(n)

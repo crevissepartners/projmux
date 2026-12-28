@@ -1034,8 +1034,8 @@ the same way, with `approvals.sync.unreadable` and then
 
 Every other failure that proves nothing about the run is journaled as
 `agent.controls.sync`: a process or Registry check that could not be made, a
-Registry write, or a question or approval that could not be saved into a
-readable file. `code` is `controls.sync.lock-timeout` for a lock that stayed
+Registry write, the one that binds a new run's conversation included, or a
+question or approval that could not be saved into a readable file. `code` is `controls.sync.lock-timeout` for a lock that stayed
 busy, `controls.sync.io` for file IO, or `controls.sync.unverified` for anything
 else, and then `controls.sync.recovered`. What such a failure means for the
 Agent is in [Failed checks](process-host-operations.md#failed-checks). Older
