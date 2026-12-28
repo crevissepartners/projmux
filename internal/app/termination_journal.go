@@ -72,7 +72,8 @@ func terminationJournalForRegistryPath(registryPath string) (terminationJournal,
 	return terminationJournal{path: filepath.Join(stateDir, terminationJournalFile)}, nil
 }
 
-func (j terminationJournal) append(receipt coremetadata.TerminationEvidence) error {
+func (j terminationJournal) append(receipt coremetadata.TerminationEvidence) (err error) {
+	defer func() { err = localstate.MarkFileError(filepath.Dir(j.path), err) }()
 	if strings.TrimSpace(j.path) == "" {
 		return errors.New("termination journal has no path")
 	}

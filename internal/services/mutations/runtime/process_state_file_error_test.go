@@ -20,12 +20,14 @@ func TestDeferredFileFailuresCanHideTheStateDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := func(path string) error { _, err := ReadDeferredState(path, new(any)); return err }
+	_, digest := deferredSnapshotDigest(blocked)
 	for name, tc := range map[string]struct {
 		err  error
 		want string
 	}{
 		"claim write": {WriteDeferredClaim(missing, DeferredClaimRecord{}), "open deferred-claims/.claim-"},
 		"state write": {WriteDeferredState(blocked, 1), "mkdir blocked: not a directory"},
+		"snapshot":    {digest, "lstat blocked/a.json: not a directory"},
 		"state read":  {read(blocked), "lstat blocked/a.json: not a directory"},
 		"state sync":  {SyncDeferredDirectory(missing), "open deferred-claims: no such file or directory"},
 	} {

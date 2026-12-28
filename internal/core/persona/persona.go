@@ -431,7 +431,7 @@ func (s Store) WriteSnapshot(content []byte) (Snapshot, error) {
 		return Snapshot{Digest: digest, Path: path}, nil
 	}
 	if err := writeAtomic(path, content); err != nil {
-		return Snapshot{}, fmt.Errorf("write instructions snapshot: %w", err)
+		return Snapshot{}, state.MarkFileError(filepath.Dir(s.snapshotDir), fmt.Errorf("write instructions snapshot: %w", err))
 	}
 	return Snapshot{Digest: digest, Path: path}, nil
 }

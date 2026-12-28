@@ -114,7 +114,8 @@ func DeferredLaunchDigest(record *DeferredLaunchRecord) string {
 	return fmt.Sprintf("%x", digest)
 }
 
-func deferredSnapshotDigest(path string) (string, error) {
+func deferredSnapshotDigest(path string) (_ string, err error) {
+	defer func() { err = localstate.MarkFileError(filepath.Dir(filepath.Dir(path)), err) }()
 	info, err := os.Lstat(path)
 	if err != nil {
 		return "", err

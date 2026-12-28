@@ -236,7 +236,7 @@ func (r *agentRebinder) sharedResumePreparation() mutationruntime.AgentResumePre
 func localResumeError(err error) error {
 	var p *mutationruntime.ProfileResumeError
 	if errors.As(err, &p) {
-		return &profileResumeError{name: p.Name, reason: p.Reason, detail: p.Detail}
+		return &profileResumeError{name: p.Name, reason: p.Reason, detail: p.Detail, cause: p.Cause}
 	}
 	var r *mutationruntime.RelaunchProfileError
 	if errors.As(err, &r) {

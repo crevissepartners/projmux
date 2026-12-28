@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/core/persona"
+	"github.com/crevissepartners/projmux/internal/core/profile"
+	"github.com/crevissepartners/projmux/internal/core/projectlinks"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
@@ -199,5 +204,88 @@ func TestDetachedReplyHidesOtherStateFilePaths(t *testing.T) {
 		if text := detachedReplyText(err); strings.Contains(text, state) || !strings.Contains(text, want) {
 			t.Errorf("reply = %q, want %q", text, want)
 		}
+	}
+}
+
+// The snapshots a launch reads are state files too. A resume quotes the failure
+// of its profile settings inside a refusal of its own.
+func TestDetachedReplyHidesSnapshotPaths(t *testing.T) {
+	state := t.TempDir()
+	paths := config.Paths{ConfigDir: t.TempDir(), StateDir: state}
+	for _, name := range []string{persona.DirName, profile.SettingsDirName, projectlinks.DirName} {
+		if err := os.WriteFile(filepath.Join(state, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, instructions := persona.NewDefaultStore(paths).WriteSnapshot([]byte("text"))
+	rules := projectlinks.NewDefaultSnapshotStore(paths)
+	_, rulesWrite := rules.WriteSnapshot([]byte("text"))
+	_, _, rulesRead := projectlinks.NewSnapshotStore(filepath.Join(state, "absent")).ReadRecordedSnapshot(projectlinks.Digest([]byte("text")))
+	_, settings := profile.WriteSettingsSnapshot(state, profile.Permissions{Allow: []string{"Read"}})
+	resumed := localResumeError(&mutationruntime.ProfileResumeError{Name: "sample", Reason: profile.ReasonValueInvalid, Detail: settings.Error(), Cause: settings})
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"instructions":    {instructions, "write instructions snapshot: mkdir " + persona.DirName + ": not a directory"},
+		"rules write":     {rulesWrite, "write project link rules snapshot: mkdir " + projectlinks.DirName + ": not a directory"},
+		"rules read":      {rulesRead, "no project link rules snapshot at " + projectlinks.DirName + "/"},
+		"settings":        {settings, "write profile settings snapshot: mkdir " + profile.SettingsDirName + ": not a directory"},
+		"resume settings": {resumed, `profile "sample" cannot be applied again (` + profile.ReasonValueInvalid + "): write profile settings snapshot: mkdir " + profile.SettingsDirName + ": not a directory"},
+	} {
+		if tc.err == nil || !strings.Contains(tc.err.Error(), state) {
+			t.Fatalf("%s: failure = %v", name, tc.err)
+		}
+		if text := detachedReplyText(tc.err); strings.Contains(text, state) || !strings.Contains(text, tc.want) {
+			t.Errorf("%s: reply = %q, want %q", name, text, tc.want)
+		}
+	}
+}
+
+// A provider that ends before its first answer is cleaned up, and the reply
+// joins what the cleanup could not record.
+func TestDetachedProcessCleanupReplyHidesStatePathsCLI(t *testing.T) {
+	for kind, want := range map[string]string{"journal": "open " + terminationJournalFile + ": is a directory", "retirement": "open process-retirements/agent-"} {
+		t.Run(kind, func(t *testing.T) {
+			f := deferredResumeCLIFixture(t, aiModeClaude)
+			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+			defer cancel()
+			first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", "claude", "--profile", "none", "--", "initial"))
+			awaitDetachedInitialConversation(t, ctx, f, first.ref)
+			first.shutdown(t)
+			registry, err := f.store.LoadReadOnly()
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent, _ := registry.Agent(strings.TrimPrefix(first.ref, "uid:"))
+			pane, _ := registry.Pane(agent.Status.PaneRef)
+			caller, _, err := localipc.Process(os.Getpid())
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := filepath.Dir(filepath.Dir(f.store.Path()))
+			script := fmt.Sprintf(`import json, os, sys
+binding = json.loads(os.environ["PMX_INTERNAL_CLAUDE_PROCESS_BINDING"])
+if %q == "journal":
+    path = os.path.join(%q, %q)
+    if os.path.exists(path):
+        os.rename(path, path + ".kept")
+    os.mkdir(path)
+else:
+    path = os.path.join(%q, "process-retirements", binding["Agent"] + "-" + binding["Generation"] + ".json")
+    os.symlink(path, path)
+sys.exit(17)
+`, kind, state, terminationJournalFile, state)
+			if err := os.WriteFile(filepath.Join(f.root, "provider.py"), []byte(script), 0600); err != nil {
+				t.Fatal(err)
+			}
+			wire := processDetachedResumeRequest{Agent: agent.Metadata.UID, Previous: pane.Status.ProcessSession.Binding, Prompt: processResumeFirstFrame{Kind: "user", Text: "again"}}
+			var output bytes.Buffer
+			reply, err := mutationruntime.ProcessDetachedLauncher{Executable: f.binary, PayloadDir: f.root}.Launch(ctx, processDetachedRequest{Resume: &wire, Caller: caller, RegistryPath: f.store.Path()}, &output, &output)
+			t.Logf("reply = %q (%s)", reply.Error, reply.ErrorCode)
+			if err == nil || strings.Contains(reply.Error, state) || !strings.Contains(reply.Error, want) {
+				t.Fatalf("err = %v, want %q", err, want)
+			}
+		})
 	}
 }
