@@ -539,7 +539,9 @@ A provider that waits for one stays in its turn. Until the failure ends:
   and `agent stop` among them.
 - `projmux diagnostics log --component agent` shows why the owner retries; see
   [saved question and approval retries](operational-diagnostics.md#saved-question-and-approval-retries).
-- In every other case `agent stop` works as usual.
+- While the provider's process cannot be inspected, the host may refuse an
+  explicit `agent stop` too, because it cannot confirm what it would stop.
+- When only the question or approval file fails, `agent stop` works as usual.
 
 When the saved record of a pending question or approval is gone, an answer it
 held is gone too and is never assumed. The owner saves the request again as
