@@ -57,14 +57,15 @@ func Keys(binding processhost.Binding) [2]string {
 	return [2]string{binding.Pane, "run:" + hex.EncodeToString(sum[:16])}
 }
 
-// Find returns the record of exactly this run.
-func Find(records map[string]Record, binding processhost.Binding) (Record, bool) {
+// Find returns the record of exactly this run and its key.
+func Find[R any](records map[string]R, binding processhost.Binding, of func(R) processhost.Binding) (string, R, bool) {
 	for _, key := range Keys(binding) {
-		if r, ok := records[key]; ok && r.Binding == binding {
-			return r, true
+		if r, ok := records[key]; ok && of(r) == binding {
+			return key, r, true
 		}
 	}
-	return Record{}, false
+	var none R
+	return "", none, false
 }
 
 // ReadStore reads the store file without creating, locking or repairing it. A

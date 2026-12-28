@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"github.com/crevissepartners/projmux/internal/services/processattention"
 	"github.com/crevissepartners/projmux/internal/services/resources"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
@@ -57,7 +58,7 @@ func (c *Client) ReadProcessAttention(ctx context.Context, _ core.ProcessAttenti
 	}
 	declared := processattention.Declarations(reg)
 	for _, binding := range declared.Bindings {
-		r, ok := processattention.Find(records, binding)
+		_, r, ok := processattention.Find(records, binding, func(r processattention.Record) processhost.Binding { return r.Binding })
 		if !ok || binding.Generation == "" || r.Provider != declared.Providers[binding.Pane] || r.Terminal {
 			continue
 		}

@@ -58,12 +58,7 @@ func (s *processAttentionStore) read() (map[string]processAttentionRecord, error
 
 // findProcessAttention returns the record of exactly this run and its key.
 func findProcessAttention(records map[string]processAttentionRecord, binding processhost.Binding) (string, processAttentionRecord, bool) {
-	for _, key := range processattention.Keys(binding) {
-		if r, ok := records[key]; ok && r.Binding == binding {
-			return key, r, true
-		}
-	}
-	return "", processAttentionRecord{}, false
+	return processattention.Find(records, binding, func(r processAttentionRecord) processhost.Binding { return r.Binding })
 }
 
 // placeProcessAttention adds the record of a run that has none and returns its

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -149,17 +150,25 @@ func TestProcessAttentionSharesTheFileWithAnEarlierBuild(t *testing.T) {
 		t.Fatalf("badge of the earlier build lost: %+v", r)
 	}
 
-	// The displaced record went with that write. Its owner, if one still holds
-	// the run, writes it again and leaves the current one alone.
+	// The displaced record went with that write. Its owner lost the Registry to
+	// the current run, so it cannot write itself back in front of that one.
 	oldHost := newProcessAttentionRingHost(older)
 	oldHost.snap.Provider = "codex"
 	oldHost.ask("older-request")
-	if err := (&processAttentionProjection{store: store, queue: queue}).sync(oldHost, older); err != nil {
-		t.Fatal(err)
+	superseded := processAttentionSupersededHost{oldHost}
+	if err := (&processAttentionProjection{store: store, queue: queue}).sync(superseded, older); !errors.Is(err, processhost.ErrStale) {
+		t.Fatal("superseded run restored its record:", err)
 	}
-	for _, run := range []processhost.Binding{older, current} {
-		if r, ok := processAttentionOfRun(t, store, run); !ok || r.badge() != aibadge.InputRequired {
-			t.Fatalf("run %s has no badge: %+v", run.Generation, r)
-		}
+	earlierBuildUpdate(t, store.path, reg, func(map[string]processattention.Record) {})
+	if r := attentionRecord(t, store, current.Pane); r.Binding != current || r.badge() != aibadge.InputRequired {
+		t.Fatalf("current badge lost: %+v", r)
 	}
+}
+
+// processAttentionSupersededHost is refused by the Registry, as a real host is
+// once it names another generation.
+type processAttentionSupersededHost struct{ *processAttentionRingHost }
+
+func (processAttentionSupersededHost) ValidateAuthority(context.Context, processhost.Authority) error {
+	return processhost.ErrStale
 }

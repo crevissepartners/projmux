@@ -225,7 +225,9 @@ func checkResumeAttention(registryPath string, recorded coremetadata.ProcessSess
 	ended := []processhost.Binding{current}
 	var others []processAttentionRecord
 	for key, r := range records {
-		if r.Binding != current && (key == current.Pane || r.Binding.Pane == current.Pane) {
+		// A resume of Codex takes its own run's record whatever provider it names.
+		own := r.Binding == current && (r.Provider == recorded.Provider || recorded.Provider == aiModeCodex)
+		if !own && (key == current.Pane || r.Binding.Pane == current.Pane) {
 			others = append(others, r)
 		}
 	}
@@ -242,7 +244,7 @@ func checkResumeAttention(registryPath string, recorded coremetadata.ProcessSess
 	}
 	var conflict error
 	for _, r := range others {
-		if slices.Contains(known, r.Binding) || endedAttentionRun(r, recorded, receipts) {
+		if endedAttentionRun(r, recorded, known, receipts) {
 			ended = append(ended, r.Binding)
 		} else {
 			conflict = &codexResumeAttentionConflict{recorded: current, attention: r.Binding}
@@ -251,13 +253,23 @@ func checkResumeAttention(registryPath string, recorded coremetadata.ProcessSess
 	return ended, conflict
 }
 
-func endedAttentionRun(r processAttentionRecord, recorded coremetadata.ProcessSessionRecord, receipts []coremetadata.TerminationEvidence) bool {
+// A Wait names no host, so a run that shares the generation or operation of one
+// known in full must be that run.
+func endedAttentionRun(r processAttentionRecord, recorded coremetadata.ProcessSessionRecord, known []processhost.Binding, receipts []coremetadata.TerminationEvidence) bool {
 	run, last := metadataProcessBinding(r.Binding), recorded.Binding
 	if r.Provider != recorded.Provider || run.ProjectUID != last.ProjectUID || run.WindowUID != last.WindowUID || run.AgentUID != last.AgentUID || run.PaneUID != last.PaneUID || run.Generation == last.Generation || run.OperationID == last.OperationID || run.HostInstanceID == "" {
 		return false
 	}
-	if recorded.History != nil && recorded.History.Binding == run {
-		return true
+	if recorded.History != nil {
+		known = append(slices.Clone(known), processSchemaBinding(recorded.History.Binding))
+	}
+	for _, b := range known {
+		if b == r.Binding {
+			return true
+		}
+		if b.Generation == r.Binding.Generation || b.Operation == r.Binding.Operation {
+			return false
+		}
 	}
 	return slices.ContainsFunc(receipts, func(receipt coremetadata.TerminationEvidence) bool {
 		return coremetadata.MatchesProcessWait(run, &receipt)

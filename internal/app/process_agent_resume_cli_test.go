@@ -239,8 +239,12 @@ func TestCodexResumeAttentionConflictRefusesBeforeProviderActualCLI(t *testing.T
 				}
 				preserved[path] = raw
 			}
-			for range 2 {
-				out, err := exec.CommandContext(ctx, f.binary, "agent", "resume", first.ref, "--model", "different-model", "--", "must not send this turn").CombinedOutput()
+			for _, args := range [][]string{
+				{"resume", first.ref, "--model", "different-model", "--", "must not send this turn"},
+				{"resume", first.ref, "--model", "different-model", "--", "must not send this turn"},
+				{"relaunch", first.ref, "--model", "different-model", "--effort", "high", "--yes"},
+			} {
+				out, err := exec.CommandContext(ctx, f.binary, append([]string{"agent"}, args...)...).CombinedOutput()
 				var exit *exec.ExitError
 				if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 					t.Fatalf("conflict exit: %v %s", err, out)

@@ -46,7 +46,6 @@ type processAgentResumeResult struct {
 	Previous                processResumePrevious
 	owner                   processAgentCreateResult
 	previousRecord          *coremetadata.ProcessSessionRecord
-	attentionChecked        bool
 	previousActivation      *coremetadata.ProcessActivation
 	previousAnnotations     map[string]string
 	reservedSettings        *agentSettingsLaunch
@@ -201,7 +200,6 @@ func (c *agentCommand) resumeProcessAgent(ctx context.Context, request processAg
 		result.owner.Notices = append(result.owner.Notices, notice)
 	}
 	result.owner.endedAttention = endedAttention
-	result.attentionChecked = candidate.Record.Provider == aiModeCodex
 	var managedOwner managedCodexBaseOwner
 	if settingsPlan.managedBase != nil {
 		if managedOwner, err = captureManagedCodexBaseOwner(path, b); err != nil {
@@ -326,15 +324,10 @@ func (c *agentCommand) processResumeResult(candidate processResumeCandidate, bin
 
 func (r *processAgentResumeResult) startProcessResume(ctx context.Context, creator *createCommand, plan processhost.Command, config processhost.CodexConfig, frame processResumeFirstFrame) error {
 	ctx, r.owner.stopRecorder = newProcessOwnerStop(ctx, r.owner.registryPath, r.Binding)
-	// Relaunch also uses this start path and checks here, before child birth.
-	// Only Codex refuses: Claude starts beside a run nobody can prove ended.
-	if !r.attentionChecked {
-		var err error
-		r.owner.endedAttention, err = checkResumeAttention(r.owner.registryPath, *r.previousRecord)
-		if err != nil && r.owner.Provider == aiModeCodex {
-			return err
-		}
-		r.attentionChecked = true
+	// Codex was checked before its reservation. Claude starts beside a run nobody
+	// can prove ended, so it only learns which records it may drop.
+	if r.owner.Provider == aiModeClaude {
+		r.owner.endedAttention, _ = checkResumeAttention(r.owner.registryPath, *r.previousRecord)
 	}
 	executable, err := creator.processCreateExecutable()
 	if err != nil {
