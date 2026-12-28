@@ -68,16 +68,19 @@ func runClaudeEndpointWorkerFixture() error {
 	return serveClaudeRelay(os.Stdin, claudeRelayStopWriter{os.Stdout, stop}, os.Getppid(), nil, os.Exit)
 }
 
-// claudeRelayStopWriter ends the process right after it sent one frame.
+// claudeRelayStopWriter ends the process right after it sent one frame. It
+// removes the file before: once the frame is out, the test may already look for
+// the file, or write it for the next worker.
 type claudeRelayStopWriter struct {
 	out  io.Writer
 	stop string
 }
 
 func (w claudeRelayStopWriter) Write(line []byte) (int, error) {
-	n, err := w.out.Write(line)
 	at, readErr := os.ReadFile(w.stop)
-	if readErr == nil && string(at) == claudeRelayFrameName(line) && os.Remove(w.stop) == nil {
+	ends := readErr == nil && string(at) == claudeRelayFrameName(line) && os.Remove(w.stop) == nil
+	n, err := w.out.Write(line)
+	if ends {
 		os.Exit(9)
 	}
 	return n, err
@@ -257,8 +260,13 @@ func TestClaudeIdleProgramOutlivesItsWorker(t *testing.T) {
 		unknown bool
 		written int
 		retry   bool
+		// next says that the next worker may deliver the message at once.
+		next bool
 	}{
-		{frame: "ready", retry: true},
+		// The program refuses a request which it gave to this worker. When it
+		// reads the frame and the worker's end together, it gave nothing, and
+		// the next worker gets the request.
+		{frame: "ready", retry: true, next: true},
 		// Its reservation is ended as unwritten, so the message may come again.
 		{frame: "host reserve-before-handoff", retry: true},
 		{frame: "mark", unknown: true},
@@ -271,15 +279,17 @@ func TestClaudeIdleProgramOutlivesItsWorker(t *testing.T) {
 			t.Fatal(err)
 		}
 		response, err := f.call(request)
+		delivered := err == nil && response.Delivery.State == agentdelivery.StateDelivered
 		switch {
 		case test.unknown:
 			if !claudeCoordinationCallPossiblyDispatched(err) {
 				t.Errorf("%s: %+v, %v; want an unknown outcome", test.frame, response, err)
 			}
 		case test.written == 1:
-			if err != nil || response.Delivery.State != agentdelivery.StateDelivered {
+			if !delivered {
 				t.Errorf("%s: %+v, %v; want delivered", test.frame, response, err)
 			}
+		case test.next && delivered:
 		default:
 			if err != nil || response.Kind != "refused" || !response.Unjudged {
 				t.Errorf("%s: %+v, %v; want refused and unjudged", test.frame, response, err)
@@ -288,8 +298,11 @@ func TestClaudeIdleProgramOutlivesItsWorker(t *testing.T) {
 		if _, err := os.Lstat(stop); err == nil {
 			t.Fatalf("%s: no worker ended there", test.frame)
 		}
-		if test.written == 1 {
+		if test.written == 1 || delivered {
 			f.settle(t)
+			if got := f.written(ref); got != 1 {
+				t.Errorf("%s: written %d times before it came again, want 1", test.frame, got)
+			}
 		}
 		again, err := f.call(request)
 		if err != nil {
