@@ -78,7 +78,7 @@ These rules are public CLI contract for process-hosted Agents.
 
 - `create agent --host process` publicly creates a foreground-owned Claude or Codex Agent by default; stdin EOF and signals retain their existing provider Wait exit contract.
 - `create agent --host process --detach` (including `--create-window`) opts into an independent owner and returns exit 0 only after startup and an exact identity/binding handshake.
-- A detached create or resume has 30 seconds to start. One that is still waiting for the Registry lock after 25 seconds, and has waited for at least one second, ends then with `process-detached-registry-lock-wait`, which names the lock and, when it can be observed, the process that holds it. Any other slow startup ends at the 30-second deadline.
+- A detached create or resume has 30 seconds to start. One that is still waiting for the Registry lock after 25 seconds, and has waited for at least one second, fails then with `process-detached-registry-lock-wait`, which names the lock and, when it can be observed, the process that holds it; the command returns after its owner has cleaned up, as after any failed start. Any other slow startup ends at the 30-second deadline.
 - Its provider remains controllable after caller exit; later provider exit is observed through termination records.
 - `agent stop <exact-ref>` supports process Agents only, waits for actual provider Wait and owner retirement, and preserves Agent, Pane, and conversation.
 - `agent resume --detach` preserves Agent, Pane, and conversation with a fresh independent owner generation; Claude requires a prompt and Codex can reattach promptlessly.
