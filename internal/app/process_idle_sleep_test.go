@@ -382,8 +382,74 @@ func (s unreadableMessageStore) LockTargetDispatch(uid string, wait time.Duratio
 	}).LockTargetDispatch(uid, wait)
 }
 
-func (s unreadableMessageStore) Unsettled(uid string, now time.Time) (int, error) {
+func (s unreadableMessageStore) KeepsAwake(uid, pane, generation string, now time.Time) (int, error) {
 	return s.agentMessageStore.(interface {
-		Unsettled(string, time.Time) (int, error)
-	}).Unsettled(uid, now)
+		KeepsAwake(uid, pane, generation string, now time.Time) (int, error)
+	}).KeepsAwake(uid, pane, generation, now)
+}
+
+// A message this generation sent keeps its provider until the message ends,
+// however it ends. One that an earlier generation sent does not: staying awake
+// would not deliver it.
+func TestProcessIdleWatchCountsWhatTheAgentSentUntilItEnds(t *testing.T) {
+	f := newIdleSleepFixture(t)
+	f.set(5 * time.Minute)
+	clock := f.now.UTC()
+	f.sleeper.agents.messageNow = func() time.Time { return clock }
+	store := f.store.(*messagestore.Store)
+	source := coremessage.Route{AgentUID: f.binding.Agent, PaneUID: f.binding.Pane, ActivationGeneration: f.binding.Generation, Provider: "claude", Incarnation: "sender"}
+	target := coremessage.Route{AgentUID: "target-agent", PaneUID: "target-pane", ActivationGeneration: "target-generation", Provider: "codex", Incarnation: "target"}
+	send := func(ref string, from coremessage.Route) coremessage.Envelope {
+		t.Helper()
+		envelope := coremessage.Envelope{Version: coremessage.Version, MessageRef: ref, ConversationRef: ref, Source: from, Target: target, Authority: coremessage.PeerAuthority(), Payload: ref, AcceptedAt: clock, Deadline: clock.Add(time.Hour)}
+		if _, _, err := store.PutAccepted(envelope, "codex-inbox"); err != nil {
+			t.Fatal(err)
+		}
+		return envelope
+	}
+	apply := func(envelope coremessage.Envelope, kind coremessage.EventKind) {
+		t.Helper()
+		if _, changed, err := store.Apply(envelope.MessageRef, coremessage.Event{Kind: kind, MessageRef: envelope.MessageRef, ConversationRef: envelope.ConversationRef, Target: target, Reason: "test", ObservedAt: clock}); err != nil || !changed {
+			t.Fatal(changed, err)
+		}
+	}
+	earlier := source
+	earlier.ActivationGeneration = "earlier-generation"
+	send("from an earlier generation", earlier)
+
+	w := f.sleeper.watch(context.Background(), f.handle, f.binding)
+	<-f.waiting
+	counted := func(why string, want int) {
+		t.Helper()
+		f.handle.stop <- false
+		f.tick()
+		if call := <-f.handle.calls; call.held != want {
+			t.Fatalf("%s: counted %d messages, want %d", why, call.held, want)
+		}
+	}
+	counted("nothing sent", 0)
+	for _, end := range []coremessage.EventKind{coremessage.EventDeliver, coremessage.EventRefuse, coremessage.EventStale, coremessage.EventFail, coremessage.EventExpire} {
+		envelope := send("ends by "+string(end), source)
+		counted("accepted", 1)
+		apply(envelope, coremessage.EventHold)
+		counted("held", 1)
+		apply(envelope, end)
+		counted("ended by "+string(end), 0)
+	}
+
+	// A message that nothing ever ends stops counting at its deadline, and the
+	// provider is stopped then.
+	apply(send("never delivered", source), coremessage.EventHold)
+	clock = clock.Add(time.Hour - time.Second)
+	counted("before the deadline", 1)
+	clock = clock.Add(time.Second)
+	f.handle.stop <- true
+	f.round <- f.now
+	if call := <-f.handle.calls; call.held != 0 {
+		t.Fatalf("counted %d messages at the deadline", call.held)
+	}
+	if !w.join() {
+		t.Fatal("did not sleep after the deadline of what it sent")
+	}
+	w.release()
 }

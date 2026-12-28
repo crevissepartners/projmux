@@ -203,3 +203,35 @@ func TestUnsettledCountsLiveUndelivered(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestKeepsAwakeCountsBothEndsOfTheRunningGeneration(t *testing.T) {
+	s := NewStore(t.TempDir())
+	now := time.Now().UTC()
+	e := storeEnvelope(0)
+	e.AcceptedAt, e.Deadline = now, now.Add(time.Minute)
+	if _, _, err := s.PutAccepted(e, "codex-inbox"); err != nil {
+		t.Fatal(err)
+	}
+	from, to := e.Source, e.Target
+	for _, tc := range []struct {
+		why                   string
+		uid, pane, generation string
+		at                    time.Time
+		want                  int
+	}{
+		{"sender", from.AgentUID, from.PaneUID, from.ActivationGeneration, now, 1},
+		{"sender after the deadline", from.AgentUID, from.PaneUID, from.ActivationGeneration, e.Deadline, 0},
+		{"later generation of the sender", from.AgentUID, from.PaneUID, "later", now, 0},
+		{"another pane of the sender", from.AgentUID, "another", from.ActivationGeneration, now, 0},
+		{"target in any generation", to.AgentUID, to.PaneUID, "later", now, 1},
+		{"another Agent", "other", from.PaneUID, from.ActivationGeneration, now, 0},
+	} {
+		if got, err := s.KeepsAwake(tc.uid, tc.pane, tc.generation, tc.at); err != nil || got != tc.want {
+			t.Errorf("%s: %d %v, want %d", tc.why, got, err, tc.want)
+		}
+	}
+	// What is sent does not count as something to take.
+	if got, err := s.Unsettled(from.AgentUID, now); err != nil || got != 0 {
+		t.Fatal(got, err)
+	}
+}

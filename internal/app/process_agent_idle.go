@@ -19,10 +19,11 @@ import (
 const processIdleReadLimit = 3 * time.Second
 
 // idleReport is the owner's judgment of its own provider. The host does not
-// see the message store, so the owner counts the messages still on their way.
+// see the message store, so the owner counts the messages still on their way, to
+// the Agent and from it.
 func (s *claudeProcessService) idleReport(binding processhost.Binding) *processhost.IdleReport {
 	held := -1
-	if count, err := messagestore.NewBoundedWaitStore(filepath.Dir(filepath.Dir(s.registryPath))).Unsettled(binding.Agent, time.Now()); err == nil {
+	if count, err := messagestore.NewBoundedWaitStore(filepath.Dir(filepath.Dir(s.registryPath))).KeepsAwake(binding.Agent, binding.Pane, binding.Generation, time.Now()); err == nil {
 		held = count
 	}
 	report, err := s.handle.IdleReport(binding, held)
