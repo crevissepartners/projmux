@@ -4,6 +4,7 @@ import (
 	"fmt"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
+	"github.com/crevissepartners/projmux/internal/core/terminaltext"
 	"path/filepath"
 	"strings"
 )
@@ -25,7 +26,7 @@ func ResolveProjectRef(load func() (coremetadata.Registry, error), spelling, ref
 		project, ok := registry.ProjectByRoot(filepath.Clean(ref))
 		if !ok {
 			return coremetadata.Project{}, usageError(fmt.Sprintf(
-				"%s: no Project claims root %q; register it with `projmux create project --root %s`", spelling, ref, ref))
+				"%s: no Project claims root %q; register it with `projmux create project --root %s`", spelling, ref, terminaltext.CommandWord(ref)))
 		}
 		return *project, nil
 	}

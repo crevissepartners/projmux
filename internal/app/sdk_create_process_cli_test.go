@@ -734,8 +734,20 @@ func (h sdkUnprovenCreateHandle) Turn(context.Context, processhost.Authority, st
 	return nil
 }
 
+// An ended handle has an actual Wait of a provider that was never recorded.
+type sdkEndedCreateHandle struct{ sdkUnprovenCreateHandle }
+
+func (h sdkEndedCreateHandle) Wait(context.Context, processhost.Binding) (processhost.Snapshot, error) {
+	return processhost.Snapshot{Binding: h.binding, State: "exited", Exit: &processhost.Exit{Code: 0}}, nil
+}
+
 func sdkCreateUnstartedRollbackGuards(t *testing.T) {
-	for _, mode := range []string{"reservation", "protected", "generation", "agent-pane", "pane-owner", "window-owner", "provider", "runtime", "duplicate-pane", "duplicate-agent", "phase", "activation", "agent-activation", "conversation", "termination", "process-session", "unknown-handle", "commit-error"} {
+	t.Run("unstarted", func(t *testing.T) { sdkCreateRollbackGuards(t, false) })
+	t.Run("ended", func(t *testing.T) { sdkCreateRollbackGuards(t, true) })
+}
+
+func sdkCreateRollbackGuards(t *testing.T, ended bool) {
+	for _, mode := range []string{"reservation", "initial-task", "initial-task-acknowledged", "supervisor-not-started", "protected", "generation", "agent-pane", "pane-owner", "window-owner", "provider", "runtime", "duplicate-pane", "duplicate-agent", "phase", "activation", "agent-activation", "conversation", "termination", "process-session", "unknown-handle", "commit-error"} {
 		t.Run(mode, func(t *testing.T) {
 			fixture := newFakeResourceStore(t)
 			store := fixture.store()
@@ -756,7 +768,30 @@ func sdkCreateUnstartedRollbackGuards(t *testing.T) {
 			a, _ := fixture.registry.Agent(binding.Agent)
 			p, _ := fixture.registry.Pane(binding.Pane)
 			result := processAgentCreateResult{Binding: binding, registryPath: intmetadata.PathFor(filepath.Dir(deletions))}
+			if ended {
+				result.Handle = sdkEndedCreateHandle{sdkUnprovenCreateHandle{binding}}
+			}
 			switch mode {
+			case "initial-task":
+				a.Status.Activation.State = coremetadata.ActivationPending
+				result.reservedActivation = a.Status.Activation
+			case "initial-task-acknowledged":
+				a.Status.Activation.State = coremetadata.ActivationAcknowledged
+				result.reservedActivation.State = coremetadata.ActivationPending
+			case "supervisor-not-started":
+				allow := func(context.Context, processhost.Binding) error { return nil }
+				command := processhost.Command{Path: "/projmux-fixture/never-run", Env: []string{}}
+				host, err := processhost.NewHost(binding.Host, command, processhost.Transactions{Reserve: allow, Current: allow, Commit: func(context.Context, processhost.Binding, string) error { return nil }}, processhost.DefaultLimits())
+				if err != nil {
+					t.Fatal(err)
+				}
+				cancelled, cancel := context.WithCancel(context.Background())
+				cancel()
+				handle, err := host.Start(cancelled, processhost.Launch{Binding: binding, Command: command})
+				if handle == nil || !errors.Is(err, context.Canceled) {
+					t.Fatalf("start = %v, %v", handle, err)
+				}
+				result.Handle = handle
 			case "protected":
 				a.Metadata.Labels = map[string]string{coremetadata.LabelProtected: "true"}
 			case "generation":
@@ -806,7 +841,7 @@ func sdkCreateUnstartedRollbackGuards(t *testing.T) {
 			before := fixture.registry.Clone()
 			err = (&createCommand{store: store}).rollbackProcessAgent(&result)
 			_, remains := fixture.registry.Agent(binding.Agent)
-			if mode == "reservation" {
+			if mode == "reservation" || mode == "initial-task" || mode == "supervisor-not-started" {
 				if err != nil || remains || len(readDeletionRecords(t, deletions)) != 1 {
 					t.Fatalf("unstarted reservation rollback: %v remains=%t", err, remains)
 				}
@@ -821,7 +856,7 @@ func sdkCreateUnstartedRollbackGuards(t *testing.T) {
 			} else if err == nil || !remains || !reflect.DeepEqual(before, fixture.registry) || len(readDeletionRecords(t, deletions)) != 0 {
 				t.Fatalf("%s lost exact reservation on refusal: %v remains=%t", mode, err, remains)
 			}
-			if result.waitRecorded || result.waitReceipt != nil {
+			if _, actual := result.Handle.(sdkEndedCreateHandle); result.waitRecorded || (result.waitReceipt != nil) != actual {
 				t.Fatal("child-free/unknown reservation fabricated provider Wait")
 			}
 		})

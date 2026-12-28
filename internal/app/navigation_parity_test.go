@@ -405,6 +405,23 @@ func TestAttachProjectIsTheOnlyOutsideTmuxMaterializingEntry(t *testing.T) {
 		}
 	})
 
+	t.Run("inside a tmux client it quotes the reference it hands to focus", func(t *testing.T) {
+		t.Parallel()
+		cmd := &attachCommand{
+			lookupEnv: func(name string) string {
+				if name == "TMUX" {
+					return "/tmp/tmux-1000/projmux,123,0"
+				}
+				return ""
+			},
+			switcher: &recordingRawArgv{},
+		}
+		_, _, err := runRoute(t, cmd, "project", "/srv/my work")
+		if err == nil || !strings.Contains(err.Error(), "`projmux focus project '/srv/my work'`") {
+			t.Fatalf("refusal does not quote the reference: %v", err)
+		}
+	})
+
 	t.Run("usage failures never reach the open path", func(t *testing.T) {
 		t.Parallel()
 		for _, args := range [][]string{

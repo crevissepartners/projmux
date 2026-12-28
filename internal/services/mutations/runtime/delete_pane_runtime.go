@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/crevissepartners/projmux/internal/core/terminaltext"
 	"github.com/crevissepartners/projmux/internal/services/mutations"
 
 	"path/filepath"
@@ -622,9 +623,9 @@ func DeleteSocketFlagSpelling(target TmuxTransport) string {
 	case !target.Present():
 		return ""
 	case target.Kind == TmuxSocketName:
-		return " --socket " + personaCommandWord(target.Value)
+		return " --socket " + terminaltext.CommandWord(target.Value)
 	case target.Kind == TmuxSocketPath:
-		return " --socket-path " + personaCommandWord(target.Value)
+		return " --socket-path " + terminaltext.CommandWord(target.Value)
 	default:
 		return ""
 	}

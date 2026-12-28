@@ -65,6 +65,10 @@ type ProcessDetachedLauncher struct {
 	PayloadDir string
 	Verify     func(ProcessDetachedReply, coremetadata.ProcessIdentity) error
 	Cleanup    func(coremetadata.ProcessIdentity, ProcessDetachedReply) error
+	// CleanupCreate replaces Cleanup for a create, whose caller cannot know what
+	// was reserved until the owner says so. It also gets what the owner still
+	// sends after the startup failed, and returns the generation it found.
+	CleanupCreate func(coremetadata.ProcessIdentity, ProcessDetachedReply, <-chan ProcessDetachedReply) (processhost.Binding, error)
 	// Admit is used only by explicit SDK relaunch: a read-only plan precedes Stop.
 	Admit                  func(ProcessDetachedReply) error
 	CompleteAfterAdmission bool
@@ -147,8 +151,34 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 	// Once an exact owner is known, every failed startup asks only that kernel
 	// identity to stop. A failed/closed handshake also makes the owner roll back.
 	failed := true
+	endRequest := func() {}
+	if l.CleanupCreate != nil && interrupt() {
+		// Cancellation ends this caller's side only: the owner reads EOF and
+		// rolls back, and what it then sends can still be read.
+		ended := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			defer close(ended)
+			closeDetachedRequest(conn)
+			_ = conn.SetReadDeadline(time.Unix(1, 0))
+		})
+		defer stop()
+		endRequest = func() {
+			if !stop() {
+				<-ended
+			}
+			closeDetachedRequest(conn)
+		}
+	}
 	defer func() {
-		if failed {
+		if failed && l.CleanupCreate != nil {
+			endRequest()
+			SignalDetachedProcessOwner(identity.Owner)
+			binding, cleanupErr := l.CleanupCreate(identity.Owner, ready, laterDetachedReplies(conn, decoder, identity.Owner))
+			if ready.Binding == (processhost.Binding{}) {
+				ready.Binding = binding
+			}
+			returnErr = errors.Join(returnErr, cleanupErr)
+		} else if failed {
 			_ = conn.Close()
 			SignalDetachedProcessOwner(identity.Owner)
 			if l.Cleanup != nil {
@@ -252,6 +282,39 @@ func (l ProcessDetachedLauncher) Launch(ctx context.Context, request any, stdout
 	}
 	failed = false
 	return ready, nil
+}
+
+func closeDetachedRequest(conn net.Conn) {
+	if half, ok := conn.(interface{ CloseWrite() error }); ok {
+		_ = half.CloseWrite()
+	}
+}
+
+// laterDetachedReplies delivers the last failure that the owner sends from now
+// until it closes its end, if there is one, and then closes the channel.
+func laterDetachedReplies(conn net.Conn, decoder *json.Decoder, owner coremetadata.ProcessIdentity) <-chan ProcessDetachedReply {
+	_ = conn.SetReadDeadline(time.Now().Add(ProcessAgentStopTimeout))
+	// A decoder keeps its first read error, such as the end of the startup.
+	rest := json.NewDecoder(io.LimitReader(io.MultiReader(decoder.Buffered(), conn), ProcessDetachedWireLimit))
+	replies := make(chan ProcessDetachedReply, 1)
+	go func() {
+		defer close(replies)
+		var last ProcessDetachedReply
+		for {
+			var frame json.RawMessage
+			if rest.Decode(&frame) != nil {
+				break
+			}
+			var reply ProcessDetachedReply
+			if json.Unmarshal(frame, &reply) == nil && reply.Owner == owner && reply.Error != "" {
+				last = reply
+			}
+		}
+		if last.Error != "" {
+			replies <- last
+		}
+	}()
+	return replies
 }
 
 // endedOwnerRefusal reads what an owner sent before it ended and returns the
@@ -371,9 +434,7 @@ func ExecuteDetachedProcessCreate(ctx context.Context, frozen ProcessCreateConte
 	wire := ProcessDetachedCreateRequest{Options: request.Options, Output: "none", Caller: caller, RegistryPath: storage.Path(), Context: &frozen}
 	launcher := ProcessDetachedLauncher{Executable: frozen.Executable, Environment: frozen.Environment, PayloadDir: frozen.Paths.StateDir, Verify: func(ready ProcessDetachedReply, owner coremetadata.ProcessIdentity) error {
 		return VerifyDetachedProcessCreate(storage.LoadReadOnly, ready, owner)
-	}, Cleanup: func(owner coremetadata.ProcessIdentity, ready ProcessDetachedReply) error {
-		return AwaitDetachedProcessCreateCleanup(storage.LoadReadOnly, owner, ready.Binding)
-	}}
+	}, CleanupCreate: DetachedCreateCleanup{Load: storage.LoadReadOnly, Before: reg, Name: request.Options.Name}.Await}
 	reply, err = launcher.Launch(ctx, wire, io.Discard, io.Discard)
 	if err != nil {
 		code := "create-execution-failed"
@@ -418,49 +479,6 @@ func VerifyDetachedProcessCreate(load func() (coremetadata.Registry, error), rea
 		return processhost.ErrStale
 	}
 	return nil
-}
-
-// Cleanup observes actual owner retirement and durable Wait or exact rollback.
-// Sending TERM alone never establishes success and unrelated generations are
-// never changed by the caller-side recovery observation.
-func AwaitDetachedProcessCreateCleanup(load func() (coremetadata.Registry, error), owner coremetadata.ProcessIdentity, binding processhost.Binding) error {
-	ctx, cancel := context.WithTimeout(context.Background(), ProcessAgentStopTimeout)
-	defer cancel()
-	ticker := time.NewTicker(ProcessAgentStopPoll)
-	defer ticker.Stop()
-	for {
-		reg, loadErr := load()
-		if binding.Agent == "" && loadErr == nil {
-			for _, pane := range reg.Panes {
-				if activation := pane.Status.Activation.Process; activation != nil && activation.HostProcess == owner && pane.Status.ProcessSession != nil && pane.Status.ProcessSession.Binding == activation.Binding {
-					b := activation.Binding
-					binding = processhost.Binding{Host: b.HostInstanceID, Project: b.ProjectUID, Window: b.WindowUID, Agent: b.AgentUID, Pane: b.PaneUID, Generation: b.Generation, Operation: b.OperationID}
-					break
-				}
-			}
-		}
-		gone := ProcessIdentityAbsent(owner, localipc.Process)
-		settled := loadErr == nil && binding.Agent == ""
-		if binding.Agent != "" && loadErr == nil {
-			agent, exists := reg.Agent(binding.Agent)
-			pane, present := reg.Pane(binding.Pane)
-			settled = !exists && !present
-			if exists && present && pane.Status.ProcessSession != nil && pane.Status.ProcessSession.Binding == processCreateSchemaBinding(binding) {
-				settled = agent.Status.Phase == coremetadata.PhaseOffline && coremetadata.MatchesProcessWait(pane.Status.ProcessSession.Binding, pane.Status.LastTermination) && coremetadata.SameProcessWait(pane.Status.LastTermination, agent.Status.LastTermination)
-			}
-		}
-		if gone && settled {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			if binding.Agent != "" {
-				return fmt.Errorf("process-detached-cleanup-unconfirmed: remaining agent uid:%s pane uid:%s; inspect with projmux describe agent uid:%s; cleanup: projmux agent stop uid:%s: %w", binding.Agent, binding.Pane, binding.Agent, binding.Agent, ctx.Err())
-			}
-			return fmt.Errorf("process-detached-cleanup-unconfirmed: inspect exact owner pid %d start %s: %w", owner.PID, owner.Start, ctx.Err())
-		case <-ticker.C:
-		}
-	}
 }
 
 // ProcessPostCreateHookFailedCode is the code of a process post-create hook

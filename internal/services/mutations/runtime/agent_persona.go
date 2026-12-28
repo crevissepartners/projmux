@@ -5,6 +5,7 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/persona"
 	"github.com/crevissepartners/projmux/internal/core/selector"
+	"github.com/crevissepartners/projmux/internal/core/terminaltext"
 	"strconv"
 	"strings"
 )
@@ -317,7 +318,7 @@ func personaInspectionCommand(registry coremetadata.Registry, agent coremetadata
 		command += "; projmux describe pane " + selector.UIDPrefix + pane
 	}
 	if request.SocketPath != "" {
-		command += "; tmux -S " + personaCommandWord(request.SocketPath) + " list-panes -a"
+		command += "; tmux -S " + terminaltext.CommandWord(request.SocketPath) + " list-panes -a"
 	}
 	return command
 }
@@ -352,10 +353,10 @@ func PersonaRecoveryCommand(registry coremetadata.Registry, agent coremetadata.A
 func PersonaRerunCommand(registry coremetadata.Registry, agent coremetadata.Agent, request AgentPersonaRequest) string {
 	command := "projmux " + request.Spelling + " " + personaAgentRef(registry, agent)
 	if request.Socket != "" {
-		command += " --socket " + personaCommandWord(request.Socket)
+		command += " --socket " + terminaltext.CommandWord(request.Socket)
 	}
 	if request.SocketPath != "" {
-		command += " --socket-path " + personaCommandWord(request.SocketPath)
+		command += " --socket-path " + terminaltext.CommandWord(request.SocketPath)
 	}
 	if request.Confirm {
 		command += " --yes"
@@ -377,15 +378,6 @@ func personaAgentRef(registry coremetadata.Registry, agent coremetadata.Agent) s
 		ref += " --window " + selector.UIDPrefix + windowUID
 	}
 	return ref
-}
-
-// personaCommandWord quotes a flag value for a printed command only when the
-// shell would split or expand it.
-func personaCommandWord(value string) string {
-	if value != "" && !strings.ContainsAny(value, " \t\n'\"\\$`;&|<>()*?[]{}~#!") {
-		return value
-	}
-	return ShellQuote(value)
 }
 
 func DescribePersonaAnnotations(annotations coremetadata.AgentPersonaAnnotations, noun string) string {
