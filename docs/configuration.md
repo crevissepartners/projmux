@@ -1668,9 +1668,10 @@ Project has at most one rule file, `<config dir>/project-links/<project-uid>.jso
 (by default `${XDG_CONFIG_HOME:-$HOME/.config}/projmux/project-links/`), named
 by the Project UID (`proj-...`) so renaming the Project or moving its root
 keeps its rules. The rules belong to the Project, and every surface shares
-them: a Claude Agent's system prompt shows them (see below), and a client that
-edits them, such as an external client, reads and writes this same file. There is
-no CLI command that edits them. A missing file means the Project has no rules.
+them: a Claude Agent's system prompt and a Codex Agent's base instructions show
+them (see below), and [`projmux link-rules`](cli.md#projmux-link-rules) and any
+external client that edits them read and write this same file. A missing file
+means the Project has no rules.
 
 ```json
 {
@@ -1742,8 +1743,8 @@ named URLs, the Project variables with their current values, and each rule
 with an example link resolved for that Project, as text appended with
 `--append-system-prompt-file`. The Project is the one that owns
 the Agent's Window in the Registry, never the one its working directory is
-under. A Codex Agent gets them only on a fresh create with a prompt (see
-below).
+under. A Codex Agent gets them in its base instructions instead (see
+[below](#rules-in-a-codex-agents-base-instructions)).
 
 - Create passes the rules and records their digest on the Agent
   (`projmux.io/project-link-rules-digest`). With instructions too, Claude is
@@ -1759,20 +1760,34 @@ below).
   rules, runs with `--system-prompt-snapshot off`, and records the new digest
   and `projmux.io/system-prompt-snapshot=off`, which stays off from then on.
   Rules equal to the recorded digest change nothing.
-- A rule file that cannot be read does not stop the Agent: it starts without
-  the rules, one `project-link-rules-unavailable` line on stderr says so, and
+- A rule file that cannot be read does not stop a Claude Agent, in tmux or as a
+  process: it starts without the rules, one `project-link-rules-unavailable` line on stderr says so, and
   its recorded digest is left as it was.
-- A Codex Agent receives the rules on a fresh create that starts its own
-  thread (a create with a prompt): they go to that thread as the last part of
-  its developer instructions, after the agent guidance and the instructions,
-  each present only when the Agent has it and separated by the same `---`
-  line, and the Agent records the digest. A rule file that cannot be read
-  does not stop that create either: one `project-link-rules-unavailable` line
-  says so and nothing is recorded. A Codex create without a prompt or with
-  `--interactive-only`, a Codex resume and a Codex relaunch never send or
-  record the rules. A thread keeps the developer instructions it was started
-  with, so a rules change never reaches a running or resumed Codex Agent, and
-  its recorded digest is left as it was.
+
+### Rules in a Codex Agent's base instructions
+
+A Codex Agent gets the same rendered rules as the last part of its
+[managed base instructions](cli-guide.md#managed-codex-base-instructions), after
+the agent guidance, the instructions and the Project common instructions.
+
+- Every fresh create passes them and records their digest: a process create, a
+  tmux create with a prompt, and a tmux create without a prompt or with
+  `--interactive-only`. A resume-picker create does not pass or record them.
+- A rule file that cannot be read refuses the fresh create, unlike a Claude
+  create, on both hosts and with or without a prompt. The create exits 1 with
+  `codex-managed-base-unavailable` and the read error on stderr, and starts no
+  Codex conversation: a new Agent has no confirmed managed instructions to fall
+  back on, and projmux does not start it on Codex's own defaults. There is no
+  `project-link-rules-unavailable` line. A tmux create leaves no Agent and no
+  Pane. A detached process create can leave its Agent in the Registry as
+  Pending; stderr then names it and a cleanup command. Correct the file, or
+  remove it for a Project without rules, and create again.
+- A resume or relaunch builds the managed instructions again with the current
+  rules. If the rules cannot be read, it uses the Agent's last confirmed managed
+  instructions as a whole, and refuses with the same reason when the Agent has
+  none, as after a tmux create without a prompt. The limits of a refresh on a
+  tmux Agent are in
+  [managed Codex instructions](cli-guide.md#managed-codex-base-instructions).
 
 The rendered rules and the instructions-and-rules files are content-addressed
 below the state directory, in `project-links/`.
@@ -1780,8 +1795,8 @@ below the state directory, in `project-links/`.
 ## Agent Guidance
 
 Every managed Claude Agent gets a short agent guidance text at the front of
-its system prompt, and a Codex Agent gets it at the front of its thread's
-developer instructions when it starts its own thread. It tells the Agent to
+its system prompt, and a Codex Agent gets it at the front of its
+[managed base instructions](cli-guide.md#managed-codex-base-instructions). It tells the Agent to
 create other agents with `projmux create agent` instead of a subagent built
 into its provider, and to
 message them with `projmux agent message send` instead of a message channel
@@ -1802,8 +1817,9 @@ Guidance is assembled in this order:
 Each nonempty part keeps its exact bytes, with two LF bytes between parts.
 Each input and the complete assembly (including separators and process context)
 are limited to 64 KiB. Read failures, invalid settings or oversized assemblies
-make all guidance unavailable; the Agent still starts and stderr reports
-`agent-guidance-unavailable`.
+make all guidance unavailable; a Claude Agent still starts and stderr reports
+`agent-guidance-unavailable`, while a Codex fresh create is refused with
+`codex-managed-base-unavailable`.
 
 The config directory defaults to
 `${XDG_CONFIG_HOME:-$HOME/.config}/projmux`. Explicit policy lives in
@@ -1880,26 +1896,28 @@ or update any app-owned fragment; apps manage their own fragments separately.
   is on, since the picked conversation's recorded prompt cannot be shown to
   hold it. Guidance equal to the recorded digest changes nothing.
 - A guidance assembly that cannot be read or exceeds its limits does not stop
-  the Agent: it starts without the guidance, one
+  a Claude Agent: it starts without the guidance, one
   `agent-guidance-unavailable` line on stderr says so, and nothing is
   recorded.
-- A Codex Agent receives the guidance on a fresh create that starts its own
-  thread (a create with a prompt): the guidance, a short paragraph projmux
-  writes for that Agent, the instructions, Project common instructions and the
-  Project's label link rules
-  go to that thread as its developer instructions, in that order, each
-  present only when the Agent has it and separated by the same `---` line,
-  and the Agent records the guidance digest. The paragraph gives the Agent
+- A Codex Agent receives the guidance on every fresh create: the guidance, a
+  short paragraph projmux writes for that Agent, the instructions, Project
+  common instructions and the Project's label link rules are its base
+  instructions, in that order, each present only when the Agent has it and
+  separated by the same `---` line, and the Agent records the guidance digest.
+  The paragraph gives the Agent
   its own Agent UID, to pass as `--creator uid:<agent>` to
   `projmux create agent` and `--source uid:<agent>` to
   `projmux agent message send`, and tells it to name the target of its shell
   commands and add `--socket projmux` only to a command that defines that
   flag, such as `projmux delete pane` or `projmux agent relaunch`, never to
   `projmux create agent`, which has no such flag and uses the `projmux` app
-  socket itself; it is left out when the guidance is off. A Codex resume,
-  and a Codex create without a prompt or with `--interactive-only`, do not
-  receive it. A thread keeps the developer instructions it was started with,
-  so a changed guidance reaches a Codex Agent only through a new create.
+  socket itself; it is left out when the guidance is off, and on a tmux create
+  without a prompt or with `--interactive-only`. Guidance that cannot be read
+  refuses the create with `codex-managed-base-unavailable`, as
+  [unreadable link rules](#rules-in-a-codex-agents-base-instructions) do.
+  A resume or relaunch builds the base instructions again with the current
+  guidance, within the limits of
+  [managed Codex instructions](cli-guide.md#managed-codex-base-instructions).
 
 The guidance and the files composed from it are content-addressed below the
 state directory, in `agent-guidance/`.
@@ -1936,7 +1954,7 @@ policy and fragments, and never write or repair Registry. See the
 
 Claude tmux and process launches receive one file in this order: global agent
 guidance → persona instructions → Project common instructions → Project label
-link rules. Codex fresh creates use the same order in developer instructions,
+link rules. Codex fresh creates use the same order in base instructions,
 with the existing identity paragraph after global guidance. Turning global
 guidance off leaves Project instructions enabled and omits that identity paragraph.
 No Project instructions means the previous launch bytes remain unchanged.
@@ -1953,12 +1971,14 @@ A Prepared Claude resume or relaunch freezes these instructions when its recipe
 is prepared. Changes made while it waits for the first input apply on the next
 resume or relaunch; the first input uses the prepared snapshot.
 
-Unreadable, non-regular or oversized files let the Agent start without Project
+Unreadable, non-regular or oversized files let a Claude Agent start without Project
 instructions and emit `project-guidance-unavailable`. Existing digest annotations
 are preserved on this failure so a later readable launch can recover. Other
 prompt layers remain enabled.
-Codex existing threads keep their original developer instructions: only a fresh
-create receives new Project instructions.
+A Codex fresh create is refused instead, with `codex-managed-base-unavailable`,
+as with [unreadable link rules](#rules-in-a-codex-agents-base-instructions).
+A Codex resume or relaunch reads the current file again, within the limits of
+[managed Codex instructions](cli-guide.md#managed-codex-base-instructions).
 
 ## Setting Layers
 
