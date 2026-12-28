@@ -14,6 +14,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/lifecycle"
 	"github.com/crevissepartners/projmux/internal/core/resourcegraph"
 	coresessions "github.com/crevissepartners/projmux/internal/core/sessions"
+	"github.com/crevissepartners/projmux/internal/core/terminaltext"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 )
 
@@ -135,7 +136,7 @@ func (c *attachCommand) runProject(args []string, stdout, stderr io.Writer) erro
 	if c.insideTmuxClient() {
 		return usageError(fmt.Sprintf(
 			"%s is the outside-tmux entry point; from inside a tmux client run `projmux focus project %s` instead",
-			spelling, fs.Arg(0)))
+			spelling, terminaltext.CommandWord(fs.Arg(0))))
 	}
 	target := fs.Arg(0)
 	if !filepath.IsAbs(target) {

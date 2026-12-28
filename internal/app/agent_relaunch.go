@@ -16,6 +16,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/profile"
 	"github.com/crevissepartners/projmux/internal/core/resourcegraph"
 	"github.com/crevissepartners/projmux/internal/core/selector"
+	"github.com/crevissepartners/projmux/internal/core/terminaltext"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
@@ -592,16 +593,16 @@ func relaunchOverrideFlags(request agentRelaunchRequest) string {
 		flags += " --host " + request.host
 	}
 	if request.profile != nil {
-		flags += " --profile " + personaCommandWord(cmp.Or(*request.profile, relaunchNone))
+		flags += " --profile " + terminaltext.CommandWord(cmp.Or(*request.profile, relaunchNone))
 	}
 	if request.instructions != nil {
-		flags += " --instructions " + personaCommandWord(cmp.Or(*request.instructions, relaunchNone))
+		flags += " --instructions " + terminaltext.CommandWord(cmp.Or(*request.instructions, relaunchNone))
 	}
 	if request.model != "" {
-		flags += " --model " + personaCommandWord(request.model)
+		flags += " --model " + terminaltext.CommandWord(request.model)
 	}
 	if request.effort != "" {
-		flags += " --effort " + personaCommandWord(request.effort)
+		flags += " --effort " + terminaltext.CommandWord(request.effort)
 	}
 	if len(request.reset) > 0 {
 		flags += " --reset " + strings.Join(request.reset, ",")
@@ -625,10 +626,10 @@ func relaunchRecoveryCommand(registry coremetadata.Registry, agent coremetadata.
 func relaunchRerunCommand(registry coremetadata.Registry, agent coremetadata.Agent, request agentRelaunchRequest) string {
 	command := "projmux " + agentRelaunchSpelling + " " + personaAgentRef(registry, agent)
 	if request.socket.socket != "" {
-		command += " --socket " + personaCommandWord(request.socket.socket)
+		command += " --socket " + terminaltext.CommandWord(request.socket.socket)
 	}
 	if request.socket.socketPath != "" {
-		command += " --socket-path " + personaCommandWord(request.socket.socketPath)
+		command += " --socket-path " + terminaltext.CommandWord(request.socket.socketPath)
 	}
 	if request.yes {
 		command += " --yes"

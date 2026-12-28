@@ -13,6 +13,7 @@ import (
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
+	"github.com/crevissepartners/projmux/internal/core/terminaltext"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/codexappserver"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
@@ -477,7 +478,7 @@ func processRelaunchOwnedWait(owned *processAgentResumeResult, sync processRelau
 func processRelaunchRecovery(reg coremetadata.Registry, target coremetadata.Agent, request agentRelaunchRequest) string {
 	command := relaunchRerunCommand(reg, target, request)
 	if len(request.prompt) > 0 {
-		command += " -- " + personaCommandWord(strings.Join(request.prompt, " "))
+		command += " -- " + terminaltext.CommandWord(strings.Join(request.prompt, " "))
 	} else if target.Spec.Provider == aiModeClaude && request.host != "tmux" {
 		command += " -- <prompt>"
 	}
