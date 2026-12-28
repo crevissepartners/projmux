@@ -4,15 +4,12 @@ import (
 	"context"
 	"io"
 	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/resourcegraph"
 	inttmux "github.com/crevissepartners/projmux/internal/integrations/tmux"
-	"github.com/crevissepartners/projmux/internal/integrations/tmuxopts"
 	"github.com/crevissepartners/projmux/internal/services/mutations"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
 // Deletion records: every explicit deletion that commits its Registry
@@ -69,64 +66,7 @@ func observeDeletionActor(ctx context.Context, via deletionVia, lookupEnv func(s
 }
 
 // deletionAnchorConfirm proves the ambient `%N` on the deletion's own route.
-//
-// The deletion addresses route; the ambient Pane lives on the server $TMUX
-// names. One `display-message -t %N` through route answers with the answering
-// server's socket path and pid, the Pane's id, its process id, and its
-// mirrored Pane uid. The Pane is confirmed only when that server is exactly
-// the $TMUX server (socket path and pid), an explicit `-S` route names that
-// same socket, the id round-trips, and the mirrored uid is the Registry Pane
-// the in-memory step matched. There is no app-ownership authority on a
-// deletion route to lean on, which is why the uid mirror is part of the proof.
-func deletionAnchorConfirm(runner tmuxCommandRunner, route tmuxTransport, lookupEnv func(string) string) paneChainAnchorConfirm {
-	return func(ctx context.Context, paneID, paneUID string) (int, string) {
-		if runner == nil || !route.Present() || lookupEnv == nil {
-			return 0, creatorSkipServerUnproven
-		}
-		socketPath, serverPID := inheritedTmuxServer(lookupEnv("TMUX"))
-		if socketPath == "" || serverPID == "" {
-			return 0, creatorSkipServerUnproven
-		}
-		if route.Kind == resourcegraph.TransportSocketPath && route.Value != socketPath {
-			return 0, creatorSkipServerMismatch
-		}
-		out, err := (explicitTmuxRunner{Runner: runner, Target: route}).Run(ctx, "tmux", "display-message", "-p", "-t", paneID, "-F",
-			tmuxRowFormat("#{socket_path}", "#{pid}", "#{pane_id}", "#{pane_pid}", "#{"+tmuxopts.PaneUID+"}"))
-		if err != nil {
-			return 0, creatorSkipAnchorQueryFailed
-		}
-		rows := splitTmuxRows(string(out), 5)
-		if len(rows) != 1 {
-			return 0, creatorSkipAnchorQueryFailed
-		}
-		row := rows[0]
-		if row[0] != socketPath || row[1] != serverPID {
-			return 0, creatorSkipServerMismatch
-		}
-		if row[2] != paneID || strings.TrimSpace(row[4]) != paneUID {
-			return 0, creatorSkipAnchorPaneMismatch
-		}
-		pid, err := strconv.Atoi(strings.TrimSpace(row[3]))
-		if err != nil || pid <= 1 {
-			return 0, creatorSkipAnchorQueryFailed
-		}
-		return pid, ""
-	}
-}
-
-// inheritedTmuxServer splits $TMUX ("<socket>,<server pid>,<session>") into
-// the absolute socket path and server pid, or empty strings.
-func inheritedTmuxServer(raw string) (string, string) {
-	parts := strings.Split(strings.TrimSpace(raw), ",")
-	if len(parts) < 2 {
-		return "", ""
-	}
-	socketPath, serverPID := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
-	if !filepath.IsAbs(socketPath) || filepath.Clean(socketPath) != socketPath || serverPID == "" {
-		return "", ""
-	}
-	return socketPath, serverPID
-}
+var deletionAnchorConfirm = mutationruntime.ActorAnchorConfirm
 
 // lenientDeletionRoute resolves the server a route without a live half would
 // address, for actor judgment only. A route that cannot be resolved is not an

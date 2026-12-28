@@ -34,7 +34,7 @@ func (e *RelaunchProcessError) Unwrap() error { return e.cause }
 
 // A pending Codex host transfer skips the request shape rules of an ordinary
 // process relaunch: the executable's CLI code answers every request first.
-func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentRequest, target m.Agent, reg m.Registry, pendingTransfer bool) (out core.RelaunchAgentResult, err error) {
+func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentRequest, target m.Agent, reg m.Registry, pendingTransfer bool, runner runtime.TmuxCommandRunner) (out core.RelaunchAgentResult, err error) {
 	current := "tmux"
 	pane, ambiguous := runtime.ProcessAgentPane(reg, target.Metadata.UID)
 	if ambiguous {
@@ -60,7 +60,7 @@ func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentR
 		if destination == "tmux" && q.Detach {
 			return out, bad("agent relaunch: --detach requires a process destination; nothing was changed")
 		}
-		if current == "process" && destination == "process" && q.SocketPath != "" {
+		if current == "process" && destination == "process" && (q.SocketPath != "" || q.SocketName != "") {
 			return out, bad("agent relaunch: process agents do not use a tmux socket; nothing was changed")
 		}
 		if destination == "tmux" && q.Prompt != "" {
@@ -87,6 +87,18 @@ func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentR
 		}
 	} else if q.Binding != (core.ProcessBinding{}) {
 		return out, bad("RelaunchAgentRequest.Binding requires a process source")
+	}
+	socketName, socketPath := q.SocketName, q.SocketPath
+	if socketName != "" && !q.DryRun {
+		// The owner starts the tmux destination on a path, so it gets the one
+		// server the name reaches now.
+		running := current == "tmux" && target.Status.Phase == m.PhaseRunning
+		if socketPath, err = relaunchNamedSocket(ctx, runner, socketName, running); err != nil {
+			return out, err
+		}
+		if socketPath != "" {
+			socketName = ""
+		}
 	}
 	args := []string{"uid:" + target.Metadata.UID, "-o", "json"}
 	add := func(k, v string) { args = append(args, k, v) }
@@ -123,8 +135,11 @@ func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentR
 	if q.DryRun {
 		args = append(args, "--dry-run")
 	}
-	if q.SocketPath != "" {
-		add("--socket-path", q.SocketPath)
+	if socketName != "" {
+		add("--socket", socketName)
+	}
+	if socketPath != "" {
+		add("--socket-path", socketPath)
 	}
 	if q.Prompt != "" {
 		args = append(args, "--", q.Prompt)
@@ -155,7 +170,7 @@ func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentR
 			// of the plan is made before the deleted row is written back.
 			preview := q
 			preview.DryRun = true
-			if planned, err := c.relaunchProcessAgent(ctx, preview, target, reg, pendingTransfer); err != nil {
+			if planned, err := c.relaunchProcessAgent(ctx, preview, target, reg, pendingTransfer, runner); err != nil {
 				planned.DryRun = false
 				return planned, err
 			}

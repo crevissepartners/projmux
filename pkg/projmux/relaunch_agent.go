@@ -58,9 +58,13 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 	if err != nil {
 		return out, resourceRefusal(err)
 	}
+	q.SocketName = strings.TrimSpace(q.SocketName)
+	if q.SocketName != "" && strings.TrimSpace(q.SocketPath) != "" {
+		return out, &Refusal{Code: CodeRuntimeRequestInvalid, message: "RelaunchAgentRequest.SocketName and SocketPath are mutually exclusive"}
+	}
 	requestSocket := q.SocketPath
 	socket := q.SocketPath
-	if socket == "" {
+	if socket == "" && q.SocketName == "" {
 		socket = c.runtimeSocketPath
 	}
 	q.SocketPath = socket // Recovery carries the same frozen explicit transport.
@@ -112,7 +116,7 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 		if verdict.ProcessSource && q.Host != "tmux" {
 			q.SocketPath = requestSocket
 		}
-		return c.relaunchProcessAgent(ctx, q, target.Clone(), reg, verdict.PendingTransfer)
+		return c.relaunchProcessAgent(ctx, q, target.Clone(), reg, verdict.PendingTransfer, runner)
 	}
 
 	refuse := func(reason, detail string) error {
@@ -206,7 +210,10 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 	var freshPhase metadata.AgentPhase
 	_, err = p.Run(runtime.AgentRestartExecution{
 		Confirm: q.Confirm, Tokens: tokens, Refuse: refuse,
-		ValidateTransport: func() error { _, err := runtime.ResolveDeleteTarget("agent relaunch", "", socket, nil); return err },
+		ValidateTransport: func() error {
+			_, err := runtime.ResolveDeleteTarget("agent relaunch", q.SocketName, socket, nil)
+			return err
+		},
 		BeforeStop: func() error {
 			// Executable and launch prerequisites are checked before Stop, without
 			// preparing snapshots or starting/resuming a provider.
@@ -216,6 +223,13 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 			info, err := os.Stat(c.projmuxExecutable)
 			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
 				return &Refusal{Code: CodeExecutableInvalid, message: "Options.ProjmuxExecutable must name an existing executable file", cause: err}
+			}
+			if q.SocketName != "" {
+				// From here on Stop, its observation and the resume all address
+				// the one server that answered to the name.
+				if socket, err = relaunchNamedSocket(ctx, runner, q.SocketName, p.Running); err != nil {
+					return err
+				}
 			}
 			execution, transaction := runtime.NewSDKCreate(c.paths, socket, c.projectShell, c.projmuxExecutable, c.projectSessionName, runner, c.createDiscoveryRoots)
 			planner := &runtime.SDKAgentPlanner{Paths: c.paths, HomeDir: c.discoveryHome, Shell: c.projectShell, Executable: c.projmuxExecutable, Environment: c.agentEnvironment, Store: transaction.Store, Runtime: execution.Runtime}
@@ -247,6 +261,9 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 			}
 			out.Outcome = "stop-failed"
 			out.Recovery = strings.Replace(relaunchRecovery(q, target.Metadata.UID, p.Resume, false), "agent resume", "agent relaunch", 1)
+			if flag := " --socket " + runtime.ShellQuote(q.SocketName); q.SocketName != "" && !strings.HasSuffix(out.Recovery, flag) {
+				out.Recovery += flag
+			}
 			if live == runtime.AgentRestartUnknown {
 				return &Refusal{Code: CodeRelaunchStopUnknown, message: "could not observe whether the managed Pane is still alive: " + fmt.Sprint(observe), cause: err}
 			}
@@ -309,6 +326,28 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 	out.NewPaneUID = out.Resume.Agent.Status.PaneRef
 	out.Notices = append(out.Notices, out.Resume.Notices...)
 	return out, nil
+}
+
+// relaunchNamedSocket is the socket path the server on name reports, as
+// ReadRuntimeSocketPath reads it. An empty path is the app socket with no server
+// on it: a resume starts that server, as it does for a request with no socket.
+// Any other name with no server is refused, and so is the app socket's when
+// running says a live Pane must be stopped there first.
+func relaunchNamedSocket(ctx context.Context, runner runtime.TmuxCommandRunner, name string, running bool) (string, error) {
+	transport := runtime.TmuxTransport{Kind: runtime.TmuxSocketName, Value: name, Source: runtime.TmuxSocketNameSource}
+	path, err := runtime.SocketPath(ctx, runner, transport)
+	if canceled := ctx.Err(); canceled != nil {
+		return "", canceled
+	}
+	if err == nil && filepath.IsAbs(path) {
+		return path, nil
+	}
+	if err == nil {
+		err = fmt.Errorf("tmux socket %q reported no absolute socket path", name)
+	} else if name == runtime.DefaultAppSocket && !running && tmux.IsNoServerFailure(err) {
+		return "", nil
+	}
+	return "", &Refusal{Code: CodeRuntimeServerUnavailable, message: "agent relaunch: " + err.Error() + "; nothing was changed", cause: err}
 }
 
 func relaunchRefusal(err error) error {
@@ -440,6 +479,10 @@ func relaunchRecovery(q core.RelaunchAgentRequest, uid string, p runtime.AgentRe
 		if q.Effort != "" {
 			command += " --effort " + runtime.ShellQuote(q.Effort)
 		}
+	}
+	// Only `agent relaunch` takes --socket.
+	if q.SocketName != "" && strings.HasPrefix(command, "projmux agent relaunch ") {
+		command += " --socket " + runtime.ShellQuote(q.SocketName)
 	}
 	if q.SocketPath != "" {
 		command += " --socket-path " + runtime.ShellQuote(q.SocketPath)

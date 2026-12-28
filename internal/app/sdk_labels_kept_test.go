@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -79,17 +80,18 @@ func TestPublicResumeAgentKeepsLabels(t *testing.T) {
 }
 
 // RelaunchAgent moves an Agent between hosts and back without changing the
-// labels a caller set.
+// labels a caller set. Both moves name the tmux socket, which replaces a Client
+// path no server is on.
 func TestPublicRelaunchAgentKeepsLabels(t *testing.T) {
 	copiedCLI(t, "PMX_TEST_CLI")
-	f, source, _, socket := hostMoveCLIFixture(t)
+	f, source, _, _ := hostMoveCLIFixture(t)
 	uid := source.Metadata.UID
 	setKeptAgentLabels(t, f, uid)
 	paths, err := config.DefaultPathsFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: paths.ConfigDir, StateDir: paths.StateDir, ProjmuxExecutable: f.binary})
+	client, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: paths.ConfigDir, StateDir: paths.StateDir, SocketPath: filepath.Join(f.root, "absent.sock"), ProjmuxExecutable: f.binary})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +99,7 @@ func TestPublicRelaunchAgentKeepsLabels(t *testing.T) {
 	defer done()
 	ref := "uid:" + uid
 	cleanupDetachedResume(t, f, ref)
-	moved, err := client.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: ref, Host: "process", Detach: true, Confirm: true, SocketPath: socket, Prompt: "continue"})
+	moved, err := client.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: ref, Host: "process", Detach: true, Confirm: true, SocketName: projmux.DefaultAppSocketName, Prompt: "continue"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +108,7 @@ func TestPublicRelaunchAgentKeepsLabels(t *testing.T) {
 	}
 	awaitProcessResumeRecord(t, ctx, f, ref, func(r *m.ProcessSessionRecord) bool { return r.ConnectionID != "" })
 	requireKeptAgentLabels(t, f, uid, "after move to process")
-	back, err := client.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: ref, Host: "tmux", SocketPath: socket, Confirm: true})
+	back, err := client.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: ref, Host: "tmux", SocketName: projmux.DefaultAppSocketName, Confirm: true})
 	if err != nil {
 		t.Fatal(err)
 	}

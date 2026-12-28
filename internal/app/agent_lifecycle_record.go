@@ -2,15 +2,13 @@ package app
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
-	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
-	inttmux "github.com/crevissepartners/projmux/internal/integrations/tmux"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
 // Lifecycle records: a CLI stop, resume, relaunch, or persona restart of an
@@ -22,64 +20,19 @@ import (
 // Like a deletion record, the record never feeds back into the operation: one
 // that cannot be written costs one stderr line and nothing else.
 
-// actorBasisNoAgentAncestor is the basis of a command whose whole process
-// ancestry was read and holds no Agent. It does not say a human ran it: a
-// detached daemon looks the same.
-const actorBasisNoAgentAncestor = "no-agent-ancestor"
+// lifecycleActorQueryTimeout bounds the tmux query of one judgment.
+const lifecycleActorQueryTimeout = mutationruntime.CommandActorQueryTimeout
 
-// lifecycleActorQueryTimeout bounds the tmux query of one judgment. A server
-// that does not answer leaves the pane chain unproven, and the command goes on.
-const lifecycleActorQueryTimeout = 2 * time.Second
-
-// errProcessAncestryCut marks a walk that stopped at its bound with ancestors
-// left unread. Every process it did read is still evidence.
-var errProcessAncestryCut = errors.New("process ancestry cut at its bound")
+var (
+	errProcessAncestryCut = mutationruntime.ErrActorAncestryCut
+	// observeCommandActor names the Agent a command was run by. The judgment is
+	// shared with the SDK's ReadCommandActor.
+	observeCommandActor = mutationruntime.ObserveCommandActor
+)
 
 // processActorAncestry is the walk an actor is judged on.
 func processActorAncestry() ([]coremetadata.ProcessIdentity, error) {
-	chain, ended, err := localipc.ProcessAncestryEnded(os.Getpid())
-	if err == nil && !ended {
-		err = errProcessAncestryCut
-	}
-	return chain, err
-}
-
-// observeCommandActor names the Agent a command was run by, from the evidence
-// creation provenance uses and in its order: the pane chain, then the process
-// chain. It never fails the operation that asks and never guesses: with no
-// proven Agent, the basis says why.
-//
-// A nil identities leaves the process chain unjudged, so the basis is the pane
-// chain's own token.
-func observeCommandActor(ctx context.Context, lookupEnv func(string) string, processAncestors func() ([]int, error),
-	identities func() ([]coremetadata.ProcessIdentity, error), working *coremetadata.Registry, confirm paneChainAnchorConfirm,
-) DeletionActor {
-	pane := observePaneChainActor(ctx, lookupEnv, processAncestors, working, confirm)
-	if pane.recorded() {
-		return DeletionActor{AgentUID: pane.agentUID, PaneUID: pane.paneUID, Basis: coremetadata.CreatorBasisPaneChain}
-	}
-	if identities == nil || working == nil {
-		return DeletionActor{Basis: pane.skip}
-	}
-	chain, err := identities()
-	cut := errors.Is(err, errProcessAncestryCut)
-	if cut {
-		err = nil
-	}
-	process := observeProcessChainActor(working, func() ([]coremetadata.ProcessIdentity, error) { return chain, err })
-	switch {
-	case process.recorded():
-		return DeletionActor{AgentUID: process.agentUID, PaneUID: process.paneUID, Basis: process.basis}
-	case !creatorSkipIsSilent(pane.skip):
-		// The ambient Pane is an Agent's and a later check failed.
-		return DeletionActor{Basis: pane.skip}
-	case process.skip != "":
-		return DeletionActor{Basis: process.skip}
-	case err != nil || len(chain) == 0 || cut:
-		// Not every ancestor was read.
-		return DeletionActor{Basis: creatorSkipProcessUnobservable}
-	}
-	return DeletionActor{Basis: actorBasisNoAgentAncestor}
+	return mutationruntime.ActorProcessIdentities(os.Getpid())
 }
 
 // agentLifecycle records one operation on one Agent. A nil value records
@@ -192,24 +145,11 @@ type lifecycleActorSources struct {
 	runner     tmuxCommandRunner
 }
 
-// observe judges the caller. The ambient Pane lives on the server $TMUX names,
-// whatever server the target is on.
+// observe judges the caller by the rule the SDK's ReadCommandActor shares.
 func (s lifecycleActorSources) observe(registry *coremetadata.Registry) DeletionActor {
-	lookupEnv, ancestors, identities, runner := s.lookupEnv, s.ancestors, s.identities, s.runner
-	if lookupEnv == nil {
-		lookupEnv = os.Getenv
+	if s.lookupEnv == nil {
+		s.lookupEnv = os.Getenv
 	}
-	if ancestors == nil {
-		ancestors = processAncestry
-	}
-	if identities == nil {
-		identities = processActorAncestry
-	}
-	if runner == nil {
-		runner = inttmux.ExecRunner{}
-	}
-	confirm := deletionAnchorConfirm(runner, lenientDeletionRoute(deleteSocketFlags{}, lookupEnv), lookupEnv)
-	ctx, cancel := context.WithTimeout(context.Background(), lifecycleActorQueryTimeout)
-	defer cancel()
-	return observeCommandActor(ctx, lookupEnv, ancestors, identities, registry, confirm)
+	return mutationruntime.CommandActorSources{PID: os.Getpid(), LookupEnv: s.lookupEnv, Ancestors: s.ancestors,
+		Identities: s.identities, Runner: s.runner}.Observe(context.Background(), registry)
 }
