@@ -582,21 +582,39 @@ func TestCodexTurnsQuestionsApprovalsInterrupt(t *testing.T) {
 	}
 }
 func TestCodexInitializationFailureRollsBackOnlyOwnedChild(t *testing.T) {
-	for _, mode := range []string{"codex-model-mismatch", "codex-effort-mismatch", "codex-policy-mismatch", "codex-handshake-stall", "CAS"} {
+	casLost := errors.New("CAS lost")
+	for _, tc := range []struct {
+		mode string
+		want error
+	}{
+		{"codex-model-mismatch", codexappserver.ErrSettingsNotApplied},
+		{"codex-effort-mismatch", codexappserver.ErrSettingsNotApplied},
+		{"codex-policy-mismatch", codexappserver.ErrPolicyMismatch},
+		{"codex-handshake-stall", context.DeadlineExceeded},
+		{"CAS", casLost},
+	} {
+		mode := tc.mode
 		t.Run(mode, func(t *testing.T) {
 			commits := 0
-			h := testHost(t, func(tx *Transactions, l *Limits) {
-				l.Startup = 100 * time.Millisecond
-				tx.Commit = func(context.Context, Binding, string) error { commits++; return errors.New("CAS lost") }
+			h := testHost(t, func(tx *Transactions, _ *Limits) {
+				tx.Commit = func(context.Context, Binding, string) error { commits++; return casLost }
 			})
 			providerMode := mode
 			if mode == "CAS" {
 				providerMode = "codex-normal"
 			}
 			launch := Launch{Binding: binding(), Command: fixtureCommand(providerMode)}
+			if mode == "codex-handshake-stall" {
+				// Startup also bounds the supervisor's own preparation, which is
+				// over once the child is published. Only the handshake is short.
+				launch.Spawned = &SpawnCallback{Publish: func(_ context.Context, p *Handle) error {
+					p.host.limits.Startup = 100 * time.Millisecond
+					return nil
+				}}
+			}
 			c, err := h.StartCodex(context.Background(), launch, codexSettings())
-			if err == nil || c == nil {
-				t.Fatalf("failed start=%v", err)
+			if !errors.Is(err, tc.want) || c == nil {
+				t.Fatalf("failed start=%v, want %v", err, tc.want)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
