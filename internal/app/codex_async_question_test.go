@@ -442,3 +442,33 @@ func TestCodexAsyncViewPruneRaceRequiresTerminalProof(t *testing.T) {
 		t.Fatal("terminal view hid malformed store", err)
 	}
 }
+
+// A damaged async file hides only the async question from a host's list: the
+// native one is captured and listed, and the damage is reported with it.
+func TestExactQuestionListSurvivesDamagedAsyncFile(t *testing.T) {
+	now := time.Now().UTC()
+	b := processhost.Binding{Agent: "agent", Pane: "pane", Generation: "generation"}
+	questions := json.RawMessage(`[{"id":"q","question":"Choose","options":[{"label":"yes"}]}]`)
+	async := processhost.Request{Kind: "async-question", ID: "async-item", Turn: "turn", Session: "thread", Connection: "connection", Input: questions}
+	native := processhost.Request{Kind: "question", ID: "native-item", Turn: "turn", Session: "thread", Connection: "connection", Input: json.RawMessage(`{"params":{"questions":` + string(questions) + `}}`)}
+	snap := processhost.Snapshot{Binding: b, Session: "thread", Connection: "connection", State: "ready", Pending: []processhost.Request{native}, AsyncQuestions: []processhost.AsyncQuestion{{Request: async, CreatedAt: now, Deadline: now.Add(time.Hour)}}}
+	store := agentquestion.NewStore(t.TempDir())
+	if err := os.MkdirAll(filepath.Dir(store.AsyncStore().Path()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store.AsyncStore().Path(), []byte("malformed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// The question was captured before the file was damaged.
+	records := map[string]processhost.Request{codexAsyncQuestionID(b, async): async}
+	isNative := map[string]bool{}
+	resolver := func() config.AgentQuestionAnswering { return config.AgentQuestionAnsweringClaude }
+	err := captureExactQuestions(aiModeCodex, b, snap, &records, &isNative, resolver, store, time.Hour, time.Now)
+	if !savedQuestionsUnreadable(err) || !errors.Is(err, agentquestion.ErrMalformedStore) {
+		t.Fatal("damage not reported by the capture", err)
+	}
+	views, err := exactQuestionViews(aiModeCodex, records, isNative, store, snap)
+	if !savedQuestionsUnreadable(err) || len(views) != 1 || views[0].QuestionID != processControlID(b, native) {
+		t.Fatalf("listed %+v %v", views, err)
+	}
+}

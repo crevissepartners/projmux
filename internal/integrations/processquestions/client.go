@@ -55,10 +55,21 @@ func (e *DeliveryError) Error() string {
 }
 func (e *DeliveryError) Unwrap() error { return e.Cause }
 
+// UnreadableSavedError is a question list for which the host could not read a
+// saved question file. The questions it could still read come with it. Any
+// other failure of a list, a changed host or conversation included, is not one.
+type UnreadableSavedError struct{ Cause error }
+
+func (e *UnreadableSavedError) Error() string { return e.Cause.Error() }
+func (e *UnreadableSavedError) Unwrap() error { return e.Cause }
+
 type Result struct {
 	Accepted, InvalidAnswer bool
-	QuestionReceipt         *AnswerReceipt `json:",omitempty"`
-	Questions               []ExactQuestion
+	// UnreadableSaved marks a refused list whose Questions are those the host
+	// could read without a damaged saved file.
+	UnreadableSaved bool           `json:",omitempty"`
+	QuestionReceipt *AnswerReceipt `json:",omitempty"`
+	Questions       []ExactQuestion
 }
 type envelope struct{ Questions *Request }
 type observation struct {
@@ -255,6 +266,9 @@ func (d Dispatcher) callAction(ctx context.Context, uid, id string, selections m
 	if !result.Accepted {
 		if result.InvalidAnswer {
 			return Result{}, agentquestion.ErrInvalidAnswer
+		}
+		if result.UnreadableSaved && id == "" && action == "" {
+			return Result{Questions: result.Questions}, &UnreadableSavedError{Cause: processhost.ErrStale}
 		}
 		return Result{}, processhost.ErrStale
 	}

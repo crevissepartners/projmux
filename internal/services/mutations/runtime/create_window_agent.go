@@ -11,9 +11,9 @@ import (
 // WindowAgentRequest is one new Window whose Agent replaces the shell Pane the
 // Window is created with. Window names and labels the Window; its Payload only
 // derives the Window name and stored command, as `create window --provider`
-// allocates it, and is never run in the shell. Agent is the Agent half; its
-// CreateSelection is filled in by the operation and its Name stays empty, so
-// the Agent takes a generated name. CwdPaneUID, when set, is the exact Pane
+// allocates it, and is never run in the shell. Agent is the Agent half; the
+// operation fills in its CreateSelection except the Name, which names the Agent
+// and may be empty for a generated name. CwdPaneUID, when set, is the exact Pane
 // whose current directory the Agent starts in, under the split cwd rule.
 type WindowAgentRequest struct {
 	Window     WindowRequest
@@ -50,6 +50,11 @@ func (c *AgentCreation) WindowOperation(scope CreateScope, req WindowAgentReques
 		// The payload is the Agent's initial task. The shell only anchors the
 		// Agent's split, so it starts with no command.
 		work.Payload = nil
+		// A taken Agent name, or its derived Pane name, refuses here, before any runtime object
+		// exists, as a taken Window name does.
+		if err := working.CheckNewAgentName(project.Metadata.UID, req.Agent.Name); err != nil {
+			return MapMetadataError(err)
+		}
 		sessionName, err := c.Execution.EnsureProjectRuntime(ctx, working, mutator, project, operationID, ledger)
 		if err != nil {
 			return err
@@ -69,7 +74,7 @@ func (c *AgentCreation) WindowOperation(scope CreateScope, req WindowAgentReques
 			return err
 		}
 		windowUID, shellUID := work.Window.Metadata.UID, work.Initial.Metadata.UID
-		agentReq.CreateSelection = CreateSelection{Windows: []string{"uid:" + windowUID}, Panes: []string{"uid:" + shellUID}}
+		agentReq.CreateSelection = CreateSelection{Name: req.Agent.Name, Windows: []string{"uid:" + windowUID}, Panes: []string{"uid:" + shellUID}}
 		agentReq.CwdFrom = "project"
 		agentReq.NoEqualize = true
 		if err := c.Operation(scope, agentReq, spelling, &out.Agent)(ctx, working, mutator, operationID, ledger); err != nil {

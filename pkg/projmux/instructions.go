@@ -187,6 +187,12 @@ type Refusal struct {
 func (e *Refusal) Error() string { return e.message }
 func (e *Refusal) Unwrap() error { return e.cause }
 
+// Is lets errors.Is, and so IsResourceNotFound, recognize every
+// CodeResourceNotFound refusal, including one that holds no cause.
+func (e *Refusal) Is(target error) bool {
+	return target == metadata.ErrNotFound && e.Code == CodeResourceNotFound
+}
+
 // InstructionInfo describes a stored file. Size and Digest cover its raw bytes.
 type InstructionInfo struct {
 	Name    string

@@ -482,6 +482,10 @@ func ProcessCreateErrorCode(err error) string {
 	if errors.As(err, &hook) {
 		return ProcessPostCreateHookFailedCode
 	}
+	// A name taken after the caller's own check is found by the reservation.
+	if errors.Is(err, coremetadata.ErrNameConflict) {
+		return "resource-name-conflict"
+	}
 	if coremetadata.IsUsageError(err) {
 		return "create-request-invalid"
 	}

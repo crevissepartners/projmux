@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/config"
 	m "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"github.com/crevissepartners/projmux/internal/integrations/processquestions"
 )
 
@@ -292,26 +294,19 @@ func TestSourceReadPartialStoreErrorsAndContext(t *testing.T) {
 					}
 				}
 				list, e := s.ListWithSource(context.Background(), r.Agents[0])
-				if broken == "cli" {
-					if !errors.Is(e, agentquestion.ErrMalformedStore) {
-						t.Fatal(e)
-					}
-					return
-				}
 				if e != nil {
 					t.Fatal(e)
 				}
-				want := 1
+				// One damaged file hides its own records only and is named.
+				want := 2
 				if broken == "open" {
 					want = 0
 				}
-				if broken == "async" {
-					want = 2
-				}
-				if len(list.Questions) != want {
+				unreadable := map[string][]string{"open": {"held-question", "async", "async-message"}, "legacy": {"held-question"}, "async": {"async"}, "cli": {"async-message"}}[broken]
+				if len(list.Questions) != want || !slices.Equal(list.UnreadableDeliveries, unreadable) {
 					t.Fatalf("partial history count %+v", list)
 				}
-				if broken != "open" {
+				if broken != "open" && broken != "cli" {
 					last := list.Questions[len(list.Questions)-1]
 					if last.ID != cli.ID || !last.CanAnswer {
 						t.Fatal(last)
@@ -537,5 +532,46 @@ func TestSourceReadKeepsMatchedExactProjection(t *testing.T) {
 		if string(a) != string(b) {
 			t.Fatalf("matched projection differs beyond source metadata: %s / %s", a, b)
 		}
+	}
+}
+
+// A host that says it could not read a saved file answers with the rest; a
+// host that is stale stays stale, whether or not a saved file is damaged.
+func TestSourceReadTellsUnreadableHostFromStaleHost(t *testing.T) {
+	const exact = "question-0000000000000001"
+	unreadable := &processquestions.UnreadableSavedError{Cause: processhost.ErrStale}
+	for _, tc := range []struct {
+		name    string
+		damaged bool
+		err     error
+		stale   bool
+	}{
+		{"unreadable", true, unreadable, false},
+		{"stale", true, processhost.ErrStale, true},
+		{"unreadable-elsewhere", false, unreadable, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, r, st, d := sourceFixture(t)
+			sourceRecord(t, st.AsyncStore(), exact, "async", "agent", "item")
+			if tc.damaged {
+				if err := os.WriteFile(st.Path(), []byte("malformed"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d.read = func(context.Context) ([]processquestions.ExactQuestion, error) {
+				return []processquestions.ExactQuestion{{QuestionID: exact, Delivery: "async", CanAnswer: true}}, tc.err
+			}
+			list, err := s.ListWithSource(context.Background(), r.Agents[0])
+			if tc.stale {
+				var failure *Failure
+				if !errors.As(err, &failure) || failure.Code != "question-stale" || len(list.Questions) != 0 {
+					t.Fatalf("stale host: %+v %v", list, err)
+				}
+				return
+			}
+			if err != nil || len(list.Questions) != 1 || len(list.ExactQuestions) != 1 || !slices.Equal(list.UnreadableDeliveries, []string{"held-question"}) {
+				t.Fatalf("unreadable host: %+v %v", list, err)
+			}
+		})
 	}
 }

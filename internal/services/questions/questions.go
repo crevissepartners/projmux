@@ -93,6 +93,9 @@ type List struct {
 	Questions      []View                           `json:"questions"`
 	Policy         string                           `json:"policy"`
 	ExactQuestions []processquestions.ExactQuestion `json:"exactQuestions,omitempty"`
+	// UnreadableDeliveries names the saved question files a stored or source
+	// read left out because they could not be read. List never sets it.
+	UnreadableDeliveries []string `json:"unreadableDeliveries,omitempty"`
 }
 
 // View is one question record.

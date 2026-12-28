@@ -214,6 +214,38 @@ func (r Registry) PaneNameHolder(ownerUID, name string) (string, bool) {
 	return r.nameOwner(scope, KindPane, name)
 }
 
+// AgentPaneName is the managed Pane name derived from an Agent's, or "" when
+// the derived name is invalid (too long) and the Pane takes a generated one.
+func AgentPaneName(agentName string) string {
+	derived := agentName + "-pane"
+	if ValidateName(derived) != nil {
+		return ""
+	}
+	return derived
+}
+
+// CheckNewAgentName gives the refusal the creation of an Agent named name and
+// its managed Pane would give in any Window of projectUID, and reserves
+// nothing. An empty name is generated and always passes.
+func (r Registry) CheckNewAgentName(projectUID, name string) error {
+	if name == "" {
+		return nil
+	}
+	if err := ValidateName(name); err != nil {
+		return err
+	}
+	// Both names are unique in the root Project, whose UID is their scope.
+	if owner, taken := r.nameOwner(projectUID, KindAgent, name); taken {
+		return inputErr("create agent", ErrNameConflict, "agent name %q is already used by %s", name, owner)
+	}
+	if pane := AgentPaneName(name); pane != "" {
+		if owner, taken := r.nameOwner(projectUID, KindPane, pane); taken {
+			return inputErr("attach agent pane", ErrNameConflict, "pane name %q is already used by %s", pane, owner)
+		}
+	}
+	return nil
+}
+
 // reserveExplicitName claims an operator-supplied name. A collision fails with
 // ErrNameConflict and never falls back to an implicit suffix.
 func (r *Registry) reserveExplicitName(op, ownerUID string, kind Kind, name, uid string) error {

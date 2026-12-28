@@ -341,6 +341,10 @@ func (c *createCommand) reserveProcessAgent(ctx context.Context, plan processAge
 		result = processAgentCreateResult{createdWindow: createdWindow, outputWindow: opts.NewWindow != nil && opts.Window == (selector.Ref{}), Created: createResult{kind: coremetadata.KindAgent, uid: agent.Metadata.UID, name: agent.Metadata.Name, projectName: project.Metadata.Name, windowName: window.Metadata.Name, windowUID: window.Metadata.UID}, Binding: binding, Provider: provider, creator: creator}
 		return nil
 	})
+	if errors.Is(err, coremetadata.ErrNameConflict) {
+		// Keep the cause: the startup handshake reports its code.
+		return result, usageErrorFor(err.Error(), err)
+	}
 	return result, MapMetadataError(err)
 }
 

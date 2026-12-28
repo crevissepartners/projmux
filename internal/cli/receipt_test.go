@@ -225,6 +225,27 @@ func TestReceiptHumanLineUsesTheSameVocabularyAsHelp(t *testing.T) {
 	}
 }
 
+// The whole human line is a sentence other repositories copy, the domain-effect
+// suffix included, so its exact bytes are pinned for a delete and a delivery.
+func TestReceiptHumanLineExactText(t *testing.T) {
+	t.Parallel()
+
+	receipt := NewReceipt(OperationDeleteAgent,
+		ReceiptTarget{Kind: "Agent", UID: "agent-a", Name: "alpha"},
+		ReceiptEffects{Identity: IdentityRemoved, Address: AddressReleased, Topology: TopologyRemoved, DesiredState: DesiredStateRemoved, Runtime: RuntimeStopped, Focus: FocusUnchanged})
+	receipt.Add("Agent", "agent-a", "alpha", ActionRemoved)
+	receipt.Add("Pane", "pane-a", "alpha-pane", ActionRemoved)
+
+	const line = "receipt operation=delete.agent identity=removed address=released topology=removed desired-state=removed runtime=stopped focus=unchanged projects=0 windows=0 panes=1 agents=1"
+	if got := receipt.HumanLine(); got != line {
+		t.Fatalf("human line\n got %q\nwant %q", got, line)
+	}
+	receipt.DomainEffect = &ReceiptDomainEffect{Kind: DomainEffectAgentDelivery}
+	if got := receipt.HumanLine(); got != line+" domain-effect=agent-delivery" {
+		t.Fatalf("human line with a domain effect\n got %q\nwant %q", got, line+" domain-effect=agent-delivery")
+	}
+}
+
 func TestProjectStopRuntimeVocabularyIsRouteScoped(t *testing.T) {
 	for _, runtime := range []RuntimeEffect{RuntimePartiallyStopped, RuntimeAgentsStopped} {
 		r := NewReceipt(OperationStopProject, ReceiptTarget{Kind: "Project", UID: "project", Name: "project"}, ReceiptEffects{Identity: IdentityUnchanged, Address: AddressUnchanged, Topology: TopologyUnchanged, DesiredState: DesiredStateUnchanged, Runtime: runtime, Focus: FocusUnchanged})

@@ -60,6 +60,7 @@ func TestWindowIntentPublicPreflight(t *testing.T) {
 	}{
 		"no-project":       {core.WindowCreateIntent{}, projmux.CodeSelectorInvalid},
 		"bad-window-name":  {core.WindowCreateIntent{Project: ref, Name: "bad/name"}, projmux.CodeResourceNameInvalid},
+		"bad-agent-name":   {core.WindowCreateIntent{Project: ref, Agent: &core.WindowIntentAgent{Name: "bad/name", Provider: "claude"}}, projmux.CodeResourceNameInvalid},
 		"bad-host":         {core.WindowCreateIntent{Project: ref, Host: "ssh"}, projmux.CodeCreateRequestInvalid},
 		"process-shell":    {core.WindowCreateIntent{Project: ref, Host: "process", Detach: true}, projmux.CodeCreateRequestInvalid},
 		"process-attached": {core.WindowCreateIntent{Project: ref, Host: "process", Agent: &core.WindowIntentAgent{Provider: "claude"}}, projmux.CodeCreateRequestInvalid},

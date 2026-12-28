@@ -30,6 +30,10 @@ type QuestionList struct {
 	Questions      []QuestionView  `json:"questions"`
 	Policy         string          `json:"policy"`
 	ExactQuestions []ExactQuestion `json:"exactQuestions,omitempty"`
+	// UnreadableDeliveries names, by QuestionView.Delivery, the saved question
+	// files a stored or source read could not read. Questions has no record of
+	// them; every other file's records are complete. Empty means all were read.
+	UnreadableDeliveries []string `json:"unreadableDeliveries,omitempty"`
 }
 
 // QuestionView is one question record.

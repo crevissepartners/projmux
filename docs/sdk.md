@@ -334,7 +334,13 @@ Agent Pane. A failure on the way leaves neither the Window nor the Agent. A
 process Agent requires `Detach` and goes through the process creator, which
 reserves and rolls back the Window together with the Agent. `Host` defaults to
 tmux; no host is inferred from the config. `Name` and `Labels` are the
-Window's, and the Agent takes a generated name and its own `Agent.Labels`.
+Window's; `Agent.Name` and `Agent.Labels` are the Agent's. The Agent has its
+name from the start, so its first session history row records it. Empty
+`Agent.Name` generates one, the Agent's UID. The preflight and the create both
+refuse an invalid name (`CodeResourceNameInvalid`) and a taken one
+(`CodeResourceNameConflict`) before anything is created. A name is taken when
+another Agent of the Project has it, or a Pane has `<name>-pane`, the name the
+Agent's Pane gets.
 
 The Agent half is checked by the validator `CreateAgent` runs, so its refusals
 keep `CreateAgent`'s `Code` and words, and `Creator` and `Operator` follow
@@ -1408,11 +1414,15 @@ closed/process-stale. Actual saved transitions and same-ID exact projections
 retain their existing meaning. Stopped process reads omit session and exact questions,
 preserve partial/empty saved history even on saved-source errors, and never
 query the host. Running process reads query the existing host with the supplied
-context; a successful exact read remains available even if saved history is
-unreadable. CLI async-message records keep their independent Agent-UID policy
-and answerability; failure to read that namespace fails the single read. If
-opening the saved source failed, no CLI namespace read is attempted. No provider
-is started. This API does not batch reads or set a polling timeout; callers own
+context. CLI async-message records keep their independent Agent-UID policy
+and answerability. A saved file that cannot be read hides only its own
+questions: `UnreadableDeliveries` names it, as in
+[stored questions](#stored-questions), and the read fails only when none of the
+three files can be read. `ExactQuestions` then holds the questions the host could
+read without the damaged file; a host started by an earlier version still
+refuses the read with `CodeQuestionStale`. For a process Agent whose saved source cannot be
+opened at all, no file is read, all three are named, and a successful exact read
+remains available. No provider is started. This API does not batch reads or set a polling timeout; callers own
 batch deadlines, concurrency limits and per-Agent unavailable reporting.
 
 `ListQuestions` and zero options preserve the original behavior, error order
@@ -1523,6 +1533,17 @@ false; `Provider`, `Runtime`, `Phase`, `Session` and `ExactQuestions` are empty.
 `Client.ReadStoredQuestion(ctx, agentRef, questionID)` returns one of those
 views; no such question of that Agent is a `CodeQuestionNotFound` refusal. Each
 call reads the Registry once to resolve the Agent, and writes nothing.
+
+The three kinds of question are saved in three files, and a damaged or
+unreadable file hides only its own questions. The list returns the others and
+names each unreadable file in `UnreadableDeliveries` (`unreadableDeliveries` in
+JSON, omitted when every file was read) by the `Delivery` of its questions:
+`held-question`, `async` or `async-message`. Check it before you treat the list
+as complete. The list fails only when none of the files can be read.
+`ReadStoredQuestion` finds a question in any readable file; when it finds none
+and a file could not be read, it returns that file's error and not
+`CodeQuestionNotFound`, since the question may be in it. `ListQuestions` and
+`agent question list` still fail when a file cannot be read.
 
 The stored view's `Delivery` tells what `AnswerQuestion` does without a process
 host: an `async-message` question can be answered, while an `async` one needs
@@ -3446,11 +3467,13 @@ A `*Refusal` can hold the error that caused it, and `Refusal.Unwrap` returns it.
 The functions below look for one typed value anywhere in that chain, as
 `errors.Is` and `errors.As` do. They add no refusal and change no existing
 `Code`, text or JSON; each gives the answer the same check on the internal
-cause gives for the same error.
+cause gives for the same error. `IsResourceNotFound` also accepts the `Code`
+`resource-not-found` alone, so it recognizes every refusal that names a missing
+resource, with or without a cause.
 
 | Function | Returns `true` when the chain holds |
 | --- | --- |
-| `IsResourceNotFound(err)` | The not-found cause of a resource uid. |
+| `IsResourceNotFound(err)` | A `CodeResourceNotFound` refusal, or the not-found cause of a resource uid. |
 | `IsResourceNameConflict(err)` | The cause of an explicit name that another resource of the kind already uses. |
 | `IsResourceNameInvalid(err)` | The cause of a name that cannot be a stable query key. |
 | `PersonaReason(err)` | A persona store refusal, or else a restart-specific persona refusal. It returns that refusal's token and `true`, or `"", false`. |
@@ -3458,7 +3481,8 @@ cause gives for the same error.
 | `ProfileReason(err)` | A profile refusal. It returns that refusal's token and `true`, or `"", false`. |
 | `ProcessDeleteRefusalOf(err)` | The typed refusal of a process Agent delete. It returns its token and runtime (empty when the refusal names none) and `true`, or `"", "", false`. |
 
-Each function reports only a typed value that is in the chain. A path that
+Apart from the not-found `Code`, each function reports only a typed value that is
+in the chain. A path that
 returns the refusal as a `*Refusal` with a `Code` and no cause has no typed value
 for these functions to find: read `Code` there. Whether a path that does keep its
 cause has such a value depends on what failed, not on the path. Examples:
@@ -3480,7 +3504,8 @@ order they are joined in.
 ### Reading a cause
 
 `IsResource*` and the other cause reads return `true` only when the error chain
-holds the matching cause. A `*Refusal` with a given `Code` may hold no cause, so
+holds the matching cause. The exception is `IsResourceNotFound`, which is also
+`true` for every `*Refusal` with the `Code` `resource-not-found`. Any other `*Refusal` with a given `Code` may hold no cause, so
 do not infer whether a cause is present from the `Code` alone. Two examples:
 
 - A `CreateWindow` request with `Name` `.` is refused with `resource-name-invalid`
