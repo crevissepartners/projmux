@@ -25,6 +25,7 @@ FILES = (
     "process_detached_create_leftover_cli_test.go",
     "process_detached_lock_wait_cli_test.go",
     "process_detached_resume_cli_test.go",
+    "process_detached_state_path_test.go",
     "sdk_resume_process_cli_test.go",
     "sdk_host_lost_verdict_cli_test.go",
     "sdk_relaunch_process_cli_test.go",
@@ -51,8 +52,10 @@ FILES = (
     "process_agent_session_cli_test.go",
     "create_agent_process_codex_cli_test.go",
     "process_agent_resume_cli_test.go",
+    "process_agent_wake_handoff_cli_test.go",
     "create_agent_process_cli_test.go",
     "sdk_create_operator_creator_cli_test.go",
+    "sdk_create_process_cli_test.go",
     "sdk_window_intent_name_cli_test.go",
     "sdk_approvals_damaged_cli_test.go",
     "sdk_questions_damaged_cli_test.go",
@@ -65,18 +68,84 @@ FILES = (
     "process_host_supervisor_test.go",
 )
 
-# This real-tmux test has its own unit/integration gate and opt-in variable.
-EXCLUDED_FILES = {"internal/app/cli_window_rename_display_real_tmux_test.go"}
+EXCLUDED_FILES = {
+    # This real-tmux test has its own unit/integration gate and opt-in variable.
+    "internal/app/cli_window_rename_display_real_tmux_test.go",
+    # Its one test compares against a preserved old binary that CI does not have
+    # (PMX_TEST_RESUME_BASELINE), so here it could only skip.
+    "internal/app/sdk_resume_process_output_test.go",
+    # These call an installed Claude or Codex and have opt-in variables.
+    "internal/app/codex_process_binding_installed_test.go",
+    "internal/app/create_agent_process_installed_test.go",
+}
 
 # The sorted inventory is dealt into this many batches, one test at a time, so
 # a new or renamed test lands in a batch without a hand-kept list.
 BATCHES = 3
 
 
+# Comments and string literals of Go source, so that neither a brace nor a name
+# inside them is read as code.
+GO_TEXT = re.compile(r'//[^\n]*|/\*.*?\*/|`[^`]*`|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])+\'', re.S)
+GO_DECLARATION = re.compile(
+    r"^(?:func[ \t]+(?P<receiver>\([^)]*\)[ \t]*)?(?P<func>\w+)|(?:var|const)[ \t]+(?P<values>\w+(?:\s*,\s*\w+)*)"
+    r"|(?:var|const)[ \t]*(?P<group>\()|type\b)", re.M)
+
+
+# These read PMX_TEST_CLI but do not skip without it: the first falls back to
+# the test binary, the second runs only in a child of a test that has it. Their
+# callers run in `make test`, so using them alone does not need this gate.
+OPTIONAL_READERS = {"newProcessCodexFixtureInDomain", "runProcessSupervisorOwnerFixture"}
+SKIPPING = {".Skip", ".Skipf", ".SkipNow", "copiedCLI"}
+
+
+def fixture_consumers(sources: dict[str, str]) -> set[str]:
+    """Name the files of one package whose tests need PMX_TEST_CLI.
+
+    A test that gets the variable from a helper in another file skips without
+    it just the same, so uses are followed through the package's declarations.
+    Matching is by name: a clash may ask to list a file that needs no listing,
+    and that fails loudly.
+    """
+    declarations = []
+    for filename, source in sources.items():
+        code = GO_TEXT.sub(lambda text: " PMX_TEST_CLI " if text[0][1:-1] == "PMX_TEST_CLI" else " ", source)
+        starts = list(GO_DECLARATION.finditer(code))
+        for index, start in enumerate(starts):
+            end = starts[index + 1].start() if index + 1 < len(starts) else len(code)
+            body = code[start.end():end]
+            uses = {("." if dot else "") + name for dot, name in re.findall(r"(\.\s*)?\b([A-Za-z_]\w*)", body)}
+            if start["group"]:
+                lines = re.findall(r"(?m)^\t(\w+(?:\s*,\s*\w+)*)", body)
+                names = set(re.findall(r"\w+", " ".join(lines)))
+            elif start["values"]:
+                names = set(re.findall(r"\w+", start["values"]))
+            else:
+                names = {("." if start["receiver"] else "") + (start["func"] or "")}
+            if names & OPTIONAL_READERS and not uses & SKIPPING:
+                uses.discard("PMX_TEST_CLI")
+            declarations.append((filename, names, uses))
+    reached = {"PMX_TEST_CLI"}
+    while True:
+        found = {name for _, names, uses in declarations if uses & reached for name in names} - reached - {"", "_"}
+        if not found:
+            break
+        reached |= found
+    return {filename for filename, names, uses in declarations
+            if uses & reached and any(re.match(r"Test(?![a-z])", name) for name in names)}
+
+
 def check_fixture_files(root: Path) -> None:
-    discovered = {str(path.relative_to(root))
-                  for path in (root / "internal").rglob("*_test.go")
-                  if '"PMX_TEST_CLI"' in path.read_text()}
+    # A directory may hold two packages: app and its external app_test.
+    packages: dict[tuple, dict[str, str]] = {}
+    for path in (root / "internal").rglob("*_test.go"):
+        source = path.read_text()
+        clause = re.search(r"(?m)^package[ \t]+(\w+)", GO_TEXT.sub(" ", source))
+        packages.setdefault((path.parent, clause and clause[1]), {})[str(path.relative_to(root))] = source
+    discovered = set()
+    for sources in packages.values():
+        discovered |= {name for name, source in sources.items() if '"PMX_TEST_CLI"' in source}
+        discovered |= fixture_consumers(sources)
     expected = {"internal/app/" + filename for filename in FILES}
     actual = discovered - EXCLUDED_FILES
     if actual != expected:

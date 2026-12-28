@@ -69,7 +69,9 @@ for a shorter critical path; runner time and wall time must be measured separate
   `GOTOOLCHAIN=local`. Providers are Python protocol fixtures; no real API
   or installed provider is used. The runner also audits every `internal/**/*_test.go` consumer of
   `"PMX_TEST_CLI"` against its selected files and explicit exclusions, so a new
-  consumer file cannot silently skip this gate. Missing tests, any Skip (including a subtest),
+  consumer file cannot silently skip this gate. A file whose tests only call a
+  fixture that needs the variable, in any file of the same package, is a
+  consumer too. Missing tests, any Skip (including a subtest),
   and any failure fail the target. Verbose PASS lines and a final count summary
   prove execution. The Linux `Process Host CLI Tests` job runs this target
   behind aggregate `Test`, separately from the five required job names. It is
