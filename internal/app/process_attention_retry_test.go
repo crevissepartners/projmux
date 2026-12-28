@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -211,56 +212,89 @@ func TestProcessOwnedAttentionWriteDoesNotDelayProviderStop(t *testing.T) {
 	})
 }
 
-func TestProcessOwnedAttentionAuthorityAndControlFailuresRemainFatal(t *testing.T) {
+// Only proof that the run is over ends the owned Wait, wherever it comes from.
+// Any other failure of a synchronization is tried again and stops nothing.
+func TestProcessOwnedWaitEndsOnlyOnProofTheRunIsOver(t *testing.T) {
 	for _, provider := range []string{aiModeClaude, aiModeCodex} {
-		for _, fault := range []string{"control-response", "registry", "stale-attention", "closed-attention"} {
-			t.Run(provider+"/"+fault, func(t *testing.T) {
-				store, b := sessionBindingFixture(t, provider)
-				h := &attentionRetryHandle{newGenerationOwnedHandle(store, provider, b)}
-				owner := &processAgentCreateResult{Binding: b, Handle: h, Provider: provider, registryPath: store.Path()}
-				failure := errors.New(fault)
-				changed := func(processhost.Snapshot) error { return failure }
-				attention := func() error { return nil }
-				if fault == "stale-attention" || fault == "closed-attention" {
-					failure = processhost.ErrStale
-					if fault == "closed-attention" {
-						failure = processhost.ErrClosed
+		for _, from := range []string{"changed", "attention"} {
+			for name, c := range map[string]struct {
+				failure error
+				ends    bool
+			}{
+				"stale":      {processhost.ErrStale, true},
+				"closed":     {processhost.ErrClosed, true},
+				"not-judged": {processhost.ErrNotJudged, false},
+				"registry":   {errors.New("registry"), false},
+			} {
+				t.Run(provider+"/"+from+"/"+name, func(t *testing.T) {
+					store, b := sessionBindingFixture(t, provider)
+					h := &attentionRetryHandle{newGenerationOwnedHandle(store, provider, b)}
+					owner := &processAgentCreateResult{Binding: b, Handle: h, Provider: provider, registryPath: store.Path()}
+					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					var attempts atomic.Int32
+					fail := func() error {
+						// A second attempt proves the first one stopped nothing.
+						if n := attempts.Add(1); n > 1 && !c.ends {
+							if n == 2 && h.stops.Load() != 0 {
+								t.Error("the owner stopped a provider it judged nothing about")
+							}
+							cancel()
+							return nil
+						}
+						return c.failure
 					}
-					changed = func(processhost.Snapshot) error { return nil }
-					attention = func() error { return failure }
-				}
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				_, err := owner.waitProcessAgentWithAttention(ctx, changed, attention)
-				if !errors.Is(err, failure) || h.stops.Load() != 1 {
-					t.Fatalf("err=%v stops=%d", err, h.stops.Load())
-				}
-			})
+					changed, attention := func(processhost.Snapshot) error { return nil }, func() error { return nil }
+					if from == "changed" {
+						changed = func(processhost.Snapshot) error { return fail() }
+					} else {
+						attention = fail
+					}
+					_, err := owner.waitProcessAgentWithAttention(ctx, changed, attention)
+					if c.ends && !errors.Is(err, c.failure) || !c.ends && (err != nil || attempts.Load() < 2) || h.stops.Load() != 1 {
+						t.Fatalf("err=%v attempts=%d stops=%d", err, attempts.Load(), h.stops.Load())
+					}
+				})
+			}
 		}
 	}
 }
 
-func TestProcessOwnedControlResponseFailureStopsProvider(t *testing.T) {
+// A response that failed after the host consumed its request is never written
+// again, so it ends the owned Wait with its cause. A request the host still
+// holds got nothing, and the same answer is tried again.
+func TestProcessOwnedControlResponseFailure(t *testing.T) {
 	for _, provider := range []string{aiModeClaude, aiModeCodex} {
-		t.Run(provider, func(t *testing.T) {
-			store, b := sessionBindingFixture(t, provider)
-			h := &attentionRetryHandle{newGenerationOwnedHandle(store, provider, b)}
-			h.ready.Pending = []processhost.Request{{ID: "request", Kind: "question"}}
-			owner := &processAgentCreateResult{Binding: b, Handle: h, Provider: provider, registryPath: store.Path()}
-			failure := errors.New("control response write failed")
-			var responses atomic.Int32
-			wait := processOwnedWait{owner: owner, binding: b,
-				changed:   func(processhost.Snapshot) error { return nil },
-				controls:  func(context.Context) error { responses.Add(1); return failure },
-				attention: func() error { return nil },
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			err := wait.run(ctx, cancel, nil, io.Discard)
-			if !errors.Is(err, failure) || responses.Load() == 0 || h.stops.Load() != 1 {
-				t.Fatalf("err=%v responses=%d stops=%d", err, responses.Load(), h.stops.Load())
-			}
-		})
+		for _, consumed := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/consumed=%t", provider, consumed), func(t *testing.T) {
+				store, b := sessionBindingFixture(t, provider)
+				h := &attentionRetryHandle{newGenerationOwnedHandle(store, provider, b)}
+				h.ready.Pending = []processhost.Request{{ID: "request", Turn: "turn", Kind: "question"}}
+				owner := &processAgentCreateResult{Binding: b, Handle: h, Provider: provider, registryPath: store.Path()}
+				failure := errors.New("control response write failed")
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				var responses atomic.Int32
+				wait := processOwnedWait{owner: owner, binding: b,
+					changed: func(processhost.Snapshot) error { return nil },
+					controls: func(context.Context) error {
+						if responses.Add(1) > 1 {
+							cancel()
+							return nil
+						}
+						if consumed {
+							return fmt.Errorf("%w: %w", processhost.ErrClosed, failure)
+						}
+						return notJudged(failure)
+					},
+					attention: func() error { return nil },
+				}
+				err := wait.run(ctx, cancel, nil, io.Discard)
+				if consumed != errors.Is(err, failure) || responses.Load() < 2 || h.stops.Load() != 1 {
+					t.Fatalf("err=%v responses=%d stops=%d", err, responses.Load(), h.stops.Load())
+				}
+			})
+		}
 	}
 }
 

@@ -1545,6 +1545,19 @@ func (s *Store) acquireLockWithDeadline(ctx context.Context, timeout time.Durati
 	return lease, nil
 }
 
+// LockHeld reports whether another writer holds the kernel lock right now. It
+// never waits. A caller that writes again after ErrLockTimeout asks first: the
+// kernel wait it gave up on lasts as long as the holder does, so every blind
+// try would leave one more behind.
+func (s *Store) LockHeld() bool {
+	probe, err := os.OpenFile(s.flockPath, os.O_RDWR, localstate.PrivateFileMode) // #nosec G304 -- path is the Store's own private registry lock sibling
+	if err != nil {
+		return false
+	}
+	defer func() { _ = probe.Close() }()
+	return errors.Is(unix.Flock(int(probe.Fd()), unix.LOCK_SH|unix.LOCK_NB), unix.EWOULDBLOCK)
+}
+
 // acquireRegistryFlock blocks on the kernel lock queue for the persistent lock
 // descriptor until it is granted, the caller's context ends, or the deadline
 // passes.

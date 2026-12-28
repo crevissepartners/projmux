@@ -289,7 +289,7 @@ func (c *claudeProcessControl) exactQuestions(ctx context.Context, r processQues
 	}
 	err = c.handle.Respond(ctx, authority, request, processhost.Response{Answers: answers})
 	if !c.nativeQuestions[r.QuestionID] {
-		err = errors.Join(err, c.questions.FinishDirect(receipt, err == nil))
+		err = errors.Join(err, settleDirect(c.questions, receipt, request, func() (processhost.Snapshot, error) { return c.handle.Observe(c.binding) }, err))
 	}
 	if err != nil {
 		return nil, err
@@ -354,7 +354,7 @@ func (c *codexProcessControl) exactQuestions(ctx context.Context, r processQuest
 	}
 	err = c.endpoint.handle.RespondQuestion(ctx, c.endpoint.authority(), request, r.Selections)
 	if !c.nativeQuestions[r.QuestionID] {
-		err = errors.Join(err, c.questions.FinishDirect(receipt, err == nil))
+		err = errors.Join(err, settleDirect(c.questions, receipt, request, func() (processhost.Snapshot, error) { return c.endpoint.handle.Observe(c.endpoint.binding) }, err))
 	}
 	if err != nil {
 		return nil, err
@@ -436,8 +436,8 @@ func captureExactQuestions(provider string, b processhost.Binding, snap processh
 			if provider == aiModeCodex {
 				recordProvider = provider
 			}
-			if _, err = store.Create(agentquestion.Record{ID: id, Provider: recordProvider, AgentUID: b.Agent, PaneUID: b.Pane, SessionID: r.Session, Generation: b.Generation, RequestID: r.ID, Questions: questions, CreatedAt: created, Deadline: created.Add(window)}); err != nil {
-				if err = unreadableSaved(err); savedQuestionsUnreadable(err) {
+			if err = createSavedQuestion(store, agentquestion.Record{ID: id, Provider: recordProvider, AgentUID: b.Agent, PaneUID: b.Pane, SessionID: r.Session, Generation: b.Generation, RequestID: r.ID, Questions: questions, CreatedAt: created, Deadline: created.Add(window)}); err != nil {
+				if savedQuestionsUnreadable(err) {
 					unreadable = err
 					continue
 				}

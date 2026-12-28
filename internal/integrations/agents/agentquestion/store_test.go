@@ -630,6 +630,36 @@ func TestDirectAdmissionOwnsOnlyItsExactReceipt(t *testing.T) {
 	}
 }
 
+// An admission taken back leaves the question as it was, with its deadline, and
+// only its exact receipt takes it back.
+func TestReopenDirectWaitsAgain(t *testing.T) {
+	store, clock := newTestStore(t)
+	record := createTestRecord(t, store, clock, 1, "agt-a")
+	if record.DirectPending() {
+		t.Fatal("a waiting question reads as admitted")
+	}
+	receipt, err := store.BeginDirect(record)
+	if err != nil || !receipt.DirectPending() {
+		t.Fatal(receipt, err)
+	}
+	if err = store.ReopenDirect(receipt); err != nil {
+		t.Fatal(err)
+	}
+	again, found, err := store.Get(record.ID)
+	if err != nil || !found || again.State != StateWaiting || again.Disposition != "" || !again.Deadline.Equal(record.Deadline) || !validRecord(again) {
+		t.Fatal(again, found, err)
+	}
+	if err = store.ReopenDirect(receipt); !errors.Is(err, ErrNotPending) {
+		t.Fatal(err)
+	}
+	if again, err = store.Answer(record.ID, record.AgentUID, testAnswers); err != nil || again.State != StateAnswered {
+		t.Fatal(again, err)
+	}
+	if err = store.ReopenDirect(receipt); !errors.Is(err, ErrNotPending) {
+		t.Fatal("an answered question was reopened", err)
+	}
+}
+
 func TestDirectReceiptCleanupAndPruning(t *testing.T) {
 	store, clock := newTestStore(t)
 	record := createTestRecord(t, store, clock, 1, "agt-a")

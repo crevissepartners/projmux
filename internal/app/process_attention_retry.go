@@ -16,12 +16,6 @@ type processAttentionWriteError struct{ error }
 
 func (e processAttentionWriteError) Unwrap() error { return e.error }
 
-func processAttentionRetryable(err error) bool {
-	var write processAttentionWriteError
-	var notification processAttentionNotifyError
-	return errors.As(err, &write) || errors.As(err, &notification)
-}
-
 type processAttentionNotifyError struct{ error }
 
 func (e processAttentionNotifyError) Unwrap() error { return e.error }
