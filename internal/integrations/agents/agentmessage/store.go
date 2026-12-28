@@ -630,11 +630,12 @@ func (s *Store) clock() time.Time {
 	return s.now().UTC()
 }
 
-func (s *Store) withLock(fn func() error) error {
+func (s *Store) withLock(fn func() error) (err error) {
 	if s == nil || s.path == "" {
 		return errors.New("agent message store path is empty")
 	}
 	dir := filepath.Dir(s.path)
+	defer func() { err = localstate.MarkFileError(filepath.Dir(dir), err) }()
 	if err := localstate.EnsurePrivateDir(dir); err != nil {
 		return err
 	}

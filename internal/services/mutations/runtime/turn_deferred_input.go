@@ -77,7 +77,8 @@ func WriteDeferredInput(registryPath string, input *DeferredUserInput) error {
 }
 
 // WriteDeferredState atomically replaces one bounded private sidecar.
-func WriteDeferredState(path string, value any) error {
+func WriteDeferredState(path string, value any) (err error) {
+	defer func() { err = localstate.MarkFileError(filepath.Dir(filepath.Dir(path)), err) }()
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -107,7 +108,8 @@ func WriteDeferredState(path string, value any) error {
 }
 
 // SyncDeferredDirectory makes a sidecar rename or removal durable.
-func SyncDeferredDirectory(path string) error {
+func SyncDeferredDirectory(path string) (err error) {
+	defer func() { err = localstate.MarkFileError(filepath.Dir(filepath.Dir(path)), err) }()
 	dir, err := os.Open(filepath.Dir(path)) // #nosec G304 -- private state parent.
 	if err != nil {
 		return err

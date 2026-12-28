@@ -153,7 +153,10 @@ type profileResumeError struct {
 	name   string
 	reason string
 	detail string
+	cause  error
 }
+
+func (e *profileResumeError) Unwrap() error { return e.cause }
 
 func (e *profileResumeError) Error() string {
 	return fmt.Sprintf("%s: profile %q cannot be applied again (%s): %s", profileReasonResumeUnavailable, e.name, e.reason, e.detail)

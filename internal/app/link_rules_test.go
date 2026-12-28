@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	links "github.com/crevissepartners/projmux/internal/core/projectlinks"
@@ -297,5 +299,66 @@ func TestLinkRulesCLIWritesInSDKDir(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 || entries[0].Name() != uid+links.FileExt {
 		t.Fatalf("entries %v %v", entries, err)
+	}
+}
+
+// within fails the test when call does not return in time, so a call that
+// waits on a FIFO ends the test instead of hanging it.
+func within(t *testing.T, name string, call func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		call()
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("%s did not return within 30s", name)
+	}
+}
+
+// TestLinkRulesCommandsDoNotWaitOnAFIFOInPlaceOfTheRulesFile: show and the SDK
+// read name the reason, and set and delete, which never open the old file,
+// still replace and remove it.
+func TestLinkRulesCommandsDoNotWaitOnAFIFOInPlaceOfTheRulesFile(t *testing.T) {
+	c, sdk, _, path := linkRulesFixture(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mkfifo := func() {
+		t.Helper()
+		if err := syscall.Mkfifo(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mkfifo()
+	want := path + " is not a regular file"
+	var err error
+	within(t, "link-rules show", func() { _, err = runLinkRules(c, "show", "sample") })
+	if err == nil || !strings.Contains(err.Error(), "link-rules-unreadable") || !strings.Contains(err.Error(), want) {
+		t.Fatalf("show error = %v, want link-rules-unreadable and %q", err, want)
+	}
+	within(t, "SDK ReadProjectLinkRules", func() { _, err = sdk.ReadProjectLinkRules(context.Background(), "sample") })
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("SDK read error = %v, want %q", err, want)
+	}
+
+	within(t, "link-rules delete", func() { _, err = runLinkRules(c, "delete", "sample", "--yes") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("delete left the FIFO: %v", err)
+	}
+
+	mkfifo()
+	c.stdin = strings.NewReader(cliLinkRulesInput)
+	within(t, "link-rules set", func() { _, err = runLinkRules(c, "set", "sample", "-") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("set left %v, %v, want a regular file", info, err)
 	}
 }

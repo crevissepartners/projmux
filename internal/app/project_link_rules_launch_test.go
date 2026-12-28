@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/crevissepartners/projmux/internal/config"
@@ -486,6 +488,36 @@ func TestCorruptProjectLinkRulesLaunchWithoutThemWithOneNoticeAndRecordNothing(t
 	}
 	if agent := agentNamed(t, createStore, "win-alpha-review", "agent-test-1"); agent.Metadata.Annotations != nil {
 		t.Fatalf("create with corrupt rules recorded %v", agent.Metadata.Annotations)
+	}
+}
+
+// TestAgentCreateDoesNotWaitOnAFIFOInPlaceOfTheProjectLinkRulesFile: like any
+// rules file that cannot be read, a FIFO costs the Agent its rules and one
+// notice that names the reason, never the launch.
+func TestAgentCreateDoesNotWaitOnAFIFOInPlaceOfTheProjectLinkRulesFile(t *testing.T) {
+	create, launcher, _, planner, alpha, _ := newLinkRulesCreate(t)
+	path, err := projectlinks.NewDefaultStore(linkRulesPaths(t, planner)).Path(alpha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stderr string
+	within(t, "create agent", func() {
+		_, stderr, err = runRoute(t, create, "agent", "--provider", "claude", "--project", "alpha", "--window", "review", "--", "review this")
+	})
+	if err != nil {
+		t.Fatalf("create with a FIFO rules file: %v", err)
+	}
+	if len(launcher.plans) != 1 || launcher.plans[0].personaFile != "" {
+		t.Fatalf("create plans = %+v, want one launch without a system prompt file", launcher.plans)
+	}
+	if strings.Count(stderr, projectLinksReasonUnavailable) != 1 || !strings.Contains(stderr, path+" is not a regular file") {
+		t.Fatalf("create stderr = %q, want one notice that %s is not a regular file", stderr, path)
 	}
 }
 

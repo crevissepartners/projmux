@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -328,6 +330,46 @@ func TestLoadRefusesDirectoryInPlaceOfFile(t *testing.T) {
 	}
 	if _, err := store.Load(uid); err == nil || !strings.Contains(err.Error(), "is not a regular file") {
 		t.Fatalf("Load(directory) error = %v, want not a regular file", err)
+	}
+}
+
+// TestLoadRefusesFIFOInPlaceOfFileWithoutWaitingForAWriter: opening a FIFO for
+// reading waits for a writer, so Load must see the file type before it opens.
+func TestLoadRefusesFIFOInPlaceOfFileWithoutWaitingForAWriter(t *testing.T) {
+	t.Parallel()
+	for _, linked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("symlink=%v", linked), func(t *testing.T) {
+			t.Parallel()
+			store, _ := newTestStore(t)
+			uid := newProjectUID(t)
+			path, _ := store.Path(uid)
+			if err := os.MkdirAll(store.Dir(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			fifo := path
+			if linked {
+				fifo = filepath.Join(store.Dir(), "pipe")
+				if err := os.Symlink("pipe", path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := store.Load(uid)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err == nil || !strings.Contains(err.Error(), path+" is not a regular file") {
+					t.Fatalf("Load(FIFO) error = %v, want %s is not a regular file", err, path)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Load(FIFO) is still waiting for a writer after 5s")
+			}
+		})
 	}
 }
 

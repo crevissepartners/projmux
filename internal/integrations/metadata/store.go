@@ -337,7 +337,7 @@ func (s *Store) load(validate bool) (coremetadata.Registry, MigrationResult, err
 		if existed && requiresDurableMigration(onDiskVersion, report) {
 			backup, reportPath, err := s.writeMigratedRegistry(registry, onDiskVersion, report)
 			if err != nil {
-				return err
+				return s.fileFailure(err)
 			}
 			migration.BackupPath = backup
 			migration.ReportPath = reportPath
@@ -631,7 +631,7 @@ func (s *Store) Migrate() (MigrationResult, error) {
 		}
 		backup, reportPath, err := s.writeMigratedRegistry(registry, onDiskVersion, report)
 		if err != nil {
-			return err
+			return s.fileFailure(err)
 		}
 		out.BackupPath = backup
 		out.ReportPath = reportPath
@@ -787,9 +787,9 @@ func (s *Store) mapDegradedMutationError(fallback error) error {
 func (s *Store) write(registry coremetadata.Registry, migrating bool, onDiskVersion int, report coremetadata.MigrationReport) error {
 	if migrating {
 		_, _, err := s.writeMigratedRegistry(registry, onDiskVersion, report)
-		return err
+		return s.fileFailure(err)
 	}
-	return s.writeAfterBackup(registry, true, false)
+	return s.fileFailure(s.writeAfterBackup(registry, true, false))
 }
 
 const migrationReportSuffix = ".migration-report.json"
@@ -1398,7 +1398,7 @@ func (s *Store) withLockContext(ctx context.Context, operation LockOperation, fn
 		return err
 	}
 	if err := localstate.EnsurePrivateDir(filepath.Dir(s.lockPath)); err != nil {
-		return fmt.Errorf("metadata: create lock dir: %w", err)
+		return s.fileFailure(fmt.Errorf("metadata: create lock dir: %w", err))
 	}
 	if observer := s.currentLockObserver(); observer != nil {
 		return s.withObservedLockContext(ctx, operation, observer, fn)
@@ -1528,12 +1528,12 @@ func (s *Store) acquireLockWithDeadline(ctx context.Context, timeout time.Durati
 
 	held, err := s.acquireRegistryFlock(ctx, deadline, timeout)
 	if err != nil {
-		return nil, err
+		return nil, s.fileFailure(err)
 	}
 	lease := &registryLease{store: s, flock: held}
 	if err := s.acquireLegacyMarker(ctx, deadline, timeout, sleep); err != nil {
 		lease.release()
-		return nil, err
+		return nil, s.fileFailure(err)
 	}
 	lease.marker = true
 	return lease, nil
