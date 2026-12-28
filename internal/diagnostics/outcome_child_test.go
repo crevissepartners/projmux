@@ -8,24 +8,32 @@ import (
 	"time"
 )
 
-type childEndError struct{ child bool }
+type childEndError struct{ own error }
 
-func (childEndError) Error() string      { return "child ended with status 3" }
-func (childEndError) ExitCode() int      { return 3 }
-func (e childEndError) ChildEnded() bool { return e.child }
+type codedError struct{}
+
+func (codedError) Error() string { return "command exited with status 3" }
+func (codedError) ExitCode() int { return 3 }
+
+func (childEndError) Error() string       { return "child ended with status 3" }
+func (childEndError) ExitCode() int       { return 3 }
+func (e childEndError) OwnFailure() error { return e.own }
 
 // A command that only passes on how its child ended did not fail. The same
-// status inside another failure, or from an error that is not a child's, did.
+// status inside another failure, or from an error that is not a child's, did, and
+// so did a command with a failure of its own beside the child's end.
 func TestRecordOutcomeDoesNotReportAChildEndAsAFailure(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		err  error
 		want int
+		kind string
 	}{
-		{"child end", childEndError{child: true}, 0},
-		{"own coded exit", childEndError{}, 1},
-		{"wrapped child end", fmt.Errorf("could not go to sleep: %w", childEndError{child: true}), 1},
-		{"joined child end", errors.Join(errors.New("write failed"), childEndError{child: true}), 1},
+		{"child end", childEndError{}, 0, ""},
+		{"own coded exit", codedError{}, 1, "exit"},
+		{"own failure beside the child end", childEndError{own: errors.New("write failed")}, 1, "runtime"},
+		{"wrapped child end", fmt.Errorf("could not go to sleep: %w", childEndError{}), 1, "exit"},
+		{"joined child end", errors.Join(errors.New("write failed"), childEndError{}), 1, "exit"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			store := NewStore(filepath.Join(t.TempDir(), "logs", LogFileName))
@@ -36,7 +44,7 @@ func TestRecordOutcomeDoesNotReportAChildEndAsAFailure(t *testing.T) {
 			if err != nil || len(events) != test.want {
 				t.Fatalf("events = %#v, %v, want %d", events, err, test.want)
 			}
-			if test.want == 1 && (events[0].Level != "error" || events[0].Command != "supervise") {
+			if test.want == 1 && (events[0].Level != "error" || events[0].Command != "supervise" || events[0].Kind != test.kind) {
 				t.Fatalf("event = %#v, want a named error", events[0])
 			}
 		})

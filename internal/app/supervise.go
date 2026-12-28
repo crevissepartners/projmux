@@ -109,16 +109,22 @@ func (o processOutcome) exitStatus() int {
 
 // superviseExitError propagates the child's status as the supervisor's own
 // without printing anything: the child already owned this pane's output.
-type superviseExitError struct{ code int }
+type superviseExitError struct {
+	code int
+	// receiptErr is the termination receipt this supervisor could not write.
+	// It never changes the status: a lost receipt of a clean exit is still
+	// status 0.
+	receiptErr error
+}
 
 func (e superviseExitError) Error() string {
 	return fmt.Sprintf("supervised process exited with status %d", e.code)
 }
 func (e superviseExitError) ExitCode() int { return e.code }
 
-// ChildEnded keeps the operations journal from reporting the child's status as
-// a failure of the supervisor that passed it on.
-func (superviseExitError) ChildEnded() bool { return true }
+// OwnFailure keeps the operations journal from reporting the child's status as
+// a failure of the supervisor that passed it on. Only a lost receipt is one.
+func (e superviseExitError) OwnFailure() error { return e.receiptErr }
 
 // Run supervises one child process and records its actual exit evidence.
 func (c *superviseCommand) Run(args []string, stdout, stderr io.Writer) error {
@@ -178,11 +184,12 @@ func (c *superviseCommand) Run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("internal supervise: start %s: %w", child[0], err)
 	}
 
-	c.recordOutcome(spec, outcome, stderr)
+	receiptErr := c.recordOutcome(spec, outcome, stderr)
 	// The child's status is the supervisor's own exit status. The top-level
-	// outcome recorder knows it as a child's end, not as a failed command.
-	if code := outcome.exitStatus(); code != 0 {
-		return superviseExitError{code: code}
+	// outcome recorder knows it as a child's end, not as a failed command, and
+	// reports only a receipt that was lost.
+	if code := outcome.exitStatus(); code != 0 || receiptErr != nil {
+		return superviseExitError{code: code, receiptErr: receiptErr}
 	}
 	return nil
 }
@@ -217,13 +224,13 @@ func readServerPaneDefaults() (string, string, error) {
 
 // recordOutcome appends the observed receipt, best effort.
 //
-// A failure here is deliberately not propagated. The supervisor's contract to
-// the operator is that the pane behaves exactly as it did before supervision
+// A failure is returned for the operations journal only and never changes the
+// supervisor's exit status. The supervisor's contract to the operator is that the pane behaves exactly as it did before supervision
 // existed; a registry that is locked, read-only, or gone must not change the
 // status the pane reports. This prewrite never opens the Registry or waits on
 // its lock; the next controller convergence absorbs it under the ordinary
 // Registry transaction before it projects the observed absence.
-func (c *superviseCommand) recordOutcome(spec superviseSpec, outcome processOutcome, stderr io.Writer) {
+func (c *superviseCommand) recordOutcome(spec superviseSpec, outcome processOutcome, stderr io.Writer) error {
 	receipt := coremetadata.TerminationEvidence{
 		Source:         coremetadata.TerminationSourceSupervisor,
 		Classification: coremetadata.ClassifyProcessExit(outcome.ExitCode, outcome.Signal),
@@ -249,12 +256,14 @@ func (c *superviseCommand) recordOutcome(spec superviseSpec, outcome processOutc
 		}
 		if err != nil {
 			c.diagnose(stderr, "resolve termination journal: %v", err)
-			return
+			return err
 		}
 	}
 	if err := journal.append(receipt); err != nil {
 		c.diagnose(stderr, "append termination receipt: %v", err)
+		return err
 	}
+	return nil
 }
 
 func (c *superviseCommand) diagnose(stderr io.Writer, format string, args ...any) {

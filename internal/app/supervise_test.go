@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/cli"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
@@ -620,7 +621,8 @@ func TestSupervisePreservesExactExitOutcome(t *testing.T) {
 // child ended is not a failure of the supervisor: whatever the status or
 // signal, the top-level outcome recorder writes no error-level command.outcome.
 // The status itself is kept, as the supervisor's own exit status and in the
-// termination receipt. A supervisor that could not start its child still fails.
+// termination receipt. A supervisor that could not start its child still fails,
+// and one that lost the receipt reports that without changing the status.
 func TestSuperviseChildExitIsNotJournaledAsAnError(t *testing.T) {
 	t.Parallel()
 
@@ -628,6 +630,7 @@ func TestSuperviseChildExitIsNotJournaledAsAnError(t *testing.T) {
 		name       string
 		outcome    processOutcome
 		runErr     error
+		noReceipt  bool
 		wantCode   int
 		wantErrors int
 	}{
@@ -636,12 +639,18 @@ func TestSuperviseChildExitIsNotJournaledAsAnError(t *testing.T) {
 		{name: "signal TERM", outcome: processOutcome{Signal: "TERM", SignalNumber: 15}, wantCode: 143},
 		{name: "signal HUP", outcome: processOutcome{Signal: "HUP", SignalNumber: 1}, wantCode: 129},
 		{name: "launch failure", runErr: errors.New("no such file"), wantErrors: 1},
+		{name: "exit zero, receipt lost", outcome: processOutcome{ExitCode: 0}, noReceipt: true, wantErrors: 1},
+		{name: "exit 5, receipt lost", outcome: processOutcome{ExitCode: 5}, noReceipt: true, wantCode: 5, wantErrors: 1},
+		{name: "signal TERM, receipt lost", outcome: processOutcome{Signal: "TERM", SignalNumber: 15}, noReceipt: true, wantCode: 143, wantErrors: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			store := newFakeResourceStore(t)
 			activatePaneFixture(t, store, "pan-alpha-log", "", "gen-exact")
 			cmd, _ := newTestSuperviseCommand(t, store, test.outcome, test.runErr)
+			if test.noReceipt {
+				cmd.journal.path = t.TempDir()
+			}
 			args := []string{"internal", "supervise", "--pane-uid", "pan-alpha-log", "--generation", "gen-exact", "--", "sleep", "1"}
 			err := cmd.Run(args[2:], nil, nil)
 			var coded superviseExitError
@@ -650,6 +659,10 @@ func TestSuperviseChildExitIsNotJournaledAsAnError(t *testing.T) {
 				if !errors.Is(err, test.runErr) || errors.As(err, &coded) {
 					t.Fatalf("supervise launch failure = %v", err)
 				}
+			case test.noReceipt:
+				if verdict := cli.ClassifyFailure(err, IsUsageError(err)); err == nil || verdict.Print || verdict.ExitCode != test.wantCode {
+					t.Fatalf("supervise with a lost receipt = %v, %+v, want a silent status %d", err, verdict, test.wantCode)
+				}
 			case test.wantCode == 0:
 				if err != nil {
 					t.Fatalf("supervise of a clean exit = %v, want nil", err)
@@ -657,8 +670,10 @@ func TestSuperviseChildExitIsNotJournaledAsAnError(t *testing.T) {
 			case !errors.As(err, &coded) || coded.ExitCode() != test.wantCode:
 				t.Fatalf("supervise exit = %v, want status %d", err, test.wantCode)
 			}
-			if receipts := readTestTerminationJournal(t, cmd); test.runErr == nil && (len(receipts) != 1 || receipts[0].Signal != test.outcome.Signal) {
-				t.Fatalf("termination receipts = %+v, want the child's own end", receipts)
+			if !test.noReceipt {
+				if receipts := readTestTerminationJournal(t, cmd); test.runErr == nil && (len(receipts) != 1 || receipts[0].Signal != test.outcome.Signal) {
+					t.Fatalf("termination receipts = %+v, want the child's own end", receipts)
+				}
 			}
 
 			journal := diagnostics.NewStore(filepath.Join(t.TempDir(), "events.jsonl"))
@@ -672,6 +687,9 @@ func TestSuperviseChildExitIsNotJournaledAsAnError(t *testing.T) {
 			errorEvents := 0
 			for _, event := range events {
 				if event.Event == "command.outcome" && event.Level == "error" {
+					if event.Kind != "runtime" {
+						t.Errorf("error event = %#v, want a runtime failure", event)
+					}
 					errorEvents++
 				}
 			}

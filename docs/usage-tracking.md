@@ -421,7 +421,8 @@ When a collection fails, the failure is visible in three places:
    the timeout keep their own rows. A history write that failed after the
    snapshots were saved records `failure=history-write-failed` in the same
    shape, and a refresh that failed for any other reason outside the adapters,
-   such as a snapshot save, records `failure=refresh-failed`. The status line,
+   such as a snapshot save, records `failure=refresh-failed`; adapter failures
+   that came with either keep their own rows. The status line,
    the status bar refresh gesture, `projmux agent usage` and the SDK's periodic
    refresh all record this way. A healthy native
    collection writes no row at all. Identical `(provider, source, failure)`

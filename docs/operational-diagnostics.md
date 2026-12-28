@@ -37,7 +37,7 @@ Pane supervisor and the owner of a process Agent pass the child's status or
 signal on as their own exit status and keep it in the termination receipt, and
 write no `command.outcome` for it. A child that could not be started, a receipt
 or Registry write that failed, and any other failure of the command itself are
-errors. The detached owner of a sleeping or waiting Agent likewise ends without
+errors; a lost receipt leaves the exit status the child's own. The detached owner of a sleeping or waiting Agent likewise ends without
 an error when that Agent is stopped or deleted.
 
 The journal must never contain raw argv, stdin, prompts, notification bodies,
