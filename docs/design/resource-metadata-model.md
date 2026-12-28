@@ -533,7 +533,7 @@ Termination evidence transport:
   nothing either. A stop records once the target is an exact process Agent. A
   resume, and a relaunch that leaves tmux or runs a process Agent, record once
   the target is resolved: a later refusal, a declined confirmation, or an
-  `unchanged` foreground process relaunch is a `requested` and a `settled` line.
+  `unchanged` process relaunch is a `requested` and a `settled` line.
   One refusal after the target is resolved records nothing: a headless Agent
   whose Pane was deleted without provable retirement evidence is refused to
   `agent resume`, and to `agent relaunch` without `--host`, before any line.

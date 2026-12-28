@@ -64,7 +64,8 @@ func TestAgentLifecycleGuidanceActualCLI(t *testing.T) {
 			for _, verb := range []string{"resume", "relaunch"} {
 				args := []string{"agent", verb, first.ref, "-o", "json"}
 				if verb == "relaunch" {
-					args = append(args, "--yes", "--model", "changed-model")
+					// The fixture's default host is process, which would detach.
+					args = append(args, "--detach=false", "--yes", "--model", "changed-model")
 				}
 				args = append(args, "--", "keep  exact spaces", "--effort=fixture-private-canary")
 				cmd := exec.CommandContext(ctx, f.binary, args...)
@@ -123,7 +124,11 @@ func TestAgentLifecycleGuidanceActualCLI(t *testing.T) {
 				if verb == "resume" && len(wire.Items) != 1 {
 					t.Fatal("lost AgentList Items")
 				}
-				for _, text := range []string{"--effort is part of the prompt", "runs in the foreground", "--detach"} {
+				notices := []string{"--effort is part of the prompt"}
+				if verb == "resume" {
+					notices = append(notices, "runs in the foreground", "--detach")
+				}
+				for _, text := range notices {
 					if !strings.Contains(stderr.String(), text) {
 						t.Fatalf("%s missing %s: %s", verb, text, &stderr)
 					}
