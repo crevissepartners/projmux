@@ -52,7 +52,6 @@ const (
 	ClaudeRegistrationNonceUnavailable        ClaudeRegistrationReason = "nonce-unavailable"
 	ClaudeRegistrationAuthorityInvalid        ClaudeRegistrationReason = "authority-invalid"
 	ClaudeRegistrationHookIdentity            ClaudeRegistrationReason = "hook-identity-unavailable"
-	ClaudeRegistrationReplyToolPolicy         ClaudeRegistrationReason = "reply-tool-policy-unavailable"
 )
 
 // Helper start refusals, written by the hook.
@@ -91,7 +90,6 @@ const (
 	ClaudeRegistrationRegistryWriteFailed    ClaudeRegistrationReason = "registry-write-failed"
 	ClaudeRegistrationRouteMismatch          ClaudeRegistrationReason = "route-mismatch"
 	ClaudeRegistrationDialogueBroker         ClaudeRegistrationReason = "dialogue-broker-unavailable"
-	ClaudeRegistrationReplyToolGate          ClaudeRegistrationReason = "reply-tool-gate-unavailable"
 	ClaudeRegistrationStaleBeforeAck         ClaudeRegistrationReason = "stale-before-ack"
 )
 
@@ -162,7 +160,6 @@ var claudeRegistrationReasonTable = [...]claudeRegistrationReasonSpec{
 	{ClaudeRegistrationNonceUnavailable, claudeRegistrationFromHook, claudeRegistrationRefused},
 	{ClaudeRegistrationAuthorityInvalid, claudeRegistrationFromHook | claudeRegistrationFromHelper, claudeRegistrationRefused},
 	{ClaudeRegistrationHookIdentity, claudeRegistrationFromHook, claudeRegistrationRefused},
-	{ClaudeRegistrationReplyToolPolicy, claudeRegistrationFromHook, claudeRegistrationRefused},
 	{ClaudeRegistrationHelperExecutable, claudeRegistrationFromHook, claudeRegistrationRefused},
 	{ClaudeRegistrationHelperBootstrap, claudeRegistrationFromHook, claudeRegistrationRefused},
 	{ClaudeRegistrationHelperAckPipe, claudeRegistrationFromHook, claudeRegistrationRefused},
@@ -188,7 +185,6 @@ var claudeRegistrationReasonTable = [...]claudeRegistrationReasonSpec{
 	{ClaudeRegistrationRegistryWriteFailed, claudeRegistrationFromHelper, claudeRegistrationRefused},
 	{ClaudeRegistrationRouteMismatch, claudeRegistrationFromHelper, claudeRegistrationRefused},
 	{ClaudeRegistrationDialogueBroker, claudeRegistrationFromHelper, claudeRegistrationRefused},
-	{ClaudeRegistrationReplyToolGate, claudeRegistrationFromHelper, claudeRegistrationRefused},
 	{ClaudeRegistrationStaleBeforeAck, claudeRegistrationFromHelper, claudeRegistrationRefused},
 	{ClaudeRegistrationReady, claudeRegistrationFromHelper, claudeRegistrationAdmitted},
 	{ClaudeRegistrationIdleHelperMissing, claudeRegistrationFromHelper, claudeRegistrationKept},

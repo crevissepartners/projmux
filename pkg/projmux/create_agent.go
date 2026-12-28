@@ -22,7 +22,6 @@ const (
 	CodeCreateNativeCodexUnsupported  Code = "create-native-codex-unsupported"
 	CodeCreateNativeCodexUnavailable  Code = "create-native-codex-unavailable"
 	CodeProfileProviderMismatch       Code = "profile-provider-mismatch"
-	CodeProfileLaneUnsupported        Code = "profile-lane-unsupported"
 	CodeProfilePermissionsUnsupported Code = "profile-permissions-unsupported-provider"
 	CodeProfileCodexCLIUntrusted      Code = "codex-cli-untrusted-approval-unsupported"
 	CodeProfileRoleProfileInvalid     Code = "profile-role-profile-invalid"
@@ -99,7 +98,7 @@ func (c *Client) createAgent(ctx context.Context, req core.CreateAgentRequest, r
 	var declined string
 	machine := checked.agentCreation(native, &declined)
 	var out mutationruntime.AgentCreateResult
-	request := mutationruntime.AgentCreateRequest{CreateSelection: selection, Provider: provider, Cwd: req.Cwd, CwdSet: req.Cwd != "", CwdFrom: req.CwdFrom, Placement: placement, AddDirs: req.AddDirs, Payload: req.Payload, DialogueReplyOnly: req.DialogueReplyOnly, Labels: labels}
+	request := mutationruntime.AgentCreateRequest{CreateSelection: selection, Provider: provider, Cwd: req.Cwd, CwdSet: req.Cwd != "", CwdFrom: req.CwdFrom, Placement: placement, AddDirs: req.AddDirs, Payload: req.Payload, Labels: labels}
 	err = transaction.TransactAdmitted(mutationruntime.CreateKindAgent, execution.ProcessAnchorAdmission(scope, selection, "create agent"), machine.Operation(scope, request, "create agent", &out), execution.ProjectOwnershipGuard(scope))
 	if err != nil {
 		return result, createRefusal(err, "CreateAgentRequest")
@@ -212,7 +211,7 @@ func (c *Client) checkCreateAgent(ctx context.Context, req core.CreateAgentReque
 		return checked, createRefusal(err, "CreateAgentRequest")
 	}
 	fields := mutationruntime.AgentInputFields{}
-	settings := mutationruntime.AgentSettingsFlags{Profile: req.Profile, ProfileProjectUID: project.Metadata.UID, Instructions: req.Instructions, InstructionsOption: "instructions", Model: req.Model, Effort: req.Effort, Labels: req.Labels, Payload: req.Payload, InteractiveOnly: req.InteractiveOnly, DialogueReplyOnly: req.DialogueReplyOnly}
+	settings := mutationruntime.AgentSettingsFlags{Profile: req.Profile, ProfileProjectUID: project.Metadata.UID, Instructions: req.Instructions, InstructionsOption: "instructions", Model: req.Model, Effort: req.Effort, Labels: req.Labels, Payload: req.Payload, InteractiveOnly: req.InteractiveOnly}
 	if process {
 		// The detached creator's profile rules see a process host: a Codex
 		// process Agent starts natively even without a payload.
@@ -303,7 +302,7 @@ func createFirstResult(rows []mutationruntime.ShellCreateResource) (mutationrunt
 // takes, whatever the settings: no Detach, tmux placement, a Pane, an
 // alternate launch lane, or a provider other than Claude or Codex.
 func processCreateShape(req core.CreateAgentRequest) error {
-	if !req.Detach || req.Pane != "" || req.Placement != "" || (req.CwdFrom != "" && req.CwdFrom != "project") || req.InteractiveOnly || req.DialogueReplyOnly {
+	if !req.Detach || req.Pane != "" || req.Placement != "" || (req.CwdFrom != "" && req.CwdFrom != "project") || req.InteractiveOnly {
 		return &Refusal{Code: CodeCreateRequestInvalid, message: "CreateAgentRequest process requires Detach and does not support tmux placement, Pane, or alternate launch lanes"}
 	}
 	if req.Provider != "" && req.Provider != "claude" && req.Provider != "codex" {

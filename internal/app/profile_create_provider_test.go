@@ -159,8 +159,6 @@ func TestCreateAgentWithoutProviderHoldsTheProfileProviderToEveryArgvCheck(t *te
 	}{
 		{"interactive-only on claude", aiModeClaude, "--interactive-only applies only to --provider codex",
 			[]string{"--profile", "claudeonly", "--interactive-only"}},
-		{"reply-only on codex", aiModeCodex, "--dialogue-reply-only requires a Claude Agent/provider",
-			[]string{"--label", "role=reviewer", "--dialogue-reply-only"}},
 		{"missing instructions on the codex plain lane", aiModeCodex, "persona-not-found",
 			[]string{"--profile", "codexer", "--interactive-only", "--instructions", "go-reviewer"}},
 		{"model on antigravity", aiModeAntigravity, "--model and --effort apply only to --provider claude or codex",

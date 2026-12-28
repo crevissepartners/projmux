@@ -283,7 +283,8 @@ func TestClaudeIdleProgramOutlivesItsWorker(t *testing.T) {
 		delivered := err == nil && response.Delivery.State == agentdelivery.StateDelivered
 		switch {
 		case test.unknown:
-			if !claudeCoordinationCallPossiblyDispatched(err) {
+			var callErr claudeCoordinationCallError
+			if !errors.As(err, &callErr) || !callErr.PossiblyDispatched {
 				t.Errorf("%s: %+v, %v; want an unknown outcome", test.frame, response, err)
 			}
 		case test.written == 1:

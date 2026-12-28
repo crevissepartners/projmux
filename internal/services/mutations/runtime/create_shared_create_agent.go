@@ -15,7 +15,7 @@ type AgentCreateRequest struct {
 	CreateSelection
 	Provider, Cwd, CwdFrom, Placement string
 	AddDirs, Payload                  []string
-	CwdSet, DialogueReplyOnly         bool
+	CwdSet                            bool
 	// NoEqualize skips evening the split against its anchor, for an anchor the
 	// same operation retires.
 	NoEqualize bool
@@ -220,7 +220,6 @@ func (c *AgentCreation) Operation(scope CreateScope, flags AgentCreateRequest, s
 			if err != nil {
 				return err
 			}
-			activation.DialogueReplyOnly = flags.DialogueReplyOnly
 			agents = append(agents, AgentWork{
 				Target:     target,
 				WindowName: window.Metadata.Name,

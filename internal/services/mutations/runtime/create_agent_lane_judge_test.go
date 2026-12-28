@@ -27,10 +27,6 @@ func laneProfileError(*AgentSettingsFlags) error {
 	return errors.New("profile read failed")
 }
 
-func laneAfterError() error {
-	return errors.New("launcher unavailable")
-}
-
 func TestJudgeCreateAgentLanesTable(t *testing.T) {
 	cases := []struct {
 		name string
@@ -43,8 +39,6 @@ func TestJudgeCreateAgentLanesTable(t *testing.T) {
 
 		addDirs []string
 
-		afterErr bool
-
 		resolve func(*AgentSettingsFlags) error
 
 		wantStage CreateAgentLaneStage
@@ -53,49 +47,33 @@ func TestJudgeCreateAgentLanesTable(t *testing.T) {
 
 		wantSteps []string
 	}{
-		{name: "pass claude", provider: "claude", resolve: laneProfileMerge("opus", ""), wantStage: CreateAgentLaneNone, wantSteps: []string{"after", "resolve"}},
-		{name: "pass codex with options", provider: "codex", settings: AgentSettingsFlags{Model: "gpt", Effort: "high"}, wantStage: CreateAgentLaneNone, wantSteps: []string{"after"}},
+		{name: "pass claude", provider: "claude", resolve: laneProfileMerge("opus", ""), wantStage: CreateAgentLaneNone, wantSteps: []string{"resolve"}},
+		{name: "pass codex with options", provider: "codex", settings: AgentSettingsFlags{Model: "gpt", Effort: "high"}, wantStage: CreateAgentLaneNone},
 		{name: "interactive only on claude", provider: "claude", settings: AgentSettingsFlags{InteractiveOnly: true}, wantStage: CreateAgentLaneInteractiveOnly, wantText: "applies only to --provider codex; claude has no native thread binding to opt out of"},
 		{name: "interactive only on antigravity", provider: "antigravity", settings: AgentSettingsFlags{InteractiveOnly: true}, wantStage: CreateAgentLaneInteractiveOnly, wantText: "antigravity has no native thread binding"},
-		{name: "interactive only passes on codex", provider: "codex", settings: AgentSettingsFlags{InteractiveOnly: true}, wantStage: CreateAgentLaneNone, wantSteps: []string{"after"}},
+		{name: "interactive only passes on codex", provider: "codex", settings: AgentSettingsFlags{InteractiveOnly: true}, wantStage: CreateAgentLaneNone},
 		{name: "launch options on antigravity", provider: "antigravity", settings: AgentSettingsFlags{Model: "opus"}, wantStage: CreateAgentLaneLaunchOptions, wantText: "apply only to --provider claude or codex"},
 		{name: "launch options bad model", provider: "claude", settings: AgentSettingsFlags{Model: "not a model!"}, wantStage: CreateAgentLaneLaunchOptions, wantText: "is not a model name"},
 		{name: "launch options bad effort", provider: "codex", settings: AgentSettingsFlags{Effort: "huge"}, wantStage: CreateAgentLaneLaunchOptions, wantText: "must be one of"},
-		{name: "launch options with reply only", provider: "claude", settings: AgentSettingsFlags{Model: "opus", DialogueReplyOnly: true}, wantStage: CreateAgentLaneLaunchOptions, wantText: "cannot be combined with --dialogue-reply-only"},
 		{name: "persona on antigravity", provider: "antigravity", settings: AgentSettingsFlags{Instructions: "reviewer"}, wantStage: CreateAgentLanePersona, wantText: "applies only to --provider claude and --provider codex"},
-		{name: "persona with reply only", provider: "claude", settings: AgentSettingsFlags{Instructions: "reviewer", DialogueReplyOnly: true}, wantStage: CreateAgentLanePersona, wantText: "cannot be combined with --dialogue-reply-only"},
-		{name: "profile with reply only", provider: "claude", settings: AgentSettingsFlags{Profile: "p", DialogueReplyOnly: true}, wantStage: CreateAgentLaneProfile, wantText: "cannot be combined with --dialogue-reply-only"},
-		{name: "reply only on codex", provider: "codex", settings: AgentSettingsFlags{DialogueReplyOnly: true}, wantStage: CreateAgentLaneDialogue, wantText: "requires a Claude Agent/provider"},
-		{name: "reply only with payload", provider: "claude", settings: AgentSettingsFlags{DialogueReplyOnly: true, Payload: []string{"hello"}}, wantStage: CreateAgentLaneDialogue, wantText: "accepts no initial payload"},
 		{name: "relative cwd", provider: "claude", cwd: "relative/dir", wantStage: CreateAgentLaneWorkspace, wantText: "--cwd"},
 		{name: "relative add dir", provider: "codex", addDirs: []string{"relative"}, wantStage: CreateAgentLaneWorkspace, wantText: "--add-dir"},
 		{name: "add dir on antigravity", provider: "antigravity", addDirs: []string{"/tmp/extra"}, wantStage: CreateAgentLaneWorkspace, wantText: "does not support additional writable roots"},
-		{name: "after workspace step", provider: "claude", afterErr: true, wantStage: CreateAgentLaneAfterWorkspace, wantText: "launcher unavailable", wantSteps: []string{"after"}},
-		{name: "profile read error", provider: "claude", resolve: laneProfileError, wantStage: CreateAgentLaneResolveProfile, wantText: "profile read failed", wantSteps: []string{"after", "resolve"}},
-		{name: "recheck launch options", provider: "antigravity", resolve: laneProfileMerge("opus", ""), wantStage: CreateAgentLaneRecheckLaunch, wantText: "apply only to --provider claude or codex", wantSteps: []string{"after", "resolve"}},
-		{name: "recheck persona", provider: "antigravity", resolve: laneProfileMerge("", "reviewer"), wantStage: CreateAgentLaneRecheckPersona, wantText: "applies only to --provider claude and --provider codex", wantSteps: []string{"after", "resolve"}},
-		{name: "inactive profile launch is not rechecked", provider: "antigravity", resolve: laneProfileInactive, wantStage: CreateAgentLaneNone, wantSteps: []string{"after", "resolve"}},
-		{name: "no resolver skips the profile", provider: "claude", wantStage: CreateAgentLaneNone, wantSteps: []string{"after"}},
-		{name: "order interactive only before launch options", provider: "antigravity", settings: AgentSettingsFlags{InteractiveOnly: true, Model: "opus", Instructions: "reviewer", Profile: "p", DialogueReplyOnly: true}, cwd: "relative", wantStage: CreateAgentLaneInteractiveOnly},
-		{name: "order launch options before persona", provider: "antigravity", settings: AgentSettingsFlags{Model: "opus", Instructions: "reviewer", Profile: "p", DialogueReplyOnly: true}, cwd: "relative", wantStage: CreateAgentLaneLaunchOptions},
-		{name: "order persona before profile lane", provider: "claude", settings: AgentSettingsFlags{Instructions: "reviewer", Profile: "p", DialogueReplyOnly: true, Payload: []string{"x"}}, cwd: "relative", wantStage: CreateAgentLanePersona},
-		{name: "order profile lane before dialogue", provider: "codex", settings: AgentSettingsFlags{Profile: "p", DialogueReplyOnly: true}, cwd: "relative", wantStage: CreateAgentLaneProfile},
-		{name: "order dialogue before workspace", provider: "claude", settings: AgentSettingsFlags{DialogueReplyOnly: true, Payload: []string{"x"}}, cwd: "relative", wantStage: CreateAgentLaneDialogue},
-		{name: "order workspace before after step", provider: "claude", cwd: "relative", afterErr: true, resolve: laneProfileError, wantStage: CreateAgentLaneWorkspace},
-		{name: "order after step before profile", provider: "claude", afterErr: true, resolve: laneProfileError, wantStage: CreateAgentLaneAfterWorkspace, wantSteps: []string{"after"}},
+		{name: "profile read error", provider: "claude", resolve: laneProfileError, wantStage: CreateAgentLaneResolveProfile, wantText: "profile read failed", wantSteps: []string{"resolve"}},
+		{name: "recheck launch options", provider: "antigravity", resolve: laneProfileMerge("opus", ""), wantStage: CreateAgentLaneRecheckLaunch, wantText: "apply only to --provider claude or codex", wantSteps: []string{"resolve"}},
+		{name: "recheck persona", provider: "antigravity", resolve: laneProfileMerge("", "reviewer"), wantStage: CreateAgentLaneRecheckPersona, wantText: "applies only to --provider claude and --provider codex", wantSteps: []string{"resolve"}},
+		{name: "inactive profile launch is not rechecked", provider: "antigravity", resolve: laneProfileInactive, wantStage: CreateAgentLaneNone, wantSteps: []string{"resolve"}},
+		{name: "no resolver skips the profile", provider: "claude", wantStage: CreateAgentLaneNone},
+		{name: "order interactive only before launch options", provider: "antigravity", settings: AgentSettingsFlags{InteractiveOnly: true, Model: "opus", Instructions: "reviewer", Profile: "p"}, cwd: "relative", wantStage: CreateAgentLaneInteractiveOnly},
+		{name: "order launch options before persona", provider: "antigravity", settings: AgentSettingsFlags{Model: "opus", Instructions: "reviewer", Profile: "p"}, cwd: "relative", wantStage: CreateAgentLaneLaunchOptions},
+		{name: "order persona before workspace", provider: "antigravity", settings: AgentSettingsFlags{Instructions: "reviewer", Profile: "p", Payload: []string{"x"}}, cwd: "relative", wantStage: CreateAgentLanePersona},
+		{name: "order workspace before profile", provider: "claude", cwd: "relative", resolve: laneProfileError, wantStage: CreateAgentLaneWorkspace},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var steps []string
 			settings := tc.settings
 			lanes := CreateAgentLanes{Spelling: "create agent", Provider: tc.provider, Settings: &settings, Cwd: tc.cwd, AddDirs: tc.addDirs}
-			lanes.AfterWorkspace = func() error {
-				steps = append(steps, "after")
-				if tc.afterErr {
-					return laneAfterError()
-				}
-				return nil
-			}
 			if tc.resolve != nil {
 				lanes.ResolveProfile = func(s *AgentSettingsFlags) error {
 					steps = append(steps, "resolve")
@@ -138,8 +116,8 @@ func TestJudgeCreateAgentLanesKeepsTheMergedSettings(t *testing.T) {
 }
 
 // TestJudgeCreateAgentLanesReadsNothingAfterTheFirstRefusal pins that a
-// refusal stops the judgment before the caller's steps, which read the
-// launcher and the profile files.
+// refusal stops the judgment before the caller's step, which reads the
+// profile files.
 func TestJudgeCreateAgentLanesReadsNothingAfterTheFirstRefusal(t *testing.T) {
 	called := false
 	settings := AgentSettingsFlags{Model: "opus"}
@@ -147,10 +125,6 @@ func TestJudgeCreateAgentLanesReadsNothingAfterTheFirstRefusal(t *testing.T) {
 		Spelling: "create agent",
 		Provider: "antigravity",
 		Settings: &settings,
-		AfterWorkspace: func() error {
-			called = true
-			return nil
-		},
 		ResolveProfile: func(*AgentSettingsFlags) error {
 			called = true
 			return nil
@@ -160,7 +134,7 @@ func TestJudgeCreateAgentLanesReadsNothingAfterTheFirstRefusal(t *testing.T) {
 		t.Fatalf("judgment = %q, %v; want a launch option refusal", stage, err)
 	}
 	if called {
-		t.Fatal("a caller step ran after the first refusal")
+		t.Fatal("the profile was read after the first refusal")
 	}
 }
 

@@ -39,21 +39,6 @@ func WithModelAnnotation(model string, base map[string]string) map[string]string
 	return out
 }
 
-// WithDialogueReplyOnlyAnnotation adds the reply-only record to base, the
-// Agent annotations a create already records. Without the mode it returns
-// base itself (nil included), so an ordinary create records nothing new.
-func WithDialogueReplyOnlyAnnotation(enabled bool, base map[string]string) map[string]string {
-	if !enabled {
-		return base
-	}
-	out := maps.Clone(base)
-	if out == nil {
-		out = make(map[string]string, 1)
-	}
-	out[coremetadata.AnnotationAgentDialogueReplyOnly] = coremetadata.DialogueReplyOnlyOn
-	return out
-}
-
 // WithCreateSettingSources adds to base, the annotations a create records,
 // the source of every launch setting that create records a value for: the
 // profile it applied (flag or role), and the instructions, model, and effort

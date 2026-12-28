@@ -34,7 +34,7 @@ func (c *agentCommand) commitDeletedProcessPane(agentUID string) (coremetadata.R
 // request that cannot run on the restored process Pane whatever the Registry
 // holds. Later refusals, such as a missing provider binary, can still leave the
 // restored Offline row behind.
-func refuseResumeBeforeRestore(flags resourceQueryFlags, projected coremetadata.Registry, agentUID, model, effort string, dialogueReplyOnly, waitForPeer bool, prompt []string) error {
+func refuseResumeBeforeRestore(flags resourceQueryFlags, projected coremetadata.Registry, agentUID, model, effort string, waitForPeer bool, prompt []string) error {
 	mode, err := resolveLifecycleProjection("agent resume", flags.output)
 	if err != nil {
 		return usageError(err.Error())
@@ -42,11 +42,8 @@ func refuseResumeBeforeRestore(flags resourceQueryFlags, projected coremetadata.
 	if mode == cli.OutputModePaneID {
 		return usageError("agent resume: process agents do not have a pane-id output")
 	}
-	if waitForPeer && (len(prompt) > 0 || dialogueReplyOnly) {
-		return usageError("agent resume: --wait-for-peer cannot be combined with a prompt or --dialogue-reply-only")
-	}
-	if dialogueReplyOnly {
-		return usageError("agent resume: process agents do not support --dialogue-reply-only")
+	if waitForPeer && len(prompt) > 0 {
+		return usageError("agent resume: --wait-for-peer cannot be combined with a prompt")
 	}
 	agent, ok := projected.Agent(agentUID)
 	if !ok {
@@ -55,7 +52,7 @@ func refuseResumeBeforeRestore(flags resourceQueryFlags, projected coremetadata.
 	if !waitForPeer && agent.Spec.Provider == aiModeClaude && strings.TrimSpace(strings.Join(prompt, " ")) == "" {
 		return usageError("agent resume: process Claude requires -- <prompt>; stream-json emits init only after the first user frame")
 	}
-	return requireLaunchOptions("agent resume", agent.Spec.Provider, model, effort, false, "nothing was changed")
+	return requireLaunchOptions("agent resume", agent.Spec.Provider, model, effort, "nothing was changed")
 }
 
 // previewingDeletedProcessPane returns a per-call copy whose registry reads

@@ -23,7 +23,7 @@ func RequireResumablePhase(spelling string, agent *coremetadata.Agent) error {
 		spelling, agent.Metadata.Name, agent.Status.Phase, coremetadata.PhaseOffline, coremetadata.PhaseFailed))
 }
 
-func ValidateResumeAgent(spelling string, agent *coremetadata.Agent, model, effort string, dialogue bool, fields AgentInputFields) error {
+func ValidateResumeAgent(spelling string, agent *coremetadata.Agent, model, effort string, fields AgentInputFields) error {
 	if err := RequireResumablePhase(spelling, agent); err != nil {
 		return &mutations.Failure{Code: "resume-phase-not-resumable", Cause: err}
 	}
@@ -34,14 +34,8 @@ func ValidateResumeAgent(spelling string, agent *coremetadata.Agent, model, effo
 	if fields.Prefix != "" && (model != "" || effort != "") && provider != "claude" && provider != "codex" {
 		return &mutations.Failure{Code: "resume-request-invalid", Cause: createUsage(fmt.Sprintf("%s %s and %s require a Claude or Codex Agent; nothing was changed", spelling, fields.Option("model"), fields.Option("effort")))}
 	}
-	if err := fields.RequireLaunchOptions(spelling, provider, model, effort, dialogue, "nothing was changed"); err != nil {
+	if err := fields.RequireLaunchOptions(spelling, provider, model, effort, "nothing was changed"); err != nil {
 		return &mutations.Failure{Code: "resume-request-invalid", Cause: err}
-	}
-	if err := fields.RequireDialogueMode(agent.Spec.Provider, dialogue, nil); err != nil {
-		return &mutations.Failure{Code: "resume-request-invalid", Cause: err}
-	}
-	if (model != "" || effort != "") && coremetadata.RecordsDialogueReplyOnly(agent.Metadata.Annotations) {
-		return createAgentUsage("reply-only-launch-fixed", fmt.Sprintf("%s: agent/%s records the reply-only activation (%s), whose fixed launch cannot carry a model, an effort, or a reset; create a new Agent to run with it (reply-only-launch-fixed); nothing was changed", spelling, agent.Metadata.Name, fields.Option("dialogue-reply-only")))
 	}
 	return nil
 }

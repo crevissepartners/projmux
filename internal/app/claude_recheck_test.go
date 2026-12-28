@@ -307,8 +307,8 @@ func TestClaudePushTakesAMessageAgainOnlyWhenNothingWasJudged(t *testing.T) {
 		{"delivery record busy", &oneBusyBroker{delivered: messagestore.ErrBusy}, false, agentdelivery.StateDelivered, agentdelivery.StateDelivered, 1},
 		{"delivery record failed", &oneBusyBroker{delivered: errors.New("disk")}, false, agentdelivery.StateFailed, agentdelivery.StateFailed, 1},
 	} {
-		hub := qualifiedPushHub(now)
-		poster := &qualificationPosterRecorder{outcome: written}
+		hub := clockedPushHub(now)
+		poster := &providerPosterRecorder{outcome: written}
 		envelope := dialogueEnvelope("message-again", now.Add(time.Minute))
 		first := hub.submitPush(envelope, tc.broker, poster)
 		if first.State != tc.first || first.Unjudged != tc.unjudged {
@@ -334,9 +334,8 @@ func TestClaudeProcessReservationSaysWhatItJudged(t *testing.T) {
 		{"unjudged", errors.New("the check could not be made"), true},
 		{"gone", claudeRegistrationGone(diagnostics.ClaudeRegistrationEvidenceProviderProcess), false},
 	} {
-		hub := qualifiedPushHub(now)
-		setFrameBudgetReplyExecutable(hub)
-		native := &qualificationPosterRecorder{}
+		hub := clockedPushHub(now)
+		native := &providerPosterRecorder{}
 		poster := &processClaudeProviderPoster{native: native, state: func() error { return tc.state },
 			ask: func(claudeProcessProof, claudeProcessCheck) (claudeProcessCheckResult, error) {
 				t.Errorf("%s: the host was asked", tc.name)
@@ -474,9 +473,8 @@ func TestClaudeReservationTheHostDidNotJudge(t *testing.T) {
 		{"not admitted", claudeProcessCheckResult{Valid: true}, nil, false},
 		{"no answer", claudeProcessCheckResult{}, localipc.ErrFrameReadDeadline, false},
 	} {
-		hub := qualifiedPushHub(now)
-		setFrameBudgetReplyExecutable(hub)
-		native, broker := &qualificationPosterRecorder{}, &journalingClaudeDialogueBroker{}
+		hub := clockedPushHub(now)
+		native, broker := &providerPosterRecorder{}, &journalingClaudeDialogueBroker{}
 		poster := &processClaudeProviderPoster{native: native, state: func() error { return nil },
 			ask: func(claudeProcessProof, claudeProcessCheck) (claudeProcessCheckResult, error) {
 				return tc.answer, tc.err
@@ -508,8 +506,8 @@ func TestClaudeFenceAfterTheHandoffIsAskedOnceMore(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	for _, tc := range []struct{ unjudged, writes int }{{1, 1}, {2, 0}} {
-		hub := qualifiedPushHub(now)
-		poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+		hub := clockedPushHub(now)
+		poster := &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 		broker := &unjudgedFenceBroker{unjudged: tc.unjudged}
 		got := hub.submitPush(dialogueEnvelope("message-fence", now.Add(time.Minute)), broker, poster)
 		if delivered := got.State == agentdelivery.StateDelivered; delivered != (tc.writes == 1) || poster.calls != tc.writes || broker.handoffs != 1 || broker.journaled != 2 || got.Ambiguous {
@@ -523,9 +521,9 @@ func TestClaudeFenceJudgesTheDeadlineAfterItsProof(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	clock := now
-	hub := qualifiedPushHub(now)
+	hub := clockedPushHub(now)
 	hub.now = func() time.Time { return clock }
-	poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+	poster := &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 	broker := &expiringFenceBroker{expire: func() { clock = now.Add(time.Minute) }}
 	got := hub.submitPush(dialogueEnvelope("message-late-proof", now.Add(time.Minute)), broker, poster)
 	if got.State != agentdelivery.StateFailed || got.Ambiguous || poster.calls != 0 || broker.handoffs != 1 {

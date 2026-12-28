@@ -75,18 +75,12 @@ func TestAgentSettingsApplicationProjection(t *testing.T) {
 			}
 		}
 	}
-	t.Run("fixed reply-only and unspecified process values stay unobserved", func(t *testing.T) {
+	t.Run("unspecified process values stay unobserved", func(t *testing.T) {
 		s := lifecycleSource(aiModeClaude, "process")
 		s.settings.resolution.New.Model.Value = ""
 		e := lifecycleEntry(t, preparedAgentSettingsApplication(s), "model")
 		if e.Status != "unobserved" || e.Value != nil {
 			t.Fatal(e)
-		}
-		s.replyOnly = true
-		for _, e := range preparedAgentSettingsApplication(s).Entries {
-			if e.Setting != "workspace" && e.Status != "unobserved" {
-				t.Fatal(e)
-			}
 		}
 	})
 	t.Run("Codex native readiness differs from CLI argv", func(t *testing.T) {

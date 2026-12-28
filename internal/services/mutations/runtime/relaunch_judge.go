@@ -239,7 +239,7 @@ func JudgeTmuxRelaunch(in TmuxRelaunchRequest) (TmuxRelaunchJudgment, error) {
 	if provider != "claude" && provider != "codex" {
 		return TmuxRelaunchJudgment{}, in.Refuse(in.ProviderUnsupported, fmt.Sprintf("is a %q Agent; --model and --effort apply only to --provider claude or codex", in.Target.Spec.Provider))
 	}
-	if err := in.Fields.RequireLaunchOptions("agent relaunch", provider, in.Settings.Model, in.Settings.Effort, false, "nothing was changed"); err != nil {
+	if err := in.Fields.RequireLaunchOptions("agent relaunch", provider, in.Settings.Model, in.Settings.Effort, "nothing was changed"); err != nil {
 		return TmuxRelaunchJudgment{}, &TmuxRelaunchLaunchOptionsError{Err: err}
 	}
 	plan := AgentRestartPlan{Target: in.Target, Provider: provider, Interaction: in.Interaction}

@@ -22,7 +22,6 @@ type AgentSettingApplication struct {
 }
 
 type AgentApplicationSource struct {
-	ReplyOnly      bool
 	NativeReady    bool
 	Provider, Host string
 	ModelArg       string
@@ -44,13 +43,6 @@ func PreparedAgentSettingsApplication(s AgentApplicationSource) *AgentSettingsAp
 	}
 	value := func(s string) *string { return &s }
 	r := s.Settings.Resolution
-	if s.ReplyOnly {
-		for _, setting := range []string{"profile", "model", "effort", "instructions", "agent-guidance", "project-guidance", "link-rules"} {
-			add(setting, "unobserved", "application-unobserved", nil)
-		}
-		add("workspace", "delivered", "workspace-resolved", value(s.Workspace.CWD))
-		return a
-	}
 	if s.Settings.Layered {
 		add("profile", "recorded", "profile-recipe-recorded", value(r.New.Profile.Name))
 	} else if s.Resumed.ProfileName != "" {

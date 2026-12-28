@@ -583,7 +583,7 @@ func (c *agentCommand) planProcessResume(candidate processResumeCandidate, opts 
 	annotations := projectGuidance.resumeLaunchAnnotations(settingsPlan.launchAnnotations(candidate.Agent.Metadata.Annotations))
 	model := settingsPlan.resolution.New.Model.Value
 	effort := annotations[coremetadata.AnnotationAgentEffort]
-	if err := requireLaunchOptions("agent resume", provider, model, effort, false, "nothing was changed"); err != nil {
+	if err := requireLaunchOptions("agent resume", provider, model, effort, "nothing was changed"); err != nil {
 		return processhost.Command{}, config, settingsPlan, err
 	}
 	var settings string

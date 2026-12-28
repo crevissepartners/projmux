@@ -15,11 +15,11 @@ var claudeModelName = mutationruntime.ClaudeModelName
 // surface before any resource is allocated. The name is retained for callers
 // that originally used the Claude-only validator.
 func requireClaudeLaunchOptions(spelling, provider string, flags resourceCreateFlags) error {
-	return requireLaunchOptions(spelling, provider, flags.model, flags.effort, flags.dialogueReplyOnly, "nothing was created")
+	return requireLaunchOptions(spelling, provider, flags.model, flags.effort, "nothing was created")
 }
 
-func requireLaunchOptions(spelling, provider, model, effort string, dialogueReplyOnly bool, outcome string) error {
-	return (mutationruntime.AgentInputFields{}).RequireLaunchOptions(spelling, provider, model, effort, dialogueReplyOnly, outcome)
+func requireLaunchOptions(spelling, provider, model, effort, outcome string) error {
+	return (mutationruntime.AgentInputFields{}).RequireLaunchOptions(spelling, provider, model, effort, outcome)
 }
 
 // claudeLaunchOptionArgs spells the Claude launch options. personaFile is the

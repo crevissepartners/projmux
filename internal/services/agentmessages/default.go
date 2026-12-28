@@ -156,7 +156,7 @@ func probeError(outcome claude.ProbeOutcome, probe string) error {
 	case claude.ProbeUnanswered:
 		return ProbeUnansweredError{Probe: probe}
 	case claude.ProbeUnqualified:
-		return errors.New("claude coordination requires exact-version isolated qualification; use agent message qualify")
+		return errors.New("claude did not confirm that it can receive coordination; its helper may be from another projmux version, so relaunch the Agent")
 	default:
 		return errors.New("claude registration lease is stale or unavailable")
 	}

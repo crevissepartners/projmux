@@ -189,29 +189,6 @@ func TestClaudeCoordinationServerHasNoWaiterIngressOperations(t *testing.T) {
 	}
 }
 
-func TestClaudeCoordinationQualificationRequiresExplicitOptIn(t *testing.T) {
-	gate, _ := newClaudeReplyToolTestGate(t)
-	fixture := newClaudeCoordinationTestFixture(t)
-	fixture.server.tool = gate
-	fixture.server.hub.replyExecutable = gate.policy.Executable
-	fixture.server.poster = &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
-	now := time.Now().UTC()
-	fixture.server.hub.now = func() time.Time { return now }
-	evidence := exactQualificationEvidence(fixture.route, now)
-	challenge := qualificationTestEnvelope(fixture.route, now)
-	fixture.server.broker = &failingClaudeDialogueBroker{}
-	response := fixture.call(t, claudeCoordinationRequest{Version: claudeCoordinationVersion,
-		Operation: "qualify", Target: fixture.target, Qualification: &evidence})
-	if response.Kind != "qualification-refused" {
-		t.Fatalf("unconfirmed qualification=%+v", response)
-	}
-	response = fixture.call(t, claudeCoordinationRequest{Version: claudeCoordinationVersion,
-		Operation: "qualify", Target: fixture.target, Qualification: &evidence, Envelope: &challenge, ExplicitOptIn: true})
-	if response.Kind != "qualification-pending" || response.QualificationRef == "" {
-		t.Fatalf("confirmed qualification=%+v", response)
-	}
-}
-
 func TestClaudeCoordinationEnvelopeJSONContainsNoProviderSecretFields(t *testing.T) {
 	fixture := newClaudeCoordinationTestFixture(t)
 	envelope := dialogueEnvelope("message-secret-shape", time.Now().Add(time.Minute))
@@ -233,8 +210,7 @@ func TestClaudeDialogueReplyCorrelationExpiresWithoutChangingDelivery(t *testing
 	now := time.Now().UTC()
 	broker := &failingClaudeDialogueBroker{}
 	fixture.server.broker = broker
-	fixture.server.poster = &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
-	fixture.server.hub.qualifiedVersion = claudeFrozenFrameProviderVersion
+	fixture.server.poster = &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 	fixture.server.hub.now = func() time.Time { return now }
 	envelope := dialogueForRoute("message-expired-correlation", fixture.route, now)
 	response := fixture.call(t, claudeCoordinationRequest{Version: claudeCoordinationVersion,
@@ -273,8 +249,7 @@ func TestClaudeReplyHookRequiresExplicitStopHookActiveField(t *testing.T) {
 	now := time.Now().UTC()
 	broker := &failingClaudeDialogueBroker{}
 	fixture.server.broker = broker
-	fixture.server.poster = &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
-	fixture.server.hub.qualifiedVersion = claudeFrozenFrameProviderVersion
+	fixture.server.poster = &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 	fixture.server.hub.now = func() time.Time { return now }
 	envelope := dialogueForRoute("message-stop-field", fixture.route, now)
 	if response := fixture.call(t, claudeCoordinationRequest{Version: claudeCoordinationVersion,

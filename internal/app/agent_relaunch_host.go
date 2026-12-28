@@ -38,16 +38,13 @@ func (c *agentCommand) dispatchHostTransfer(reg coremetadata.Registry, target co
 	if provider != aiModeClaude {
 		return refuse(relaunchReasonProviderUnsupported, "execution host changes currently require Claude")
 	}
-	if coremetadata.RecordsDialogueReplyOnly(target.Metadata.Annotations) {
-		return refuse(replyOnlyReasonLaunchFixed, "has a fixed reply-only launch; execution host changes are unsupported")
-	}
 	if request.host == "process" && strings.TrimSpace(strings.Join(request.prompt, " ")) == "" {
 		return usageError("agent relaunch: moving Claude to process requires -- <prompt>; nothing was changed")
 	}
 	if request.host == "tmux" && len(request.prompt) != 0 {
 		return usageError("agent relaunch: a first prompt applies only to the process target; nothing was changed")
 	}
-	if err := requireLaunchOptions(agentRelaunchSpelling, provider, request.model, request.effort, false, "nothing was changed"); err != nil {
+	if err := requireLaunchOptions(agentRelaunchSpelling, provider, request.model, request.effort, "nothing was changed"); err != nil {
 		return err
 	}
 	if c.rebind == nil || c.rebind.create == nil {

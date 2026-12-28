@@ -18,8 +18,8 @@ import (
 
 // All tmux responses are fixture data; no tmux or provider process is started.
 // The execution probe deliberately refuses split after observing the fully
-// prepared supervisor argv, including the activation's reply-only flag.
-type replyOnlyRelaunchRunner struct {
+// prepared supervisor argv.
+type splitBarrierRelaunchRunner struct {
 	socket, project, window, shell, session, root string
 	launch                                        []string
 	calls                                         [][]string
@@ -27,7 +27,7 @@ type replyOnlyRelaunchRunner struct {
 	environment                                   map[string]string
 }
 
-func (r *replyOnlyRelaunchRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+func (r *splitBarrierRelaunchRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -114,15 +114,17 @@ func (r *replyOnlyRelaunchRunner) Run(ctx context.Context, name string, args ...
 	return []byte(out.String()), nil
 }
 
-func TestSDKRelaunchPreservesReplyOnlyPlanAndActivation(t *testing.T) {
+// TestSDKRelaunchTreatsTheOldReplyOnlyMarkAsAnOrdinaryAgent reads a record that
+// still holds the annotation of the removed reply-only Claude mode. The record
+// loads, the annotation stays, and the relaunch is an ordinary one.
+func TestSDKRelaunchTreatsTheOldReplyOnlyMarkAsAnOrdinaryAgent(t *testing.T) {
+	const oldMark = "projmux.io/dialogue-reply-only"
 	client, registry, plan, base := relaunchFailureFixture(t)
 	agent, _ := registry.Agent(plan.Target.Metadata.UID)
 	if agent.Metadata.Annotations == nil {
 		agent.Metadata.Annotations = map[string]string{}
 	}
-	agent.Metadata.Annotations[metadata.AnnotationAgentDialogueReplyOnly] = metadata.DialogueReplyOnlyOn
-	// Ordinary launches reconcile guidance; this fixed launch must not.
-	agent.Metadata.Annotations[metadata.AnnotationAgentGuidanceDigest] = "old-guidance"
+	agent.Metadata.Annotations[oldMark] = "on"
 	persist := func() []byte {
 		t.Helper()
 		data, err := json.Marshal(registry)
@@ -135,12 +137,19 @@ func TestSDKRelaunchPreservesReplyOnlyPlanAndActivation(t *testing.T) {
 		return data
 	}
 	before := persist()
-	out, err := client.relaunchAgent(context.Background(), core.RelaunchAgentRequest{Ref: "uid:" + agent.Metadata.UID, DryRun: true}, base)
+	read, err := client.GetResource(context.Background(), core.Ref{Kind: core.KindAgent, Value: "uid:" + agent.Metadata.UID})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("read of an old record: %v", err)
 	}
-	if !out.Unchanged || out.Restart || len(out.RelaunchReasons) != 0 {
-		t.Fatalf("fixed reply-only settings acquired ordinary prompt changes: %+v", out)
+	if loaded, ok := read.(core.Agent); !ok || loaded.Metadata.Annotations[oldMark] != "on" {
+		t.Fatalf("an old record reads as %+v", read)
+	}
+	out, err := client.relaunchAgent(context.Background(), core.RelaunchAgentRequest{Ref: "uid:" + agent.Metadata.UID, Model: "opus", DryRun: true}, base)
+	if err != nil {
+		t.Fatalf("an old record refused a relaunch with a model: %v", err)
+	}
+	if !out.Restart {
+		t.Fatalf("a new model on an old record is no change: %+v", out)
 	}
 	if after, err := os.ReadFile(store.PathFor(client.paths.StateDir)); err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatal("dry run changed Registry")
@@ -149,7 +158,7 @@ func TestSDKRelaunchPreservesReplyOnlyPlanAndActivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	persist()
-	runner := &replyOnlyRelaunchRunner{socket: base.socket, project: base.project, window: base.window, shell: base.shell, session: registry.Projects[0].Status.Session.Name, root: registry.Projects[0].Spec.Root, cause: errors.New("fixture split barrier")}
+	runner := &splitBarrierRelaunchRunner{socket: base.socket, project: base.project, window: base.window, shell: base.shell, session: registry.Projects[0].Status.Session.Name, root: registry.Projects[0].Spec.Root, cause: errors.New("fixture split barrier")}
 	out, err = client.relaunchAgent(context.Background(), core.RelaunchAgentRequest{Ref: "uid:" + plan.Target.Metadata.UID, Confirm: true}, runner)
 	if !errors.Is(err, runner.cause) {
 		t.Fatalf("execution did not reach split barrier: %v; cause=%v; calls=%q", err, errors.Unwrap(err), runner.calls)
@@ -157,10 +166,11 @@ func TestSDKRelaunchPreservesReplyOnlyPlanAndActivation(t *testing.T) {
 	if out.Outcome != "resume-failed" {
 		t.Fatalf("unexpected probe outcome %q", out.Outcome)
 	}
-	if !slices.Contains(runner.launch, "--dialogue-reply-only") || !strings.Contains(strings.Join(runner.launch, " "), "claude-dialogue-exec") {
-		t.Fatalf("execution lost reply-only launcher or activation flag: %q", runner.launch)
+	launch := strings.Join(runner.launch, " ")
+	if strings.Contains(launch, "dialogue") {
+		t.Fatalf("an old record still launches the reply-only mode: %q", runner.launch)
 	}
-	if slices.Contains(runner.launch, "--append-system-prompt-file") {
-		t.Fatal("ordinary guidance leaked into fixed reply-only launch")
+	if !strings.Contains(launch, "--append-system-prompt-file") {
+		t.Fatalf("an old record launches without the ordinary guidance: %q", runner.launch)
 	}
 }

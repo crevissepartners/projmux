@@ -108,9 +108,9 @@ func TestClaudeOperatorFrameNamesTheClientItCameThrough(t *testing.T) {
 
 func TestClaudePushHubDeliversOperatorInputWithoutASourceRoute(t *testing.T) {
 	now := time.Unix(72_000, 0).UTC()
-	hub := qualifiedPushHub(now)
+	hub := clockedPushHub(now)
 	broker := &failingClaudeDialogueBroker{}
-	poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+	poster := &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 	envelope := operatorDialogueEnvelope("message-operator-push", now.Add(time.Minute))
 	got := hub.submitPush(envelope, broker, poster)
 	if got.State != agentdelivery.StateDelivered || poster.calls != 1 || broker.handoffs != 1 || broker.deliveries != 1 {
@@ -189,9 +189,9 @@ func TestLiveClaudeBrokerHandsOffOperatorInputOnItsTargetAlone(t *testing.T) {
 func TestClaudeExplicitReplyToOperatorInputIsRefusedWithItsReasonToken(t *testing.T) {
 	fixture := newClaudeCoordinationTestFixture(t)
 	now := time.Now().UTC()
-	hub := qualifiedPushHub(now)
+	hub := clockedPushHub(now)
 	broker := &failingClaudeDialogueBroker{}
-	poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+	poster := &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 	private := operatorDialogueEnvelope("message-operator-reply", now.Add(time.Minute))
 	private.Target = fixture.target
 	private.BrokerEnvelope.Target = publicMessageRoute(fixture.route)
@@ -207,10 +207,6 @@ func TestClaudeExplicitReplyToOperatorInputIsRefusedWithItsReasonToken(t *testin
 	response := hub.commitExplicitReply(reply, fixture.route, broker)
 	if response.Kind != "reply-refused" || response.Reason != coremessage.ReasonExplicitReplyOperatorOrigin || broker.replies != 0 {
 		t.Fatalf("reply response = %+v replies=%d", response, broker.replies)
-	}
-	argv := []string{"/usr/bin/projmux", "agent", "message", "send", "uid:", "--reply-to", original.MessageRef, "--", "answer"}
-	if hub.permitsExplicitTool(argv, fixture.route, broker) {
-		t.Fatal("reply tool permitted a reply to operator input")
 	}
 }
 
@@ -364,7 +360,7 @@ func TestAgentMessageSendFlagSetCannotNameAnOrigin(t *testing.T) {
 	total := 0
 	for _, path := range []string{
 		"agent_message.go", "process_agent_deferred_send.go",
-		"codex_process_message.go", "agent_message_qualification.go", "claude_reply_tool.go",
+		"codex_process_message.go",
 		"../services/agentmessages/send.go", "../services/agentmessages/deferred.go",
 	} {
 		source, err := os.ReadFile(path)

@@ -1762,7 +1762,6 @@ func TestCreateAgentHelpAdvertisesOnlyImplementedFlagsAndProjections(t *testing.
 			fs.String("instructions", "", "")
 			fs.String("persona", "", "")
 			fs.String("profile", "", "")
-			fs.Bool(claudeDialogueReplyOnlyFlag, false, "")
 			fs.String(creatorFlagName, "", "")
 			fs.String("name", "", "")
 			fs.Var(&out.labels, "label", "")

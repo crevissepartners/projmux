@@ -29,7 +29,6 @@ const (
 	CodeResumeRequestInvalid         Code = "resume-request-invalid"
 	CodeResumeExecutionFailed        Code = "resume-execution-failed"
 	CodeProfileResumeUnavailable     Code = "profile-resume-unavailable"
-	CodeReplyOnlyLaunchFixed         Code = "reply-only-launch-fixed"
 )
 
 // ResumeAgent uses the CLI's shared tmux transaction or explicit detached
@@ -100,7 +99,6 @@ func (c *Client) resumeAgent(ctx context.Context, req core.ResumeAgentRequest, r
 		Fields:                 fields,
 		Model:                  req.Model,
 		Effort:                 req.Effort,
-		DialogueReplyOnly:      req.DialogueReplyOnly,
 	})
 	if err != nil {
 		if stage == mutationruntime.ResumeAgentPlan {
@@ -159,9 +157,7 @@ func (c *Client) resumeAgentPlanWithApplication(ctx context.Context, plan mutati
 	paths := func() (config.Paths, error) { return c.paths, nil }
 	guidance := &mutationruntime.GuidanceService{Paths: paths}
 	launch := &mutationruntime.ResumeLaunchService{Command: planner.Command, Paths: paths, Guidance: guidance, MissingBinary: func(p string) string { return "selected runner is not installed: " + p }}
-	prep := mutationruntime.AgentResumePreparation{Plan: launch.PlanAgentResume, PlanWithModel: launch.PlanAgentResumeWithModel, Dialogue: func(w metadata.AgentWorkspace, id string) (string, []string, error) {
-		return planner.Command.PlanDialogueLaunch(w, id, func() (string, error) { return c.projmuxExecutable, nil })
-	}, PlanLinks: guidance.PlanProjectLinks, PlanGuidance: guidance.PlanAgentGuidance, ResolveSettings: func(p string, a map[string]string, q mutationruntime.AgentSettingsRequest) (mutationruntime.AgentSettingsLaunch, error) {
+	prep := mutationruntime.AgentResumePreparation{Plan: launch.PlanAgentResume, PlanWithModel: launch.PlanAgentResumeWithModel, PlanLinks: guidance.PlanProjectLinks, PlanGuidance: guidance.PlanAgentGuidance, ResolveSettings: func(p string, a map[string]string, q mutationruntime.AgentSettingsRequest) (mutationruntime.AgentSettingsLaunch, error) {
 		return mutationruntime.ResolveAgentSettings(c.paths, p, a, q)
 	}}
 	// Snapshot preparation and transaction follow the last caller Context check.
@@ -216,7 +212,7 @@ func (c *Client) resumeAgentPlanWithApplication(ctx context.Context, plan mutati
 	if workspace.CWD == "" {
 		workspace.CWD = plan.ProjectRoot
 	}
-	application = mutationruntime.PreparedAgentSettingsApplication(mutationruntime.AgentApplicationSource{ModelArg: prepared.Settings.Model(plan.ModelOverride), NativeReady: nativeExecution != nil && nativeExecution.ThreadID != "", ReplyOnly: plan.DialogueReplyOnly, Provider: plan.Provider, Host: "tmux", Settings: prepared.Settings, Resumed: prepared.Resumed, Guidance: prepared.Guidance, Links: prepared.Links, Workspace: workspace, Annotations: plan.LaunchAnnotations()})
+	application = mutationruntime.PreparedAgentSettingsApplication(mutationruntime.AgentApplicationSource{ModelArg: prepared.Settings.Model(plan.ModelOverride), NativeReady: nativeExecution != nil && nativeExecution.ThreadID != "", Provider: plan.Provider, Host: "tmux", Settings: prepared.Settings, Resumed: prepared.Resumed, Guidance: prepared.Guidance, Links: prepared.Links, Workspace: workspace, Annotations: plan.LaunchAnnotations()})
 	var observerNotices []string
 	if native != nil {
 		observerNotices = native.ObserveResume(plan.AgentUID, out, nativeExecution.ThreadID)

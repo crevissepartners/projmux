@@ -187,6 +187,22 @@ applies with nothing left to remove print nothing. A failure is reported on
 that line and never fails the apply, and a rerun converges. To keep the old
 files, copy those directories before you upgrade.
 
+### The reply-only Claude mode is gone
+
+`--dialogue-reply-only` on `create agent`, `create claude` and `agent resume`,
+and the `agent message qualify` command that served only that mode, are removed.
+The option is refused as an undefined flag and the command as an unknown one.
+In `pkg/projmux`, `CreateAgentRequest.DialogueReplyOnly`,
+`ResumeAgentRequest.DialogueReplyOnly`, `RecordsDialogueReplyOnly`,
+`CodeReplyOnlyLaunchFixed` and `CodeProfileLaneUnsupported` are removed.
+
+An Agent created in that mode keeps its record, conversation and UID. Its
+`projmux.io/dialogue-reply-only` annotation is read as an ordinary annotation
+and has no effect: the next `agent resume` or `agent relaunch` starts an
+ordinary Claude session with every tool its settings allow, and with the
+guidance, instructions, profile, model and effort other Agents get. Ordinary
+replies with `agent message send --reply-to` are unchanged.
+
 ### Claude dialogue endpoint revalidation
 
 The heterogeneous dialogue release moves the public message envelope and
@@ -195,8 +211,7 @@ managed hook marker to v3. Existing v1 store records are retained with an
 explicit unqualified legacy incarnation, so they remain inspectable but can
 never be delivered or claimed by a current endpoint. A current helper refuses
 private v1/v2 traffic. No push is attempted until the exact v3 helper lease is
-ready and that same process/Pane/generation has completed isolated qualification
-for the exact running provider version.
+ready.
 
 Claude hook integration remains explicit. Preview and converge it with:
 

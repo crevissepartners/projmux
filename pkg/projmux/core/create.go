@@ -72,7 +72,7 @@ type CreateAgentRequest struct {
 	Provider, Profile, Instructions, Model, Effort string
 	Cwd                                            string
 	AddDirs                                        []string
-	InteractiveOnly, DialogueReplyOnly             bool
+	InteractiveOnly                                bool
 	Name                                           string
 	Labels                                         []string
 	Placement, CwdFrom                             string

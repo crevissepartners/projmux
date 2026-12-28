@@ -1744,7 +1744,7 @@ func TestDetachedProcessResumeFailurePreservesConversationCLI(t *testing.T) {
 			awaitDetachedInitialConversation(t, ctx, f, first.ref)
 			first.shutdown(t)
 			old, _ := f.store.LoadReadOnly()
-			for _, args := range [][]string{{"agent", "resume", first.ref, "--detach", "-o", "pane-id"}, {"agent", "resume", first.ref, "--detach", "-o", "invalid"}, {"agent", "resume", first.ref, "--detach", "--dialogue-reply-only"}, {"agent", "resume", first.ref, "--detach", "--wait-for-peer", "--", "invalid"}} {
+			for _, args := range [][]string{{"agent", "resume", first.ref, "--detach", "-o", "pane-id"}, {"agent", "resume", first.ref, "--detach", "-o", "invalid"}, {"agent", "resume", first.ref, "--detach", "--wait-for-peer", "--", "invalid"}} {
 				out, err := exec.CommandContext(ctx, f.binary, args...).CombinedOutput()
 				if err == nil {
 					t.Fatalf("invalid accepted: %s", out)

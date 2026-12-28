@@ -31,7 +31,6 @@ type SuperviseSpec struct {
 	// Claude child. Its registration hook inherits the creator-selected path
 	// through private PMX_INTERNAL context, never the public PROJMUX hook API.
 	ClaudeRegistration bool
-	DialogueReplyOnly  bool
 	// ServerDefaultCommand launches no planned child: the supervisor runs the
 	// process tmux itself would have started, read from the server the Pane
 	// runs in. Only a session's first Pane on a server its own new-session

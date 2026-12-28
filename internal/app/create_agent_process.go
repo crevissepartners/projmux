@@ -1012,7 +1012,7 @@ func processWaitExit(snapshot processhost.Snapshot) error {
 }
 
 func processCreateUnsupportedScope(flags resourceCreateFlags) bool {
-	return len(flags.projects) > 1 || len(flags.windows) > 1 || len(flags.panes) > 0 || len(flags.selectors) > 0 || flags.allWindows || flags.placementSet || flags.cwdFrom != "" || flags.dialogueReplyOnly || flags.interactiveOnly
+	return len(flags.projects) > 1 || len(flags.windows) > 1 || len(flags.panes) > 0 || len(flags.selectors) > 0 || flags.allWindows || flags.placementSet || flags.cwdFrom != "" || flags.interactiveOnly
 }
 
 func processCreateOwnershipMode(detached []bool) string {

@@ -1,11 +1,7 @@
 package runtime
 
 import (
-	"errors"
-	"fmt"
 	"github.com/crevissepartners/projmux/internal/aiprovider"
-	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
-	"github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 	"os"
 	"path/filepath"
 	"strings"
@@ -193,35 +189,4 @@ func NewestExecutable(paths []string) string {
 		}
 	}
 	return newestPath
-}
-
-func (c *AgentCommandPlanner) PlanDialogueLaunch(workspace coremetadata.AgentWorkspace, conversation string, executable func() (string, error)) (string, []string, error) {
-	if err := (AgentInputFields{}).RequireDialogueMode("claude", true, nil); err != nil {
-		return "", nil, err
-	}
-	provider := c.FindAgentBinary("claude")
-	if provider == "" {
-		return "", nil, errors.New("selected runner is not installed: claude")
-	}
-	candidate, err := executable()
-	if err != nil {
-		return "", nil, err
-	}
-	native, err := ProviderLaunchArgs("claude", workspace, nil)
-	if err != nil {
-		return "", nil, err
-	}
-	if conversation != "" {
-		resume, err := claude.ResumeArgs(conversation)
-		if err != nil {
-			return "", nil, err
-		}
-		native = append(native, resume[1:]...)
-	}
-	argv := append([]string{candidate, "internal", "claude-dialogue-exec", "--", provider}, native...)
-	plan, err := c.PlanLaunch("claude", workspace.CWD, nil, argv, filepath.Dir(provider))
-	if err != nil {
-		return "", nil, fmt.Errorf("claude reply-only launch: %w", err)
-	}
-	return plan.Title, plan.CommandArgs, nil
 }

@@ -7,16 +7,13 @@ import stat
 import subprocess
 import sys
 
-# Reuse the actual canary's reviewed pidfd barrier unchanged. This file runs only
-# from the repository fixture; the installed application never imports it.
-_source = (pathlib.Path(__file__).resolve().parents[2] /
-           "scripts/agent-dialogue-live-canary.sh").read_text()
-_namespace = {"__name__": "dialogue_writer_library"}
-exec(compile(_source.split("<<'WRITERS_PY' || return 1\n", 1)[1].split("\nWRITERS_PY\n", 1)[0],
-             "dialogue-writer-library", "exec"), _namespace)
+# This file is run as a script and loaded by path in tests, so its own folder is
+# not always on the import path.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import dialogue_writers  # noqa: E402
 
 
-class FixtureWriterBarrier(_namespace["OwnedWriterBarrier"]):
+class FixtureWriterBarrier(dialogue_writers.OwnedWriterBarrier):
     def capture(self, seeds=()):
         super().capture(seeds)
         # Encoded supervisor arguments need not contain the root. The cwd is a
@@ -36,9 +33,8 @@ class FixtureWriterBarrier(_namespace["OwnedWriterBarrier"]):
         super().capture()
 
 
-# Only this fixture namespace changes; actual canary behavior stays unchanged.
-_namespace["OwnedWriterBarrier"] = FixtureWriterBarrier
-close_owned_writers = _namespace["close_owned_writers"]
+dialogue_writers.OwnedWriterBarrier = FixtureWriterBarrier
+close_owned_writers = dialogue_writers.close_owned_writers
 
 
 def signal_owned(barrier, identity):

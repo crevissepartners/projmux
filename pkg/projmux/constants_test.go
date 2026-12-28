@@ -76,23 +76,6 @@ func TestPublicProcessCodesAndRuntimeNamesEqualInternal(t *testing.T) {
 	}
 }
 
-func TestRecordsDialogueReplyOnlyEqualsInternal(t *testing.T) {
-	for name, annotations := range map[string]map[string]string{
-		"nil":         nil,
-		"empty":       {},
-		"on":          {metadata.AnnotationAgentDialogueReplyOnly: metadata.DialogueReplyOnlyOn},
-		"other value": {metadata.AnnotationAgentDialogueReplyOnly: "off"},
-		"other key":   {core.AnnotationAgentProfile: "x"},
-	} {
-		if got, want := projmux.RecordsDialogueReplyOnly(annotations), metadata.RecordsDialogueReplyOnly(annotations); got != want {
-			t.Fatalf("%s: public %v internal %v", name, got, want)
-		}
-	}
-	if !projmux.RecordsDialogueReplyOnly(map[string]string{metadata.AnnotationAgentDialogueReplyOnly: metadata.DialogueReplyOnlyOn}) || projmux.RecordsDialogueReplyOnly(nil) {
-		t.Fatal("representative table is not the expected judgement")
-	}
-}
-
 func TestAINewWindowModesEqualInternalAndAreCopied(t *testing.T) {
 	want := slices.Clone(config.AINewWindowModes)
 	got := projmux.AINewWindowModes()

@@ -289,7 +289,6 @@ are never recorded.
 | `nonce-unavailable` | hook | no registration nonce could be generated |
 | `authority-invalid` | hook, helper | the registration authority is not valid |
 | `hook-identity-unavailable` | hook | the hook's own process identity is unavailable |
-| `reply-tool-policy-unavailable` | hook | the reply tool policy could not be captured |
 | `helper-executable-unavailable` | hook | the running binary could not be located |
 | `helper-bootstrap-unavailable` | hook | the bootstrap could not be encoded |
 | `helper-ack-pipe-unavailable` | hook | the acknowledgement pipe could not be created |
@@ -315,7 +314,6 @@ are never recorded.
 | `registry-write-failed` | helper | the transaction's validation or durable write failed |
 | `route-mismatch` | helper | the recorded route does not resolve to this registration |
 | `dialogue-broker-unavailable` | helper | the dialogue broker could not start |
-| `reply-tool-gate-unavailable` | helper | the reply tool gate could not be built |
 | `stale-before-ack` | helper | the registration stopped being current before the acknowledgement |
 | `ready` | helper | the acknowledgement byte was written |
 | `idle-helper-missing` | helper | the [small idle helper](configuration.md#experimental-small-idle-helper-for-claude) is on but its program is not beside projmux; this helper keeps serving |

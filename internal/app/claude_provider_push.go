@@ -16,8 +16,8 @@ import (
 )
 
 // claudeFrozenFrameProviderVersion is deliberately a single exact version,
-// not a version family. A different running Claude must complete the isolated
-// qualification canary before this constant can move.
+// not a version family. The frame shape must be checked again
+// against a newer Claude before this constant can move.
 const claudeFrozenFrameProviderVersion = claudeadapter.FrozenFrameProviderVersion
 
 type claudeProviderPostOutcome struct {

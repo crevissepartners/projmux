@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"io"
@@ -130,8 +129,7 @@ func (c *createCommand) runResourceAgent(shortcutProvider string, args []string,
 	}
 	// The argv-only refusals and the profile resolution run in the one order
 	// the services judgment owns, shared with the SDK. The CLI keeps what is
-	// its own: the Usage block of a workspace refusal, the reply-only launcher
-	// check, and how the profile is read and merged into its flags.
+	// its own: the Usage block of a workspace refusal, and how the profile is read and merged into its flags.
 	settings := flags.sharedAgentSettingsFlags()
 	stage, err := mutationruntime.JudgeCreateAgentLanes(mutationruntime.CreateAgentLanes{
 		Spelling: spelling,
@@ -139,15 +137,6 @@ func (c *createCommand) runResourceAgent(shortcutProvider string, args []string,
 		Settings: &settings,
 		Cwd:      flags.cwd,
 		AddDirs:  flags.addDirs,
-		AfterWorkspace: func() error {
-			if !flags.dialogueReplyOnly {
-				return nil
-			}
-			if _, ok := c.agents.(claudeDialogueLauncher); !ok {
-				return errors.New("claude reply-only launcher is unavailable")
-			}
-			return nil
-		},
 		ResolveProfile: func(s *mutationruntime.AgentSettingsFlags) error {
 			err := c.resolveCreateProfile(spelling, provider, &flags)
 			*s = flags.sharedAgentSettingsFlags()

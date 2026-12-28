@@ -30,11 +30,11 @@ const (
 
 type ClaudeAdapter struct{ Executable func() (string, error) }
 type claudeCoordinationTarget = claudeadapter.CoordinationTarget
-type claudeCoordinationRequest = claudeadapter.CoordinationRequest[json.RawMessage, claudeCoordinationEnvelope, json.RawMessage, json.RawMessage, coremessage.Envelope]
-type ClaudeResponse = claudeadapter.CoordinationResponse[json.RawMessage, json.RawMessage, json.RawMessage, agentdelivery.Delivery, coremessage.Delivery]
+type claudeCoordinationRequest = claudeadapter.CoordinationRequest[claudeCoordinationEnvelope, coremessage.Envelope]
+type ClaudeResponse = claudeadapter.CoordinationResponse[agentdelivery.Delivery, coremessage.Delivery]
 
 func requestClaudeCoordination(ctx context.Context, path string, route coremetadata.AgentRouteRef, req claudeCoordinationRequest) (ClaudeResponse, error) {
-	return claudeadapter.CallCoordination[json.RawMessage, claudeCoordinationEnvelope, json.RawMessage, json.RawMessage, coremessage.Envelope, json.RawMessage, json.RawMessage, agentdelivery.Delivery, coremessage.Delivery](ctx, path, route, req)
+	return claudeadapter.CallCoordination[claudeCoordinationEnvelope, coremessage.Envelope, agentdelivery.Delivery, coremessage.Delivery](ctx, path, route, req)
 }
 func claudeCoordinationCallPossiblyDispatched(err error) bool {
 	var e claudeadapter.CoordinationCallError
@@ -202,8 +202,8 @@ func (ClaudeAdapter) askStatus(ctx context.Context, registryPath string, route c
 
 func ClaudeResponseDelivery(messageRef string, response ClaudeResponse) (agentdelivery.Delivery, bool) {
 	if response.Version != claudeCoordinationVersion || response.AutoResend || response.Reason != "" ||
-		response.ReplyRef != "" || response.ReplyCreated || response.ReplyDelivery != nil || response.QualificationRef != "" ||
-		response.ProviderVersion != "" || response.Ambiguous || response.ToolResult != nil {
+		response.ReplyRef != "" || response.ReplyCreated || response.ReplyDelivery != nil ||
+		response.ProviderVersion != "" || response.Ambiguous {
 		return agentdelivery.Delivery{}, false
 	}
 	switch response.Kind {
@@ -483,9 +483,8 @@ func buildClaudeProviderPushFrame(token, content string) ([]byte, error) {
 	return frame, nil
 }
 
-// validClaudeProviderPushContent judges push content shape only. Its size is
-// bounded by the serialized frame budget, never by the reply payload limit that
-// validClaudeAssistantReply keeps for the reply tool argv body.
+// ValidClaudePushContent judges push content shape only. Its size is
+// bounded by the serialized frame budget, never by the reply payload limit.
 func ValidClaudePushContent(content string) bool {
 	return content != "" && utf8.ValidString(content) && !strings.ContainsRune(content, '\x00')
 }

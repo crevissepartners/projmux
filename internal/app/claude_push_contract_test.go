@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 	"net"
 	"os"
@@ -33,15 +32,15 @@ func (p *barrierClaudePoster) Post(string, func() bool) (claudeProviderPostOutco
 func TestHeterogeneousDialogueIdleActiveSafeBoundaryMatrix(t *testing.T) {
 	now := time.Unix(90_000, 0).UTC()
 	t.Run("idle push is immediate without waiter", func(t *testing.T) {
-		hub := qualifiedPushHub(now)
-		poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+		hub := clockedPushHub(now)
+		poster := &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 		got := hub.submitPush(dialogueEnvelope("message-idle", now.Add(time.Minute)), &failingClaudeDialogueBroker{}, poster)
 		if got.State != agentdelivery.StateDelivered || got.State == agentdelivery.StateHeld || poster.calls != 1 {
 			t.Fatalf("delivery=%+v writes=%d", got, poster.calls)
 		}
 	})
 	t.Run("active tool is not interrupted and next human boundary fails reply closed", func(t *testing.T) {
-		hub := qualifiedPushHub(now)
+		hub := clockedPushHub(now)
 		hub.userPrompt() // the current human turn has already begun
 		poster := &barrierClaudePoster{started: make(chan struct{}), release: make(chan struct{})}
 		result := make(chan agentdelivery.Delivery, 1)
@@ -71,8 +70,7 @@ func TestClaudePushDuringOpenHumanTurnNeverCorrelatesThatTurnsStop(t *testing.T)
 		fixture := newClaudeCoordinationTestFixture(t)
 		broker := &failingClaudeDialogueBroker{}
 		fixture.server.broker = broker
-		fixture.server.poster = &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
-		fixture.server.hub.qualifiedVersion = claudeFrozenFrameProviderVersion
+		fixture.server.poster = &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 		now := time.Now().UTC()
 		fixture.server.hub.now = func() time.Time { return now }
 		return fixture, broker, dialogueForRoute(ref, fixture.route, now)
@@ -116,16 +114,15 @@ func TestClaudePushDuringOpenHumanTurnNeverCorrelatesThatTurnsStop(t *testing.T)
 
 func TestHeterogeneousDialogueLifecycleUpgradeFenceMatrix(t *testing.T) {
 	fixture := newClaudeCoordinationTestFixture(t)
-	poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+	poster := &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 	fixture.server.poster = poster
 	fixture.server.broker = &failingClaudeDialogueBroker{}
 	now := time.Now().UTC()
 	fixture.server.hub.now = func() time.Time { return now }
 	exactEnvelope := dialogueForRoute("message-lifecycle", fixture.route, now)
 
-	// Delivery no longer waits for the endpoint's own current-version
-	// qualification. The exact current target accepts and one provider write
-	// happens; the fences below still have to hold against that baseline.
+	// The exact current target accepts and one provider write happens; the
+	// fences below have to hold against that baseline.
 	response := fixture.call(t, claudeCoordinationRequest{Version: claudeCoordinationVersion,
 		Operation: "submit", Target: fixture.target, Envelope: &exactEnvelope})
 	if response.Delivery.State != agentdelivery.StateDelivered || poster.calls != 1 {
@@ -178,26 +175,12 @@ func TestHeterogeneousDialogueLifecycleUpgradeFenceMatrix(t *testing.T) {
 		}
 	})
 
-	challenge := qualificationTestEnvelope(fixture.route, now)
-	qualification := fixture.server.hub.beginExplicitQualification(exactQualificationEvidence(fixture.route, now), fixture.route, &challenge, fixture.server.broker, poster)
-	if qualification.Kind != "qualification-pending" || poster.calls != baselineWrites+1 {
-		t.Fatalf("qualification=%+v writes=%d", qualification, poster.calls)
-	}
-	completed := fixture.server.hub.commitExplicitReply(explicitTestReply(*challenge.BrokerEnvelope, claudeQualificationMarkerPrefix+qualification.QualificationRef), fixture.route, fixture.server.broker)
-	handled := completed.Kind == "reply-accepted"
-	if !handled || completed.Kind != "reply-accepted" {
-		t.Fatalf("qualification completion=%+v handled=%t", completed, handled)
-	}
 	poster.calls = 0
-	exactEnvelope = dialogueForRoute("message-lifecycle-qualified", fixture.route, now)
+	exactEnvelope = dialogueForRoute("message-lifecycle-again", fixture.route, now)
 	response = fixture.call(t, claudeCoordinationRequest{Version: claudeCoordinationVersion,
 		Operation: "submit", Target: fixture.target, Envelope: &exactEnvelope})
 	if response.Delivery.State != agentdelivery.StateDelivered || poster.calls != 1 {
 		t.Fatalf("fresh exact endpoint response=%+v writes=%d", response, poster.calls)
-	}
-	fixture.server.hub.close()
-	if got := fixture.server.hub.qualificationResponse(qualification.QualificationRef); got.Kind != "qualification-failed" || got.Reason != "helper-restart" {
-		t.Fatalf("helper exit inherited current-version qualification: %+v", got)
 	}
 
 	t.Run("Codex self-claim incarnation fence", func(t *testing.T) {
@@ -266,8 +249,8 @@ func TestClaudeCoordinationBrokerPersistenceFencesProviderWriteAndIsTerminalOnce
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := qualifiedPushHub(now)
-	poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+	hub := clockedPushHub(now)
+	poster := &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 	got := hub.submitPush(private, broker, poster)
 	if got.State != agentdelivery.StateDelivered || poster.calls != 1 {
 		t.Fatalf("delivery=%+v writes=%d", got, poster.calls)
@@ -323,19 +306,6 @@ func TestClaudeCoordinationV1ThroughV4HelpersCannotReceiveV5Traffic(t *testing.T
 		if err != nil || response.Kind != "stale" {
 			t.Fatalf("v%d response=%+v err=%v", version, response, err)
 		}
-	}
-}
-
-func TestClaudeQualificationReceiptJSONNeverClaimsAutoResend(t *testing.T) {
-	receipt := agentMessageQualificationReceipt{Version: 1, State: "qualification-failed",
-		Evidence: "owned-public-init-only", Ambiguous: true, AutoResend: false}
-	data, err := json.Marshal(receipt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), `"ambiguous":true`) || !strings.Contains(string(data), `"autoResend":false`) ||
-		strings.Contains(string(data), "exact-stop-marker") {
-		t.Fatalf("receipt=%s", data)
 	}
 }
 

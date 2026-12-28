@@ -284,13 +284,12 @@ func (c *agentCommand) Run(args []string, stdout, stderr io.Writer) error {
 
 // resumeFlags are the values of the `agent resume` flags.
 type resumeFlags struct {
-	dialogueReplyOnly *bool
-	waitForPeer       *bool
-	detach            *bool
-	dryRun            *bool
-	model             *string
-	effort            *string
-	reason            *string
+	waitForPeer *bool
+	detach      *bool
+	dryRun      *bool
+	model       *string
+	effort      *string
+	reason      *string
 }
 
 // registerResumeFlags and splitResumePrompt are how `agent resume` argv is read,
@@ -299,7 +298,6 @@ type resumeFlags struct {
 // guard can read their kind.
 func registerResumeFlags(fs *flag.FlagSet) resumeFlags {
 	var r resumeFlags
-	r.dialogueReplyOnly = fs.Bool(claudeDialogueReplyOnlyFlag, false, "claude only: resume this UID into the isolated reply-only activation and record it, so every later resume stays reply-only; qualification required")
 	r.model = fs.String("model", "", "claude or codex: model name this resume runs; recorded on the Agent")
 	r.effort = fs.String("effort", "", "claude or codex: effort level, recorded on the Agent: "+strings.Join(claudeEffortLevels, "|"))
 	r.waitForPeer = fs.Bool("wait-for-peer", false, "process only: claim and wait for a peer first frame")
@@ -346,11 +344,6 @@ func splitResumePrompt(fs *flag.FlagSet, args []string) (head, prompt []string) 
 // inside the session. Both are validated here with create's rules, and only
 // for a Claude or Codex Agent.
 //
-// --dialogue-reply-only resumes a Claude Agent into the reply-only activation
-// and records that on the Agent in the rebind transaction. An Agent that
-// records it is resumed into it without the flag too (prepareResume), and a
-// --model or --effort, which that fixed launch cannot carry, is refused.
-//
 // --dry-run previews a process resume and writes nothing; see runResumeDryRun.
 //
 // Every refusal below happens against a read-only registry snapshot, so a failed
@@ -368,7 +361,7 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) (retur
 	flags.register(fs)
 	flags.registerOutput(fs)
 	registered := registerResumeFlags(fs)
-	dialogueReplyOnly, model, effort := registered.dialogueReplyOnly, registered.model, registered.effort
+	model, effort := registered.model, registered.effort
 	waitForPeer, detach, dryRun := registered.waitForPeer, registered.detach, registered.dryRun
 	reason := registered.reason
 	head, prompt := splitResumePrompt(fs, args)
@@ -401,8 +394,8 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) (retur
 		return fmt.Errorf("%s: resolved uid %q is no longer in the registry", spelling, match.UID)
 	}
 	if *dryRun {
-		if *model != "" || *effort != "" || *dialogueReplyOnly || *waitForPeer || len(prompt) > 0 {
-			return usageError("agent resume: --dry-run takes no --model, --effort, --dialogue-reply-only, --wait-for-peer or prompt")
+		if *model != "" || *effort != "" || *waitForPeer || len(prompt) > 0 {
+			return usageError("agent resume: --dry-run takes no --model, --effort, --wait-for-peer or prompt")
 		}
 		projected, state := c.deletedProcessPane(registry, agent.Metadata.UID)
 		return c.runResumeDryRun(flags, projected, *agent, stdout, state == mutationruntime.DeletedProcessPaneUnproven)
@@ -418,7 +411,7 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) (retur
 	if state == mutationruntime.DeletedProcessPaneRestorable {
 		life.request()
 		// Refuse what the arguments alone decide before the row is written back.
-		if err := refuseResumeBeforeRestore(flags, projected, agent.Metadata.UID, *model, *effort, *dialogueReplyOnly, *waitForPeer, prompt); err != nil {
+		if err := refuseResumeBeforeRestore(flags, projected, agent.Metadata.UID, *model, *effort, *waitForPeer, prompt); err != nil {
 			return err
 		}
 		if registry, err = c.commitDeletedProcessPane(agent.Metadata.UID); err != nil {
@@ -432,30 +425,27 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) (retur
 	notices := c.lifecycleNotices(fs, prompt)
 	notices.started = life.started
 	if *detach {
-		err := c.runDetachedProcessResume(*agent, flags, *model, *effort, *dialogueReplyOnly, *waitForPeer, prompt, stdout, stderr)
+		err := c.runDetachedProcessResume(*agent, flags, *model, *effort, *waitForPeer, prompt, stdout, stderr)
 		if err == nil && flags.output != "none" {
 			writeAgentLifecyclePromptNotice(stderr, notices.trailingPromptFlag)
 		}
 		return err
 	}
 	if *waitForPeer {
-		if len(prompt) > 0 || *dialogueReplyOnly {
-			return usageError("agent resume: --wait-for-peer cannot be combined with a prompt or --dialogue-reply-only")
+		if len(prompt) > 0 {
+			return usageError("agent resume: --wait-for-peer cannot be combined with a prompt")
 		}
 		if pane, ambiguous := processResumePane(registry, agent.Metadata.UID); pane == nil || ambiguous {
 			return usageError("agent resume: --wait-for-peer requires one retired process Agent")
 		}
 		return c.runDeferredResumeCLI(*agent, flags, *model, *effort, stdout, stderr, notices)
 	}
-	return c.resumeResolvedAgent(fs, flags, registry, agent, *model, *effort, *dialogueReplyOnly, prompt, stdout, stderr, notices)
+	return c.resumeResolvedAgent(fs, flags, registry, agent, *model, *effort, prompt, stdout, stderr, notices)
 }
 
-func (c *agentCommand) resumeResolvedAgent(fs *flag.FlagSet, flags resourceQueryFlags, registry coremetadata.Registry, agent *coremetadata.Agent, model, effort string, dialogueReplyOnly bool, prompt []string, stdout, stderr io.Writer, notices ...agentLifecycleNotices) error {
+func (c *agentCommand) resumeResolvedAgent(fs *flag.FlagSet, flags resourceQueryFlags, registry coremetadata.Registry, agent *coremetadata.Agent, model, effort string, prompt []string, stdout, stderr io.Writer, notices ...agentLifecycleNotices) error {
 	const spelling = "agent resume"
 	if processPane, ambiguous := processResumePane(registry, agent.Metadata.UID); processPane != nil || ambiguous {
-		if dialogueReplyOnly {
-			return usageError("agent resume: process agents do not support --dialogue-reply-only")
-		}
 		return c.runProcessResumeCLI(*agent, flags, model, effort, prompt, stdout, stderr, notices...)
 	}
 	outputFlag := ""
@@ -474,7 +464,6 @@ func (c *agentCommand) resumeResolvedAgent(fs *flag.FlagSet, flags resourceQuery
 		ResumeAgentPreparation: mutationruntime.ResumeAgentPreparation{Spelling: spelling, Registry: registry, Agent: agent, ResolveWorkspace: c.resolveWorkspace},
 		Model:                  model,
 		Effort:                 effort,
-		DialogueReplyOnly:      dialogueReplyOnly,
 	})
 	if err != nil {
 		return err

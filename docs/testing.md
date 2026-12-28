@@ -280,8 +280,7 @@ for a shorter critical path; runner time and wall time must be measured separate
   selectors on separate runners, then reduces them through the fail-closed
   `Release E2E Tests` aggregate before `Build Release` starts. `make test`
   runs `make test-e2e-shards`, so the required Unit Tests job fails on shard
-  contract drift. The live dialogue canary's own contract is
-  `test/agent_dialogue_canary_test.py`, not this target.
+  contract drift.
 - `make test` also runs the evidence contract (`make e2e-evidence-contract`),
   `make test-e2e-reliability`, and `make test-e2e-residual-policy`, so the
   required Unit Tests job fails when any of them does. `make test-e2e-contract`

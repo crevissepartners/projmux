@@ -225,7 +225,7 @@ func TestClaudeSendRefusalSaysRetryOnlyWhenTheProbeWentUnanswered(t *testing.T) 
 		{name: "target eligibility lease stale", lease: [2]claudeProbeOutcome{claudeProbeReady, claudeProbeReady}, eligibility: claudeProbeStale,
 			want: "target Agent is not eligible: claude registration lease is stale or unavailable"},
 		{name: "target unqualified", lease: [2]claudeProbeOutcome{claudeProbeReady, claudeProbeReady}, eligibility: claudeProbeUnqualified,
-			want: "target Agent is not eligible: claude coordination requires exact-version isolated qualification; use agent message qualify"},
+			want: "target Agent is not eligible: claude did not confirm that it can receive coordination; its helper may be from another projmux version, so relaunch the Agent"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newClaudeCoordinationTestFixture(t)

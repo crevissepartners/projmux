@@ -212,10 +212,6 @@ func TestPersonaLaneGateTable(t *testing.T) {
 	}{
 		{name: "claude fresh", provider: aiModeClaude, flags: prompted},
 		{name: "claude with no prompt", provider: aiModeClaude},
-		{name: "claude reply-only", provider: aiModeClaude,
-			flags: resourceCreateFlags{dialogueReplyOnly: true}, refused: true},
-		{name: "codex reply-only with a prompt", provider: aiModeCodex,
-			flags: resourceCreateFlags{payload: prompted.payload, dialogueReplyOnly: true}, refused: true},
 		{name: "codex native fresh", provider: aiModeCodex, flags: prompted},
 		{name: "codex with no prompt", provider: aiModeCodex},
 		{name: "codex interactive-only", provider: aiModeCodex,

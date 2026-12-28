@@ -351,10 +351,11 @@ var claudeCoordinationBranchCases = []struct {
 		lease:        true,
 		registryPath: "/nonexistent/registry.json",
 		reason:       "Claude coordination is unqualified for the exact running provider version",
-		// The lease is ready, so qualify is callable -- it refuses only on a
-		// missing lease. What has to go is the `otherwise` tail behind it.
-		wants:   []string{"projmux agent message qualify uid:", "--confirm-isolated-provider-push", "exact current Codex source"},
-		rejects: []string{"--dialogue-reply-only", "projmux agent resume", "--evidence"},
+		// The helper answers but does not confirm; a restart replaces it with
+		// one from this projmux. Only an explicit model restarts a Running
+		// Agent whose settings did not change.
+		wants:   []string{"projmux agent relaunch uid:", " --model <model>`", "another projmux version"},
+		rejects: []string{"--dialogue-reply-only", "projmux agent resume", "agent message qualify"},
 	},
 }
 
@@ -438,8 +439,8 @@ func TestClaudeCoordinationLeaseProbeRecoveryIsNotTheUnqualifiedOne(t *testing.T
 	if !strings.Contains(lease.Recovery, agent.Status.PaneRef) {
 		t.Fatalf("the lease-probe recovery does not name the Pane to read: %q", lease.Recovery)
 	}
-	if !strings.Contains(unqualified.Recovery, "no command qualifies it in place") {
-		t.Fatalf("the unqualified recovery does not say what happens with no reply-only profile: %q", unqualified.Recovery)
+	if !strings.Contains(unqualified.Recovery, "to start a new helper on the same conversation") {
+		t.Fatalf("the unqualified recovery does not name the way out: %q", unqualified.Recovery)
 	}
 }
 

@@ -204,7 +204,6 @@ func TestCreateAgentPersonaRefusalsLeaveNoTrace(t *testing.T) {
 		reason string
 	}{
 		{"antigravity provider", []string{"agent", "--provider", "antigravity", "--persona", "reviewer"}, persona.ReasonProviderUnsupported},
-		{"dialogue reply-only", []string{"agent", "--provider", "claude", "--" + claudeDialogueReplyOnlyFlag, "--persona", "reviewer"}, persona.ReasonProviderUnsupported},
 		{"missing persona", []string{"agent", "--provider", "claude", "--persona", "absent"}, persona.ReasonNotFound},
 		{"case differs", []string{"agent", "--provider", "claude", "--persona", "Reviewer"}, persona.ReasonNotFound},
 		{"oversized persona", []string{"claude", "--persona", "huge"}, persona.ReasonTooLarge},

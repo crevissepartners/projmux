@@ -1,12 +1,10 @@
 package runtime
 
 import (
-	"errors"
 	"fmt"
 	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/core/persona"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 )
@@ -17,7 +15,7 @@ func (c AgentInputFields) Option(name string) string {
 	if c.Prefix == "" {
 		return "--" + name
 	}
-	fields := map[string]string{"model": "Model", "effort": "Effort", "provider": "Provider", "profile": "Profile", "instructions": "Instructions", "persona": "Instructions", "label": "Labels", "interactive-only": "InteractiveOnly", "dialogue-reply-only": "DialogueReplyOnly", "creator": "Creator"}
+	fields := map[string]string{"model": "Model", "effort": "Effort", "provider": "Provider", "profile": "Profile", "instructions": "Instructions", "persona": "Instructions", "label": "Labels", "interactive-only": "InteractiveOnly", "creator": "Creator"}
 	return c.Prefix + "." + fields[name]
 }
 func (c AgentInputFields) RequireInteractiveOnlyProvider(spelling, provider string, enabled bool) error {
@@ -25,27 +23,6 @@ func (c AgentInputFields) RequireInteractiveOnlyProvider(spelling, provider stri
 		return nil
 	}
 	return createUsage(fmt.Sprintf("%s %s applies only to %s codex; %s has no native thread binding to opt out of", spelling, c.Option("interactive-only"), c.Option("provider"), provider))
-}
-func (c AgentInputFields) RequireProfileLane(spelling, profile string, enabled bool) error {
-	if profile == "" || profile == "none" || !enabled {
-		return nil
-	}
-	return createAgentUsage(profileReasonLaneUnsupported, fmt.Sprintf("%s %s cannot be combined with %s (%s); nothing was created", spelling, c.Option("profile"), c.Option("dialogue-reply-only"), profileReasonLaneUnsupported))
-}
-func (c AgentInputFields) RequireDialogueMode(provider string, enabled bool, payload []string) error {
-	if !enabled {
-		return nil
-	}
-	if provider != "claude" {
-		return createUsage(c.Option("dialogue-reply-only") + " requires a Claude Agent/provider")
-	}
-	if len(payload) != 0 {
-		return createUsage(c.Option("dialogue-reply-only") + " starts with a fixed readiness turn and accepts no initial payload")
-	}
-	if runtime.GOOS != "linux" {
-		return errors.New("claude reply-only activation requires Linux process birth and pinned executable support")
-	}
-	return nil
 }
 
 // ClaudeEffortLevels is the set `claude --help` lists for --effort.
@@ -59,16 +36,12 @@ var ClaudeModelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}$
 // RequireLaunchOptions is the one model and effort validator of create and
 // `agent resume`. outcome ends every refusal: what the refusing verb left
 // untouched ("nothing was created" or "nothing was changed").
-func (c AgentInputFields) RequireLaunchOptions(spelling, provider, model, effort string, dialogueReplyOnly bool, outcome string) error {
+func (c AgentInputFields) RequireLaunchOptions(spelling, provider, model, effort string, outcome string) error {
 	if model == "" && effort == "" {
 		return nil
 	}
 	if provider != "claude" && provider != "codex" {
 		return createUsage(fmt.Sprintf("%s "+c.Option("model")+" and "+c.Option("effort")+" apply only to "+c.Option("provider")+" %s or %s; %s", spelling, "claude", "codex", outcome))
-	}
-	if dialogueReplyOnly {
-		return createUsage(fmt.Sprintf("%s "+c.Option("model")+" and "+c.Option("effort")+" cannot be combined with %s; %s",
-			spelling, c.Option(DialogueReplyOnlyFlag), outcome))
 	}
 	if model != "" && !ClaudeModelName.MatchString(model) {
 		return createUsage(fmt.Sprintf("%s "+c.Option("model")+" %q is not a model name; %s", spelling, model, outcome))
@@ -80,7 +53,7 @@ func (c AgentInputFields) RequireLaunchOptions(spelling, provider, model, effort
 	return nil
 }
 
-// RequirePersonaLane keeps the reply-only and other-provider guards. Codex
+// RequirePersonaLane keeps the other-provider guards. Codex
 // fresh creation can privately carry managed instructions over the native base
 // request or a plain TUI model_instructions_file snapshot path.
 func (c AgentInputFields) RequirePersonaLane(spelling, provider string, flags AgentSettingsFlags) error {
@@ -90,10 +63,6 @@ func (c AgentInputFields) RequirePersonaLane(spelling, provider string, flags Ag
 	option := flags.InstructionsOption
 	if option == "" {
 		option = "instructions"
-	}
-	if flags.DialogueReplyOnly {
-		return createAgentUsage(persona.ReasonProviderUnsupported, fmt.Sprintf("%s %s cannot be combined with %s (%s); nothing was created",
-			spelling, c.Option(option), c.Option(DialogueReplyOnlyFlag), persona.ReasonProviderUnsupported), &persona.Error{Reason: persona.ReasonProviderUnsupported, Name: flags.Instructions, Detail: "cannot be combined with " + c.Option(DialogueReplyOnlyFlag)})
 	}
 	switch {
 	case provider == "claude":

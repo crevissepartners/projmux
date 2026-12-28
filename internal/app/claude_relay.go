@@ -69,8 +69,7 @@ func (claudeRelayHandoff) String() string   { return "[private Claude relay]" }
 func (claudeRelayHandoff) GoString() string { return "[private Claude relay]" }
 
 // parseClaudeRelayHandoff refuses a hand-off which is not for the live process
-// holder. A reply tool keeps state no hand-off carries, and only a process host
-// proves a registration by pid.
+// holder. Only a process host proves a registration by pid.
 func parseClaudeRelayHandoff(data string, holder int) (claudeRelayHandoff, error) {
 	var handoff claudeRelayHandoff
 	if err := json.Unmarshal([]byte(data), &handoff); err != nil {
@@ -79,7 +78,7 @@ func parseClaudeRelayHandoff(data string, holder int) (claudeRelayHandoff, error
 	bootstrap := handoff.Bootstrap
 	process, _, err := claudeadapter.Process(holder)
 	if err != nil || handoff.Version != claudeRelayVersion || process != bootstrap.Registration.Authority.LeaseProcess ||
-		bootstrap.ProcessProof == nil || bootstrap.ReplyTool != nil || bootstrap.Token == "" || exactActivationRegistryPath(bootstrap.RegistryPath) != nil {
+		bootstrap.ProcessProof == nil || bootstrap.Token == "" || exactActivationRegistryPath(bootstrap.RegistryPath) != nil {
 		return claudeRelayHandoff{}, errors.New("claude relay hand-off is not for this process")
 	}
 	return handoff, nil

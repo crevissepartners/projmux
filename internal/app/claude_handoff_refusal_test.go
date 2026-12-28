@@ -51,7 +51,7 @@ func TestClaudeProcessLeasePrewriteRefusalNamesItsCheck(t *testing.T) {
 			refused: []diagnostics.ClaudeHandoffRouteStage{diagnostics.ClaudeHandoffStageDeadlinePassed}},
 	} {
 		now := time.Now().UTC()
-		hub := qualifiedPushHub(now)
+		hub := clockedPushHub(now)
 		clock := now
 		hub.now = func() time.Time { return clock }
 		current := test.current
@@ -59,7 +59,6 @@ func TestClaudeProcessLeasePrewriteRefusalNamesItsCheck(t *testing.T) {
 			// The deadline passes between the helper's check and the fence.
 			current = func() bool { clock = now.Add(time.Minute); return true }
 		}
-		setFrameBudgetReplyExecutable(hub)
 		broker := &journalingClaudeDialogueBroker{}
 		if test.fenceFail {
 			proved := true

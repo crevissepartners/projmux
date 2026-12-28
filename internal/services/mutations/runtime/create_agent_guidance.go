@@ -27,8 +27,8 @@ const projectLinksReasonUnavailable = "project-link-rules-unavailable"
 const agentGuidanceReasonUnavailable = "agent-guidance-unavailable"
 
 // AgentGuidanceLaunch is what one launch does with the agent guidance. The
-// zero value is "not applicable" (another provider or lane, the reply-only
-// lane, or a launcher without the seam) and changes no argv, no developer
+// zero value is "not applicable" (another provider or lane,
+// or a launcher without the seam) and changes no argv, no developer
 // instructions and no annotation.
 //
 // The guidance is the first part of the one --append-system-prompt-file a
@@ -348,8 +348,8 @@ func ReadSystemPromptPart(path string) ([]byte, error) {
 }
 
 // ProjectLinksLaunch is what one launch does with its Project's label link
-// rules. The zero value is "not applicable" (another provider or lane, the
-// reply-only lane, no Project, or a launcher without the seam) and changes no
+// rules. The zero value is "not applicable" (another provider or lane,
+// no Project, or a launcher without the seam) and changes no
 // argv, no developer instructions and no annotation.
 //
 // The Project common instructions precede the rules, independently of whether

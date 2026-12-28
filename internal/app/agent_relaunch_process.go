@@ -132,11 +132,8 @@ func (c *agentCommand) validateProcessRelaunch(reg coremetadata.Registry, target
 	if request.socket.socket != "" || request.socket.socketPath != "" {
 		return usageError("agent relaunch: process agents do not use a tmux socket; nothing was changed")
 	}
-	if err := requireLaunchOptions(agentRelaunchSpelling, provider, request.model, request.effort, false, "nothing was changed"); err != nil {
+	if err := requireLaunchOptions(agentRelaunchSpelling, provider, request.model, request.effort, "nothing was changed"); err != nil {
 		return err
-	}
-	if coremetadata.RecordsDialogueReplyOnly(target.Metadata.Annotations) {
-		return refuse(replyOnlyReasonLaunchFixed, "has a fixed reply-only launch; process relaunch is unsupported")
 	}
 	if pane.Status.ProcessSession == nil || pane.Status.ProcessSession.Provider != provider || processRelaunchConversation(pane.Status.ProcessSession) == "" {
 		return refuse(relaunchReasonNoConversation, "has no recorded process conversation")

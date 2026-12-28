@@ -10,7 +10,6 @@ import (
 )
 
 type AgentResumePreparation struct {
-	Dialogue        func(coremetadata.AgentWorkspace, string) (string, []string, error)
 	Plan            func(string, coremetadata.AgentWorkspace, string, map[string]string) (AgentResumeLaunch, error)
 	PlanWithModel   func(string, coremetadata.AgentWorkspace, string, map[string]string, string) (AgentResumeLaunch, error)
 	PlanLinks       func(string, coremetadata.Project, map[string]string) ProjectLinksLaunch
@@ -40,55 +39,42 @@ func (r AgentResumePreparation) Prepare(spelling string, plan AgentResumePlan) (
 	if Workspace.CWD == "" {
 		Workspace.CWD = plan.ProjectRoot
 	}
-	if plan.DialogueReplyOnly && plan.Annotations[coremetadata.AnnotationAgentProfile] != "" {
-		// The reply-only launch is fixed and cannot carry a profile's
-		// permissions, so it is refused rather than resumed without them.
-		err = &ProfileResumeError{Name: plan.Annotations[coremetadata.AnnotationAgentProfile], Reason: profileReasonLaneUnsupported,
-			Detail: "the reply-only activation cannot carry a profile"}
-	} else if plan.DialogueReplyOnly {
-		launcher, ok := r.Dialogue, r.Dialogue != nil
-		if !ok {
-			return PreparedAgentResume{}, errors.New("claude reply-only resume launcher is unavailable")
-		}
-		Title, launchArgv, err = launcher(Workspace, plan.ConversationID)
-	} else {
-		// The Project's current label link rules are read from the Project
-		// that owns the Agent's Window. Rules that differ from the recorded
-		// digest launch with the snapshot off, and the transaction below
-		// records exactly the digest and mode this launch reads.
-		links = r.PlanLinks(plan.Provider, plan.Project, plan.Annotations)
-		// The agent guidance is compared with its recorded digest the same
-		// way, and launched and recorded the same way.
-		guidance = r.PlanGuidance(plan.Provider, plan.Annotations)
-		// The settings are resolved from the layers. A profile that is
-		// gone or invalid leaves them unlayered, so the seam below
-		// refuses the resume exactly as it did before layers existed.
-		if resolved, resolveErr := r.ResolveSettings(plan.Provider, plan.Annotations, plan.SettingsRequest().WithPromptParts(guidance, links)); resolveErr == nil {
-			settings = resolved.WriteSnapshot()
-		} else if plan.LayerChanges.ChangesLayers() || profile.ReasonOf(resolveErr) == profile.ReasonOutOfScope {
-			// A change to the layers is never launched without them.
-			err = resolveErr
-		}
-		LaunchAnnotations := guidance.ResumeLaunchAnnotations(links.ResumeLaunchAnnotations(settings.LaunchAnnotations(plan.LaunchAnnotations())))
-		switch model := settings.Model(plan.ModelOverride); {
-		case err != nil:
-		case settings.SnapshotErr != nil:
-			err = settings.SnapshotErr
-		case model != "":
-			launcher, ok := r.PlanWithModel, r.PlanWithModel != nil
-			if !ok {
-				return PreparedAgentResume{}, errors.New(spelling + ": the resume launcher cannot pass --model")
-			}
-			resumed, err = launcher(plan.Provider, Workspace, plan.ConversationID, LaunchAnnotations, model)
-		default:
-			resumed, err = r.Plan(plan.Provider, Workspace, plan.ConversationID, LaunchAnnotations)
-		}
-		Title, launchArgv = resumed.Title, resumed.Argv
-		PersonaNotice, EffortNotice = resumed.PersonaNotice(plan.AgentName), resumed.EffortNotice(plan.AgentName)
-		linksNotice = cmp.Or(links.Notice(plan.AgentName), resumed.ProjectLinksNotice(plan.AgentName))
-		guidanceNotice = cmp.Or(guidance.Notice(plan.AgentName), resumed.AgentGuidanceNotice(plan.AgentName))
-		settingsNotice = settings.Notice(plan.AgentName)
+	// The Project's current label link rules are read from the Project
+	// that owns the Agent's Window. Rules that differ from the recorded
+	// digest launch with the snapshot off, and the transaction below
+	// records exactly the digest and mode this launch reads.
+	links = r.PlanLinks(plan.Provider, plan.Project, plan.Annotations)
+	// The agent guidance is compared with its recorded digest the same
+	// way, and launched and recorded the same way.
+	guidance = r.PlanGuidance(plan.Provider, plan.Annotations)
+	// The settings are resolved from the layers. A profile that is
+	// gone or invalid leaves them unlayered, so the seam below
+	// refuses the resume exactly as it did before layers existed.
+	if resolved, resolveErr := r.ResolveSettings(plan.Provider, plan.Annotations, plan.SettingsRequest().WithPromptParts(guidance, links)); resolveErr == nil {
+		settings = resolved.WriteSnapshot()
+	} else if plan.LayerChanges.ChangesLayers() || profile.ReasonOf(resolveErr) == profile.ReasonOutOfScope {
+		// A change to the layers is never launched without them.
+		err = resolveErr
 	}
+	LaunchAnnotations := guidance.ResumeLaunchAnnotations(links.ResumeLaunchAnnotations(settings.LaunchAnnotations(plan.LaunchAnnotations())))
+	switch model := settings.Model(plan.ModelOverride); {
+	case err != nil:
+	case settings.SnapshotErr != nil:
+		err = settings.SnapshotErr
+	case model != "":
+		launcher, ok := r.PlanWithModel, r.PlanWithModel != nil
+		if !ok {
+			return PreparedAgentResume{}, errors.New(spelling + ": the resume launcher cannot pass --model")
+		}
+		resumed, err = launcher(plan.Provider, Workspace, plan.ConversationID, LaunchAnnotations, model)
+	default:
+		resumed, err = r.Plan(plan.Provider, Workspace, plan.ConversationID, LaunchAnnotations)
+	}
+	Title, launchArgv = resumed.Title, resumed.Argv
+	PersonaNotice, EffortNotice = resumed.PersonaNotice(plan.AgentName), resumed.EffortNotice(plan.AgentName)
+	linksNotice = cmp.Or(links.Notice(plan.AgentName), resumed.ProjectLinksNotice(plan.AgentName))
+	guidanceNotice = cmp.Or(guidance.Notice(plan.AgentName), resumed.AgentGuidanceNotice(plan.AgentName))
+	settingsNotice = settings.Notice(plan.AgentName)
 
 	if err != nil {
 		return PreparedAgentResume{}, fmt.Errorf("%s: agent/%s cannot resume %s conversation %s: %w", spelling, plan.AgentName, plan.Provider, plan.ConversationID, err)

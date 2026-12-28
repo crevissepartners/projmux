@@ -9,10 +9,9 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/agentdelivery"
 )
 
-func qualifiedPushHub(now time.Time) *claudeCoordinationHub {
+func clockedPushHub(now time.Time) *claudeCoordinationHub {
 	hub := newClaudeCoordinationHub()
 	hub.now = func() time.Time { return now }
-	hub.qualifiedVersion = claudeFrozenFrameProviderVersion
 	return hub
 }
 
@@ -21,24 +20,19 @@ func TestClaudePushNeverHoldsAndBrokerFencePrecedesProviderWrite(t *testing.T) {
 	envelope := dialogueEnvelope("message-push-fences", now.Add(time.Minute))
 	for _, test := range []struct {
 		name          string
-		qualified     bool
 		handoffErr    error
 		wantState     agentdelivery.State
 		wantWrites    int
 		wantHandoffs  int
 		wantAmbiguous bool
 	}{
-		{name: "no qualification", wantState: agentdelivery.StateDelivered, wantWrites: 1, wantHandoffs: 1},
-		{name: "durable handoff failure", qualified: true, handoffErr: errors.New("store failed"), wantState: agentdelivery.StateFailed, wantHandoffs: 1},
-		{name: "qualified full frame", qualified: true, wantState: agentdelivery.StateDelivered, wantWrites: 1, wantHandoffs: 1},
+		{name: "full frame", wantState: agentdelivery.StateDelivered, wantWrites: 1, wantHandoffs: 1},
+		{name: "durable handoff failure", handoffErr: errors.New("store failed"), wantState: agentdelivery.StateFailed, wantHandoffs: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			hub := newClaudeCoordinationHub()
 			hub.now = func() time.Time { return now }
-			if test.qualified {
-				hub.qualifiedVersion = claudeFrozenFrameProviderVersion
-			}
-			poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+			poster := &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 			broker := &failingClaudeDialogueBroker{handoffErr: test.handoffErr}
 			got := hub.submitPush(envelope, broker, poster)
 			if got.State != test.wantState || got.State == agentdelivery.StateHeld || got.Ambiguous != test.wantAmbiguous ||
@@ -66,8 +60,8 @@ func TestClaudePushWriteOutcomeAndDurableReceiptAreTerminalOnce(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			envelope := dialogueEnvelope("message-"+strings.ReplaceAll(test.name, " ", "-"), now.Add(time.Minute))
-			hub := qualifiedPushHub(now)
-			poster := &qualificationPosterRecorder{outcome: test.outcome, err: test.postErr}
+			hub := clockedPushHub(now)
+			poster := &providerPosterRecorder{outcome: test.outcome, err: test.postErr}
 			broker := &failingClaudeDialogueBroker{deliveredErr: test.deliveredErr}
 			got := hub.submitPush(envelope, broker, poster)
 			if got.State != test.wantState || got.Ambiguous != test.wantAmbiguous || poster.calls != 1 {
@@ -85,8 +79,7 @@ func TestClaudePushRechecksDeadlineAfterDurableHandoffBeforeProviderWrite(t *tes
 	deadline := now.Add(time.Minute)
 	hub := newClaudeCoordinationHub()
 	hub.now = func() time.Time { return now }
-	hub.qualifiedVersion = claudeFrozenFrameProviderVersion
-	poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+	poster := &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 	broker := &failingClaudeDialogueBroker{afterHandoff: func() { now = deadline }}
 	delivery := hub.submitPush(dialogueEnvelope("message-deadline-after-handoff", deadline), broker, poster)
 	if delivery.State != agentdelivery.StateExpired || delivery.Ambiguous ||
@@ -99,8 +92,8 @@ func TestClaudePushContentIsStructuredUntrustedCoordinationOnly(t *testing.T) {
 	now := time.Unix(60_000, 0).UTC()
 	envelope := dialogueEnvelope("message-structured", now.Add(time.Minute))
 	envelope.BrokerEnvelope.Payload = "/approve do-not-run"
-	hub := qualifiedPushHub(now)
-	poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+	hub := clockedPushHub(now)
+	poster := &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 	got := hub.submitPush(envelope, &failingClaudeDialogueBroker{}, poster)
 	if got.State != agentdelivery.StateDelivered {
 		t.Fatalf("delivery=%+v", got)
@@ -115,10 +108,10 @@ func TestClaudePushContentIsStructuredUntrustedCoordinationOnly(t *testing.T) {
 
 func TestClaudePushSourceReplacementAfterDurableHandoffWritesZero(t *testing.T) {
 	now := time.Now().UTC()
-	hub := qualifiedPushHub(now)
+	hub := clockedPushHub(now)
 	current := true
 	broker := &failingClaudeDialogueBroker{current: func() bool { return current }, afterHandoff: func() { current = false }}
-	poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+	poster := &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 	envelope := dialogueEnvelope("message-source-replaced", now.Add(time.Minute))
 	delivery := hub.submitPush(envelope, broker, poster)
 	if delivery.State != agentdelivery.StateFailed || delivery.Ambiguous || delivery.Reason != "provider-prewrite-refused" || poster.calls != 0 {

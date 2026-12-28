@@ -284,7 +284,7 @@ func validatePeerClaudeLease(ctx context.Context, path string, route coremetadat
 	}
 	probeCtx, probeCancel := context.WithTimeout(ctx, claudeadapter.LeaseCoordinationProbeTimeout)
 	defer probeCancel()
-	response, err := claudeadapter.CallCoordination[json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage](probeCtx, path, route, claudeadapter.CoordinationRequest[json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage]{Version: claudeadapter.CoordinationVersion, Operation: "probe", Target: target})
+	response, err := claudeadapter.CallCoordination[json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage](probeCtx, path, route, claudeadapter.CoordinationRequest[json.RawMessage, json.RawMessage]{Version: claudeadapter.CoordinationVersion, Operation: "probe", Target: target})
 	if err != nil {
 		return err
 	}

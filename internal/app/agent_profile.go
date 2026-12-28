@@ -35,9 +35,6 @@ const (
 	// profileReasonCodexCLIUntrusted refuses a Codex CLI launch because this
 	// Codex version accepts untrusted only on the native app-server lane.
 	profileReasonCodexCLIUntrusted = "codex-cli-untrusted-approval-unsupported"
-	// profileReasonLaneUnsupported refuses a profile on the reply-only
-	// activation, whose launch is fixed.
-	profileReasonLaneUnsupported = "profile-lane-unsupported"
 	// profileReasonProviderMismatch refuses a create whose provider is not
 	// the one the profile names. A provider-neutral profile never mismatches.
 	profileReasonProviderMismatch = "profile-provider-mismatch"
@@ -97,10 +94,6 @@ func (p profileLaunch) receipt() *cli.ReceiptProfile { return p.shared().Receipt
 // notices are the one-line disclosures of the items not applied, for a
 // surface whose only disclosure channel is a notice line.
 func (p profileLaunch) notices() []string { return p.shared().Notices() }
-
-func requireProfileLane(spelling string, flags resourceCreateFlags) error {
-	return (mutationruntime.AgentInputFields{}).RequireProfileLane(spelling, flags.profile, flags.dialogueReplyOnly)
-}
 
 // selectedCreateProfile is the profile one Agent create selected: its name,
 // the option that selected it as the refusals quote it, and what it resolved
@@ -253,7 +246,7 @@ func localProfileLaunch(p mutationruntime.ProfileLaunch) profileLaunch {
 	return profileLaunch{name: p.Name, digest: p.Digest, spec: p.Spec, settings: p.Settings, codexPolicy: p.CodexPolicy, notApplied: p.NotApplied, source: p.Source, filledModel: p.FilledModel, filledEffort: p.FilledEffort}
 }
 func (f resourceCreateFlags) sharedAgentSettingsFlags() mutationruntime.AgentSettingsFlags {
-	return mutationruntime.AgentSettingsFlags{Profile: f.profile, ProfileProjectUID: f.profileProjectUID, Instructions: f.persona, InstructionsOption: f.personaOption, Model: f.model, Effort: f.effort, Host: f.host, ResumeConversation: f.resumeConversation, Labels: f.labels, Payload: f.payload, DialogueReplyOnly: f.dialogueReplyOnly, InteractiveOnly: f.interactiveOnly, PersonaLaunch: f.personaLaunch.shared(), ProfileLaunch: f.profileLaunch.shared()}
+	return mutationruntime.AgentSettingsFlags{Profile: f.profile, ProfileProjectUID: f.profileProjectUID, Instructions: f.persona, InstructionsOption: f.personaOption, Model: f.model, Effort: f.effort, Host: f.host, ResumeConversation: f.resumeConversation, Labels: f.labels, Payload: f.payload, InteractiveOnly: f.interactiveOnly, PersonaLaunch: f.personaLaunch.shared(), ProfileLaunch: f.profileLaunch.shared()}
 }
 func (c *createCommand) sharedAgentSettings(f resourceCreateFlags) *mutationruntime.AgentSettings {
 	return &mutationruntime.AgentSettings{Paths: func() (config.Paths, error) { return c.processCreateSettingsPaths() }, ProfileProject: func(spelling string, _ mutationruntime.AgentSettingsFlags) (string, error) {

@@ -39,15 +39,15 @@ const claudeEndpointProcessWaitTimeout = 30 * time.Second
 // reply/control frame. Its private capture socket is test memory, not a product
 // receipt, log, or artifact.
 const claudeEndpointSyntheticProvider = `
-import json, os, re, secrets, shlex, socket, subprocess, sys
+import json, os, secrets, socket, subprocess, sys
 path = os.path.join(os.environ['PMX_TEST_ROOT'], 'provider-' + secrets.token_hex(8) + '.sock')
 os.umask(0o077)
 inbox = socket.socket(socket.AF_UNIX)
 inbox.bind(path)
 os.chmod(path, 0o600)
 inbox.listen()
-# Exercise the existing valid auth boundary; short qualification/message
-# frames still fit, while the rejection fixture can reach the full byte cap.
+# Exercise the existing valid auth boundary; short message frames
+# still fit, while the rejection fixture can reach the full byte cap.
 token = secrets.token_hex(2048)
 os.environ['CLAUDE_CODE_MESSAGING_SOCKET'] = path
 os.environ['CLAUDE_CODE_MESSAGING_TOKEN'] = token
@@ -55,12 +55,8 @@ capture = socket.socket(socket.AF_UNIX)
 capture.connect(os.environ['PMX_TEST_CAPTURE'])
 receipt = capture.makefile('w', buffering=1)
 receipt.write(json.dumps({'socket':path,'token':token,'pid':os.getpid(),'pane_env':os.environ.get('PMX_INTERNAL_ACTIVATION_PANE_UID'),'generation_env':os.environ.get('PMX_INTERNAL_ACTIVATION_GENERATION'),'registry_env':os.environ.get('PMX_INTERNAL_CLAUDE_REGISTRY_PATH')}) + '\n'); receipt.flush()
-def hook(session, guarded=True):
-    # The supervisor must scrub inherited activation policy. This private
-    # fixture opts its owned registration child in explicitly, after launch.
-    hook_env = dict(os.environ)
-    if guarded: hook_env['PMX_INTERNAL_CLAUDE_REPLY_GUARD'] = '1'
-    result = subprocess.run([os.environ['PMX_TEST_BIN'],'internal','claude-endpoint-register'], input=json.dumps({'hook_event_name':'SessionStart','session_id':session}).encode(), env=hook_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+def hook(session):
+    result = subprocess.run([os.environ['PMX_TEST_BIN'],'internal','claude-endpoint-register'], input=json.dumps({'hook_event_name':'SessionStart','session_id':session}).encode(), env=dict(os.environ), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert result.returncode == 0 and not result.stdout and not result.stderr
     receipt.write('hook-returned\n'); receipt.flush()
 connections = 0
@@ -78,45 +74,13 @@ def receive(kind, session):
     content = frame['message']['content']
     connection.close()
     receipt.write(json.dumps({'received':kind,'content':content}) + '\n'); receipt.flush()
-    if kind == 'qualification':
-        envelope = json.loads(content)
-        argv = [os.environ['PMX_TEST_BIN'], 'agent', 'message', 'send', 'uid:'+envelope['source']['agentUID'], '--reply-to', envelope['messageRef'], '--', 'HETEROGENEOUS_QUALIFIED:'+envelope['messageRef']]
-        tool_input = {'hook_event_name':'PreToolUse', 'session_id':session, 'cwd':os.getcwd(), 'tool_name':'Bash', 'tool_use_id':'tool-'+envelope['messageRef'], 'tool_input':{'command':' '.join(shlex.quote(x) for x in argv)}}
-        child_env={k:v for k,v in os.environ.items() if k not in {'CLAUDE_CODE_MESSAGING_TOKEN','CLAUDE_CODE_MESSAGING_SOCKET'}}
-        prepare = subprocess.run([argv[0], 'internal', 'claude-reply-tool', 'prepare'], input=json.dumps(tool_input).encode(), env=child_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        assert prepare.returncode == 0 and not prepare.stderr
-        decision = json.loads(prepare.stdout)['hookSpecificOutput']
-        assert decision['permissionDecision'] == 'allow'
-        result = subprocess.run([argv[0], 'internal', 'claude-reply-tool', 'execute', "fixture opaque carrier '"+decision['updatedInput']['command']+"'"], env=child_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        # The reply's source is a Codex Agent, and a Codex coordination reply
-        # now reports its native turn push outcome. This offline fixture has no
-        # Codex app-server, so the push cannot land and the command exits
-        # nonzero after printing the terminal receipt. Read the receipt, not the
-        # exit code: a nonzero exit is accepted only when stdout is exactly one
-        # four-field receipt line for a freshly minted reply ref whose reason is
-        # a Codex native push failure. The Go error text also reaches stderr on
-        # that path, so the empty-stderr condition stays asserted for the exit-0
-        # branch only. Anything else -- no receipt, the original ref, another
-        # reason -- still fails here loudly.
-        if result.returncode == 0:
-            assert result.stdout and not result.stderr
-        else:
-            line = result.stdout.decode()
-            assert line.endswith('\n') and line.count('\n') == 1, result.stdout
-            fields = line[:-1].split('\t')
-            assert len(fields) == 4, result.stdout
-            assert re.fullmatch(r'message-[0-9a-f]{36}', fields[0]) and fields[0] != envelope['messageRef'], result.stdout
-            assert fields[1] == 'failed' and fields[2] in {'codex-native-control-unconfigured','codex-native-binding-unavailable','codex-turn-push-refused','codex-turn-push-outcome-unknown'}, result.stdout
-        receipt.write('qualification-explicit-returned\n'); receipt.flush()
 hook('synthetic-session-1')
 for line in sys.stdin:
     command = line.strip()
-    if command == 'qualify-1': receive('qualification', 'synthetic-session-1')
-    elif command == 'message-1': receive('message', 'synthetic-session-1')
+    if command == 'message-1': receive('message', 'synthetic-session-1')
     elif command == 'repeat': hook('synthetic-session-2')
-    elif command == 'qualify-2': receive('qualification', 'synthetic-session-2')
     elif command == 'message-2': receive('message', 'synthetic-session-2')
-    elif command == 'ordinary': hook('synthetic-session-3', guarded=False)
+    elif command == 'repeat-again': hook('synthetic-session-3')
     elif command == 'message-3': receive('message', 'synthetic-session-3')
     elif command == 'message-4': receive('message', 'synthetic-session-3')
     elif command.startswith('{'):
@@ -141,7 +105,7 @@ receipt.write('provider-connections='+str(connections)+'\n'); receipt.flush()
 func processFixtureReplyTmux(t *testing.T, root, paneUID string) ([]string, string, func() bool) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
-		t.Skip("guarded process fixture requires Linux pinned fd execution")
+		t.Skip("process fixture requires Linux")
 	}
 	binary, err := exec.LookPath("tmux")
 	if err != nil {
@@ -456,45 +420,6 @@ func TestClaudeEndpointProcessIntegration(t *testing.T) {
 	}
 
 	messageStore := messagestore.NewStore(filepath.Dir(filepath.Dir(registryPath)))
-	qualify := func(route coremetadata.AgentRouteRef, command string) {
-		t.Helper()
-		target, ok := claudeadapter.TargetForRoute(route)
-		if !ok {
-			t.Fatal("exact target unavailable")
-		}
-		now := time.Now().UTC()
-		ref := "qualification-" + command
-		original := coremessage.Envelope{Version: coremessage.Version, MessageRef: ref, ConversationRef: conversationRefFor(ref),
-			Source: publicMessageRoute(sourceRoute), Target: publicMessageRoute(route), Authority: coremessage.PeerAuthority(),
-			Payload: claudeQualificationMarkerPrefix + ref, AcceptedAt: now, Deadline: now.Add(time.Minute)}
-		if _, _, err := messageStore.PutAccepted(original, "claude-coordination"); err != nil {
-			t.Fatal(err)
-		}
-		originalBytes, _ := json.Marshal(original)
-		if err := os.WriteFile(filepath.Join(root, "qualification-original.json"), originalBytes, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		challenge := claudeCoordinationEnvelope{Version: claudeCoordinationVersion, MessageRef: ref, Target: target,
-			Source: claudeCoordinationSource{Kind: "peer", Trust: "untrusted", Authority: "coordination-only"}, Deadline: original.Deadline, BrokerEnvelope: &original}
-		_, _ = writeControl.WriteString(command + "\n")
-		ctx, cancel := context.WithTimeout(context.Background(), claudeEndpointProcessWaitTimeout)
-		response, callErr := requestClaudeCoordination(ctx, registryPath, route, claudeCoordinationRequest{Version: claudeCoordinationVersion,
-			Operation: "qualify", Target: target, Envelope: &challenge, Qualification: ptrQualification(exactQualificationEvidence(route, time.Now().UTC())), ExplicitOptIn: true})
-		cancel()
-		if callErr != nil || response.Kind != "qualification-pending" {
-			t.Fatalf("qualification start=%+v err=%v", response, callErr)
-		}
-		assertProviderReceipt(t, reader, "qualification", claudeQualificationMarkerPrefix)
-		waitLine(t, reader, "qualification-explicit-returned\n")
-		ctx, cancel = context.WithTimeout(context.Background(), claudeEndpointProcessWaitTimeout)
-		status, callErr := requestClaudeCoordination(ctx, registryPath, route, claudeCoordinationRequest{Version: claudeCoordinationVersion,
-			Operation: "qualification-status", Target: target, QualificationRef: response.QualificationRef})
-		cancel()
-		if callErr != nil || status.Kind != "qualification-qualified" {
-			t.Fatalf("qualification status=%+v err=%v", status, callErr)
-		}
-	}
-	qualify(first, "qualify-1")
 	t.Run("provider-frame-rejection-receipt", func(t *testing.T) {
 		const ref = "process-frame-rejection"
 		now := time.Now().UTC()
@@ -506,7 +431,7 @@ func TestClaudeEndpointProcessIntegration(t *testing.T) {
 		// has no length cap of its own, so this fixture observes the frame cap.
 		for count := 1; count <= coremessage.MaxPayloadBytes; count++ {
 			envelope.BrokerEnvelope.Payload = strings.Repeat("<", count)
-			content, err := providerCoordinationContent(envelope, binary)
+			content, err := providerCoordinationContent(envelope)
 			if err != nil {
 				continue
 			}
@@ -606,30 +531,26 @@ func TestClaudeEndpointProcessIntegration(t *testing.T) {
 	waitLine(t, reader, "hook-returned\n")
 	second := getRoute()
 	// Reachability is expected on the replacement; what must not carry over is
-	// the old registration. The qualification itself is checked below, where a
-	// pre-qualification submit still has to be accepted on its own terms.
+	// the old registration.
 	if first.Same(second) || probeClaudeRegistrationLease(registryPath, first) {
 		t.Fatal("replacement inherited the old registration")
 	}
 	target, _ := claudeadapter.TargetForRoute(second)
 	ctx, cancel := context.WithTimeout(context.Background(), claudeEndpointProcessWaitTimeout)
-	unqualified, callErr := requestClaudeCoordination(ctx, registryPath, second, claudeCoordinationRequest{Version: claudeCoordinationVersion,
+	unstored, callErr := requestClaudeCoordination(ctx, registryPath, second, claudeCoordinationRequest{Version: claudeCoordinationVersion,
 		Operation: "submit", Target: target, Envelope: ptrCoordination(dialogueForRoute("pre-ready", second, time.Now().UTC()))})
 	cancel()
-	// Delivery no longer waits for the replacement to qualify, so this reaches
-	// the durable fence instead of being refused ahead of it. The envelope was
-	// never accepted into the broker store, so the handoff is what stops it.
-	if callErr != nil || unqualified.Delivery.State != agentdelivery.StateFailed ||
-		unqualified.Delivery.Reason != "broker-handoff-persist-failed" {
-		t.Fatalf("replacement pre-qualification delivery=%+v err=%v", unqualified, callErr)
+	// The envelope was never accepted into the broker store, so the durable
+	// handoff is what stops it.
+	if callErr != nil || unstored.Delivery.State != agentdelivery.StateFailed ||
+		unstored.Delivery.Reason != "broker-handoff-persist-failed" {
+		t.Fatalf("replacement unstored delivery=%+v err=%v", unstored, callErr)
 	}
-	qualify(second, "qualify-2")
 	send(second, "process-message-2", "message-2")
 
 	t.Run("explicit-reply-known-zero-manual-retry", func(t *testing.T) {
-		// An ordinary registration exercises the public descendant CLI. The
-		// earlier guarded qualification fixtures and their parser stay intact.
-		_, _ = writeControl.WriteString("ordinary\n")
+		// A third registration exercises the public descendant CLI.
+		_, _ = writeControl.WriteString("repeat-again\n")
 		waitLine(t, reader, "hook-returned\n")
 		third := getRoute()
 		const originalRef = "process-explicit-original"
@@ -688,7 +609,7 @@ func TestClaudeEndpointProcessIntegration(t *testing.T) {
 			Source: original.Envelope.Target, Target: original.Envelope.Source, Payload: payload}
 		sender := &agentCommand{messageExecutable: func() (string, error) { return binary, nil }}
 		precheck, renderErr := sender.claudeSendFrameRender(third, rendered)
-		helperContent, contentErr := providerCoordinationContent(claudeCoordinationEnvelope{BrokerEnvelope: &rendered}, binary)
+		helperContent, contentErr := providerCoordinationContent(claudeCoordinationEnvelope{BrokerEnvelope: &rendered})
 		if renderErr != nil || contentErr != nil || precheck.frameBytes > claudeProviderFrameMaxBytes ||
 			len(serializedClaudeTestFrame(t, private.Token, helperContent)) <= claudeProviderFrameMaxBytes {
 			t.Fatalf("reply fixture must pass the sender pre-check (%d bytes) and exceed the helper frame", precheck.frameBytes)
@@ -740,7 +661,7 @@ func TestClaudeEndpointProcessIntegration(t *testing.T) {
 	})
 
 	_, _ = writeControl.WriteString("exit\n")
-	waitLine(t, reader, "provider-connections=6\n")
+	waitLine(t, reader, "provider-connections=4\n")
 	select {
 	case err := <-done:
 		if err != nil {
@@ -755,8 +676,7 @@ func TestClaudeEndpointProcessIntegration(t *testing.T) {
 	assertNoClaudeSecretResidue(t, root, []string{private.Token, private.Socket}, stdout.Bytes(), stderr.Bytes())
 }
 
-func ptrQualification(value claudeQualificationEvidence) *claudeQualificationEvidence { return &value }
-func ptrCoordination(value claudeCoordinationEnvelope) *claudeCoordinationEnvelope    { return &value }
+func ptrCoordination(value claudeCoordinationEnvelope) *claudeCoordinationEnvelope { return &value }
 
 func dialogueForRoute(ref string, route coremetadata.AgentRouteRef, now time.Time) claudeCoordinationEnvelope {
 	envelope := dialogueEnvelope(ref, now.Add(time.Minute))

@@ -37,14 +37,6 @@ func (c *createCommand) planAgentPaneLaunch(provider string, workspace coremetad
 
 func (c *createCommand) planAgentPaneLaunchWithResume(provider string, workspace coremetadata.AgentWorkspace, flags resourceCreateFlags) (string, []string, agentResumeLaunch, error) {
 	conversation := strings.TrimSpace(flags.resumeConversation)
-	if flags.dialogueReplyOnly {
-		launcher, ok := c.agents.(claudeDialogueLauncher)
-		if !ok {
-			return "", nil, agentResumeLaunch{}, errors.New("claude reply-only launcher is unavailable")
-		}
-		title, argv, err := launcher.PlanClaudeDialogueLaunch(workspace, conversation)
-		return title, argv, agentResumeLaunch{}, err
-	}
 	if conversation == "" {
 		var title string
 		var argv []string
@@ -65,7 +57,7 @@ func (c *createCommand) planAgentPaneLaunchWithResume(provider string, workspace
 		if provider == aiModeClaude && flags.agentGuidance.systemPromptFile != "" {
 			personaFile = flags.agentGuidance.systemPromptFile
 		}
-		if provider == aiModeCodex && !nativeCodexFreshCreateRequired(provider, flags) && !flags.dialogueReplyOnly {
+		if provider == aiModeCodex && !nativeCodexFreshCreateRequired(provider, flags) {
 			if flags.agentGuidance.unavailable != nil {
 				return "", nil, agentResumeLaunch{}, flags.agentGuidance.unavailable
 			}
@@ -205,7 +197,7 @@ func (c *createCommand) createAgent(spelling, provider string, flags resourceCre
 					return c.bindAgentPane(ctx, paneID, provider, workspace.CWD, title, declaredPlainCodexLane(provider, flags, prompt), flags)
 				},
 				Annotations: func(base map[string]string) map[string]string {
-					return flags.agentGuidance.withCreateAnnotation(flags.projectLinks.withCreateAnnotation(withCreateSettingSources(flags, flags.profileLaunch.withAnnotations(withModelAnnotation(flags.model, withEffortAnnotation(flags.effort, flags.personaLaunch.withAnnotations(withDialogueReplyOnlyAnnotation(flags.dialogueReplyOnly, base))))))))
+					return flags.agentGuidance.withCreateAnnotation(flags.projectLinks.withCreateAnnotation(withCreateSettingSources(flags, flags.profileLaunch.withAnnotations(withModelAnnotation(flags.model, withEffortAnnotation(flags.effort, flags.personaLaunch.withAnnotations(base)))))))
 				},
 				ManagedBase: func(uid string) (*mutationruntime.ManagedCodexBase, error) {
 					paths, err := c.processCreatePaths()
@@ -234,7 +226,7 @@ func (c *createCommand) createAgent(spelling, provider string, flags resourceCre
 		shared.Native = &nativeCreationEngine{Controller: c.codexNative, Spelling: spelling, Launcher: nativeLauncher, Route: nativeRoute, Prompt: prompt, Runner: func() tmuxCommandRunner { return c.runtime.Runner }}
 
 	}
-	request := mutationruntime.AgentCreateRequest{CreateSelection: flags.sharedSelection(), Provider: provider, Cwd: flags.cwd, AddDirs: flags.addDirs, Payload: flags.payload, Placement: flags.placement, CwdFrom: flags.cwdFrom, CwdSet: flags.cwdSet, DialogueReplyOnly: flags.dialogueReplyOnly, Labels: labels}
+	request := mutationruntime.AgentCreateRequest{CreateSelection: flags.sharedSelection(), Provider: provider, Cwd: flags.cwd, AddDirs: flags.addDirs, Payload: flags.payload, Placement: flags.placement, CwdFrom: flags.cwdFrom, CwdSet: flags.cwdSet, Labels: labels}
 	if err := c.createTransaction().Transact(mutationruntime.CreateKindAgent, shared.Operation(scope.shared(), request, spelling, &out), c.projectOwnershipGuard(scope)); err != nil {
 		return err
 	}

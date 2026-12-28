@@ -93,28 +93,23 @@ func (p *SDKAgentPlanner) Prepare(_ coremetadata.Registry, project coremetadata.
 	provider := p.Provider
 	var links ProjectLinksLaunch
 	var guidance AgentGuidanceLaunch
-	if !p.Settings.DialogueReplyOnly {
-		service := &GuidanceService{Paths: func() (config.Paths, error) { return p.Paths, nil }}
-		if provider == "claude" {
-			links = service.PlanProjectLinks(provider, project, nil).WithCreateFile(p.Persona)
-			base := links.SystemPromptFile
-			if base == "" && p.Persona.Name != "" {
-				base = p.Persona.Snapshot.Path
-			}
-			guidance = service.PlanAgentGuidance(provider, nil).WithCreateFile(base)
-		} else if provider == "codex" {
-			links = service.PlanCodexProjectLinks(project)
-			guidance = service.PlanCodexAgentGuidance()
-			if !NativeCodexFreshCreateRequired(provider, p.Settings.InteractiveOnly, p.Settings.Payload, "", "") {
-				guidance = guidance.WithCodexBaseFile(p.Paths, links, p.Persona.Content)
-			}
+	service := &GuidanceService{Paths: func() (config.Paths, error) { return p.Paths, nil }}
+	if provider == "claude" {
+		links = service.PlanProjectLinks(provider, project, nil).WithCreateFile(p.Persona)
+		base := links.SystemPromptFile
+		if base == "" && p.Persona.Name != "" {
+			base = p.Persona.Snapshot.Path
+		}
+		guidance = service.PlanAgentGuidance(provider, nil).WithCreateFile(base)
+	} else if provider == "codex" {
+		links = service.PlanCodexProjectLinks(project)
+		guidance = service.PlanCodexAgentGuidance()
+		if !NativeCodexFreshCreateRequired(provider, p.Settings.InteractiveOnly, p.Settings.Payload, "", "") {
+			guidance = guidance.WithCodexBaseFile(p.Paths, links, p.Persona.Content)
 		}
 	}
 	f := p.Settings
 	plan := func(workspace coremetadata.AgentWorkspace) (string, []string, error) {
-		if f.DialogueReplyOnly {
-			return p.Command.PlanDialogueLaunch(workspace, "", func() (string, error) { return p.Executable, nil })
-		}
 		personaFile := p.Persona.Snapshot.Path
 		if links.SystemPromptFile != "" {
 			personaFile = links.SystemPromptFile
@@ -143,9 +138,6 @@ func (p *SDKAgentPlanner) Prepare(_ coremetadata.Registry, project coremetadata.
 	return AgentPreparation{Plan: plan, Bind: func(ctx context.Context, paneID string, w coremetadata.AgentWorkspace, title string) error {
 		return p.Launch.BindAgentPaneOnRoute(ctx, p.Runtime.Runner, AgentPaneBinding{PaneID: paneID, Provider: provider, ContextDir: w.CWD, Title: title, CodexNativeDeclared: declared})
 	}, Annotations: func(base map[string]string) map[string]string {
-		if f.DialogueReplyOnly {
-			base = WithDialogueReplyOnlyAnnotation(true, base)
-		}
 		base = p.Persona.WithAnnotations(base)
 		base = WithEffortAnnotation(f.Effort, base)
 		base = WithModelAnnotation(f.Model, base)

@@ -24,12 +24,6 @@ const CodexThreadPolicyMismatchReason = codexappserver.ReasonPolicyMismatch
 // exit code of its own, and an explicit exit code wins.
 func IsUsageError(err error) bool { return metadata.IsUsageError(err) }
 
-// RecordsDialogueReplyOnly reports whether an Agent's annotations record the
-// reply-only activation.
-func RecordsDialogueReplyOnly(annotations map[string]string) bool {
-	return metadata.RecordsDialogueReplyOnly(annotations)
-}
-
 // AINewWindowModes returns the modes a new AI window can open with, in the
 // order refusals name them. The caller owns the returned slice.
 func AINewWindowModes() []string { return append([]string(nil), config.AINewWindowModes...) }

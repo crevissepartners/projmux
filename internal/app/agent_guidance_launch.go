@@ -32,8 +32,8 @@ type codexAgentGuidancePlanner interface {
 var _ codexAgentGuidancePlanner = (*aiCommand)(nil)
 
 // agentGuidanceLaunch is what one launch does with the agent guidance. The
-// zero value is "not applicable" (another provider or lane, the reply-only
-// lane, or a launcher without the seam) and changes no argv, no developer
+// zero value is "not applicable" (another provider or lane,
+// or a launcher without the seam) and changes no argv, no developer
 // instructions and no annotation.
 //
 // The guidance is the first part of the one --append-system-prompt-file a
@@ -163,11 +163,11 @@ func planCodexAgentGuidanceWith(launcher any) agentGuidanceLaunch {
 // prepareAgentGuidance resolves the composition after Project instructions
 // and link rules. Native Codex sends it as baseInstructions; plain Codex
 // carries only a private model_instructions_file snapshot path. Explicitly
-// empty managed guidance still replaces the provider base. Reply-only and
-// other-provider behavior retain their existing contracts.
+// empty managed guidance still replaces the provider base. Other
+// providers retain their existing contracts.
 func (c *createCommand) prepareAgentGuidance(provider string, flags *resourceCreateFlags) {
 	flags.agentGuidance = agentGuidanceLaunch{}
-	if provider == aiModeCodex && flags.resumeConversation == "" && !flags.dialogueReplyOnly {
+	if provider == aiModeCodex && flags.resumeConversation == "" {
 		guidance := planCodexAgentGuidanceWith(c.agents)
 		if guidance.active && !nativeCodexFreshCreateRequired(provider, *flags) {
 			paths, err := c.processCreatePaths()
@@ -180,7 +180,7 @@ func (c *createCommand) prepareAgentGuidance(provider string, flags *resourceCre
 		flags.agentGuidance = guidance
 		return
 	}
-	if provider != aiModeClaude || flags.dialogueReplyOnly {
+	if provider != aiModeClaude {
 		return
 	}
 	var launcher any = c.agents

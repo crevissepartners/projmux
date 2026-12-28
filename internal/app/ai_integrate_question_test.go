@@ -2,7 +2,6 @@ package app
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -200,21 +199,5 @@ func TestAIIntegrateClaudeRefusesAnUnmanagedQuestionHook(t *testing.T) {
 	}
 	if readCodexTestFile(t, path) != before {
 		t.Fatal("conflict changed settings")
-	}
-}
-
-func TestClaudeDialogueProfileCarriesNoQuestionHook(t *testing.T) {
-	t.Parallel()
-
-	files, err := claudeDialogueProfile{Version: 1, AgentUID: "agt-1", PaneUID: "pan-1", Generation: "gen-1", Candidate: "/usr/local/bin/projmux"}.files()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var settings map[string]any
-	if err := json.Unmarshal(files["settings.json"], &settings); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(files["settings.json"]), claudeQuestionHookRoute) || strings.Contains(string(files["settings.json"]), "AskUserQuestion") {
-		t.Fatalf("dialogue profile carries the question hook: %s", files["settings.json"])
 	}
 }

@@ -397,7 +397,7 @@ receipt with the Agent row, the remaining PaneID and, for process, the
 `Client.ResumeAgent(ctx, core.ResumeAgentRequest{Ref: "uid:..."})` rebinds an
 Offline or Failed Claude, Antigravity or native Codex tmux Agent to a new Pane, preserving its
 Agent UID and provider conversation. Project and Window optionally scope Ref;
-Model, Effort, DialogueReplyOnly and SocketPath use the CLI's resume rules.
+Model, Effort and SocketPath use the CLI's resume rules.
 The result includes Agent, Projection, Receipt, PaneID and notices. It returns
 immediately after commit, without waiting for activation acknowledgement,
 like CLI `agent resume`; transaction failures roll back. Cancellation prevents
@@ -561,7 +561,6 @@ public name, CLI output or screen changes.
 | `projmux.IsUsageError(err)` | Whether err, or an error it wraps, carries the metadata usage marker (invalid user input). The CLI maps such an error to exit 2 only when nothing in the chain states an explicit exit code; an explicit exit code wins. nil and ordinary errors are false |
 | `core.ResourceAPIVersion` (`projmux.io/v1alpha1`) | The apiVersion stamped on every Registry resource |
 | `core.AnnotationAgentProfile` (`projmux.io/profile`), `AnnotationAgentModel` (`projmux.io/model`), `AnnotationAgentEffort` (`projmux.io/effort`), `AnnotationAgentProjectLinkRulesDigest` (`projmux.io/project-link-rules-digest`), `AnnotationCreatorAgent` (`projmux.io/creator-agent`) | The Agent annotation keys under `metadata.annotations` |
-| `projmux.RecordsDialogueReplyOnly(annotations)` | Whether an Agent's annotations record the reply-only activation; nil and empty maps are false |
 | `core.NotifyFileName` (`notify.json`) | Basename of the notification queue file in the state directory |
 | `core.AgentQuestionAnswering`, `AgentQuestionAnsweringClaude` (`claude`), `AgentQuestionAnsweringProjmux` (`projmux`); `core.AgentApprovalAnswering`, `AgentApprovalAnsweringClaude`, `AgentApprovalAnsweringProjmux` | The way a Claude question or permission request is answered, as in `ConfigValue.Answering` |
 | `core.DefaultAgentQuestionWindowSeconds`, `DefaultAgentApprovalWindowSeconds` (`900`) | The window used when nothing valid is saved |
@@ -1751,12 +1750,6 @@ later caller cancellation. The Agent UID and provider conversation are preserved
 a committed tmux rebind creates a new Pane/generation. Success acknowledges the
 commit, not provider activation, a model response or terminal rendering.
 
-For a tmux Claude Agent that records reply-only dialogue mode, both relaunch
-prediction and the resume execution preserve that record. The fixed reply-only
-launcher and activation flag are retained; ordinary guidance and project-link
-prompt additions are not introduced by the relaunch plan. The existing fixed
-launch restrictions on profiles, instructions, model and effort still apply.
-
 `Capabilities` reports the five Codex process controls (`turn.start`,
 `turn.steer`, `turn.deliver`, `turn.interrupt`, `approval.review`) from the
 current owned process activation and matching durable thread, without requiring
@@ -2272,7 +2265,7 @@ changed in between, the resume is refused with `process-resume-refused`; if
 the absence can no longer be proven, with `process-resume-not-resumable`. Claude
 still needs its first input.
 
-Process requests require Detach and reject SocketPath and DialogueReplyOnly.
+Process requests require Detach and reject SocketPath.
 The zero values preserve the tmux resume API; process-specific inputs on tmux
 Agents refuse before effects. Use `RelaunchAgent` for process relaunch and host moves.
 
@@ -3176,8 +3169,7 @@ launches on (`tmux`, or `process` for an Agent with exactly one process Pane),
 and `Current`, `New` and `Reasons`: the same values `agent relaunch --dry-run
 -o json` reports as `currentSettings`, `newSettings` and `relaunchReasons`. The
 SDK builds the request with the code the CLI relaunch uses for that host,
-including the agent guidance and the Project's label link rules (none for an
-Agent that records the reply-only activation on tmux), and resolves it with
+including the agent guidance and the Project's label link rules, and resolves it with
 the same resolution. `core.AgentLaunchSettings` JSON is the CLI's
 `currentSettings` JSON byte for byte, so `json.Marshal(resolution.Current)` can
 stand in for it. Only Claude and Codex Agents are layered; others have

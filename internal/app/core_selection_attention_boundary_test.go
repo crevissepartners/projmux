@@ -47,7 +47,6 @@ func TestPublicVersionMatchesCLIFromSameBuild(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "state"))
 	t.Setenv("PROJMUX_STATE_DIR", filepath.Join(root, "state"))
-	t.Setenv(internalClaudeDialogueProfileEnv, "")
 	client, err := projmux.NewClient(projmux.Options{HomeDir: root, ConfigDir: filepath.Join(root, "config"), StateDir: filepath.Join(root, "state")})
 	if err != nil {
 		t.Fatal(err)

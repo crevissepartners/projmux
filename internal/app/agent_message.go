@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -86,7 +85,7 @@ func claudeProbeRefusal(outcome claudeProbeOutcome, probe string) error {
 	case claudeProbeUnanswered:
 		return claudeProbeUnansweredError{Probe: probe}
 	case claudeProbeUnqualified:
-		return errors.New("claude coordination requires exact-version isolated qualification; use agent message qualify")
+		return errors.New("claude did not confirm that it can receive coordination; its helper may be from another projmux version, so relaunch the Agent")
 	default:
 		return errClaudeLeaseStale
 	}
@@ -210,17 +209,15 @@ type agentMessageReceipt = agentmessages.Receipt
 
 func (c *agentCommand) runMessage(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return usageError("agent message requires send, status, or qualify")
+		return usageError("agent message requires send or status")
 	}
 	switch args[0] {
 	case "send":
 		return c.runMessageSend(args[1:], stdout, stderr)
 	case "status":
 		return c.runMessageStatus(args[1:], stdout, stderr)
-	case "qualify":
-		return c.runMessageQualify(args[1:], stdout, stderr)
 	default:
-		return usageError("agent message requires send, status, or qualify")
+		return usageError("agent message requires send or status")
 	}
 }
 
@@ -541,11 +538,6 @@ func codexCoordinationContent(envelope coremessage.Envelope) (string, error) {
 		return "", err
 	}
 	return string(body), nil
-}
-
-func conversationRefFor(messageRef string) string {
-	digest := sha256.Sum256([]byte(messageRef))
-	return fmt.Sprintf("conversation-%x", digest[:18])
 }
 
 func (c *agentCommand) runMessageStatus(args []string, stdout, stderr io.Writer) error {

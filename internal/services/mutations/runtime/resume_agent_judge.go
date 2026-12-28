@@ -14,7 +14,7 @@ type ResumeAgentStage string
 const (
 	// ResumeAgentNone is a judgment that passed every step.
 	ResumeAgentNone ResumeAgentStage = ""
-	// ResumeAgentValidate is the model, effort and reply-only request check.
+	// ResumeAgentValidate is the model and effort request check.
 	ResumeAgentValidate ResumeAgentStage = "validate"
 	// ResumeAgentPlan is the resume plan the registry cannot give: no session
 	// ref, a mismatched provider, a surviving Pane, a missing owner chain, a
@@ -52,8 +52,8 @@ type ResumeAgentPreparation struct {
 }
 
 // PrepareAgentResume fixes one rebind of an Agent from the read-only registry:
-// the resume plan, the caller's own step, the owning Project, the Agent's
-// effective workspace, and the reply-only activation it records. It reads the
+// the resume plan, the caller's own step, the owning Project, and
+// the Agent's effective workspace. It reads the
 // Registry snapshot and checks the real workspace paths (os.Stat and
 // EvalSymlinks), and it writes and launches nothing. The first refusal wins and
 // names its stage; nothing after it is read.
@@ -79,9 +79,6 @@ func PrepareAgentResume(in ResumeAgentPreparation) (AgentResumePlan, ResumeAgent
 	if err != nil {
 		return AgentResumePlan{}, ResumeAgentWorkspace, err
 	}
-	// An Agent that records the reply-only activation is resumed into it
-	// again, whichever command resumes it and whether or not it has a Pane.
-	plan.DialogueReplyOnly = coremetadata.RecordsDialogueReplyOnly(in.Agent.Metadata.Annotations)
 	return plan, ResumeAgentNone, nil
 }
 
@@ -90,28 +87,25 @@ type ResumeAgentJudgment struct {
 	ResumeAgentPreparation
 	// Fields spells the options a request refusal names.
 	Fields AgentInputFields
-	// Model and Effort are the launch overrides; DialogueReplyOnly is the
-	// reply-only request.
-	Model             string
-	Effort            string
-	DialogueReplyOnly bool
+	// Model and Effort are the launch overrides.
+	Model  string
+	Effort string
 }
 
 // JudgeResumeAgent is the one order of the refusals of a tmux agent resume
 // before its first effect: the request check, then PrepareAgentResume, then
-// the reply-only and launch override merge. It returns the plan the rebind
+// the launch override merge. It returns the plan the rebind
 // takes. The CLI and the SDK both call it. Selection, the process and
 // detached routes, the Usage block and the public refusal code stay with the
 // caller.
 func JudgeResumeAgent(in ResumeAgentJudgment) (AgentResumePlan, ResumeAgentStage, error) {
-	if err := ValidateResumeAgent(in.Spelling, in.Agent, in.Model, in.Effort, in.DialogueReplyOnly, in.Fields); err != nil {
+	if err := ValidateResumeAgent(in.Spelling, in.Agent, in.Model, in.Effort, in.Fields); err != nil {
 		return AgentResumePlan{}, ResumeAgentValidate, err
 	}
 	plan, stage, err := PrepareAgentResume(in.ResumeAgentPreparation)
 	if err != nil {
 		return AgentResumePlan{}, stage, err
 	}
-	plan.DialogueReplyOnly = plan.DialogueReplyOnly || in.DialogueReplyOnly
 	plan.ModelOverride, plan.EffortOverride = in.Model, in.Effort
 	return plan, ResumeAgentNone, nil
 }

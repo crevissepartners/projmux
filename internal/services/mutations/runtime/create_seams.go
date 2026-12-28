@@ -70,5 +70,3 @@ func (m *Materializer) SplitPane(ctx context.Context, anchorPaneID, placement, c
 	}
 	return m.MaterializeRuntime.SplitPane(ctx, anchorPaneID, placement, cwd, command, admit)
 }
-
-const DialogueReplyOnlyFlag = "dialogue-reply-only"

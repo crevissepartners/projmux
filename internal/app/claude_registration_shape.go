@@ -46,11 +46,8 @@ func classifyAgentClaudeRegistration(registry coremetadata.Registry, agent corem
 
 // claudeRegistrationNextAction is what actually works for one shape.
 //
-// Every sentence here was measured rather than guessed. The string this
-// replaced named `agent resume --dialogue-reply-only` and `agent message
-// qualify` for all three shapes: resume refuses a Running Agent, and qualify
-// needs the very lease that is missing, so the product's only recovery advice
-// was unexecutable in each case it was printed for.
+// Every sentence here was measured rather than guessed: `agent resume`, for
+// one, refuses a Running Agent.
 func claudeRegistrationNextAction(shape coremetadata.ClaudeRegistrationShape, agentUID string) string {
 	switch shape {
 	case coremetadata.ClaudeRegistrationNeverStarted:

@@ -254,7 +254,6 @@ func TestCreateAgentSDKRefusalsBeforeTransport(t *testing.T) {
 	}{
 		{core.CreateAgentRequest{Project: "sample", Window: "w"}, projmux.CodeCreateRequestInvalid},
 		{core.CreateAgentRequest{Project: "sample", Window: "w", Provider: "codex", Payload: []string{"hello"}}, projmux.CodeCreateNativeCodexUnavailable},
-		{core.CreateAgentRequest{Project: "sample", Window: "w", Provider: "codex", Instructions: "reviewer", DialogueReplyOnly: true}, projmux.CodeInstructionsProviderUnsupported},
 		{core.CreateAgentRequest{Project: "sample", Window: "w", Provider: "antigravity", Instructions: "reviewer"}, projmux.CodeInstructionsProviderUnsupported},
 		{core.CreateAgentRequest{Project: "sample", Window: "w", Provider: "antigravity", Profile: "claude"}, projmux.CodeProfileProviderMismatch},
 		{core.CreateAgentRequest{Project: "sample", Window: "w", Provider: "claude", Creator: "uid:missing"}, projmux.CodeCreateCreatorInvalid},

@@ -38,34 +38,29 @@ func (p *recordingPromptPlanner) PlanProcessAgentGuidance() AgentGuidanceLaunch 
 }
 
 func TestRelaunchSettingsRequestPassesTheHostsPromptParts(t *testing.T) {
-	replyOnly := map[string]string{coremetadata.AnnotationAgentDialogueReplyOnly: coremetadata.DialogueReplyOnlyOn, coremetadata.AnnotationAgentGuidanceDigest: "recorded"}
+	// The first key is what the removed reply-only Claude mode wrote.
+	oldMark := map[string]string{"projmux.io/dialogue-reply-only": "on", coremetadata.AnnotationAgentGuidanceDigest: "recorded"}
 	for _, tc := range []struct {
 		name, provider, host string
 		annotations          map[string]string
 		calls                []string
 	}{
 		{"tmux claude", "claude", "tmux", nil, []string{"agent-guidance", "agent-links"}},
-		{"tmux reply-only claude", "claude", "tmux", replyOnly, nil},
+		{"tmux claude with the old reply-only mark", "claude", "tmux", oldMark, []string{"agent-guidance", "agent-links"}},
 		{"tmux codex", "codex", "tmux", nil, []string{"codex-guidance", "codex-links"}},
-		{"process claude", "claude", "process", replyOnly, []string{"process-guidance", "agent-links"}},
+		{"process claude", "claude", "process", oldMark, []string{"process-guidance", "agent-links"}},
 		{"process codex", "codex", "process", nil, []string{"process-guidance", "codex-links"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			planner := &recordingPromptPlanner{}
 			project := coremetadata.Project{Metadata: coremetadata.ObjectMeta{UID: "proj-fixture"}}
 			base := AgentSettingsRequest{Model: "sonnet", Source: coremetadata.SettingSourceRelaunch}
-			q, guidance, links := RelaunchSettingsRequest(base, RelaunchSettingsTarget{Provider: tc.provider, Host: tc.host, Project: project, Annotations: tc.annotations}, planner)
+			q, guidance, _ := RelaunchSettingsRequest(base, RelaunchSettingsTarget{Provider: tc.provider, Host: tc.host, Project: project, Annotations: tc.annotations}, planner)
 			if !slices.Equal(planner.calls, tc.calls) {
 				t.Fatalf("planned %v, want %v", planner.calls, tc.calls)
 			}
 			if q.Model != "sonnet" || q.Source != coremetadata.SettingSourceRelaunch || q.ProjectUID != "proj-fixture" || q.ManagedCodexBase != (tc.provider == "codex") {
 				t.Fatalf("request %+v", q)
-			}
-			if tc.calls == nil {
-				if q.Guidance != nil || q.LinkRules != nil || q.ProjectGuidance != nil || guidance.Active || links.Active {
-					t.Fatalf("reply-only passed prompt parts: %+v", q)
-				}
-				return
 			}
 			if q.Guidance == nil || *q.Guidance != tc.calls[0] || q.LinkRules == nil || *q.LinkRules != tc.calls[1] || q.ProjectGuidance == nil || *q.ProjectGuidance != tc.calls[1]+"-project" {
 				t.Fatalf("request digests %+v", q)

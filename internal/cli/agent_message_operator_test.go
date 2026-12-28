@@ -18,8 +18,8 @@ func TestAgentMessageHasNoApprovalVerb(t *testing.T) {
 	for _, child := range route.Children {
 		children = append(children, child.Name)
 	}
-	if got := strings.Join(children, ","); got != "send,status,qualify" {
-		t.Fatalf("agent message children = %s, want send,status,qualify", got)
+	if got := strings.Join(children, ","); got != "send,status" {
+		t.Fatalf("agent message children = %s, want send,status", got)
 	}
 	for _, word := range []string{"approve", "reject", "operator-request"} {
 		for _, spelling := range route.Usage {

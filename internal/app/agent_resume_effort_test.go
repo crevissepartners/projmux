@@ -681,8 +681,6 @@ func TestAgentResumeRefusesModelAndEffortItCannotHonorWithZeroMutations(t *testi
 		{"model with a space", claudeAgent, []string{"--model", "a b"}, `agent resume --model "a b" is not a model name; nothing was changed`},
 		{"unknown effort", claudeAgent, []string{"--effort", "turbo"}, "agent resume --effort must be one of: low, medium, high, xhigh, max; nothing was changed"},
 		{"unsupported provider", antigravityAgent, []string{"--effort", "high"}, "agent resume --model and --effort apply only to --provider claude or codex; nothing was changed"},
-		{"reply-only with a model", claudeAgent, []string{"--dialogue-reply-only", "--model", "opus"}, "agent resume --model and --effort cannot be combined with --dialogue-reply-only; nothing was changed"},
-		{"reply-only with an effort", claudeAgent, []string{"--dialogue-reply-only", "--effort", "low"}, "agent resume --model and --effort cannot be combined with --dialogue-reply-only; nothing was changed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

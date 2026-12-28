@@ -615,17 +615,13 @@ namespace.
 ```sh
 projmux agent message send [--message-ref <ref>] [--ttl 10m] uid:<target-agent> -- "coordination text"
 projmux agent message status <message-ref> [-o json]
-projmux agent message qualify uid:<claude-agent> --evidence /absolute/owned/private-init.json --confirm-isolated-provider-push -o json
 projmux agent wait uid:<agent> [--timeout 30s] [-o json]
 ```
 
 Message send requires an exact current managed source and target and never
 creates an Agent. The envelope is untrusted coordination data, not a user turn,
 tool request, approval, interrupt, or model-history write. A Claude target must
-first have a current exact registration and helper-memory qualification for the
-frozen frame on Claude Code 2.1.263. Qualification is a dedicated opt-in push
-using same-process sanitized public-init evidence and an exact Stop marker; a
-version string alone is never proof. Claude delivery ends at one full-frame
+have a current exact registration. Claude delivery ends at one full-frame
 auth+user-frame provider handoff plus helper receipt, not model processing. A
 correlated model reply is a separate envelope with the original
 `conversationRef` and `replyTo`. Codex delivery ends when the exact target Agent
@@ -653,12 +649,11 @@ Claude messaging is opt-in through `projmux agent integrate claude`. The
 integration installs no receiver waiter or `asyncRewake`; ingress is immediate
 through the exact registered provider socket. Capability JSON keeps Claude
 source send/status availability tied to its registration lease and reports
-target ingress qualification separately under
+target ingress eligibility separately under
 `runtimeEligibility.coordination`. If an existing pre-install session has no
 lease, preview and enable integration, let that process exit normally, then run
 `projmux agent resume uid:<same-agent-uid>`; the UID is preserved and no Agent
-is recreated. Delivery remains zero until registration and a fresh qualification
-are ready. Use `projmux agent integrate claude --remove` to remove only managed
+is recreated. Delivery remains zero until registration is ready. Use `projmux agent integrate claude --remove` to remove only managed
 hooks.
 
 `agent turn start`, `agent turn steer`, `agent turn interrupt`, and
@@ -2010,7 +2005,7 @@ Agent identity paragraph. `base-file-requested` distinguishes this transport
 from a confirmed app-server base response: it records mode `base` to avoid legacy
 context injection, but does not promote the file to the confirmed fallback digest.
 A later failure before any confirmed native application explicitly refuses.
-Reply-only activation and other providers retain their existing instruction guards.
+Other providers retain their existing instruction guards.
 
 An existing Claude Agent's named instructions are changed with
 `projmux agent relaunch <agent-ref> --instructions <name>` and removed with
@@ -2052,27 +2047,8 @@ Codex Agent the native resume also applies the model and effort it launches
 with to the thread, together with the profile's sandbox and approval, so the
 thread's next turns -- started by projmux or typed in the TUI -- run with them
 (see `agent relaunch` below). Both flags take create's values and refusals: any
-other provider, an invalid model or effort, and `--dialogue-reply-only` are
+other provider and an invalid model or effort are
 refused before anything changes (`nothing was changed`).
-
-`--dialogue-reply-only` on `create agent` or `agent resume` launches a Claude
-Agent into the reply-only activation and records that on the Agent as
-`projmux.io/dialogue-reply-only=on`, in the transaction of that launch. From
-then on every resume of the Agent is the reply-only activation again:
-`agent resume` without the flag, `agent relaunch`, and the restart of
-`agent instructions attach|detach`, whether the Agent is Running or Offline
-with no managed Pane left. Nothing removes the record; an Agent that should
-run without it is a new Agent. Because that launch is fixed, a request it
-cannot carry is refused before anything changes (`nothing was changed`):
-`--profile`, `none` included (`profile-lane-unsupported`); `--instructions`,
-a `--reset` of the instructions, and `agent instructions attach|detach`
-(`persona-provider-unsupported`); and `--model`, `--effort`, or any other
-`--reset` (`reply-only-launch-fixed`), on `agent resume` too. A plain
-`agent relaunch` of a Running reply-only Agent compares only what that launch
-carries -- not the agent guidance or the Project's label link rules -- so it
-reports `unchanged`. An Agent made reply-only before the record existed
-carries none and is resumed as an ordinary Agent unless the flag is given
-again.
 
 `projmux agent relaunch <agent-ref> [--profile <name>|none] [--instructions
 <name>|none] [--model <model>] [--effort <level>] [--reset <item>[,...]|all]
@@ -2108,7 +2084,7 @@ caller EOF, HUP, and exit, within the existing cgroup and PID namespace lifetime
 Reboot, logout, or termination of the whole service/cgroup or PID namespace,
 including temporary Codex sandbox native tool namespaces, are not guaranteed.
 The old child must have an actual durable supervisor Wait and its owner must
-retire before the new child starts. Self-target, reply-only, unconfirmed busy
+retire before the new child starts. Self-target, unconfirmed busy
 restarts, and unsupported tmux destinations with `--detach` are refused before
 Stop; dry-run changes nothing.
 Process Codex resumes the recorded thread through a new dedicated app server.
@@ -2190,9 +2166,7 @@ environment inherited from that Pane is not enough on its own, the command must
 be one of that Pane's processes, and when that cannot be determined the refusal
 says so; and a Running Agent whose interaction is not `idle` or
 `response_complete` -- `unknown` included -- without `--yes`
-(`relaunch-agent-busy`). An Agent that records the reply-only activation
-refuses every `--profile`, `--instructions`, `--model`, `--effort`, and
-`--reset` with the reasons given for it above. A change to the layers
+(`relaunch-agent-busy`). A change to the layers
 adds its own: a profile that does not exist or that `profile list` marks
 invalid (the store's reason, such as `profile-not-found`) or that names another
 provider (`profile-provider-mismatch`); instructions that cannot be read
@@ -2405,8 +2379,7 @@ Codex does not get `allow` or `deny` (`codex-command-rules-unsupported`),
 which remain visible as skipped items. Codex applies Profile `model` and
 `effort`. Any other provider refuses a profile with permissions
 (`profile-permissions-unsupported-provider`) and skips `model` and `effort`
-(`provider-option-unsupported`). The reply-only activation refuses a profile
-(`profile-lane-unsupported`).
+(`provider-option-unsupported`).
 
 The Agent records `projmux.io/profile` and `projmux.io/profile-digest`. The
 result names the profile and each item that was not applied, with its reason:
@@ -2438,7 +2411,7 @@ runs with, so a resume whose answer reports another policy is refused
 (`codex-thread-policy-mismatch`) and nothing is committed. Continue/topology
 replay and a resume picker rollout row resume Codex as `codex resume <id>`,
 which cannot carry a policy: when the Agent's profile now sets any permission
-they refuse (`profile-resume-unavailable`, `profile-lane-unsupported`), and a
+they refuse (`profile-resume-unavailable`), and a
 profile without permissions resumes as before. An Agent without a profile
 sends exactly the request it sent before.
 

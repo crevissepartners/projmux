@@ -67,20 +67,6 @@ func (p *AgentRestartPlan) CheckTarget(reg metadata.Registry, tokens AgentRestar
 // Plan performs the same read-only gates for CLI relaunch and SDK relaunch.
 // The CLI also uses this for instructions/persona restarts.
 func (p *AgentRestartPlan) Plan(q AgentSettingsRequest, d AgentRestartPlanning) error {
-	if metadata.RecordsDialogueReplyOnly(p.Target.Metadata.Annotations) {
-		reason, carry := "", ""
-		switch {
-		case q.Profile != nil:
-			reason, carry = profileReasonLaneUnsupported, "a profile"
-		case q.Instructions != nil || slices.Contains(q.Reset, agentsettings.ItemInstructions):
-			reason, carry = persona.ReasonProviderUnsupported, "instructions"
-		case q.Model != "" || q.Effort != "" || len(q.Reset) > 0:
-			reason, carry = "reply-only-launch-fixed", "a model, an effort, or a reset"
-		}
-		if reason != "" {
-			return d.Refuse(reason, fmt.Sprintf("records the reply-only activation (--dialogue-reply-only), whose fixed launch cannot carry %s; create a new Agent to run with it", carry))
-		}
-	}
 	plan, err := d.Predict(p.PaneUID)
 	if err != nil {
 		return d.Refuse(d.Tokens.NoConversation, "cannot be resumed: "+err.Error())

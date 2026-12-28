@@ -68,7 +68,7 @@ func replaceClaudeHelper(t *testing.T, lease, coordination, silenced string, clo
 			return
 		}
 		if request.Operation != silenced {
-			_ = localipc.WriteJSON(conn, claudeadapter.CoordinationResponse[json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage]{
+			_ = localipc.WriteJSON(conn, claudeadapter.CoordinationResponse[json.RawMessage, json.RawMessage]{
 				Version: claudeadapter.CoordinationVersion, Kind: "ready"})
 			return
 		}

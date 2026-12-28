@@ -40,9 +40,7 @@ type RelaunchSettingsTarget struct {
 //   - a process launch passes the process agent guidance, and the Claude
 //     label link rules or the Codex ones;
 //   - a tmux Codex launch passes the Codex guidance and link rules;
-//   - a tmux Claude launch passes the Claude guidance and link rules, except
-//     for an Agent that records the reply-only activation, whose fixed launch
-//     passes none.
+//   - a tmux Claude launch passes the Claude guidance and link rules.
 //
 // Nothing here admits the relaunch; the planner's snapshot writes are its only
 // effect.
@@ -60,7 +58,7 @@ func RelaunchSettingsRequest(q AgentSettingsRequest, target RelaunchSettingsTarg
 		}
 	case target.Provider == aiModeCodex:
 		guidance, links = planner.PlanCodexAgentGuidance(), planner.PlanCodexProjectLinks(target.Project)
-	case !coremetadata.RecordsDialogueReplyOnly(target.Annotations):
+	default:
 		guidance = planner.PlanAgentGuidance(target.Provider, target.Annotations)
 		links = planner.PlanProjectLinks(target.Provider, target.Project, target.Annotations)
 	}

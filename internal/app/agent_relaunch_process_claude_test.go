@@ -40,12 +40,10 @@ func TestProcessRelaunchPromptGrammar(t *testing.T) {
 // Early refusals must not reach the Registry writer or either runtime.
 func TestProcessClaudeRelaunchEarlyRefusals(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		flags     []string
-		replyOnly bool
-		want      string
+		name  string
+		flags []string
+		want  string
 	}{
-		{name: "reply-only", flags: []string{"--model", "haiku", "--yes", "--", "task"}, replyOnly: true, want: replyOnlyReasonLaunchFixed},
 		{name: "named socket", flags: []string{"--socket", "isolated", "--dry-run"}, want: "process agents do not use a tmux socket"},
 		{name: "socket path", flags: []string{"--socket-path", "/tmp/process-relaunch-test.sock", "--dry-run"}, want: "process agents do not use a tmux socket"},
 	} {
@@ -56,12 +54,6 @@ func TestProcessClaudeRelaunchEarlyRefusals(t *testing.T) {
 			pane.Spec.Runtime.Kind = coremetadata.RuntimeProcess
 			pane.Status.Activation = coremetadata.PaneActivation{}
 			agent, _ := reg.Agent(pane.Metadata.OwnerUID())
-			if tc.replyOnly {
-				if agent.Metadata.Annotations == nil {
-					agent.Metadata.Annotations = make(map[string]string)
-				}
-				agent.Metadata.Annotations[coremetadata.AnnotationAgentDialogueReplyOnly] = coremetadata.DialogueReplyOnlyOn
-			}
 			before := reg.Clone()
 			app.agent.loadRegistry = func() (coremetadata.Registry, error) { return reg, nil }
 			// The Registry is this fixture's, so its lifecycle records are too.
