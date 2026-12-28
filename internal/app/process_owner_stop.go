@@ -85,9 +85,9 @@ func (r *processOwnerStopRecorder) record(reason diagnostics.OwnerStopReason) {
 }
 
 // recordSavedQuestions journals once why saved questions are synchronized
-// again, and once, with a nil cause, that they are caught up. It writes no
-// stderr: this owner lives on, and a closed pipe there would end it.
-func (r *processOwnerStopRecorder) recordSavedQuestions(cause error) {
+// again, and once that they are caught up. It writes no stderr: this owner lives
+// on, and a closed pipe there would end it.
+func (r *processOwnerStopRecorder) recordSavedQuestions(cause error, recovered bool) {
 	if r == nil {
 		return
 	}
@@ -95,7 +95,16 @@ func (r *processOwnerStopRecorder) recordSavedQuestions(cause error) {
 	if savedQuestionsUnreadable(cause) {
 		kind = "unreadable"
 	}
-	r.journal.RecordQuestionsSync(r.binding.Agent, kind, cause == nil)
+	r.journal.RecordQuestionsSync(r.binding.Agent, kind, recovered)
+}
+
+// recordSavedApprovals journals once that the saved approval file cannot be read
+// and once that it was caught up, without stderr as recordSavedQuestions.
+func (r *processOwnerStopRecorder) recordSavedApprovals(recovered bool) {
+	if r == nil {
+		return
+	}
+	r.journal.RecordApprovalsSync(r.binding.Agent, recovered)
 }
 
 // A holder may leave stderr as an unread, full pipe. Give the supplemental
