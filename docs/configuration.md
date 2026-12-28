@@ -1779,8 +1779,9 @@ the agent guidance, the instructions and the Project common instructions.
   Codex conversation: a new Agent has no confirmed managed instructions to fall
   back on, and projmux does not start it on Codex's own defaults. There is no
   `project-link-rules-unavailable` line. The refused create leaves no
-  Agent and no Pane. Correct the file, or remove it for a Project without
-  rules, and create again.
+  Agent and no Pane, except that a process create with
+  `--label projmux.io/protected=true` keeps both and names them on stderr.
+  Correct the file, or remove it for a Project without rules, and create again.
 - A resume or relaunch builds the managed instructions again with the current
   rules. If the rules cannot be read, it uses the Agent's last confirmed managed
   instructions as a whole, and refuses with the same reason when the Agent has
