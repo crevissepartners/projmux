@@ -616,41 +616,49 @@ func TestSupervisePreservesExactExitOutcome(t *testing.T) {
 	})
 }
 
-// TestSuperviseCleanExitIsNotJournaledAsAnError pins C-1: a child that ends
-// with status 0 and no signal is not a failure, so the top-level outcome
-// recorder must not write an error-level command.outcome for it. A non-zero
-// status or a signal keeps returning the coded error and its error event.
-func TestSuperviseCleanExitIsNotJournaledAsAnError(t *testing.T) {
+// TestSuperviseChildExitIsNotJournaledAsAnError pins that how a supervised
+// child ended is not a failure of the supervisor: whatever the status or
+// signal, the top-level outcome recorder writes no error-level command.outcome.
+// The status itself is kept, as the supervisor's own exit status and in the
+// termination receipt. A supervisor that could not start its child still fails.
+func TestSuperviseChildExitIsNotJournaledAsAnError(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct {
 		name       string
 		outcome    processOutcome
+		runErr     error
 		wantCode   int
 		wantErrors int
 	}{
 		{name: "exit zero", outcome: processOutcome{ExitCode: 0}},
-		{name: "exit 42", outcome: processOutcome{ExitCode: 42}, wantCode: 42, wantErrors: 1},
-		{name: "exit 17", outcome: processOutcome{ExitCode: 17}, wantCode: 17, wantErrors: 1},
-		{name: "signal TERM", outcome: processOutcome{Signal: "TERM", SignalNumber: 15}, wantCode: 143, wantErrors: 1},
-		{name: "signal HUP", outcome: processOutcome{Signal: "HUP", SignalNumber: 1}, wantCode: 129, wantErrors: 1},
+		{name: "exit 42", outcome: processOutcome{ExitCode: 42}, wantCode: 42},
+		{name: "signal TERM", outcome: processOutcome{Signal: "TERM", SignalNumber: 15}, wantCode: 143},
+		{name: "signal HUP", outcome: processOutcome{Signal: "HUP", SignalNumber: 1}, wantCode: 129},
+		{name: "launch failure", runErr: errors.New("no such file"), wantErrors: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			store := newFakeResourceStore(t)
 			activatePaneFixture(t, store, "pan-alpha-log", "", "gen-exact")
-			cmd, _ := newTestSuperviseCommand(t, store, test.outcome, nil)
+			cmd, _ := newTestSuperviseCommand(t, store, test.outcome, test.runErr)
 			args := []string{"internal", "supervise", "--pane-uid", "pan-alpha-log", "--generation", "gen-exact", "--", "sleep", "1"}
 			err := cmd.Run(args[2:], nil, nil)
-			if test.wantErrors == 0 {
+			var coded superviseExitError
+			switch {
+			case test.runErr != nil:
+				if !errors.Is(err, test.runErr) || errors.As(err, &coded) {
+					t.Fatalf("supervise launch failure = %v", err)
+				}
+			case test.wantCode == 0:
 				if err != nil {
 					t.Fatalf("supervise of a clean exit = %v, want nil", err)
 				}
-			} else {
-				var coded superviseExitError
-				if !errors.As(err, &coded) || coded.ExitCode() != test.wantCode {
-					t.Fatalf("supervise exit = %v, want status %d", err, test.wantCode)
-				}
+			case !errors.As(err, &coded) || coded.ExitCode() != test.wantCode:
+				t.Fatalf("supervise exit = %v, want status %d", err, test.wantCode)
+			}
+			if receipts := readTestTerminationJournal(t, cmd); test.runErr == nil && (len(receipts) != 1 || receipts[0].Signal != test.outcome.Signal) {
+				t.Fatalf("termination receipts = %+v, want the child's own end", receipts)
 			}
 
 			journal := diagnostics.NewStore(filepath.Join(t.TempDir(), "events.jsonl"))

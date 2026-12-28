@@ -181,6 +181,20 @@ func TestClassifyCoversEveryTopLevelRule(t *testing.T) {
 		{args: []string{"internal", "claude-endpoint-helper"}},
 		{args: []string{"internal", "claude-endpoint-worker"}},
 		{args: []string{"internal", "claude-endpoint-finalize"}},
+		{args: []string{"internal", "agent-message-release"}},
+		{args: []string{"internal", "agent-question-outbox"}},
+		{args: []string{"internal", "claude-message-boundary"}},
+		{args: []string{"internal", "claude-message-reply"}},
+		{args: []string{"internal", "claude-permission-hook"}},
+		{args: []string{"internal", "claude-question-hook"}},
+		{args: []string{"internal", "claude-question-picker"}},
+		{args: []string{"internal", "codex-broker"}},
+		{args: []string{"internal", "install-preflight"}},
+		{args: []string{"internal", "install-replace"}},
+		{args: []string{"internal", "install-residue"}},
+		{args: []string{"internal", "process-agent-launch"}},
+		{args: []string{"internal", "process-agent-owner"}},
+		{args: []string{"internal", "process-host-supervisor"}},
 	}
 	seen := make(map[string]bool, len(tests))
 	for _, tt := range tests {

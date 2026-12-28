@@ -51,7 +51,12 @@ const (
 	// snapshot state lock in time and walked nothing. No adapter ran, so it is
 	// always recorded for ProviderProjmux, without a source, at level=error.
 	UsageFailureStateLockTimeout UsageFailure = "state-lock-timeout"
-	UsageFailureHistoryWrite     UsageFailure = "history-write-failed"
+	// UsageFailureHistoryWrite is a refresh whose snapshots were saved but
+	// whose history points were not. projmux owns it, like the lock timeout.
+	UsageFailureHistoryWrite UsageFailure = "history-write-failed"
+	// UsageFailureRefresh is a refresh that failed outside the adapters, the
+	// state lock and the history, such as a snapshot save. projmux owns it.
+	UsageFailureRefresh UsageFailure = "refresh-failed"
 )
 
 // usageWholeCollectFailure reports whether failure means the adapter refreshed
@@ -61,6 +66,16 @@ func usageWholeCollectFailure(failure UsageFailure) bool {
 	case UsageFailureCollect, UsageFailureCredentialsUnavailable, UsageFailureCredentialsTokenEmpty,
 		UsageFailureAuthRejected, UsageFailureRateLimited, UsageFailureHTTPStatus,
 		UsageFailureNetwork, UsageFailureResponseInvalid:
+		return true
+	}
+	return false
+}
+
+// usageProjmuxFailure reports whether failure is one no adapter caused: the
+// state lock, the history write, or the refresh around the adapters.
+func usageProjmuxFailure(failure UsageFailure) bool {
+	switch failure {
+	case UsageFailureStateLockTimeout, UsageFailureHistoryWrite, UsageFailureRefresh:
 		return true
 	}
 	return false
@@ -144,7 +159,7 @@ func (r *UsageRecorder) RecordCollectOutcome(provider Provider, source UsageSour
 		Result: "success", DurationMS: max(now.Sub(started).Milliseconds(), 0), RunID: r.runID, Version: r.version,
 		MuxBackend: r.muxBackend, Provider: string(provider), Source: string(source), Failure: string(failure),
 	}
-	if usageWholeCollectFailure(failure) || failure == UsageFailureStateLockTimeout || failure == UsageFailureHistoryWrite || source == UsageSourceLastKnownGood {
+	if usageWholeCollectFailure(failure) || usageProjmuxFailure(failure) || source == UsageSourceLastKnownGood {
 		event.Level, event.Result, event.Kind = "error", "error", "runtime"
 	}
 	if r.writer != nil {
@@ -153,14 +168,14 @@ func (r *UsageRecorder) RecordCollectOutcome(provider Provider, source UsageSour
 }
 
 func usageTupleMatches(event Event) bool {
-	// projmux itself owns only the state lock timeout; every other failure
-	// belongs to an adapter's provider.
-	if (event.Provider == string(ProviderProjmux)) != (UsageFailure(event.Failure) == UsageFailureStateLockTimeout) {
+	// projmux itself owns only its own failures; every other failure belongs
+	// to an adapter's provider.
+	if (event.Provider == string(ProviderProjmux)) != usageProjmuxFailure(UsageFailure(event.Failure)) {
 		return false
 	}
 	switch UsageFailure(event.Failure) {
-	case UsageFailureStateLockTimeout:
-		// The lock wait gave up before any adapter ran: nothing refreshed.
+	case UsageFailureStateLockTimeout, UsageFailureHistoryWrite, UsageFailureRefresh:
+		// No adapter caused it, so it names no source.
 		return event.Source == "" && event.Level == "error" && event.Result == "error" && event.Kind == "runtime"
 	case UsageFailureCollect:
 		// A dropped collection is a runtime error: nothing refreshed.

@@ -266,7 +266,7 @@ var (
 		string(UsageFailureCredentialsUnavailable), string(UsageFailureCredentialsTokenEmpty),
 		string(UsageFailureAuthRejected), string(UsageFailureRateLimited),
 		string(UsageFailureHTTPStatus), string(UsageFailureNetwork), string(UsageFailureResponseInvalid),
-		string(UsageFailureStateLockTimeout),
+		string(UsageFailureStateLockTimeout), string(UsageFailureHistoryWrite), string(UsageFailureRefresh),
 	)
 	allowedUsageSources = stringSet(
 		string(UsageSourceAppServer), string(UsageSourceRollout), string(UsageSourceLastKnownGood),

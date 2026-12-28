@@ -116,6 +116,10 @@ func (e superviseExitError) Error() string {
 }
 func (e superviseExitError) ExitCode() int { return e.code }
 
+// ChildEnded keeps the operations journal from reporting the child's status as
+// a failure of the supervisor that passed it on.
+func (superviseExitError) ChildEnded() bool { return true }
+
 // Run supervises one child process and records its actual exit evidence.
 func (c *superviseCommand) Run(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("internal supervise", flag.ContinueOnError)
@@ -175,9 +179,8 @@ func (c *superviseCommand) Run(args []string, stdout, stderr io.Writer) error {
 	}
 
 	c.recordOutcome(spec, outcome, stderr)
-	// A child that ended without a signal and with status 0 finished
-	// normally. Returning nil keeps the supervisor's own exit status 0 while
-	// the top-level outcome recorder stops journaling it as an error.
+	// The child's status is the supervisor's own exit status. The top-level
+	// outcome recorder knows it as a child's end, not as a failed command.
 	if code := outcome.exitStatus(); code != 0 {
 		return superviseExitError{code: code}
 	}

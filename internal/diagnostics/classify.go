@@ -86,6 +86,22 @@ var commandRules = map[string]commandRule{
 	"claude-endpoint-helper":   {internalOnly: true},
 	"claude-endpoint-worker":   {internalOnly: true},
 	"claude-endpoint-finalize": {internalOnly: true},
+	// The remaining machine-invoked routes, named so that a failure of one of
+	// them says which command failed.
+	"agent-message-release":   {internalOnly: true},
+	"agent-question-outbox":   {internalOnly: true},
+	"claude-message-boundary": {internalOnly: true},
+	"claude-message-reply":    {internalOnly: true},
+	"claude-permission-hook":  {internalOnly: true},
+	"claude-question-hook":    {internalOnly: true},
+	"claude-question-picker":  {internalOnly: true},
+	"codex-broker":            {internalOnly: true},
+	"install-preflight":       {internalOnly: true},
+	"install-replace":         {internalOnly: true},
+	"install-residue":         {internalOnly: true},
+	"process-agent-launch":    {internalOnly: true},
+	"process-agent-owner":     {internalOnly: true},
+	"process-host-supervisor": {internalOnly: true},
 }
 
 // recordedOnlyCommandRules keeps the classes that retired routes wrote into

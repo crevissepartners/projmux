@@ -249,14 +249,6 @@ func (c *Command) Run(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// statusRefreshThrottle is the minimum interval between adapter walks
-// triggered by `projmux internal status usage` or the manual HUD refresh key. tmux
-// refreshes the status line every 5s by default; 30s gives the cache enough
-// breathing room while keeping the displayed numbers fresh on a human
-// timescale. Adapters that implement ThrottleHinter (e.g. Claude → 60s)
-// override this floor on a per-adapter basis inside the Manager.
-const statusRefreshThrottle = usageService.StatusRefreshThrottle
-
 // usageDebugEnvVar gates whether MaybeCollect's swallowed adapter error is
 // echoed to stderr. Off by default — the status segment must stay silent on
 // a healthy install.
@@ -265,7 +257,8 @@ const usageDebugEnvVar = "PROJMUX_USAGE_DEBUG"
 // MaybeCollect performs the same opportunistic, throttled adapter walk used
 // by the status-line renderer without rendering any output. It is the narrow
 // entry point used by explicit UI refresh gestures that must respect the
-// existing per-adapter throttle hints and backoff state.
+// existing per-adapter throttle hints and backoff state. A refresh that did
+// something or failed is recorded in the operations journal.
 func (c *Command) MaybeCollect(ctx context.Context) (bool, error) {
 	modelScope := c.ambientModelScope()
 	if len(modelScope) == 0 {
@@ -275,7 +268,7 @@ func (c *Command) MaybeCollect(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return mgr.MaybeCollect(ctx, statusRefreshThrottle)
+	return c.statusRefresher().Gesture(ctx, mgr, modelScope)
 }
 
 // BackgroundRefresh performs the automatic refresh RunStatus runs on every
@@ -288,7 +281,7 @@ func (c *Command) MaybeCollect(ctx context.Context) (bool, error) {
 // running and never starts one. It does not start the native watcher either:
 // only RunStatus keeps the watcher alive. A fresh batch that a running watcher
 // published still stands in for Codex's own collection, every adapter keeps
-// its own floor (statusRefreshThrottle, raised by its ThrottleHint) and its
+// its own floor (StatusRefreshThrottle, raised by its ThrottleHint) and its
 // persisted backoff, and a refresh that did something or failed is recorded in
 // the operations journal.
 //
@@ -399,6 +392,9 @@ func (c *Command) RunStatus(args []string, stdout, stderr io.Writer) error {
 
 	snaps, err := mgr.LoadAll()
 	if err != nil {
+		if refreshErr != nil {
+			c.statusRefresher().Record(refreshed, refreshErr, nil, started)
+		}
 		return nil
 	}
 	snaps = filterSnapshotsByModels(snaps, modelScope)

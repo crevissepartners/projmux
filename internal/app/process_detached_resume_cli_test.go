@@ -432,6 +432,7 @@ func testDetachedCodexIdleSleepCycles(t *testing.T, failedWakes bool) {
 	if _, err = os.Stat(claimPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("claim remains after a delete: %v", err)
 	}
+	requireNoOwnerErrorOutcome(t, f.store.Path())
 }
 
 // A detached Claude owner puts its idle provider to sleep, wakes it for a peer

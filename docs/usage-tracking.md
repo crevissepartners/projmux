@@ -418,7 +418,12 @@ When a collection fails, the failure is visible in three places:
    out on the snapshot state lock records one `provider=projmux`
    `failure=state-lock-timeout` row at `level=error`, without a source: no
    adapter ran, so no provider owns it, and adapter failures that came with
-   the timeout keep their own rows. A healthy native
+   the timeout keep their own rows. A history write that failed after the
+   snapshots were saved records `failure=history-write-failed` in the same
+   shape, and a refresh that failed for any other reason outside the adapters,
+   such as a snapshot save, records `failure=refresh-failed`. The status line,
+   the status bar refresh gesture, `projmux agent usage` and the SDK's periodic
+   refresh all record this way. A healthy native
    collection writes no row at all. Identical `(provider, source, failure)`
    tuples are recorded at most once per
    process run — the same suppression the notify/focus recorder uses — so a

@@ -18,7 +18,10 @@ import (
 // the read-only Codex adapter.
 
 // StatusRefreshThrottle is the minimum interval between adapter walks of a
-// status-line refresh. Adapters raise it through their ThrottleHint.
+// status-line refresh or of the status bar's refresh gesture. tmux redraws the
+// status line every 5s by default; 30s gives the cache breathing room while the
+// numbers stay fresh on a human timescale. Adapters raise it through their
+// ThrottleHint.
 const StatusRefreshThrottle = 30 * time.Second
 
 const (
@@ -73,16 +76,35 @@ func (r StatusRefresher) Record(refreshed bool, refreshErr error, snaps []usage.
 }
 
 // Background is a refresh without rendering: Refresh, then Record over the
-// saved rows of models. snaps is nil, and nothing is journaled, when the saved
-// state cannot be read.
+// saved rows of models. snaps is nil when the saved state cannot be read; a
+// refresh that failed is then still journaled.
 func (r StatusRefresher) Background(ctx context.Context, mgr *usage.Manager, stateDir string, models []string) (refreshed bool, snaps []usage.Snapshot, err error) {
 	started := time.Now()
 	refreshed, err = r.Refresh(ctx, mgr, stateDir)
-	if saved, loadErr := mgr.LoadAll(); loadErr == nil {
-		snaps = filterSnapshotsByModels(saved, models)
-		r.Record(refreshed, err, snaps, started)
+	return refreshed, r.recordSaved(mgr, refreshed, err, models, started), err
+}
+
+// Gesture is the throttled refresh a user asks for, without a native event
+// batch: every adapter past its floor, then Record as Background does.
+func (r StatusRefresher) Gesture(ctx context.Context, mgr *usage.Manager, models []string) (bool, error) {
+	started := time.Now()
+	refreshed, err := mgr.MaybeCollect(ctx, StatusRefreshThrottle)
+	r.recordSaved(mgr, refreshed, err, models, started)
+	return refreshed, err
+}
+
+// recordSaved records a refresh over the saved rows of models and returns them.
+func (r StatusRefresher) recordSaved(mgr *usage.Manager, refreshed bool, refreshErr error, models []string, started time.Time) []usage.Snapshot {
+	saved, loadErr := mgr.LoadAll()
+	if loadErr != nil {
+		if refreshErr != nil {
+			r.Record(refreshed, refreshErr, nil, started)
+		}
+		return nil
 	}
-	return refreshed, snaps, err
+	snaps := filterSnapshotsByModels(saved, models)
+	r.Record(refreshed, refreshErr, snaps, started)
+	return snaps
 }
 
 // applyFreshNativeEventBatch returns accepted=true only after a live watcher

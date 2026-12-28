@@ -305,7 +305,7 @@ func (s *processDetachedRelaunchSession) finishClaim(ctx context.Context, cancel
 	_ = s.conn.Close()
 	owned, err := claim.WaitPeer(ctx)
 	if err != nil {
-		if owned.Handle == nil && ctx.Err() != nil {
+		if owned.Handle == nil && (ctx.Err() != nil || deferredStopEnded(err)) {
 			return nil
 		}
 		return err

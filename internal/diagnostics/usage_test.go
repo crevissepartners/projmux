@@ -175,14 +175,23 @@ func TestUsageRecorderClaudeWholeCollectFailureClasses(t *testing.T) {
 	}
 }
 
-// TestUsageRecorderStateLockTimeoutIsAProjmuxRuntimeError pins the one tuple a
-// usage state lock timeout may take: projmux, no source, a runtime error. The
-// timeout happens before any adapter runs, so no provider owns it, and the
-// token is accepted with no other provider, source, or severity.
-func TestUsageRecorderStateLockTimeoutIsAProjmuxRuntimeError(t *testing.T) {
+// TestUsageRecorderProjmuxFailuresAreRuntimeErrors pins the one tuple each
+// failure projmux itself owns may take: projmux, no source, a runtime error. No
+// adapter caused it, so no provider owns it, and the token is accepted with no
+// other provider, source, or severity.
+func TestUsageRecorderProjmuxFailuresAreRuntimeErrors(t *testing.T) {
 	t.Parallel()
 
-	const token = "state-lock-timeout"
+	for _, token := range []string{"state-lock-timeout", "history-write-failed", "refresh-failed"} {
+		t.Run(token, func(t *testing.T) {
+			t.Parallel()
+			testUsageRecorderProjmuxFailure(t, token)
+		})
+	}
+}
+
+func testUsageRecorderProjmuxFailure(t *testing.T, token string) {
+	t.Helper()
 	if _, ok := allowedUsageFailures[token]; !ok {
 		t.Fatalf("%q missing from allowedUsageFailures", token)
 	}

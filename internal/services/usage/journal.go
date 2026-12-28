@@ -63,8 +63,10 @@ func CollectErrorOutcomes(collectErr error, snapshots []usage.Snapshot) []Collec
 
 // RecordCollectDiagnostics attributes a Manager collect result to the
 // adapters that failed and appends one row per (provider, failure) tuple.
-// A result that timed out on the usage state lock also appends one projmux
-// row, whether or not adapter failures came joined with it.
+// A result that timed out on the usage state lock or could not write the
+// history also appends one projmux row, whether or not adapter failures came
+// joined with it. A failure that is none of these, such as a snapshot save,
+// appends one projmux refresh-failed row.
 // A nil error records nothing: a successful collection produces zero rows,
 // unless a snapshot says it fell back to a secondary source.
 //
@@ -73,6 +75,9 @@ func CollectErrorOutcomes(collectErr error, snapshots []usage.Snapshot) []Collec
 // return value — a failing journal must not change the result of the caller.
 func RecordCollectDiagnostics(recorder func() *diagnostics.UsageRecorder, collectErr error, snapshots []usage.Snapshot, started time.Time) {
 	outcomes := CollectErrorOutcomes(collectErr, snapshots)
+	if collectErr != nil && len(outcomes) == 0 {
+		outcomes = append(outcomes, CollectOutcome{Provider: diagnostics.ProviderProjmux, Failure: diagnostics.UsageFailureRefresh})
+	}
 	seenFallback := map[string]bool{}
 	for _, snapshot := range snapshots {
 		model := strings.ToLower(strings.TrimSpace(snapshot.Model))
