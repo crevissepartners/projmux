@@ -32,6 +32,9 @@ var (
 	// implies that a partial frame was valid or that an endpoint was replaced.
 	ErrFrameReadDeadline = errors.New("bounded frame read failed")
 	ErrSocketReplaced    = errors.New("private endpoint identity changed")
+	// ErrPeerUnread is an ErrSocketReplaced whose peer could not be read, or was
+	// not compared in time. Nothing was sent and no other peer was seen.
+	ErrPeerUnread = fmt.Errorf("private endpoint peer could not be read: %w", ErrSocketReplaced)
 )
 
 // SocketIdentity is the stable kernel identity of one owned Unix socket.

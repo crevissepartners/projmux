@@ -254,7 +254,15 @@ another activation, or its helper or provider is shown to have ended. While
 nothing is proved, a release judges the message again later and
 `agent message status` leaves it as it is; its deadline still ends it.
 
-Codex targets are never held. An observation older than the 30-minute
+A Codex process target follows the same rule. Its host proves the target and the
+message's source before it writes; when either check was late or judged nothing
+the host answers `unjudged`, nothing was written, and the message is brought once
+more and then held as `target-unconfirmed`. A later message to that target queues
+behind it and the same release delivers both in order. A host built before this
+keeps answering `stale`, which still ends the message. A lost answer to the push
+itself stays an unknown outcome.
+
+A Codex target is not held for its operator. An observation older than the 30-minute
 interaction freshness window reads as `unknown` and does not block.
 
 The hold ends when the target's interaction leaves `approval_required` or

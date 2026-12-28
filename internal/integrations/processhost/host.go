@@ -24,6 +24,10 @@ var (
 	ErrStale  = errors.New("stale process binding or request")
 	ErrBusy   = errors.New("process admission capacity exhausted")
 	ErrClosed = errors.New("process control closed")
+	// ErrNotJudged is a refusal by a check that could not be made: nothing is
+	// proved stale and nothing was written, so the same request may come again.
+	// It reads as ErrStale to a caller that does not ask why.
+	ErrNotJudged = fmt.Errorf("the check could not be made: %w", ErrStale)
 )
 
 // Binding is immutable ownership authority. PID is intentionally absent.

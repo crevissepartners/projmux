@@ -22,9 +22,9 @@ const (
 	coordinationFrameSchemaVersion = 2
 	claudeNativePeerJoinedReason   = "provider-native-peer-joined"
 	claudeHoldReasonTurnActive     = "target-turn-active"
-	// HoldReasonUnconfirmed holds a message whose target's helper was too late
-	// or could not judge when the message was brought to it. Nothing of the
-	// message was written.
+	// HoldReasonUnconfirmed holds a message whose target's helper or process
+	// host was too late or could not judge when the message was brought to it.
+	// Nothing of the message was written.
 	HoldReasonUnconfirmed = "target-unconfirmed"
 )
 
@@ -98,7 +98,7 @@ func (a ClaudeAdapter) Submit(ctx context.Context, registryPath string, route co
 	if err != nil || !delivery.Unjudged {
 		return delivery, err
 	}
-	if pauseRecheck(ctx) {
+	if PauseRecheck(ctx) {
 		delivery, err = a.submit(ctx, registryPath, route, envelope)
 		if err != nil || !delivery.Unjudged {
 			return delivery, err
@@ -107,8 +107,8 @@ func (a ClaudeAdapter) Submit(ctx context.Context, registryPath string, route co
 	return agentdelivery.Delivery{MessageRef: envelope.MessageRef, State: agentdelivery.StateHeld, Reason: HoldReasonUnconfirmed}, nil
 }
 
-// pauseRecheck waits before a second try and reports whether to make it.
-func pauseRecheck(ctx context.Context) bool {
+// PauseRecheck waits before a second try and reports whether to make it.
+func PauseRecheck(ctx context.Context) bool {
 	timer := time.NewTimer(claudeadapter.RecheckPause)
 	defer timer.Stop()
 	select {
@@ -352,7 +352,7 @@ func (a ClaudeAdapter) ExplicitReply(ctx context.Context, registryPath string,
 	response, err := ask()
 	// A helper that could not judge its registration has not looked at the
 	// reply, so the reply is brought once more.
-	if err == nil && response.Unjudged && pauseRecheck(ctx) {
+	if err == nil && response.Unjudged && PauseRecheck(ctx) {
 		response, err = ask()
 	}
 	if err == nil && response.Unjudged {

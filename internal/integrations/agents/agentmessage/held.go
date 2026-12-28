@@ -21,8 +21,8 @@ import (
 // retries a per-target lock.
 const releaseLockRetryInterval = 10 * time.Millisecond
 
-// HeldFor lists every held Claude coordination record addressed to agentUID,
-// oldest acceptance first. It only reads: a store that does not exist yet has
+// HeldFor lists every held record addressed to agentUID that a release may push,
+// oldest acceptance first: one that awaits a resume belongs to its claim. It only reads: a store that does not exist yet has
 // nothing held, and the read creates no directory or lock file for it.
 func (s *Store) HeldFor(agentUID string) ([]Record, error) {
 	if s == nil || s.path == "" {
@@ -38,7 +38,7 @@ func (s *Store) HeldFor(agentUID string) ([]Record, error) {
 			return err
 		}
 		for _, record := range state.Records {
-			if record.Adapter == "claude-coordination" && record.Delivery.State == coremessage.StateHeld && record.Delivery.Reason != "target-awaiting-resume" &&
+			if record.Delivery.State == coremessage.StateHeld && record.Delivery.Reason != "target-awaiting-resume" &&
 				record.Envelope.Target.AgentUID == agentUID {
 				held = append(held, record)
 			}

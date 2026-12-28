@@ -1,6 +1,7 @@
 package agentmessages
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -135,13 +136,13 @@ func RequireCapability(action string, a metadata.Agent) error {
 	return nil
 }
 
-// ProbeUnansweredError is the refusal when a live peer's helper did not answer
-// within a client bound, or answered that it could not judge now. It names a
-// retry, never a cleanup.
-type ProbeUnansweredError struct{ Probe string }
+// ProbeUnansweredError is the refusal when a live peer's helper or process host
+// did not answer within a client bound, or answered that it could not judge now.
+// It names a retry, never a cleanup. An empty Provider is Claude.
+type ProbeUnansweredError struct{ Provider, Probe string }
 
 func (e ProbeUnansweredError) Error() string {
-	return "claude " + e.Probe + " did not answer in time; the Agent may be alive but busy under load, so retry the send and do not delete the Agent on this refusal"
+	return cmp.Or(e.Provider, "claude") + " " + e.Probe + " did not answer in time; the Agent may be alive but busy under load, so retry the send and do not delete the Agent on this refusal"
 }
 
 func unansweredProbe(err error) bool {
@@ -198,11 +199,8 @@ func (s Service) DeliverOrHold(ctx context.Context, r store.Record, a metadata.A
 		}
 	}
 	// Only a Claude target is held while it awaits its operator.
-	if a.Spec.Provider == "codex" {
-		return push(ctx, r, a, route, e)
-	}
 	blocked := a.EffectiveInteraction(s.clock()).Kind
-	waiting := blocked == metadata.InteractionApprovalRequired || blocked == metadata.InteractionInputRequired
+	waiting := a.Spec.Provider == "claude" && (blocked == metadata.InteractionApprovalRequired || blocked == metadata.InteractionInputRequired)
 	earlier, reason := false, ""
 	if lister, ok := s.Store.(interface {
 		HeldFor(string) ([]store.Record, error)
@@ -223,7 +221,8 @@ func (s Service) DeliverOrHold(ctx context.Context, r store.Record, a metadata.A
 		if err != nil {
 			return updated, err
 		}
-		if updated.Delivery.State == message.StateHeld {
+		// A Codex host that held the message itself brings it on its own.
+		if updated.Delivery.State == message.StateHeld && (a.Spec.Provider == "claude" || updated.Delivery.Reason == HoldReasonUnconfirmed) {
 			return updated, release()
 		}
 		return updated, nil

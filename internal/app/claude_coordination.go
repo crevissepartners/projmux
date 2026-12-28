@@ -302,7 +302,7 @@ func (b *liveClaudeDialogueBroker) current(envelope coremessage.Envelope) (corem
 		}
 		if reason != "" {
 			end := unproven(i, diagnostics.ClaudeHandoffStageRouteUnresolved)
-			end.unjudged = claudeUnjudged(failed)
+			end.unjudged = claudeUnjudged(failed) && !messageRouteReplaced(registry, expected)
 			return registry, end, false
 		}
 		if !messageRouteAccepts(route, expected) {

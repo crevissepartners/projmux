@@ -2,10 +2,22 @@ package localipc
 
 import (
 	"context"
+	"errors"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"net"
 	"time"
 )
+
+// notSentError is a failed exchange that never sent its request.
+type notSentError struct{ error }
+
+func (e notSentError) Unwrap() error { return e.error }
+
+// NotSent reports a failed exchange that sent nothing: the same request may
+// come again.
+func NotSent(err error) bool {
+	return errors.As(err, new(notSentError)) || errors.Is(err, ErrPeerUnread)
+}
 
 // ExchangeOwnedJSON verifies the recorded socket inode and kernel peer birth
 // before writing a bounded request. It performs no discovery or retries.
@@ -40,7 +52,7 @@ func exchangeOwnedJSON(ctx context.Context, socket string, socketIdentity Socket
 	var dialer net.Dialer
 	raw, err := dialer.DialContext(bounded, "unix", socket)
 	if err != nil {
-		return err
+		return notSentError{err}
 	}
 	conn := raw.(*net.UnixConn)
 	defer conn.Close()
@@ -51,7 +63,10 @@ func exchangeOwnedJSON(ctx context.Context, socket string, socketIdentity Socket
 		defer stop()
 	}
 	peer, _, err := PeerProcess(conn)
-	if err != nil || peer != host || ctx.Err() != nil {
+	if err != nil || ctx.Err() != nil {
+		return ErrPeerUnread
+	}
+	if peer != host {
 		return ErrSocketReplaced
 	}
 	if err = WriteJSON(conn, request); err != nil {

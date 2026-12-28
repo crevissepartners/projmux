@@ -10,6 +10,7 @@ import (
 	claude "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"syscall"
 )
 
 func resolveLiveRoute(ctx context.Context, path string, reg metadata.Registry, a metadata.Agent, target bool) (metadata.AgentRouteRef, error) {
@@ -68,14 +69,36 @@ type peerForeground struct {
 type peerForegroundEnvelope struct{ Foreground *peerForeground }
 type peerForegroundResult struct {
 	Accepted, Stale, Busy, Closed, Unsupported bool
-	Receipt                                    *json.RawMessage
+	// Unjudged: the host proved nothing and wrote nothing.
+	Unjudged bool
+	Receipt  *json.RawMessage
+}
+
+// ProcessHostGone reports the failed exchanges that prove a process host is not
+// there: its socket is missing or replaced, another process answers it, or
+// nothing listens. A host that was late, lost its answer or could not be read
+// proves nothing.
+func ProcessHostGone(err error) bool {
+	return !errors.Is(err, localipc.ErrPeerUnread) && !errors.Is(err, processhost.ErrNotJudged) &&
+		(errors.Is(err, localipc.ErrSocketReplaced) || errors.Is(err, processhost.ErrStale) ||
+			errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT))
+}
+
+// ProcessPushUndecided reports that a push to a process host proved nothing and
+// wrote nothing: the host said so, or the push failed before it was sent. A lost
+// answer is not such an end.
+func ProcessPushUndecided(unjudged bool, err error) bool {
+	if err == nil {
+		return unjudged
+	}
+	return errors.Is(err, processhost.ErrNotJudged) || localipc.NotSent(err) && !ProcessHostGone(err)
 }
 
 func exchangeCodex(ctx context.Context, path string, e metadata.CodexProcessRouteEvidence, req peerForeground) (peerForegroundResult, error) {
 	socket := claude.ActivationLeaseDir(path, e.PaneUID, e.Generation) + "/codex-host.sock"
 	identity, err := localipc.InspectOwnedSocket(socket)
 	if err != nil {
-		return peerForegroundResult{}, err
+		return peerForegroundResult{}, localipc.ErrSocketReplaced
 	}
 	bounded, cancel := context.WithTimeout(ctx, localipc.Deadline)
 	defer cancel()
@@ -95,10 +118,18 @@ func resolveProcessCodex(ctx context.Context, path string, reg metadata.Registry
 		return metadata.AgentRouteRef{}, processhost.ErrStale
 	}
 	evidence := metadata.CodexProcessRouteEvidence{HostInstance: b.HostInstanceID, PaneUID: b.PaneUID, Generation: b.Generation, ThreadID: session.ThreadID, Connection: b.OperationID, Process: activation.Child, HostProcess: activation.HostProcess}
+	undecided := false
 	route, reason := metadata.ResolveProcessCodexRoute(reg, a.Metadata.UID, evidence, func(e metadata.CodexProcessRouteEvidence) bool {
 		result, err := exchangeCodex(ctx, path, e, peerForeground{Action: "validate", Authority: processhost.Authority{Binding: schemaBinding(b), Session: e.ThreadID, Connection: e.Connection}})
+		undecided = err != nil && !ProcessHostGone(err) || err == nil && result.Unjudged
 		return err == nil && result.Accepted
 	})
+	if undecided {
+		if err := ctx.Err(); err != nil {
+			return metadata.AgentRouteRef{}, err
+		}
+		return metadata.AgentRouteRef{}, ProbeUnansweredError{Provider: "codex", Probe: "process host check"}
+	}
 	if reason != "" {
 		return route, errors.New(reason)
 	}
@@ -117,6 +148,17 @@ func (s Service) pushProcessCodex(ctx context.Context, r store.Record, route met
 	}
 	request := peerForeground{Action: "peer-message", MessageRef: r.Envelope.MessageRef, Authority: processhost.Authority{Binding: schemaBinding(pane.Status.ProcessSession.Binding), Session: evidence.ThreadID, Connection: evidence.Connection}}
 	result, err := exchangeCodex(ctx, s.RegistryPath, evidence, request)
+	undecided := func() bool { return ProcessPushUndecided(result.Unjudged, err) }
+	if undecided() && PauseRecheck(ctx) {
+		result, err = exchangeCodex(ctx, s.RegistryPath, evidence, request)
+	}
+	if undecided() {
+		held, _, err := s.Store.Apply(r.Envelope.MessageRef, s.event(r, message.EventHold, HoldReasonUnconfirmed, false))
+		if err != nil {
+			return r, err
+		}
+		return held, nil
+	}
 	if err != nil {
 		return s.terminal(r, message.EventFail, "delivery-outcome-unknown", true, err)
 	}
