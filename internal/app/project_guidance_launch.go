@@ -27,5 +27,3 @@ func (c *aiCommand) loadProjectGuidance(project coremetadata.Project, recorded m
 func (l projectGuidanceLaunch) resumeLaunchAnnotations(base map[string]string) map[string]string {
 	return l.shared().ResumeLaunchAnnotations(base)
 }
-
-func (l projectGuidanceLaunch) notice(label string) string { return l.shared().Notice(label) }
