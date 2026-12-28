@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -27,8 +28,10 @@ import (
 
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/core/projectlinks"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
 func TestProcessCreateActualCLIIsolated(t *testing.T) {
@@ -652,6 +655,97 @@ func TestProcessCreateGuidanceActualCLI(t *testing.T) {
 	waited = true
 	if err != nil {
 		t.Fatalf("Wait: %v %s", err, stderr.String())
+	}
+}
+
+// A process create goes ahead without link rules it cannot read, and says why
+// once, in the words of a tmux create. A Codex create has no confirmed managed
+// instructions to fall back on, so it is refused, and the refusal says why.
+func TestProcessCreateUnreadableLinkRulesActualCLI(t *testing.T) {
+	copiedCLI(t, "PMX_TEST_CLI")
+	for _, broken := range []string{"json", "fifo"} {
+		for _, provider := range []string{aiModeClaude, aiModeCodex} {
+			for _, mode := range []string{"foreground", "detached"} {
+				t.Run(broken+"/"+provider+"/"+mode, func(t *testing.T) {
+					testProcessCreateUnreadableLinkRules(t, broken, provider, mode == "detached")
+				})
+			}
+		}
+	}
+}
+
+func testProcessCreateUnreadableLinkRules(t *testing.T, broken, provider string, detach bool) {
+	var f processCreateCLI
+	var args []string
+	if provider == aiModeCodex {
+		codex := newProcessCodexCreateCLI(t)
+		f, args = codex.processCreateCLI, codex.args()
+	} else {
+		f = newProcessCreateCLI(t)
+		args = f.args()
+	}
+	paths, err := config.DefaultPathsFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := projectlinks.NewDefaultStore(paths)
+	path, err := rules.Path(f.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if broken == "fifo" {
+		err = syscall.Mkfifo(path, 0600)
+	} else {
+		err = os.WriteFile(path, []byte("{broken"), 0600)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, unreadable := rules.Load(f.project)
+	if unreadable == nil {
+		t.Fatal("the fixture's link rules are readable")
+	}
+	if detach {
+		args = append(args, "--detach", "--", "initial task")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	// Without --detach the closed stdin ends the owner after its receipt.
+	cmd := exec.CommandContext(ctx, f.binary, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err = cmd.Run()
+	agents := slices.DeleteFunc(slices.Clone(mustRegistry(t, f).Agents), func(a coremetadata.Agent) bool { return a.Metadata.Name != "owned" })
+	if detach && provider == aiModeClaude && len(agents) == 1 {
+		defer func() {
+			if output, err := exec.Command(f.binary, "agent", "stop", "uid:"+agents[0].Metadata.UID).CombinedOutput(); err != nil {
+				t.Errorf("stop: %v %s", err, output)
+			}
+		}()
+	}
+	if strings.Count(stderr.String(), unreadable.Error()) != 1 {
+		t.Errorf("stderr = %q, want the cause %q once", stderr.String(), unreadable)
+	}
+	if provider == aiModeCodex {
+		if err == nil || !strings.Contains(stderr.String(), "codex-managed-base-unavailable") || strings.Contains(stderr.String(), projectLinksReasonUnavailable) {
+			t.Fatalf("Codex create = %v, stderr = %q; want only the refusal", err, stderr.String())
+		}
+		return
+	}
+	if err != nil || len(agents) != 1 {
+		t.Fatalf("Claude create = %v, agents = %d, stderr = %q", err, len(agents), stderr.String())
+	}
+	if want := mutationruntime.ProjectLinksNotice("owned", unreadable) + "\n"; strings.Count(stderr.String(), want) != 1 {
+		t.Errorf("stderr = %q, want %q once", stderr.String(), want)
+	}
+	if strings.Contains(stdout.String(), projectLinksReasonUnavailable) {
+		t.Errorf("the notice reached stdout: %q", stdout.String())
+	}
+	if digest, ok := agents[0].Metadata.Annotations[coremetadata.AnnotationAgentProjectLinkRulesDigest]; ok {
+		t.Errorf("recorded link rules digest %q for a launch without rules", digest)
 	}
 }
 
