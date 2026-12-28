@@ -61,6 +61,9 @@ type shellCommand struct {
 	// measuring. A nil pass degrades to exactly the pre-marker behavior.
 	controlSession func(runner tmuxRunner, shell string) controlSessionPass
 	projectSession func(context.Context, string, shellTarget) error
+	// seedProfile creates the Default Agent profile on a first install. Nil
+	// skips it, so a test with a fake home writes nothing there.
+	seedProfile func(io.Writer)
 }
 
 // controlSessionPass is the narrow seam `shell` drives the control-session
@@ -105,6 +108,7 @@ func newShellCommand(update *updatecmd.Command, recorders ...*diagnostics.Lifecy
 		},
 	}
 	command.projectSession = command.materializeProjectDefaultSession
+	command.seedProfile = func(out io.Writer) { seedDefaultProfile(command.homeDir, command.lookupEnv, out) }
 	return command
 }
 
@@ -153,6 +157,9 @@ func (c *shellCommand) Run(args []string, stdout, stderr io.Writer) error {
 	if !*noInstall {
 		if err := c.writeAppConfig(config, binaryPath); err != nil {
 			return err
+		}
+		if c.seedProfile != nil {
+			c.seedProfile(stdout)
 		}
 	}
 	target, err := c.resolveShellTarget(*session, sessionExplicit)

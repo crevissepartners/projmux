@@ -1581,6 +1581,7 @@ reason. Pass `--profile none` to create without a profile.
 Profile names follow the instructions name rule, and `none` is reserved.
 No profile is compiled into projmux: every profile is a file in
 `<config dir>/profiles/`, and a name without a file is `profile-not-found`.
+A first install creates [one such file](#the-default-profile-of-a-first-install).
 A profile that lets an Agent read and never write lists no roles and sets
 only its permissions:
 
@@ -1623,6 +1624,36 @@ is refused on CLI lanes (`codex-cli-untrusted-approval-unsupported`) before
 creating a Pane or resuming the Agent. The native lane still accepts it.
 `allow` and `deny` are not given to Codex and appear as not applied in create
 receipts.
+
+### The Default profile of a first install
+
+A first install creates one ordinary profile file,
+`<config dir>/profiles/Default.toml`, when there is no profile yet. It sets
+nothing, so it applies to every provider, adds no permission, and leaves the
+model and effort to the provider. Its comments are the example to edit. Start
+the first Agent from it with:
+
+```sh
+projmux create claude --profile Default
+```
+
+- When. `projmux config apply` creates it, and `make install` and
+  `projmux update apply` run that. `npm install -g projmux` and `go install`
+  run no projmux command, so there the first `projmux shell` creates it (not
+  with `--no-install`). It prints one
+  `created default Agent profile <path>` line.
+- Only without profiles. When `profiles/` holds any `*.toml`, valid or not,
+  nothing is created and no file is changed.
+- Once. `${XDG_STATE_HOME:-~/.local/state}/projmux/default-profile-seeded`
+  records that this was decided, also when profiles already existed. After you
+  delete `Default.toml`, or every profile, installing or updating again does
+  not bring it back. To get it again, delete that record while there is no
+  profile and run `projmux config apply`.
+- Never automatic. A create that names no profile does not use it, and
+  `--profile none` works as before.
+
+A failure is reported on one line, does not fail the install or the shell, and
+writes no record, so the next run tries again.
 
 ## Project Link Rules
 
