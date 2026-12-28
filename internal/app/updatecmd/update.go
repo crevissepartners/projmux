@@ -28,6 +28,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/cli"
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/core/terminaltext"
 	"github.com/crevissepartners/projmux/internal/version"
 )
 
@@ -421,7 +422,7 @@ func preUpdateApplyArgs(publishedTarget, socketName string) []string {
 }
 
 func updateApplyRecoveryCommand(socketName string) string {
-	return fmt.Sprintf("projmux config apply --socket %s", socketName)
+	return "projmux config apply --socket " + terminaltext.CommandWord(socketName)
 }
 
 func writeUpdateExplicitApplyRequired(stdout io.Writer, socketName string) error {

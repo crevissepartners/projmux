@@ -9,6 +9,7 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/resourcegraph"
 	"github.com/crevissepartners/projmux/internal/core/selector"
+	"github.com/crevissepartners/projmux/internal/core/terminaltext"
 	intmux "github.com/crevissepartners/projmux/internal/integrations/mux"
 	"slices"
 	"strings"
@@ -867,7 +868,7 @@ func (c *CreateExecution) UnregisteredProjectRefusal(name string, cause error) e
 	if root := c.DiscoveredCandidateRootFor(name); root != "" {
 		return createUsage(fmt.Sprintf(
 			"create: no Registry Project is named %q; %q is a discovered directory that no Project claims. Register it with `projmux create project --root %s`, or open it once from the Project sidebar",
-			name, root, root))
+			name, root, terminaltext.CommandWord(root)))
 	}
 	return cause
 }

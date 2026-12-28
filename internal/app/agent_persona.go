@@ -417,15 +417,6 @@ func personaAgentRef(registry coremetadata.Registry, agent coremetadata.Agent) s
 	return ref
 }
 
-// personaCommandWord quotes a flag value for a printed command only when the
-// shell would split or expand it.
-func personaCommandWord(value string) string {
-	if value != "" && !strings.ContainsAny(value, " \t\n'\"\\$`;&|<>()*?[]{}~#!") {
-		return value
-	}
-	return shellQuote(value)
-}
-
 func describePersonaAnnotations(annotations coremetadata.AgentPersonaAnnotations, noun string) string {
 	if annotations.Persona == "" {
 		return "no " + noun
