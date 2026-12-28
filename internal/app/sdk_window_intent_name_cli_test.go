@@ -90,6 +90,7 @@ func TestSDKWindowIntentAgentNameInFirstSessionRowProcess(t *testing.T) {
 // Two creates that both pass the preflight race for one Agent name: the
 // reservation that loses keeps the code of a taken name.
 func TestSDKWindowIntentAgentNameRaceProcess(t *testing.T) {
+	copiedCLI(t, "PMX_TEST_CLI")
 	f := newProcessCreateCLI(t)
 	c, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: filepath.Join(f.root, "config", "projmux"), StateDir: filepath.Join(f.root, "state", "projmux"), ProjmuxExecutable: f.binary})
 	if err != nil {

@@ -289,7 +289,10 @@ func TestCheckNewAgentNameMatchesCreation(t *testing.T) {
 	if _, err := m.RenamePane(&reg, registered.Panes[0].Metadata.UID, "reviewer-pane"); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]error{"taken": ErrNameConflict, "reviewer": ErrNameConflict, ".": ErrInvalidName, "free": nil, strings.Repeat("a", 60): nil} {
+	if long := strings.Repeat("a", 125); ValidateName(long) != nil || AgentPaneName(long) != "" {
+		t.Fatal("the long name does not reach the generated Pane name")
+	}
+	for name, want := range map[string]error{"taken": ErrNameConflict, "reviewer": ErrNameConflict, ".": ErrInvalidName, "free": nil, strings.Repeat("a", 125): nil} {
 		scratch := reg.Clone()
 		checked, created := reg.CheckNewAgentName(project, name), create(&scratch, name)
 		if !errors.Is(checked, want) || (checked == nil) != (created == nil) || checked != nil && checked.Error() != created.Error() {

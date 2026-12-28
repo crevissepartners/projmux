@@ -22,6 +22,7 @@ import (
 // read, and the questions of the other files stay readable. A list without the
 // option keeps refusing.
 func TestSDKQuestionSourceSurvivesDamagedHeldFileProcess(t *testing.T) {
+	copiedCLI(t, "PMX_TEST_CLI")
 	f := newProcessCreateCLI(t)
 	paths, err := config.DefaultPathsFromEnv()
 	if err != nil {
