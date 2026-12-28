@@ -7,7 +7,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -53,17 +52,17 @@ import (
 // Reason tokens, printed as `creator not recorded: <token>` unless
 // creatorSkipIsSilent says otherwise. They are a closed, stable vocabulary.
 const (
-	creatorSkipAnchorInvalid        = "anchor-invalid"
-	creatorSkipPaneUnregistered     = "anchor-pane-unregistered"
-	creatorSkipPaneAmbiguous        = "anchor-pane-ambiguous"
-	creatorSkipCallerNotAgent       = "caller-pane-not-agent"
-	creatorSkipPaneRefMismatch      = "pane-ref-mismatch"
-	creatorSkipServerUnproven       = "anchor-server-unproven"
-	creatorSkipAnchorQueryFailed    = "anchor-query-failed"
-	creatorSkipServerMismatch       = "anchor-server-mismatch"
-	creatorSkipAnchorPaneMismatch   = "anchor-pane-mismatch"
-	creatorSkipProcessUnobservable  = string(coremetadata.ProcessChainSkipUnobservable)
-	creatorSkipNotPaneDescendant    = "not-pane-descendant"
+	creatorSkipAnchorInvalid        = mutationruntime.ActorSkipAnchorInvalid
+	creatorSkipPaneUnregistered     = mutationruntime.ActorSkipPaneUnregistered
+	creatorSkipPaneAmbiguous        = mutationruntime.ActorSkipPaneAmbiguous
+	creatorSkipCallerNotAgent       = mutationruntime.ActorSkipCallerNotAgent
+	creatorSkipPaneRefMismatch      = mutationruntime.ActorSkipPaneRefMismatch
+	creatorSkipServerUnproven       = mutationruntime.ActorSkipServerUnproven
+	creatorSkipAnchorQueryFailed    = mutationruntime.ActorSkipAnchorQueryFailed
+	creatorSkipServerMismatch       = mutationruntime.ActorSkipServerMismatch
+	creatorSkipAnchorPaneMismatch   = mutationruntime.ActorSkipAnchorPaneMismatch
+	creatorSkipProcessUnobservable  = mutationruntime.ActorSkipProcessUnobservable
+	creatorSkipNotPaneDescendant    = mutationruntime.ActorSkipNotPaneDescendant
 	creatorNotRecordedDiagnosticFmt = "creator not recorded: %s\n"
 )
 
@@ -84,18 +83,9 @@ type creatorProvenance struct {
 
 func (p creatorProvenance) recorded() bool { return p.agentUID != "" && p.paneUID != "" }
 
-// creatorSkipIsSilent names the skips that print nothing: the ambient Pane
-// never looked like an Agent Pane, so a create run from an ordinary shell or
-// from outside projmux's Registry is not told about a record it was never
-// going to get. Every other skip means a live Agent Pane was the ambient
-// anchor and a later check failed, which is worth one line.
-func creatorSkipIsSilent(skip string) bool {
-	switch skip {
-	case "", creatorSkipAnchorInvalid, creatorSkipPaneUnregistered, creatorSkipCallerNotAgent:
-		return true
-	}
-	return false
-}
+// creatorSkipIsSilent names the skips that print nothing
+// (mutationruntime.ActorSkipIsSilent).
+var creatorSkipIsSilent = mutationruntime.ActorSkipIsSilent
 
 // reportSkip prints the one diagnostic line a committed create owes when the
 // ambient Pane was a live Agent Pane and a later check stopped the record. It
@@ -303,86 +293,18 @@ func (r creatorRecord) declinedNotice() string {
 	return mutationruntime.CreatorDeclinedNotice(r.declined, r.declared)
 }
 
-// paneChainAnchorConfirm is the one server-side step of the pane-chain
-// judgment: prove the ambient `%N` is the Registry Pane paneUID on the exact
-// server the calling operation addresses, and return that Pane's process id.
-// A non-empty second result is a creatorSkip* token.
-type paneChainAnchorConfirm func(ctx context.Context, paneID, paneUID string) (int, string)
+// The pane-chain judgment is mutationruntime.ObservePaneChainActor, shared with
+// the SDK.
+type paneChainAnchorConfirm = mutationruntime.PaneChainAnchorConfirm
 
-// observePaneChainActor is the pane-chain judgment creation provenance and
-// deletion records share. Its four steps run cheapest first: the ambient `%N`
-// read from the unmasked environment, the in-memory Registry round trip, the
-// injected server confirmation, and the bounded /proc descent. Only the server
-// confirmation differs between callers, because each one proves the Pane on
-// its own route. It never fails the operation that asks.
+var registryCreatorPane = mutationruntime.RegistryPaneActor
+
+// observePaneChainActor adapts the shared judgment to the creator provenance.
 func observePaneChainActor(ctx context.Context, lookupEnv func(string) string, processAncestors func() ([]int, error),
 	working *coremetadata.Registry, confirm paneChainAnchorConfirm,
 ) creatorProvenance {
-	if processAncestors == nil || lookupEnv == nil || working == nil || confirm == nil {
-		return creatorProvenance{}
-	}
-	// The same ambient order the route resolver reads, but on the unmasked
-	// environment and with no explicit route anchor: an explicit target masks
-	// the ambient Pane for route authority, not for provenance.
-	paneID, err := resolveRuntimeMutationAnchorPane(lookupEnv, "")
-	if err != nil {
-		return creatorProvenance{skip: creatorSkipAnchorInvalid}
-	}
-	if paneID == "" {
-		return creatorProvenance{}
-	}
-	agentUID, paneUID, skip := registryCreatorPane(working, paneID)
-	if skip != "" {
-		return creatorProvenance{skip: skip}
-	}
-	panePID, skip := confirm(ctx, paneID, paneUID)
-	if skip != "" {
-		return creatorProvenance{skip: skip}
-	}
-	chain, err := processAncestors()
-	if !slices.Contains(chain, panePID) {
-		if err != nil || len(chain) == 0 {
-			return creatorProvenance{skip: creatorSkipProcessUnobservable}
-		}
-		return creatorProvenance{skip: creatorSkipNotPaneDescendant}
-	}
-	return creatorProvenance{agentUID: agentUID, paneUID: paneUID}
-}
-
-// registryCreatorPane is the in-memory half: exactly one live Pane
-// Registry-wide carries the ambient runtime id, that Pane is Agent-owned, and
-// the owning Agent's status.paneRef names it back.
-func registryCreatorPane(working *coremetadata.Registry, paneID string) (string, string, string) {
-	var match *coremetadata.Pane
-	count := 0
-	for i := range working.Panes {
-		pane := &working.Panes[i]
-		if pane.Status.Activation.RuntimeID != paneID {
-			continue
-		}
-		// Reconcile has run inside this transaction, so a Pane whose uid no
-		// live tmux object mirrors carries MissingRuntime here.
-		if _, missing := pane.HasCondition(coremetadata.ConditionMissingRuntime); missing {
-			continue
-		}
-		count++
-		match = pane
-	}
-	switch {
-	case count == 0:
-		return "", "", creatorSkipPaneUnregistered
-	case count > 1:
-		return "", "", creatorSkipPaneAmbiguous
-	}
-	owner := match.Metadata.OwnerRef
-	if owner == nil || owner.Kind != coremetadata.KindAgent || strings.TrimSpace(owner.UID) == "" {
-		return "", "", creatorSkipCallerNotAgent
-	}
-	agent, ok := working.Agent(owner.UID)
-	if !ok || agent.Status.PaneRef != match.Metadata.UID {
-		return "", "", creatorSkipPaneRefMismatch
-	}
-	return agent.Metadata.UID, match.Metadata.UID, ""
+	actor := mutationruntime.ObservePaneChainActor(ctx, lookupEnv, processAncestors, working, confirm)
+	return creatorProvenance{agentUID: actor.AgentUID, paneUID: actor.PaneUID, skip: actor.Skip}
 }
 
 // confirmCreatorAnchor issues the single extra tmux read: the ambient Pane
@@ -419,24 +341,8 @@ func (c *createCommand) confirmCreatorAnchor(ctx context.Context, paneID string)
 }
 
 // processAncestry is the production parent-chain walker: this process and its
-// ancestors, nearest first, bounded, stopping at pid 1. A read that fails
-// mid-walk returns what was observed so far with the error.
-func processAncestry() ([]int, error) {
-	pid := os.Getpid()
-	chain := make([]int, 0, 8)
-	for range creatorProcessChainMaxSteps {
-		_, parent, err := localipc.Process(pid)
-		if err != nil {
-			return chain, err
-		}
-		chain = append(chain, pid)
-		if parent <= 1 || parent == pid {
-			break
-		}
-		pid = parent
-	}
-	return chain, nil
-}
+// ancestors, nearest first (mutationruntime.ActorProcessPIDs).
+func processAncestry() ([]int, error) { return mutationruntime.ActorProcessPIDs(os.Getpid()) }
 
 // Process candidates must be provider children, never just a shared host.
 const (
