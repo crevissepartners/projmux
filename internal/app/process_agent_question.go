@@ -176,31 +176,32 @@ func unreadableSaved(err error) error {
 	return err
 }
 
-// questionCloseBusyError is a Close that lost the wait for the store lock.
-type questionCloseBusyError struct{ error }
+// questionCloseError is a failure to close the record of an ended question.
+type questionCloseError struct{ error }
 
-func (e questionCloseBusyError) Unwrap() error { return e.error }
+func (e questionCloseError) Unwrap() error { return e.error }
 
 // savedQuestionsRetryable reports a synchronization that left saved questions
-// for the next one: their file cannot be read, or another process held it while
-// an ended question was to be closed. Neither is a reason to stop a provider.
+// for the next one: their file cannot be read, or the record of an ended
+// question was not closed. Neither is a reason to stop a provider.
 func savedQuestionsRetryable(err error) bool {
-	var busy questionCloseBusyError
-	return savedQuestionsUnreadable(err) || errors.As(err, &busy)
+	var unclosed questionCloseError
+	return savedQuestionsUnreadable(err) || errors.As(err, &unclosed)
 }
 
 // closeSavedQuestion closes the record of a question that is no longer pending.
 // The caller forgets the question only when it returns nil, so a record that
-// was not closed does not stay waiting unnoticed.
+// was not closed does not stay waiting unnoticed. Every error is
+// savedQuestionsRetryable.
 func closeSavedQuestion(store *agentquestion.Store, id string, reason agentquestion.CloseReason) error {
 	_, err := store.Close(id, reason)
-	switch {
-	case errors.Is(err, agentquestion.ErrNotFound):
+	if err == nil || errors.Is(err, agentquestion.ErrNotFound) {
 		return nil
-	case errors.Is(err, agentquestion.ErrBusy):
-		return questionCloseBusyError{err}
 	}
-	return unreadableSaved(err)
+	if err = unreadableSaved(err); savedQuestionsUnreadable(err) {
+		return err
+	}
+	return questionCloseError{err}
 }
 func exactQuestionRequest(provider string, r processQuestionRequest, records map[string]processhost.Request, native map[string]bool, store *agentquestion.Store) (processhost.Request, []agentquestion.Question, agentquestion.Record, error) {
 	request, ok := records[r.QuestionID]

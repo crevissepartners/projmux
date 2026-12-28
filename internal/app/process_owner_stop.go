@@ -84,6 +84,22 @@ func (r *processOwnerStopRecorder) record(reason diagnostics.OwnerStopReason) {
 	processWriteOwnerStopStderr(stderr, line)
 }
 
+// recordSavedQuestions tells the owner's stderr once why saved questions are
+// synchronized again, and once, with a nil cause, that they are caught up.
+func (r *processOwnerStopRecorder) recordSavedQuestions(cause error) {
+	if r == nil {
+		return
+	}
+	result := "recovered"
+	if cause != nil {
+		result = fmt.Sprintf("retrying error=%q", cause.Error())
+	}
+	r.mu.Lock()
+	stderr := r.stderr
+	r.mu.Unlock()
+	processWriteOwnerStopStderr(stderr, fmt.Sprintf("agent saved questions: agent=uid:%s generation=%s result=%s\n", r.binding.Agent, r.binding.Generation, result))
+}
+
 // A holder may leave stderr as an unread, full pipe. Give the supplemental
 // line a short completion budget so it cannot prevent provider Stop. There
 // is at most one write goroutine per owner generation; a stuck writer lasts

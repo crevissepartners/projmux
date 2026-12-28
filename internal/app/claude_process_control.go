@@ -52,8 +52,9 @@ func (c *claudeProcessControl) sync(ctx context.Context) error {
 }
 
 // syncControls returns a savedQuestionsRetryable error, after everything else is
-// synchronized, when the saved question file cannot be read: its questions stay
-// pending, unanswered and unexpired, for the next synchronization.
+// synchronized, when the saved question file cannot be read or an ended question
+// could not be closed. A question in an unreadable file stays pending and
+// undecided for the next synchronization.
 func (c *claudeProcessControl) syncControls(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -158,9 +159,6 @@ func (c *claudeProcessControl) syncControls(ctx context.Context) error {
 	for id, request := range c.records {
 		if !pending[id] || snap.State != "ready" {
 			if err := c.closeRecord(id, request); err != nil && !c.nativeQuestions[id] {
-				if !savedQuestionsRetryable(err) {
-					return err
-				}
 				retry = err
 				continue
 			}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -229,7 +230,7 @@ func TestProcessControlClosesEndedQuestionAfterFailure(t *testing.T) {
 		if !errors.Is(err, processhost.ErrStale) {
 			t.Fatalf("answer to an ended question: %v", err)
 		}
-		if err := f.control.syncControls(ctx); !errors.Is(err, os.ErrPermission) || savedQuestionsRetryable(err) || len(f.control.records) != 1 {
+		if err := f.control.syncControls(ctx); !errors.Is(err, os.ErrPermission) || !savedQuestionsRetryable(err) || savedQuestionsUnreadable(err) || len(f.control.records) != 1 {
 			t.Fatalf("refused close: %v tracked=%d", err, len(f.control.records))
 		}
 		allow()
@@ -277,6 +278,42 @@ func TestCodexControlHidesEndedQuestionItCouldNotClose(t *testing.T) {
 		t.Fatalf("ended question %+v %v %v", record, found, err)
 	}
 }
+
+// An owner that cannot write the end of a question keeps its provider, says why
+// once, and closes the record once it can.
+func TestProcessOwnedWaitKeepsProviderWhenQuestionCannotClose(t *testing.T) {
+	f, id := endedQuestionFixture(t)
+	allow := refuseQuestionLock(t, f.control.questions)
+	result := &processAgentCreateResult{Binding: f.binding, Handle: f.handle, Provider: aiModeClaude, registryPath: f.path}
+	_, result.stopRecorder = newProcessOwnerStop(context.Background(), f.path, f.binding)
+	lines := make(chan string, 16)
+	result.stopRecorder.setStderr(lineWriter(lines))
+	syncs := newOwnedWaitSyncs()
+	runOwnedWaitForTest(t, result, func(processhost.Snapshot) error { return f.control.syncControls(context.Background()) }, f.control.syncControls, syncs)
+	syncs.more(t, 2, "a question that cannot be closed")
+	if s, err := f.handle.Observe(f.binding); err != nil || s.State != "ready" || s.Exit != nil {
+		t.Fatalf("the refused close changed the provider: %+v %v", s, err)
+	}
+	if line := <-lines; !strings.Contains(line, "result=retrying error=") || !strings.Contains(line, "permission denied") {
+		t.Fatalf("cause: %q", line)
+	}
+	allow()
+	select {
+	case line := <-lines:
+		if !strings.Contains(line, "result=recovered") {
+			t.Fatalf("after the first cause: %q", line)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the owner never caught up")
+	}
+	if record, found, err := f.control.questions.Get(id); err != nil || !found || record.State != agentquestion.StateClosed {
+		t.Fatalf("ended question %+v %v %v", record, found, err)
+	}
+}
+
+type lineWriter chan string
+
+func (w lineWriter) Write(p []byte) (int, error) { w <- string(p); return len(p), nil }
 
 // refuseQuestionLock makes every write of store fail before it reads the file.
 func refuseQuestionLock(t *testing.T, store *agentquestion.Store) (allow func()) {
