@@ -3317,6 +3317,10 @@ Always inspect `AgentPersonaResult` even when an error is returned. It preserves
 the CLI plan projection and supplies `Notices` and `Recovery` for failed stops
 and resumes. A failed stop restores the previous persona unless the old Pane is
 known closed. Resume errors keep the new annotations, known new Pane and original cause.
+A CLI resume picks the server it runs in, so when a change on a socket path,
+whether `SocketPath` or `Options.SocketPath` chose it, needs a retry, `Recovery`
+is empty and `Notices` names the socket and the SDK retry. Without one,
+Recovery reruns the persona command after a stop whose outcome is unknown.
 Recovery suggests resume only for confirmed Offline with no known new Pane;
 Running, unobserved or partial results require exact Agent/Pane/socket state inspection.
 No operation is automatically retried. Errors support
