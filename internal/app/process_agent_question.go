@@ -143,6 +143,31 @@ func savedQuestionsUnreadable(err error) bool {
 	var unreadable *processquestions.UnreadableSavedError
 	return errors.As(err, &unreadable)
 }
+
+// unreadableSaved returns err as an UnreadableSavedError when store's file
+// cannot be read. Any other failure, such as a refused write, is returned as is.
+func unreadableSaved(store *agentquestion.Store, id string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, agentquestion.ErrMalformedStore) {
+		if _, _, readErr := store.Get(id); readErr == nil {
+			return err
+		}
+	}
+	return &processquestions.UnreadableSavedError{Cause: err}
+}
+
+// closeSavedQuestion closes the record of a question that is no longer pending
+// and reports only a file that cannot be read: the caller keeps the question
+// and closes it once the file reads again, so it does not stay waiting.
+func closeSavedQuestion(store *agentquestion.Store, id string, reason agentquestion.CloseReason) error {
+	_, err := store.Close(id, reason)
+	if err = unreadableSaved(store, id, err); savedQuestionsUnreadable(err) {
+		return err
+	}
+	return nil
+}
 func exactQuestionRequest(provider string, r processQuestionRequest, records map[string]processhost.Request, native map[string]bool, store *agentquestion.Store) (processhost.Request, []agentquestion.Question, agentquestion.Record, error) {
 	request, ok := records[r.QuestionID]
 	var held agentquestion.Record
@@ -368,8 +393,8 @@ func captureExactQuestions(provider string, b processhost.Binding, snap processh
 				recordProvider = provider
 			}
 			if _, err = store.Create(agentquestion.Record{ID: id, Provider: recordProvider, AgentUID: b.Agent, PaneUID: b.Pane, SessionID: r.Session, Generation: b.Generation, RequestID: r.ID, Questions: questions, CreatedAt: created, Deadline: created.Add(window)}); err != nil {
-				if _, _, readErr := store.Get(id); readErr != nil {
-					unreadable = &processquestions.UnreadableSavedError{Cause: err}
+				if err = unreadableSaved(store, id, err); savedQuestionsUnreadable(err) {
+					unreadable = err
 					continue
 				}
 				return err
@@ -384,7 +409,9 @@ func captureExactQuestions(provider string, b processhost.Binding, snap processh
 				if provider == aiModeCodex {
 					reason = agentquestion.CloseReasonTurnEnded
 				}
-				_, _ = store.Close(id, reason)
+				if closeSavedQuestion(store, id, reason) != nil {
+					continue
+				}
 			}
 			delete(*records, id)
 			delete(*native, id)

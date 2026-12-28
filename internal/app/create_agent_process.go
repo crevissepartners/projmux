@@ -426,6 +426,10 @@ func processRecordedControl(request processhost.Request) coremetadata.ProcessRec
 // Handle without change notification.
 const processOwnedRecheck = 100 * time.Millisecond
 
+// processUnreadableRecheck spaces the synchronizations of an owner with no
+// pending control while a saved question file cannot be read.
+const processUnreadableRecheck = time.Second
+
 // processChangeHandle is an owned Handle that reports its Snapshot changes.
 type processChangeHandle interface {
 	Changed(processhost.Binding) (<-chan struct{}, error)
@@ -434,8 +438,8 @@ type processChangeHandle interface {
 // waitProcessAgent owns shutdown and persists only actual supervisor Wait.
 // It wakes for child exit, the end of ctx, a Handle change (synchronized at
 // the end of its coalescing window), and a recheck only while a control is
-// pending: an idle owner does not wake. When ctx ends it keeps synchronizing for one more
-// recheck interval and synchronizes once more before it stops the provider, as
+// pending or a saved question file cannot be read: an idle owner does not wake.
+// When ctx ends it keeps synchronizing for one more recheck interval and synchronizes once more before it stops the provider, as
 // the poll it replaces did, so a first turn that has just started still records
 // its conversation. Cancellation closes only this Handle's dedicated lifetime.
 // A Handle that can check its generation also wakes on a backed-off schedule
@@ -551,6 +555,13 @@ func (r *processAgentCreateResult) waitProcessAgentWithAttention(ctx context.Con
 				continue
 			}
 			failure = syncSnapshot(snapshot)
+			// A saved question file that cannot be read hides its questions; it
+			// is no reason to stop the provider. They are synchronized again
+			// until the file reads.
+			unreadable := savedQuestionsUnreadable(failure)
+			if unreadable {
+				failure = nil
+			}
 			if failure == nil && !ending && (!attentionSeen || !reflect.DeepEqual(attentionSnapshot, snapshot)) {
 				attentionSnapshot, attentionSeen = snapshot, true
 				attentionDirty = true
@@ -560,6 +571,8 @@ func (r *processAgentCreateResult) waitProcessAgentWithAttention(ctx context.Con
 			}
 			if changes == nil || len(snapshot.Pending) > 0 {
 				recheck = time.After(processOwnedRecheck)
+			} else if unreadable {
+				recheck = time.After(processUnreadableRecheck)
 			}
 			continue
 		}

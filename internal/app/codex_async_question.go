@@ -74,7 +74,7 @@ func captureAsyncQuestions(b processhost.Binding, snap processhost.Snapshot, rec
 			}
 			existing, err = store.Create(agentquestion.Record{ID: id, Provider: aiModeCodex, Delivery: "async", AgentUID: b.Agent, PaneUID: b.Pane, SessionID: r.Session, Generation: b.Generation, RequestID: r.ID, ToolUseID: r.Turn, Questions: r.Input, CreatedAt: q.CreatedAt, Deadline: deadline})
 			if err != nil {
-				return err
+				return unreadableSaved(store, id, err)
 			}
 		} else if existing.Delivery != "async" || existing.AgentUID != b.Agent || existing.PaneUID != b.Pane || existing.SessionID != r.Session || existing.Generation != b.Generation || existing.RequestID != r.ID || existing.ToolUseID != r.Turn || !existing.CreatedAt.Equal(q.CreatedAt) || !reflect.DeepEqual(existing.Questions, r.Input) {
 			return processhost.ErrStale
@@ -96,7 +96,7 @@ func captureAsyncQuestions(b processhost.Binding, snap processhost.Snapshot, rec
 				delete(*records, id)
 				continue
 			} else if err != nil {
-				return err
+				return unreadableSaved(store, id, err)
 			}
 		}
 		q.Closed = q.Closed || observedTerminal
@@ -114,7 +114,7 @@ func captureAsyncQuestions(b processhost.Binding, snap processhost.Snapshot, rec
 		}
 		if record.Delivery == "async" && (!retained[record.ID] || snap.State != "ready" || snap.Exit != nil) {
 			if _, err = store.Close(record.ID, agentquestion.CloseReason("process-stale")); err != nil {
-				return err
+				return unreadableSaved(store, record.ID, err)
 			}
 			delete(*records, record.ID)
 		}
@@ -177,7 +177,7 @@ func (c *codexProcessControl) captureAsyncSnapshot(snap processhost.Snapshot) er
 		id := codexAsyncQuestionID(c.endpoint.binding, q.Request)
 		record, found, err := c.questions.AsyncStore().Get(id)
 		if err != nil {
-			return err
+			return &processquestions.UnreadableSavedError{Cause: err}
 		}
 		if !found {
 			if q.Closed || (!q.Deadline.IsZero() && !time.Now().Before(q.Deadline)) {

@@ -13,14 +13,16 @@ import (
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/config"
+	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/pkg/projmux"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
-// A running host whose held question file is damaged still answers a source
-// read, and the questions of the other files stay readable. A list without the
-// option keeps refusing.
+// A running host whose held question file is damaged keeps its Agent running
+// through its own reads of that file. It still answers a source read with the
+// questions of the other files, and a list without the option keeps refusing.
+// Once the file reads again, the held question can be answered.
 func TestSDKQuestionSourceSurvivesDamagedHeldFileProcess(t *testing.T) {
 	copiedCLI(t, "PMX_TEST_CLI")
 	f := newProcessCreateCLI(t)
@@ -76,6 +78,8 @@ func TestSDKQuestionSourceSurvivesDamagedHeldFileProcess(t *testing.T) {
 	if err = os.WriteFile(st.Path(), []byte("malformed"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// The host reads the file once per recheck while the question is pending.
+	time.Sleep(5 * processOwnedRecheck)
 	list, readErr := read()
 	_, strictErr := c.ListQuestions(ctx, ref)
 	if err = os.WriteFile(st.Path(), saved, 0600); err != nil {
@@ -88,7 +92,18 @@ func TestSDKQuestionSourceSurvivesDamagedHeldFileProcess(t *testing.T) {
 	if strictErr == nil {
 		t.Error("ListQuestions hid the damaged file")
 	}
+	if list.Phase != core.AgentPhase(coremetadata.PhaseRunning) {
+		t.Errorf("the damaged file ended the Agent: phase %q", list.Phase)
+	}
 	if !whole() {
-		t.Error("the restored file is not read again")
+		t.Fatal("the restored file is not read again")
+	}
+	list, err = read()
+	if err != nil || len(list.ExactQuestions) != 1 {
+		t.Fatalf("restored read %+v %v", list, err)
+	}
+	blue := "blue"
+	if _, err = c.AnswerQuestion(ctx, projmux.AnswerQuestionRequest{Agent: ref, QuestionID: list.ExactQuestions[0].QuestionID, Selections: []core.QuestionSelection{{Question: 1, Option: &blue}}}); err != nil {
+		t.Fatalf("answer after the file was restored: %v", err)
 	}
 }
