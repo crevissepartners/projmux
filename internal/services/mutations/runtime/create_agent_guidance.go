@@ -8,6 +8,7 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/persona"
 	"github.com/crevissepartners/projmux/internal/core/projectlinks"
+	"github.com/crevissepartners/projmux/internal/state"
 	"io"
 	"io/fs"
 	"maps"
@@ -320,7 +321,13 @@ func ComposeAgentGuidance(store agentguidance.Store, digest, base string) (strin
 // system prompt (a persona snapshot, a rules snapshot, or their composite),
 // bounded like every rules snapshot read. The file is opened inside its own
 // directory, so the read cannot leave that directory.
-func ReadSystemPromptPart(path string) ([]byte, error) {
+func ReadSystemPromptPart(path string) (_ []byte, err error) {
+	// path is a snapshot at <StateDir>/<kind>/<file>; every failure names it.
+	defer func() {
+		if err != nil {
+			err = &state.FileError{Dir: filepath.Dir(filepath.Dir(path)), Cause: err}
+		}
+	}()
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("no system prompt file at %s", path)
@@ -585,7 +592,13 @@ func ProjectLinksNotice(label string, err error) string {
 // persona read. The file is opened inside its own directory, the snapshot
 // directory RecordedSnapshotPath already proved it a regular file of, so
 // the read cannot leave that directory.
-func ReadPersonaSnapshot(path string) ([]byte, error) {
+func ReadPersonaSnapshot(path string) (_ []byte, err error) {
+	// path is a snapshot at <StateDir>/<kind>/<file>; every failure names it.
+	defer func() {
+		if err != nil {
+			err = &state.FileError{Dir: filepath.Dir(filepath.Dir(path)), Cause: err}
+		}
+	}()
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("no instructions snapshot at %s", path)
@@ -713,6 +726,8 @@ func ProjectGuidanceNotice(label string, err error) string {
 // ProjectGuidanceUnavailable distinguishes a missing recorded Project snapshot
 // from a missing link-rule snapshot at the shared composite-file seam.
 type ProjectGuidanceUnavailable struct{ error }
+
+func (e *ProjectGuidanceUnavailable) Unwrap() error { return e.error }
 
 func (e *ProjectGuidanceUnavailable) Error() string {
 	return ProjectGuidanceReasonUnavailable + ": " + e.error.Error()

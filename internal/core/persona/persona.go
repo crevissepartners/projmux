@@ -77,7 +77,11 @@ type Error struct {
 	// the public name; the deprecated persona spellings set DeprecatedNoun
 	// through SpelledAs so their output reads as it did.
 	Noun string
+	// Cause is the failure Detail quotes, when it is one of a state file.
+	Cause error
 }
+
+func (e *Error) Unwrap() error { return e.Cause }
 
 // DeprecatedNoun is the noun the deprecated `persona` spellings print.
 const DeprecatedNoun = "persona"
@@ -395,23 +399,28 @@ func (s Store) RecordedSnapshotPath(digest string) (string, error) {
 	}
 	root, err := os.OpenRoot(s.snapshotDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", &Error{Reason: ReasonUnavailable, Detail: "has no snapshot at " + path}
+		return "", s.snapshotUnavailable(errors.New("has no snapshot at " + path))
 	}
 	if err != nil {
-		return "", &Error{Reason: ReasonUnavailable, Detail: "snapshot is unreadable: " + err.Error()}
+		return "", s.snapshotUnavailable(fmt.Errorf("snapshot is unreadable: %w", err))
 	}
 	defer root.Close()
 	info, err := root.Lstat(filepath.Base(path))
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", &Error{Reason: ReasonUnavailable, Detail: "has no snapshot at " + path}
+		return "", s.snapshotUnavailable(errors.New("has no snapshot at " + path))
 	}
 	if err != nil {
-		return "", &Error{Reason: ReasonUnavailable, Detail: "snapshot is unreadable: " + err.Error()}
+		return "", s.snapshotUnavailable(fmt.Errorf("snapshot is unreadable: %w", err))
 	}
 	if !info.Mode().IsRegular() {
-		return "", &Error{Reason: ReasonUnavailable, Detail: "snapshot is not a regular file at " + path}
+		return "", s.snapshotUnavailable(errors.New("snapshot is not a regular file at " + path))
 	}
 	return path, nil
+}
+
+// snapshotUnavailable refuses with the text of err, which names the snapshot.
+func (s Store) snapshotUnavailable(err error) *Error {
+	return &Error{Reason: ReasonUnavailable, Detail: err.Error(), Cause: &state.FileError{Dir: filepath.Dir(s.snapshotDir), Cause: err}}
 }
 
 // WriteSnapshot stores content under its digest and returns the snapshot. It

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/config"
+	"github.com/crevissepartners/projmux/internal/core/agentguidance"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/persona"
 	"github.com/crevissepartners/projmux/internal/core/profile"
@@ -212,7 +213,7 @@ func TestDetachedReplyHidesOtherStateFilePaths(t *testing.T) {
 func TestDetachedReplyHidesSnapshotPaths(t *testing.T) {
 	state := t.TempDir()
 	paths := config.Paths{ConfigDir: t.TempDir(), StateDir: state}
-	for _, name := range []string{persona.DirName, profile.SettingsDirName, projectlinks.DirName} {
+	for _, name := range []string{persona.DirName, profile.SettingsDirName, projectlinks.DirName, agentguidance.DirName, agentguidance.ProjectDirName} {
 		if err := os.WriteFile(filepath.Join(state, name), nil, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -223,15 +224,37 @@ func TestDetachedReplyHidesSnapshotPaths(t *testing.T) {
 	_, _, rulesRead := projectlinks.NewSnapshotStore(filepath.Join(state, "absent")).ReadRecordedSnapshot(projectlinks.Digest([]byte("text")))
 	_, settings := profile.WriteSettingsSnapshot(state, profile.Permissions{Allow: []string{"Read"}})
 	resumed := localResumeError(&mutationruntime.ProfileResumeError{Name: "sample", Reason: profile.ReasonValueInvalid, Detail: settings.Error(), Cause: settings})
+	digest := agentguidance.Digest([]byte("text"))
+	guidance, project := agentguidance.NewDefaultStore(paths), agentguidance.NewDefaultProjectStore(paths)
+	_, guidanceWrite := guidance.WriteSnapshot([]byte("text"))
+	_, guidanceRead := guidance.RecordedSnapshotPath(digest)
+	_, projectWrite := project.WriteSnapshot([]byte("text"))
+	services := &mutationruntime.GuidanceService{Paths: func() (config.Paths, error) { return paths, nil }}
+	_, projectRead := services.ResumeProjectGuidanceFile(aiModeClaude, map[string]string{coremetadata.AnnotationAgentProjectGuidanceDigest: digest}, "")
+	_, part := mutationruntime.ReadSystemPromptPart(filepath.Join(state, projectlinks.DirName, "absent"))
+	_, personaPart := mutationruntime.ReadPersonaSnapshot(filepath.Join(state, "absent", "file"))
+	recorded := map[string]string{coremetadata.AnnotationAgentPersona: "guide", coremetadata.AnnotationAgentPersonaDigest: persona.Digest([]byte("text"))}
+	launches := &mutationruntime.ResumeLaunchService{Paths: services.Paths}
+	_, unreadable := launches.ResumePersonaSnapshot(aiModeClaude, recorded)
+	other := config.Paths{ConfigDir: paths.ConfigDir, StateDir: filepath.Join(state, "empty")}
+	_, missing := persona.NewDefaultStore(other).RecordedSnapshotPath(recorded[coremetadata.AnnotationAgentPersonaDigest])
 	for name, tc := range map[string]struct {
 		err  error
 		want string
 	}{
-		"instructions":    {instructions, "write instructions snapshot: mkdir " + persona.DirName + ": not a directory"},
-		"rules write":     {rulesWrite, "write project link rules snapshot: mkdir " + projectlinks.DirName + ": not a directory"},
-		"rules read":      {rulesRead, "no project link rules snapshot at " + projectlinks.DirName + "/"},
-		"settings":        {settings, "write profile settings snapshot: mkdir " + profile.SettingsDirName + ": not a directory"},
-		"resume settings": {resumed, `profile "sample" cannot be applied again (` + profile.ReasonValueInvalid + "): write profile settings snapshot: mkdir " + profile.SettingsDirName + ": not a directory"},
+		"guidance write":      {guidanceWrite, "write agent guidance snapshot: mkdir " + agentguidance.DirName + ": not a directory"},
+		"guidance read":       {guidanceRead, "read agent guidance snapshot: open " + agentguidance.DirName + ": not a directory"},
+		"project write":       {projectWrite, "write agent guidance snapshot: mkdir " + agentguidance.ProjectDirName + ": not a directory"},
+		"project read":        {projectRead, mutationruntime.ProjectGuidanceReasonUnavailable + ": read agent guidance snapshot: open " + agentguidance.ProjectDirName + ": not a directory"},
+		"prompt part":         {part, "open " + projectlinks.DirName + ": not a directory"},
+		"instructions part":   {personaPart, "no instructions snapshot at absent/file"},
+		"instructions read":   {unreadable, `instructions "guide" snapshot is unreadable: open ` + persona.DirName + ": not a directory"},
+		"instructions absent": {missing, "has no snapshot at " + persona.DirName + "/"},
+		"instructions":        {instructions, "write instructions snapshot: mkdir " + persona.DirName + ": not a directory"},
+		"rules write":         {rulesWrite, "write project link rules snapshot: mkdir " + projectlinks.DirName + ": not a directory"},
+		"rules read":          {rulesRead, "no project link rules snapshot at " + projectlinks.DirName + "/"},
+		"settings":            {settings, "write profile settings snapshot: mkdir " + profile.SettingsDirName + ": not a directory"},
+		"resume settings":     {resumed, `profile "sample" cannot be applied again (` + profile.ReasonValueInvalid + "): write profile settings snapshot: mkdir " + profile.SettingsDirName + ": not a directory"},
 	} {
 		if tc.err == nil || !strings.Contains(tc.err.Error(), state) {
 			t.Fatalf("%s: failure = %v", name, tc.err)
