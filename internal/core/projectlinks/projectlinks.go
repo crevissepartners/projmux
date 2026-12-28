@@ -653,13 +653,22 @@ func (s Store) Delete(uid string) error {
 
 // openProjectLinksFile opens name inside dir through an os.Root, so the open
 // cannot leave dir: not through "..", and not through a symlink that points
-// outside it. A missing dir reports fs.ErrNotExist like a missing file.
+// outside it. A missing dir reports fs.ErrNotExist like a missing file. It
+// checks the file type before it opens, because opening a FIFO for reading
+// waits for a writer.
 func openProjectLinksFile(dir, name string) (*os.File, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
+	info, err := root.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", filepath.Join(dir, name))
+	}
 	return root.Open(name)
 }
 
