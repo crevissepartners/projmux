@@ -23,6 +23,7 @@ import (
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
+	localstate "github.com/crevissepartners/projmux/internal/state"
 )
 
 const processDetachedStartupTimeout = 30 * time.Second
@@ -386,13 +387,20 @@ func (r detachedOwnerReason) because(cause error) error {
 
 // detachedReplyText is the text of a failure as a create or resume reply sends
 // it. The text of a failed Registry read names absolute paths, so its code
-// stands in its place; the rest, such as what remains to clean up, is kept.
+// stands in its place. A failure to lock or write a state file keeps its reason
+// and names the file below the state directory. The rest, such as what remains
+// to clean up, is kept.
 func detachedReplyText(failure error) string {
-	var reads []string
+	type replacement struct{ text, shown string }
+	var hidden []replacement
 	var find func(error)
 	find = func(err error) {
-		if read, ok := err.(*intmetadata.ReadError); ok {
-			reads = append(reads, read.Error())
+		switch marked := err.(type) {
+		case *intmetadata.ReadError:
+			hidden = append(hidden, replacement{marked.Error(), detachedOwnerRegistryUnreadable.Error()})
+			return
+		case *localstate.FileError:
+			hidden = append(hidden, replacement{marked.Error(), marked.WithoutDir()})
 			return
 		}
 		switch wrapped := err.(type) {
@@ -407,11 +415,11 @@ func detachedReplyText(failure error) string {
 		}
 	}
 	find(failure)
-	// One read failure can quote another, so the longest text goes first.
-	slices.SortFunc(reads, func(a, b string) int { return len(b) - len(a) })
+	// One failure can quote another, so the longest text goes first.
+	slices.SortStableFunc(hidden, func(a, b replacement) int { return len(b.text) - len(a.text) })
 	text := failure.Error()
-	for _, read := range reads {
-		text = strings.ReplaceAll(text, read, detachedOwnerRegistryUnreadable.Error())
+	for _, part := range hidden {
+		text = strings.ReplaceAll(text, part.text, part.shown)
 	}
 	return text
 }
@@ -491,9 +499,10 @@ func newProcessDetachedLog(registryPath string, binding processhost.Binding) (*p
 			return nil, errors.New("process-detached-log-binding-invalid")
 		}
 	}
-	dir := filepath.Join(filepath.Dir(filepath.Dir(registryPath)), "process-owners")
+	stateDir := filepath.Dir(filepath.Dir(registryPath))
+	dir := filepath.Join(stateDir, "process-owners")
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, err
+		return nil, localstate.MarkFileError(stateDir, err)
 	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 || !localipc.OwnedByCurrentUser(info) {
@@ -502,7 +511,7 @@ func newProcessDetachedLog(registryPath string, binding processhost.Binding) (*p
 	// #nosec G304 -- single-component binding names under the exact owned private state directory; exclusive nofollow creation cannot replace or follow an existing log.
 	file, err := os.OpenFile(filepath.Join(dir, binding.Agent+"-"+binding.Generation+".log"), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
-		return nil, err
+		return nil, localstate.MarkFileError(stateDir, err)
 	}
 	return &processDetachedLog{file: file}, nil
 }

@@ -47,7 +47,7 @@ var errProcessAttentionUnchanged = errors.New("process attention store unchanged
 func (s *processAttentionStore) read() (map[string]processAttentionRecord, error) {
 	stored, err := processattention.ReadFile(s.path)
 	if err != nil {
-		return nil, err
+		return nil, localstate.MarkFileError(filepath.Dir(s.path), err)
 	}
 	records := make(map[string]processAttentionRecord, len(stored))
 	for pane, r := range stored {
@@ -59,7 +59,8 @@ func (s *processAttentionStore) read() (map[string]processAttentionRecord, error
 // Writers lock a persistent inode; process death releases the kernel lock.
 // Never unlink the lock: another writer may already be waiting on that inode.
 // committed runs under the lock once the file says what change asked for.
-func (s *processAttentionStore) update(change func(map[string]processAttentionRecord) error, committed ...func()) error {
+func (s *processAttentionStore) update(change func(map[string]processAttentionRecord) error, committed ...func()) (err error) {
+	defer func() { err = localstate.MarkFileError(filepath.Dir(s.path), err) }()
 	if err := localstate.EnsurePrivateDir(filepath.Dir(s.path)); err != nil {
 		return err
 	}
