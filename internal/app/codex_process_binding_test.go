@@ -491,7 +491,7 @@ func TestCodexProcessBindingSingleWriterAndExactTokens(t *testing.T) {
 				if err := json.Unmarshal(line, &event); err != nil {
 					t.Fatal(err)
 				}
-				if event.Component == "cli" && event.Event == "command.outcome" && event.Result == "error" && event.Kind == "usage" && event.Message == "invalid command usage" && event.Command == "" && event.Subcommand == "" {
+				if event.Component == "cli" && event.Event == "command.outcome" && event.Result == "error" && event.Kind == "usage" && event.Message == "invalid command usage" && event.Command == "process-host-supervisor" && event.Subcommand == "" {
 					found = true
 				}
 			}
