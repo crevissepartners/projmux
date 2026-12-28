@@ -245,6 +245,7 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 		}
 		return runProcessDetachedRelaunchOwner(conn, encoder, decoder, req, identity, command, resume)
 	}
+	hideDetachedRegistryReads(command, resume)
 	if req.Resume != nil {
 		if resume == nil {
 			return errors.New("process-detached-resume-unavailable")
@@ -380,6 +381,53 @@ func (r detachedOwnerReason) because(cause error) error {
 		return cause
 	}
 	return fmt.Errorf("%w: %w", r, cause)
+}
+
+// detachedRegistryReadError is a failed read of the Registry in the owner of a
+// detached create or resume. A reply is built from its text, so the text is the
+// code alone; the cause names absolute paths and is kept for errors.Is and As.
+type detachedRegistryReadError struct{ cause error }
+
+func (e *detachedRegistryReadError) Error() string {
+	return detachedOwnerRegistryUnreadable.Error()
+}
+func (e *detachedRegistryReadError) Unwrap() []error {
+	return []error{detachedOwnerRegistryUnreadable, e.cause}
+}
+
+// hideDetachedRegistryReads makes every Registry read of this owner fail by code.
+func hideDetachedRegistryReads(command *createCommand, resume *agentCommand) {
+	hide := func(read func() (coremetadata.Registry, error)) func() (coremetadata.Registry, error) {
+		if read == nil {
+			return nil
+		}
+		return func() (coremetadata.Registry, error) {
+			reg, err := read()
+			if err != nil {
+				err = &detachedRegistryReadError{cause: err}
+			}
+			return reg, err
+		}
+	}
+	store := command.store
+	store.load, store.snapshot = hide(store.load), hide(store.snapshot)
+	if resume != nil {
+		resume.loadRegistry = hide(resume.loadRegistry)
+	}
+	if update := store.update; update != nil {
+		store.update = func(change func(*coremetadata.Registry) error) (coremetadata.Registry, error) {
+			read := false
+			reg, err := update(func(reg *coremetadata.Registry) error {
+				read = true
+				return change(reg)
+			})
+			// Waiting for the lock is not a failed read: it says who holds it.
+			if err != nil && !read && !errors.Is(err, intmetadata.ErrLockTimeout) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				err = &detachedRegistryReadError{cause: err}
+			}
+			return reg, err
+		}
+	}
 }
 
 // detachedOwnerReplies carries the replies of an owner that has named itself
