@@ -28,6 +28,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/codexappserver"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/codexbroker"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	inttmux "github.com/crevissepartners/projmux/internal/integrations/tmux"
 	"github.com/crevissepartners/projmux/internal/integrations/tmuxopts"
 )
@@ -675,6 +676,11 @@ func (o *codexNativeObserver) Run(ctx context.Context) error {
 		var control *codexControlServer
 		if wire, ok := client.(agentControlWire); ok && o.startControl != nil {
 			controlEpoch := newCodexControlEpoch(wire, o.identity, epochLabel, snapshot, o.sink.BindingCurrent)
+			if sink, ok := o.sink.(interface {
+				CheckBinding(context.Context, codexLifecycleIdentity) error
+			}); ok {
+				controlEpoch.checkBinding = sink.CheckBinding
+			}
 			control, err = o.startControl(controlEpoch)
 			if err != nil {
 				controlEpoch.Revoke()
@@ -1465,19 +1471,32 @@ type aiCodexLifecycleSink struct {
 }
 
 func (s aiCodexLifecycleSink) BindingCurrent(identity codexLifecycleIdentity) bool {
+	return s.CheckBinding(context.Background(), identity) == nil
+}
+
+// CheckBinding is BindingCurrent with its reason. It refuses with
+// processhost.ErrNotJudged when the Registry or the Pane could not be read, and
+// with processhost.ErrStale when either names another binding.
+func (s aiCodexLifecycleSink) CheckBinding(ctx context.Context, identity codexLifecycleIdentity) error {
 	c := s.command
-	if c == nil || c.loadRegistry == nil || !identity.valid() {
-		return false
+	if c == nil || c.loadRegistry == nil || s.runner == nil || !identity.valid() {
+		return processhost.ErrStale
 	}
 	registry, err := c.loadRegistry()
 	if err != nil {
-		return false
+		return fmt.Errorf("%w: %w", processhost.ErrNotJudged, err)
 	}
-	if s.runner == nil {
-		return false
+	if !exactCodexLifecycleBinding(registry, identity) {
+		return processhost.ErrStale
 	}
-	out, err := s.runner.Run(context.Background(), "tmux", "show-options", "-pqv", "-t", identity.RuntimeID, tmuxopts.PaneUID)
-	return err == nil && strings.TrimSpace(string(out)) == identity.PaneUID && exactCodexLifecycleBinding(registry, identity)
+	out, err := s.runner.Run(ctx, "tmux", "show-options", "-pqv", "-t", identity.RuntimeID, tmuxopts.PaneUID)
+	if err != nil {
+		return fmt.Errorf("%w: %w", processhost.ErrNotJudged, err)
+	}
+	if strings.TrimSpace(string(out)) != identity.PaneUID {
+		return processhost.ErrStale
+	}
+	return nil
 }
 
 func (s aiCodexLifecycleSink) GenerationLifecycle(identity codexLifecycleIdentity, endpoint coremetadata.CodexEndpointRef) (coremetadata.CodexGenerationLifecycleRef, bool) {

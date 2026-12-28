@@ -565,8 +565,10 @@ Termination evidence transport:
   and `delete agent` take an optional `--reason <text>`: one line of UTF-8, 1 to
   200 bytes after the surrounding space is trimmed, without control characters.
   A value that breaks the rule is a usage error before the command changes or
-  records anything (the one-time move of old hook scripts, which any command
-  makes before it reads its arguments, is separate), and `--dry-run` checks it
+  records anything (the one-time move of old hook scripts, which can run before
+  a command reads its arguments, is separate; help, `agent resume --dry-run`,
+  and read-only commands such as `get`, `describe`, and `doctor` never make it),
+  and `--dry-run` checks it
   and records nothing. It is recorded as
   written in `reason`; the key is absent when none was given, and an empty
   reason means only that. It is the caller's claim, not a fact projmux verified,
@@ -721,6 +723,28 @@ Agent provider session ref:
   - The explicit, user-run `agent sessions backfill` (see "Agent session
     history (Claude)" below), which reads Claude transcript contents read-only
     and only to attribute past sessions from delivered coordination frames.
+  - The owner of a resumed process Claude Agent, which once reads the whole
+    transcript of its own conversation for the cron jobs the CLI restores. It
+    keeps those jobs in memory for the
+    [idle report](../process-host-operations.md), nothing else.
+- The resume picker and `Client.ListResumeCandidates` read session files the
+  provider wrote, not only those an Agent's ref names, and are the other reader
+  of conversation contents:
+  - To list rows they read at most the first 100 lines of a Claude transcript or
+    Codex rollout, for its id, recorded directory, branch, and title. The scan
+    runs newest first: Claude files until the row limit is filled, and at most 80
+    rollouts, or up to 400 with a wider scan depth. The rollout scan starts beside
+    the Codex app-server catalog, whose rows win when it answers.
+  - For the focused row of the picker, a second read takes the last user and
+    assistant text, each cut at 4,000 bytes. A row that came from a local file is
+    read from the last 256 KiB of that file, and its user turns are counted over
+    at most 200,000 lines. A Codex catalog row is read through the app-server
+    instead: `thread/read` returns all turns of that one thread, only those two
+    texts are kept, and no turns are counted.
+  - Antigravity rows come from its own index files, not from a transcript; a
+    legacy history row shows the first message that index records.
+  - The rows, counts, and excerpts stay in the calling process. Neither read
+    writes them to the Registry, the session history, or a cache file.
 - The field is additive inside `schemaVersion: 1`. It is an optional pointer
   with `omitempty`, so a registry written before it existed decodes with a nil
   ref, validates, and re-encodes byte-identically. Bumping the envelope would
@@ -860,12 +884,10 @@ Agent session history (Claude and Codex):
     longer in the Registry `(deleted)`, and prints one stderr line for each
     non-zero `corruptLines`, `unattributed`, and `ambiguous` count.
 - `projmux agent sessions backfill [--dry-run] [-o json]` recovers a subset of
-  the conversations from before this history existed. It is the one explicit,
-  user-run reader of transcript contents. Apart from the bounded tail readers
-  that [hooks.md](../hooks.md#claude-code-hook-ingest) lists (`Stop` hook ingest,
-  the held coordination message release, and the pane supervisor), the
-  Registry, hook ingest, Agent resume, and `agent sessions list` never read a
-  transcript, and none of those tail readers adds a row to this history.
+  the conversations from before this history existed. It is the only reader of
+  transcript contents that adds a row to this history. The other readers are
+  listed with `status.sessionRef` above, and `agent sessions list` never reads a
+  transcript.
   - Input: the top-level Claude transcripts
     `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/<project>/<session>.jsonl`
     (a blank `CLAUDE_CONFIG_DIR` is unset). Only regular files exactly one

@@ -8,10 +8,14 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/codexappserver"
 )
 
+// LifecycleReadInterval is how long after one lifecycle read of a thread the
+// broker refuses the next one with RefusalLifecycleRetry.
+const LifecycleReadInterval = time.Second
+
 const (
 	ownedLifecycleLimit   = 750 * time.Millisecond
 	ownedLifecycleCleanup = 250 * time.Millisecond
-	ownedLifecycleRetry   = time.Second
+	ownedLifecycleRetry   = LifecycleReadInterval
 	ownedLifecycleMax     = 2
 	// Retry entries are short-lived, but a stream of distinct refused thread
 	// ids must not make the one-second fence itself an unbounded allocation.
