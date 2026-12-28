@@ -1963,7 +1963,8 @@ Running turns do not reload guidance. Claude's instruction delivery is unchanged
 If any managed component cannot be read or composed, the whole last confirmed
 managed snapshot is used and `settingsApplication` marks the instruction components
 `not-applied` with reason `managed-base-not-refreshed`. A first application with no
-confirmed managed snapshot refuses explicitly; it never falls back to Codex defaults.
+confirmed managed snapshot, such as every fresh create, refuses with
+`codex-managed-base-unavailable`; it never falls back to Codex defaults.
 Preparing or writing a snapshot does not confirm provider delivery. The annotations
 `projmux.io/codex-managed-base-digest`, `projmux.io/codex-managed-base-mode` and
 `projmux.io/codex-managed-base-status` record the confirmed managed recipe, creation

@@ -116,11 +116,11 @@ for a shorter critical path; runner time and wall time must be measured separate
   separately; test selection remains discovered from the current sources.
   Build has a 180-second bound and precompilation has a 240-second bound.
   The dynamically discovered, sorted test inventory is dealt one test at a time
-  into three disjoint batches, run sequentially with `-count=1 -cpu=1` and
+  into six disjoint batches, run sequentially with `-count=1 -cpu=1` and
   `GOMAXPROCS=1`. Each batch retains its own Go 420-second timeout and Python
   480-second subprocess bound to preserve Go timeout diagnostics. Both CLI
-  builds and precompilation run once. The job watchdog is 40 minutes: the
-  command bounds total 2040 seconds, leaving 360 seconds for setup and cleanup.
+  builds and precompilation run once. The job watchdog is 64 minutes: the
+  command bounds total 3480 seconds, leaving 360 seconds for setup and cleanup.
   Each top-level test must produce exactly one RUN and PASS across the batches;
   duplicate, unexpected or missing evidence, any Skip (including a subtest),
   nonzero exit or failure rejects the target. A failed or timed-out batch
