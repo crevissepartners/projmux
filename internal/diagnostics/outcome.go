@@ -20,6 +20,9 @@ func RecordOutcome(store *Store, args []string, runID, version, muxBackend strin
 	if JournalForbidden(args) {
 		return nil
 	}
+	if ended, ok := commandErr.(childEnded); ok {
+		commandErr = ended.OwnFailure()
+	}
 	class := store.Classify(args)
 	if commandErr == nil && !class.StateChanging {
 		return nil
@@ -62,6 +65,17 @@ func RecordOutcome(store *Store, args []string, runID, version, muxBackend strin
 		}
 	}
 	return store.Append(event)
+}
+
+// childEnded is the error of a command that ran a child process to its end and
+// only passes the child's status on as its own exit status. How the child ended
+// is that child's result, kept in its termination receipt, and no failure of the
+// command. OwnFailure is what the command itself failed at beside that, such as
+// writing the receipt, or nil. Only the bare error counts: the same status inside another error is
+// part of a real failure.
+type childEnded interface {
+	error
+	OwnFailure() error
 }
 
 // OutcomeReason is a content-free token declared by a command error.

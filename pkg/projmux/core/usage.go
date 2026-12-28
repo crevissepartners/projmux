@@ -95,8 +95,8 @@ type UsageDueRefresh struct {
 
 // UsageRefreshFailure is one closed failure of a refresh: the provider (a
 // usage model, or "projmux" for its own state) and a reason token as the
-// operations journal spells it, or "refresh-failed" for a failure the journal
-// does not classify. It never carries error text.
+// operations journal spells it; "refresh-failed" is any failure outside the
+// providers that has no token of its own. It never carries error text.
 type UsageRefreshFailure struct {
 	Provider string
 	Reason   string

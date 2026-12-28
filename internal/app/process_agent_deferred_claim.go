@@ -77,6 +77,23 @@ func deferredClaimIdentityEqual(a, b deferredClaimRecord) bool {
 	return mutationruntime.DeferredClaimIdentityEqual(a, b)
 }
 
+// deferredStopError is a held claim's gate refusing because a stop was asked of
+// that very claim, as a delete asks it without a signal. It reads and matches as
+// the refusal it is.
+type deferredStopError struct{ cause error }
+
+func (e *deferredStopError) Error() string { return e.cause.Error() }
+func (e *deferredStopError) Unwrap() error { return e.cause }
+
+// deferredStopEnded reports that a waiting claim ended without a provider only
+// because a stop was asked of it: the gate refused for the stop, or the wake was
+// cancelled before the provider was born. A stop met inside another failure is
+// that failure.
+func deferredStopEnded(err error) bool {
+	_, stopped := err.(*deferredStopError)
+	return stopped || err == context.Canceled
+}
+
 // checkDeferredClaim shares the claim gate with readers outside this package.
 // Only the in-memory ownership of a held claim is checked here.
 func (c *agentCommand) checkDeferredClaim(uid string, claim *deferredProcessClaim) error {
@@ -87,7 +104,15 @@ func (c *agentCommand) checkDeferredClaim(uid string, claim *deferredProcessClai
 		}
 		held = &claim.record
 	}
-	return mutationruntime.CheckDeferredClaim(c.messagePaths.registryPath, uid, held)
+	err := mutationruntime.CheckDeferredClaim(c.messagePaths.registryPath, uid, held)
+	if err == nil || held == nil {
+		return err
+	}
+	// The caller may hold the claim guard, so the file is read without it.
+	if record, readErr := readDeferredClaim(claim.path); readErr == nil && record.StopRequested && deferredClaimIdentityEqual(record, *held) {
+		return &deferredStopError{cause: err}
+	}
+	return err
 }
 
 func (c *agentCommand) claimDeferredProcessAgent(ctx context.Context, options processAgentResumeOptions, replacement ...bool) (*deferredProcessClaim, error) {

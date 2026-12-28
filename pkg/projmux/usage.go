@@ -152,15 +152,9 @@ func (c *Client) RefreshUsageIfDue(ctx context.Context) (core.UsageDueRefresh, e
 // usageRefreshFailures names a refresh error with the operations journal's
 // tokens. The error text is dropped: it can name credential paths.
 func usageRefreshFailures(refreshErr error, snapshots []usage.Snapshot) []core.UsageRefreshFailure {
-	if refreshErr == nil {
-		return nil
-	}
 	var failures []core.UsageRefreshFailure
 	for _, outcome := range savedusage.CollectErrorOutcomes(refreshErr, snapshots) {
 		failures = append(failures, core.UsageRefreshFailure{Provider: string(outcome.Provider), Reason: string(outcome.Failure)})
-	}
-	if len(failures) == 0 {
-		failures = []core.UsageRefreshFailure{{Provider: string(diagnostics.ProviderProjmux), Reason: "refresh-failed"}}
 	}
 	return failures
 }

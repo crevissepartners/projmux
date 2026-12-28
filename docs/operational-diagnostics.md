@@ -32,6 +32,14 @@ lossy phrases (`command failed`, `invalid command usage`, or a classified
 non-success status), with an optional registered content-free reason token on
 runtime failures (see Closed command outcome reasons below). Error `kind` is stored separately from that phrase.
 
+How a supervised child ended is not an outcome of the command that ran it. A
+Pane supervisor and the owner of a process Agent pass the child's status or
+signal on as their own exit status and keep it in the termination receipt, and
+write no `command.outcome` for it. A child that could not be started, a receipt
+or Registry write that failed, and any other failure of the command itself are
+errors; a lost receipt leaves the exit status the child's own. The detached owner of a sleeping or waiting Agent likewise ends without
+an error when that Agent is stopped or deleted.
+
 The journal must never contain raw argv, stdin, prompts, notification bodies,
 pane captures/output/title/topic/content, transcripts, raw hook payloads,
 configuration secrets, or arbitrary environment values. Phase 0 also does not
@@ -575,12 +583,15 @@ materializer classifies that shape as convergent and plans an explicit
 `allocate default shell` stage before Window/Agent activation. A repeated
 successful materialization is write-free. The audit remains useful for damaged
 or stale refs, but an intentional offline Agent-only Window is not a finding.
+Neither is a Project that stores no Window, such as one that runs only process
+Agents: it counts as audited, and there is nothing to materialize. Opening it is
+still refused. A missing Project root is an error with or without Windows.
 
 The verdict is the consumer predicate itself, not a maintained list of suspect
 shapes. Every Registry Project is planned through the shipped topology planner
-with no observed sessions, and the refusals that offline plan records *are* the
-difference. Nothing in the audit re-decides which stored topology can be
-materialized, so the section cannot drift away from the route it describes.
+with no observed sessions, and the refusals that offline plan records, apart
+from the missing Windows of a windowless Project, *are* the difference. Nothing
+in the audit re-decides which stored topology can be materialized, so the section cannot drift away from the route it describes.
 The audit answers the planner's Agent launcher itself (a read-only Settings
 gate, no prompt files, no tmux), so it judges the same cheap Agent checks
 activation does -- a recorded conversation, an enabled provider, an existing

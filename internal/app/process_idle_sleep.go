@@ -321,6 +321,10 @@ func (a *processAsleep) sleep(ctx context.Context) (*processOwnedWait, error) {
 		}
 		next, againErr := a.sleepAgain(ctx, claim, result)
 		if next == nil {
+			// The owner did what a stop or a delete asked of its claim.
+			if result.Handle == nil && deferredStopEnded(err) {
+				return nil, againErr
+			}
 			return nil, errors.Join(err, againErr)
 		}
 		if a.stderr != nil {

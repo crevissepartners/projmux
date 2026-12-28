@@ -18,12 +18,11 @@ import (
 //
 // `Registry.Validate` is the one gate every write passes and
 // `planRegistryTopology` is what turns a stored Project back into a running one.
-// The two do not share a precondition: final-v2 validation permits a
-// same-Window managed Agent anchor without a default shell, while the current
-// planner cannot build a Window from that compatibility result. That difference
-// set is reachable through ordinary use, and until now nothing reported it: a Registry whose
-// stored topology can no longer be materialized passed both validation and
-// diagnostics as healthy.
+// A Registry can pass the first and still not be fully rebuilt by the second: a
+// Project root that is gone, or a Window whose only Pane belongs to an Agent
+// that cannot be resumed (no recorded conversation, a disabled provider, a
+// missing directory). A Window anchored by an Agent that can be resumed is not
+// such a case: the planner allocates its default shell and resumes the Agent.
 //
 // This section reports that difference. The verdict is deliberately not a
 // hand-written list of suspect shapes -- it is the consumer predicate itself.
@@ -31,7 +30,10 @@ import (
 // sessions, and the refusals that plan records *are* the difference. A second
 // copy of "which stored topology can be materialized" living here is exactly the
 // drift the section exists to detect, so there is none: the audit owns the
-// grouping and the counting, and nothing else.
+// grouping and the counting, and nothing else. The one refusal it does not count
+// is the planner's own statement that a Project stores no Window. Opening such a
+// Project is refused, but nothing stored about it fails to come back: it is how
+// a Project that runs only process Agents looks.
 //
 // The audit is read-only in the strongest available sense. The Registry read is
 // the zero-write snapshot read, so a machine that has never created a Project
@@ -200,6 +202,9 @@ func (c *doctorCommand) evaluateRegistryInvariants() []doctorFinding {
 			return []doctorFinding{doctorRegistryUnavailableFinding()}
 		}
 		audited++
+		if plan.windowless {
+			continue
+		}
 		fatal, skipped := plan.refusalScope()
 		for _, group := range []struct {
 			scope string

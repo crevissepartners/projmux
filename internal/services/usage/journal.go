@@ -2,6 +2,7 @@ package usage
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,8 +29,9 @@ type CollectOutcome struct {
 }
 
 // CollectErrorOutcomes names what failed in a Manager collect result: the
-// state lock, the history write and each adapter, in that order. An error that
-// is none of these, and a nil error, name nothing.
+// state lock, the history write, any other failure that is no adapter's, such
+// as a snapshot save, and each adapter, in that order. Only a nil error names
+// nothing.
 func CollectErrorOutcomes(collectErr error, snapshots []usage.Snapshot) []CollectOutcome {
 	var outcomes []CollectOutcome
 	if errors.Is(collectErr, usage.ErrStateLockTimeout) {
@@ -37,6 +39,9 @@ func CollectErrorOutcomes(collectErr error, snapshots []usage.Snapshot) []Collec
 	}
 	if errors.Is(collectErr, usage.ErrHistoryWrite) {
 		outcomes = append(outcomes, CollectOutcome{Provider: diagnostics.ProviderProjmux, Failure: diagnostics.UsageFailureHistoryWrite})
+	}
+	if hasOtherFailure(collectErr) {
+		outcomes = append(outcomes, CollectOutcome{Provider: diagnostics.ProviderProjmux, Failure: diagnostics.UsageFailureRefresh})
 	}
 	for _, adapterErr := range usage.AdapterErrors(collectErr) {
 		provider := DiagnosticsProvider(adapterErr.Model)
@@ -61,10 +66,32 @@ func CollectErrorOutcomes(collectErr error, snapshots []usage.Snapshot) []Collec
 	return outcomes
 }
 
+// hasOtherFailure reports whether a collect result carries a failure that is
+// neither an adapter's, nor the state lock timeout, nor the history write. The
+// result joins them all, so each part is judged on its own.
+func hasOtherFailure(err error) bool {
+	switch typed := err.(type) {
+	case nil:
+		return false
+	case *usage.AdapterError:
+		return false
+	case interface{ Unwrap() []error }:
+		parts := typed.Unwrap()
+		// A history write failure wraps its sentinel and its cause side by side.
+		if slices.Contains(parts, usage.ErrHistoryWrite) {
+			return false
+		}
+		return slices.ContainsFunc(parts, hasOtherFailure)
+	}
+	return !errors.Is(err, usage.ErrStateLockTimeout)
+}
+
 // RecordCollectDiagnostics attributes a Manager collect result to the
 // adapters that failed and appends one row per (provider, failure) tuple.
-// A result that timed out on the usage state lock also appends one projmux
-// row, whether or not adapter failures came joined with it.
+// A result that timed out on the usage state lock or could not write the
+// history also appends one projmux row, whether or not adapter failures came
+// joined with it, and so does a failure that is none of these, such as a
+// snapshot save, as refresh-failed.
 // A nil error records nothing: a successful collection produces zero rows,
 // unless a snapshot says it fell back to a secondary source.
 //

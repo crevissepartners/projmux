@@ -137,6 +137,59 @@ func auditHealthyFixture(t *testing.T) coremetadata.Registry {
 	return registry
 }
 
+// auditWindowlessProject registers a Project and deletes its only Window, which
+// is how a Project that runs only process Agents is stored.
+func auditWindowlessProject(t *testing.T, registry *coremetadata.Registry, mutator coremetadata.Mutator, root, session string) {
+	t.Helper()
+	project := auditRegisterProject(t, registry, mutator, root, session)
+	for _, window := range registry.WindowsOf(project.Metadata.UID) {
+		if err := mutator.DeleteWindow(registry, window.Metadata.UID); err != nil {
+			t.Fatalf("delete window: %v", err)
+		}
+	}
+	if windows := registry.WindowsOf(project.Metadata.UID); len(windows) != 0 {
+		t.Fatalf("Project still has Windows: %+v", windows)
+	}
+}
+
+// TestDoctorRegistryInvariantAuditDoesNotReportAWindowlessProject covers the
+// field shape of a healthy machine: Projects that store no Window have nothing
+// to materialize, so nothing about them is broken. A Project whose root is gone
+// stays an error, with or without Windows.
+func TestDoctorRegistryInvariantAuditDoesNotReportAWindowlessProject(t *testing.T) {
+	roots := []string{t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()}
+	gone := t.TempDir()
+	mutator := auditMutator(append(slices.Clone(roots), gone)...)
+	registry := coremetadata.NewRegistry()
+	auditRegisterProject(t, &registry, mutator, roots[0], "audit-with-window")
+	for i, root := range roots[1:] {
+		auditWindowlessProject(t, &registry, mutator, root, fmt.Sprintf("audit-windowless-%d", i))
+	}
+	if err := registry.Validate(); err != nil {
+		t.Fatalf("windowless fixture the product wrote is invalid: %v", err)
+	}
+	findings := auditDoctor(t, registry).evaluateRegistryInvariants()
+	if _, ok := auditFinding(findings, doctorRegistryCodeClean); !ok || len(findings) != 2 {
+		t.Fatalf("windowless Projects did not audit clean: %+v", findings)
+	}
+	if audited, _ := auditFinding(findings, doctorRegistryCodeAudited); audited.Count != len(roots) {
+		t.Fatalf("audited = %+v, want every Project", audited)
+	}
+
+	auditWindowlessProject(t, &registry, mutator, gone, "audit-windowless-gone")
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	findings = auditDoctor(t, registry).evaluateRegistryInvariants()
+	fatal, ok := auditFinding(findings, doctorRegistryRefusalCode("fatal", "project"))
+	if !ok || fatal.Count != 1 || fatal.Severity != doctorSeverityError || !strings.Contains(strings.Join(fatal.Details, "\n"), gone) {
+		t.Fatalf("windowless Project without its root = %+v, want one error", findings)
+	}
+	if _, clean := auditFinding(findings, doctorRegistryCodeClean); clean {
+		t.Fatalf("a missing root must not audit clean: %+v", findings)
+	}
+}
+
 func auditDoctor(t *testing.T, registry coremetadata.Registry) *doctorCommand {
 	t.Helper()
 	cmd := newStubDoctorCommand("linux", map[string]bool{"tmux": true, "git": true, "stty": true})
@@ -370,7 +423,26 @@ func TestDoctorRegistryInvariantAuditGoldens(t *testing.T) {
 // disagree with the planner to pass this test -- and it would fail the moment
 // the planner changes a verdict.
 func TestDoctorRegistryInvariantAuditReusesTheMaterializePredicate(t *testing.T) {
-	registry, _ := auditFixture(t)
+	divergent, _ := auditFixture(t)
+	restorable, _ := auditAgentOnlyWindowFixture(t, true)
+	unresumable, _ := auditAgentOnlyWindowFixture(t, false)
+	for _, tc := range []struct {
+		name     string
+		registry coremetadata.Registry
+		expected map[string]int
+	}{
+		{"missing root", divergent, map[string]int{doctorRegistryRefusalCode("fatal", "project"): 1}},
+		// These two differ only in the Agent's conversation, so a side that
+		// judges every Agent alike disagrees with the planner on one of them.
+		{"restorable Agent", restorable, map[string]int{}},
+		{"unresumable Agent", unresumable, map[string]int{doctorRegistryRefusalCode("skipped", "window"): 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testAuditReusesTheMaterializePredicate(t, tc.registry, tc.expected) })
+	}
+}
+
+func testAuditReusesTheMaterializePredicate(t *testing.T, registry coremetadata.Registry, expected map[string]int) {
+	t.Helper()
 	cmd := auditDoctor(t, registry)
 	target, err := tmuxSocketNameTarget(defaultAppSocket)
 	if err != nil {
@@ -401,8 +473,8 @@ func TestDoctorRegistryInvariantAuditReusesTheMaterializePredicate(t *testing.T)
 			got[finding.Code] = finding.Count
 		}
 	}
-	if len(want) == 0 {
-		t.Fatal("fixture produced no refusals, so the comparison proves nothing")
+	if !mapsEqualInt(want, expected) {
+		t.Fatalf("planner refusals = %v, want %v for this fixture", want, expected)
 	}
 	if !mapsEqualInt(want, got) {
 		t.Fatalf("audit counts = %v, planner refusals = %v", got, want)

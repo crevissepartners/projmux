@@ -528,6 +528,7 @@ func TestProcessDeleteClaimSDKCLIProjectionAndNoFakeWait(t *testing.T) {
 				if !mutationruntime.ProcessIdentityAbsent(claim.Process, localipc.Process) {
 					t.Fatal("delete returned before claimant kernel retirement")
 				}
+				requireNoOwnerErrorOutcome(t, f.store.Path())
 				if latest, err := mutationruntime.ReadDeferredClaim(path); err != nil || latest.Nonce != "" {
 					t.Fatalf("claim retained %+v %v", latest, err)
 				}

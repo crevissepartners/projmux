@@ -38,8 +38,11 @@ type registryTopologyPlan struct {
 	project     coremetadata.Project
 	sessionName string
 	sessionLive bool
-	windows     []registryTopologyWindowPlan
-	items       []resourceReconcileItem
+	// windowless is set when the only refusal is that the Project stores no
+	// Window: there is nothing to bring back, and nothing stored is damaged.
+	windowless bool
+	windows    []registryTopologyWindowPlan
+	items      []resourceReconcileItem
 	// notices are the operator-facing disclosures this plan owes: which stored
 	// Agents will not rejoin their recorded conversation, and why. They are
 	// deliberately not plan items -- an Agent that comes back on a new
@@ -131,6 +134,7 @@ func planRegistryTopology(
 	}
 
 	if len(windows) == 0 {
+		plan.windowless = !plan.hasRefusal()
 		plan.refuse(resourcegraph.DivergenceUnrealized, coremetadata.KindProject, project.Metadata.Name, "selected Project has no Registry Window topology")
 		return plan, nil
 	}

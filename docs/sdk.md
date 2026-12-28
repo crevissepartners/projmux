@@ -815,9 +815,9 @@ that refreshes on its own timer. It differs from `RefreshUsage`:
   usage provider enabled nothing happens.
 - `Failures` is empty exactly when the refresh had no error. Each entry has a
   `Provider` (a usage provider, or `projmux` for its own state) and a `Reason`
-  token as the operations journal spells it, or `refresh-failed` for a failure
-  the journal does not classify, such as a failed save. No error text, path or
-  account value is returned.
+  token as the operations journal spells it; `refresh-failed` is any failure
+  outside the providers that has no token of its own, such as a failed save. No
+  error text, path or account value is returned.
 - It writes the same operations journal rows as the status line, to
   `StateDir/logs/operations.jsonl`; `Options.UsageStateDir` does not move them.
   One Client journals each provider, source and failure once, so keep one
