@@ -735,9 +735,12 @@ Agent provider session ref:
     runs newest first: Claude files until the row limit is filled, and at most 80
     rollouts, or up to 400 with a wider scan depth. The rollout scan starts beside
     the Codex app-server catalog, whose rows win when it answers.
-  - For the focused row of the picker, a second read counts user turns over at
-    most 200,000 lines and takes the last user and assistant text from the last
-    256 KiB, each cut at 4,000 bytes.
+  - For the focused row of the picker, a second read takes the last user and
+    assistant text, each cut at 4,000 bytes. A row that came from a local file is
+    read from the last 256 KiB of that file, and its user turns are counted over
+    at most 200,000 lines. A Codex catalog row is read through the app-server
+    instead: `thread/read` returns all turns of that one thread, only those two
+    texts are kept, and no turns are counted.
   - Antigravity rows come from its own index files, not from a transcript; a
     legacy history row shows the first message that index records.
   - The rows, counts, and excerpts stay in the calling process. Neither read

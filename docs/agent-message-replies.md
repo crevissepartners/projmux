@@ -86,14 +86,14 @@ to it is refused with `explicit-reply-operator-origin` and stores nothing.
 Within the same provider session, a reply also commits after the Claude lease
 helper was replaced, for example by compact. The new helper did not push the
 original, so it reads the original from the durable store and judges it by the
-same checks. It reads the store only while its own route is the Agent's current
-authority: for a tmux Agent the one the Registry records, for a process Agent
+same checks. It looks up that original only while its own route is the Agent's
+current authority: for a tmux Agent the one the Registry records, for a process Agent
 the owning host's live registration matched against the Registry. A replaced or
 unregistered helper, a helper that cannot read the Registry, or a process helper
-whose host does not answer does not read the original, writes nothing, and is
-refused with `broker-reply-helper-not-current`. As in most refusals that come
-from the helper, it still looks in the store for an earlier reply to that
-original, to name it in `previousRef`.
+whose host does not answer does not look up or judge the original, stores no
+reply, and is refused with `broker-reply-helper-not-current`. The refusal itself
+still reads the store, as most refusals that come from the helper do: it looks
+for an earlier reply to that original, to name it in `previousRef`.
 `broker-reply-original-not-found` means the original is in neither the helper
 nor the store.
 

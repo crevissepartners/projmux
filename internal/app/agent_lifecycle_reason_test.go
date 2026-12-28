@@ -377,10 +377,11 @@ func TestIdleSleepOfAnOwnedGenerationRecordsItsStop(t *testing.T) {
 			wait, _ := ownedWaitForGenerationTest(t, owner)
 			ctx, end := context.WithTimeout(f.sleeper.withContext(processOwnerLifetime{}.withContext(context.Background())), 30*time.Second)
 			defer end()
-			go func() {
-				<-f.waiting
-				f.round <- f.now
-			}()
+			// The first round is due at once. A watch that did not stop there
+			// waits for the end of ctx.
+			first := make(chan time.Time, 1)
+			first <- f.now
+			f.sleeper.after = func(time.Duration) <-chan time.Time { return first }
 			asleep, err := wait.runGeneration(ctx, end, nil, io.Discard)
 			if owner.waitRecorded != recorded || (asleep != nil) != recorded || (err == nil) != recorded {
 				t.Fatalf("waitRecorded = %t asleep = %t err = %v", owner.waitRecorded, asleep != nil, err)
