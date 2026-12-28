@@ -1,7 +1,6 @@
 package metadata
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
-	localstate "github.com/crevissepartners/projmux/internal/state"
 )
 
 // Both layers of the lock are seen while they are waited for, and not after.
@@ -55,8 +53,7 @@ func TestGiveUpLockWaitNamesWhatIsWaitedFor(t *testing.T) {
 				t.Error("a short wait counted as a long one")
 			}
 			err := wait.Err()
-			var marked *localstate.FileError
-			if !errors.As(err, &marked) || !strings.Contains(err.Error(), store.lockPath) || !strings.Contains(marked.WithoutDir(), "lock on metadata/registry.json.lock after ") || !strings.Contains(err.Error(), cause+"; holder: ") {
+			if !strings.Contains(err.Error(), "lock on "+store.lockPath+" after ") || !strings.Contains(err.Error(), cause+"; holder: ") {
 				t.Errorf("wait = %v", err)
 			}
 			release()

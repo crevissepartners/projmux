@@ -67,23 +67,14 @@ func LockDeferredClaimContext(ctx context.Context, path string) (func(), error) 
 		return func() {}, nil
 	}
 	if err := localstate.EnsurePrivateDir(filepath.Dir(path)); err != nil {
-		return nil, deferredClaimFailure(path, err)
+		return nil, err
 	}
 	lock, err := localstate.AcquireFileLockContext(ctx, path+".lock", 2*time.Second, nil)
 	if err != nil {
-		if err == ctx.Err() {
-			return nil, err
-		}
-		return nil, deferredClaimFailure(path, err)
+		return nil, err
 	}
 	// Closing releases flock. Never unlink its persistent inode.
 	return func() { _ = lock.Close() }, nil
-}
-
-// deferredClaimFailure marks a failure to lock or read the claim at path with
-// the state directory that its text can name.
-func deferredClaimFailure(path string, err error) error {
-	return &localstate.FileError{Dir: filepath.Dir(filepath.Dir(path)), Cause: err}
 }
 
 func ReadDeferredClaim(path string) (DeferredClaimRecord, error) {
@@ -96,12 +87,12 @@ func ReadDeferredClaim(path string) (DeferredClaimRecord, error) {
 		return record, nil
 	}
 	if err != nil {
-		return record, deferredClaimFailure(path, err)
+		return record, err
 	}
 	data, err := io.ReadAll(io.LimitReader(file, 8193))
 	err = errors.Join(err, file.Close())
 	if err != nil {
-		return record, deferredClaimFailure(path, err)
+		return record, err
 	}
 	if len(data) > 8192 || json.Unmarshal(data, &record) != nil || record.Version != 1 || record.Nonce == "" || record.Agent == "" || !record.Process.Valid() {
 		return record, fmt.Errorf("%s: %w: damaged deferred claim", "process-resume-refused", processhost.ErrResumeRefused)
@@ -109,8 +100,7 @@ func ReadDeferredClaim(path string) (DeferredClaimRecord, error) {
 	return record, nil
 }
 
-func WriteDeferredClaim(path string, record DeferredClaimRecord) (err error) {
-	defer func() { err = localstate.MarkFileError(filepath.Dir(filepath.Dir(path)), err) }()
+func WriteDeferredClaim(path string, record DeferredClaimRecord) error {
 	data, err := json.Marshal(record)
 	if err != nil {
 		return err

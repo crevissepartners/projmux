@@ -263,9 +263,6 @@ func TestDetachedCreateNamesWhatItsOwnerLeftCLI(t *testing.T) {
 					t.Errorf("output does not contain %q", want)
 				}
 			}
-			if strings.Contains(out, filepath.Join(f.root, "state")) {
-				t.Error("output names the state directory")
-			}
 			if took > 8*time.Second {
 				t.Errorf("the answer took %s", took)
 			}
@@ -309,8 +306,8 @@ func TestDetachedCreateCancelledInItsHookNamesWhatRemainsCLI(t *testing.T) {
 					t.Errorf("err = %v, output does not contain %q", err, want)
 				}
 			}
-			if strings.Contains(out, filepath.Join(f.root, "state")) || took > 8*time.Second {
-				t.Errorf("output names the state directory, or came after %s", took)
+			if took > 8*time.Second {
+				t.Errorf("output came after %s", took)
 			}
 		})
 	}
@@ -332,21 +329,6 @@ func TestDetachedCreateRefusalNamesItsProtectedAgentCLI(t *testing.T) {
 		if !bytes.Contains(out, []byte(want)) {
 			t.Errorf("output does not contain %q\n%s", want, out)
 		}
-	}
-}
-
-// A Registry that cannot be read before the create is refused without its path.
-func TestDetachedCreateHidesThePathOfAnUnreadableRegistryCLI(t *testing.T) {
-	f := newDetachedLeftover(t, aiModeClaude)
-	if err := os.WriteFile(f.store.Path(), []byte("{"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	started := time.Now()
-	out, err := exec.CommandContext(ctx, f.binary, f.args...).CombinedOutput()
-	if err == nil || !bytes.Contains(out, []byte(detachedOwnerRegistryUnreadable)) || bytes.Contains(out, []byte(filepath.Join(f.root, "state"))) || time.Since(started) > 8*time.Second {
-		t.Errorf("after %s: %v\n%s", time.Since(started), err, out)
 	}
 }
 

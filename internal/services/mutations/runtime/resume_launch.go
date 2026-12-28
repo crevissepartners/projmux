@@ -216,13 +216,13 @@ func (c *ResumeLaunchService) ResumePersonaSnapshot(mode string, Annotations map
 	}
 	paths, err := c.Paths()
 	if err != nil {
-		return "", &persona.Error{Reason: persona.ReasonUnavailable, Name: Name, Detail: "snapshot cannot be located: " + err.Error(), Cause: err}
+		return "", &persona.Error{Reason: persona.ReasonUnavailable, Name: Name, Detail: "snapshot cannot be located: " + err.Error()}
 	}
 	path, err := persona.NewDefaultStore(paths).RecordedSnapshotPath(Annotations[coremetadata.AnnotationAgentPersonaDigest])
 	if err != nil {
 		var unavailable *persona.Error
 		if !errors.As(err, &unavailable) {
-			unavailable = &persona.Error{Reason: persona.ReasonUnavailable, Detail: err.Error(), Cause: err}
+			unavailable = &persona.Error{Reason: persona.ReasonUnavailable, Detail: err.Error()}
 		}
 		unavailable.Name = Name
 		return "", unavailable

@@ -59,8 +59,7 @@ func DeferredStatePath(registryPath, kind, uid string) string {
 
 // Sidecars are bounded, private, regular files owned by this OS user. The
 // persistent claim lock is the only writer lock for an Agent's sidecars.
-func ReadDeferredState(path string, value any) (found bool, err error) {
-	defer func() { err = localstate.MarkFileError(filepath.Dir(filepath.Dir(path)), err) }()
+func ReadDeferredState(path string, value any) (bool, error) {
 	if path == "" {
 		return false, nil
 	}
@@ -114,8 +113,7 @@ func DeferredLaunchDigest(record *DeferredLaunchRecord) string {
 	return fmt.Sprintf("%x", digest)
 }
 
-func deferredSnapshotDigest(path string) (_ string, err error) {
-	defer func() { err = localstate.MarkFileError(filepath.Dir(filepath.Dir(path)), err) }()
+func deferredSnapshotDigest(path string) (string, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return "", err

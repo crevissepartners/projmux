@@ -100,13 +100,13 @@ func WriteSettingsSnapshot(stateDir string, p Permissions) (string, error) {
 	path := SettingsSnapshotPath(stateDir, content)
 	if settingsSnapshotHolds(filepath.Dir(path), filepath.Base(path), content) {
 		if err := state.EnsurePrivateDir(filepath.Dir(path)); err != nil {
-			return "", state.MarkFileError(stateDir, fmt.Errorf("write profile settings snapshot: %w", err))
+			return "", fmt.Errorf("write profile settings snapshot: %w", err)
 		}
 		state.RepairPrivateFile(path)
 		return path, nil
 	}
 	if err := writeAtomic(path, content); err != nil {
-		return "", state.MarkFileError(stateDir, fmt.Errorf("write profile settings snapshot: %w", err))
+		return "", fmt.Errorf("write profile settings snapshot: %w", err)
 	}
 	return path, nil
 }

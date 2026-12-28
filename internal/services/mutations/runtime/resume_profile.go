@@ -15,11 +15,7 @@ type ProfileResumeError struct {
 	Name   string
 	Reason string
 	Detail string
-	// Cause is the failure that Detail quotes, when it is one of a state file.
-	Cause error
 }
-
-func (e *ProfileResumeError) Unwrap() error { return e.Cause }
 
 func (e *ProfileResumeError) Error() string {
 	return fmt.Sprintf("%s: profile %q cannot be applied again (%s): %s", profileReasonResumeUnavailable, e.Name, e.Reason, e.Detail)
@@ -83,7 +79,7 @@ func (c *ResumeLaunchService) ResumeProfileSettings(mode string, annotations map
 	}
 	settings, err = profile.WriteSettingsSnapshot(paths.StateDir, spec.Permissions)
 	if err != nil {
-		return "", "", "", codexappserver.ThreadPolicy{}, &ProfileResumeError{Name: name, Reason: profile.ReasonValueInvalid, Detail: err.Error(), Cause: err}
+		return "", "", "", codexappserver.ThreadPolicy{}, &ProfileResumeError{Name: name, Reason: profile.ReasonValueInvalid, Detail: err.Error()}
 	}
 	return loaded.Name, loaded.Digest, settings, codexappserver.ThreadPolicy{}, nil
 }

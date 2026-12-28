@@ -54,8 +54,8 @@ func GiveUpLockWait(held time.Duration, giveUp func()) (LockWait, bool) {
 }
 
 // Err describes the wait like a lock timeout does, with the holder as it can be
-// observed now. It carries the same mark for the paths in its text.
+// observed now.
 func (w LockWait) Err() error {
-	return w.store.fileFailure(fmt.Errorf("metadata: still waiting for the lock on %s after %s: %s; holder: %s",
-		w.store.lockPath, time.Since(w.started).Round(time.Millisecond), w.cause, describeLockHolder(w.store.lockPath)))
+	return fmt.Errorf("metadata: still waiting for the lock on %s after %s: %s; holder: %s",
+		w.store.lockPath, time.Since(w.started).Round(time.Millisecond), w.cause, describeLockHolder(w.store.lockPath))
 }

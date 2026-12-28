@@ -207,17 +207,11 @@ func (s SnapshotStore) WriteComposite(personaContent []byte, digest string) (Sna
 	return s.write(compositePrefix+compositeDigest+snapshotFileExt, compositeDigest, content)
 }
 
-func (s SnapshotStore) readSnapshot(digest string) (_ string, _ []byte, err error) {
+func (s SnapshotStore) readSnapshot(digest string) (string, []byte, error) {
 	path, err := s.SnapshotPath(digest)
 	if err != nil {
 		return "", nil, err
 	}
-	// Every failure below names the snapshot, also one of no system call.
-	defer func() {
-		if err != nil {
-			err = &state.FileError{Dir: filepath.Dir(s.dir), Cause: err}
-		}
-	}()
 	root, err := os.OpenRoot(s.dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil, fmt.Errorf("no project link rules snapshot at %s", path)
@@ -261,7 +255,7 @@ func (s SnapshotStore) write(name, digest string, content []byte) (Snapshot, err
 		return Snapshot{Digest: digest, Path: path}, nil
 	}
 	if err := writeProjectLinksAtomic(path, content); err != nil {
-		return Snapshot{}, state.MarkFileError(filepath.Dir(s.dir), fmt.Errorf("write project link rules snapshot: %w", err))
+		return Snapshot{}, fmt.Errorf("write project link rules snapshot: %w", err)
 	}
 	return Snapshot{Digest: digest, Path: path}, nil
 }

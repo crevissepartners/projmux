@@ -62,8 +62,7 @@ func ReadProcessRetirement(registryPath string, binding m.ProcessBinding, wait *
 // readRetirementWitness reads the private file named by the binding's Agent and
 // generation. It proves the file's ownership and shape, not its content; the
 // caller checks that.
-func readRetirementWitness(registryPath string, binding m.ProcessBinding) (_ RetirementWitness, err error) {
-	defer func() { err = localstate.MarkFileError(filepath.Dir(filepath.Dir(registryPath)), err) }()
+func readRetirementWitness(registryPath string, binding m.ProcessBinding) (RetirementWitness, error) {
 	path, err := retirementPath(registryPath, binding)
 	if err != nil {
 		return RetirementWitness{}, err
@@ -94,8 +93,7 @@ func readRetirementWitness(registryPath string, binding m.ProcessBinding) (_ Ret
 	}
 	return record, nil
 }
-func WriteProcessRetirement(registryPath string, activation m.ProcessActivation, wait *m.TerminationEvidence) (err error) {
-	defer func() { err = localstate.MarkFileError(filepath.Dir(filepath.Dir(registryPath)), err) }()
+func WriteProcessRetirement(registryPath string, activation m.ProcessActivation, wait *m.TerminationEvidence) error {
 	record := RetirementWitness{Version: 1, Activation: activation, Wait: wait.Clone()}
 	if !validRetirement(record) {
 		return processhost.ErrStale

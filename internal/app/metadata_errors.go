@@ -1,10 +1,7 @@
 package app
 
 import (
-	"errors"
-
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
-	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 )
 
 // MapMetadataError converts a resource metadata failure into the CLI error
@@ -26,12 +23,6 @@ func MapMetadataError(err error) error {
 		return nil
 	}
 	if coremetadata.IsUsageError(err) {
-		var read *intmetadata.ReadError
-		if errors.As(err, &read) {
-			// Only the mark of a failed Registry read and its text are kept: a
-			// detached owner hides that text. The causes stay unclassified here.
-			return usageErrorFor(err.Error(), &intmetadata.ReadError{Cause: errors.New(read.Error())})
-		}
 		return usageError(err.Error())
 	}
 	return err

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
-	localstate "github.com/crevissepartners/projmux/internal/state"
 )
 
 const deferredHoldReason = "target-awaiting-resume"
@@ -228,7 +226,7 @@ func (claim *deferredProcessClaim) Close() error {
 	if err = claim.command.closeDeferredInput(claim.record); err != nil {
 		return err
 	}
-	return localstate.MarkFileError(filepath.Dir(filepath.Dir(claim.path)), os.Remove(claim.path))
+	return os.Remove(claim.path)
 }
 
 // closeLeftoverClaim removes a claim file this process left behind for an

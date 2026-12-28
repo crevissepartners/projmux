@@ -11,9 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -25,7 +23,6 @@ import (
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
-	localstate "github.com/crevissepartners/projmux/internal/state"
 )
 
 const processDetachedStartupTimeout = 30 * time.Second
@@ -135,8 +132,8 @@ func launchProcessDetached(ctx context.Context, executable string, request proce
 	if request.Resume == nil {
 		before, err := command.store.snapshot()
 		if err != nil {
-			// As the owner would answer: without the path of the state directory.
-			return errors.New(detachedReplyText(err))
+			// As the owner would answer: the text alone, not a usage error.
+			return errors.New(err.Error())
 		}
 		launcher.CleanupCreate = mutationruntime.DetachedCreateCleanup{Load: command.store.snapshot, Before: before, Name: request.Options.Name}.Await
 	}
@@ -319,7 +316,7 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 		// The startup's own deadline may have passed. The caller still waits to
 		// read what this cleanup left.
 		_ = conn.SetWriteDeadline(time.Now().Add(localipc.Deadline))
-		_ = encoder.Encode(processDetachedReply{Owner: identity, Binding: result.Binding, Error: detachedReplyText(cleanup), ErrorCode: mutationruntime.ProcessCreateErrorCode(cause)})
+		_ = encoder.Encode(processDetachedReply{Owner: identity, Binding: result.Binding, Error: cleanup.Error(), ErrorCode: mutationruntime.ProcessCreateErrorCode(cause)})
 		return cleanup
 	}
 	if err != nil {
@@ -415,45 +412,6 @@ func (r detachedOwnerReason) because(cause error) error {
 	return fmt.Errorf("%w: %w", r, cause)
 }
 
-// detachedReplyText is the text of a failure as a create or resume reply sends
-// it. The text of a failed Registry read names absolute paths, so its code
-// stands in its place. A failure to lock or write a state file keeps its reason
-// and names the file below the state directory. The rest, such as what remains
-// to clean up, is kept.
-func detachedReplyText(failure error) string {
-	type replacement struct{ text, shown string }
-	var hidden []replacement
-	var find func(error)
-	find = func(err error) {
-		switch marked := err.(type) {
-		case *intmetadata.ReadError:
-			hidden = append(hidden, replacement{marked.Error(), detachedOwnerRegistryUnreadable.Error()})
-			return
-		case *localstate.FileError:
-			hidden = append(hidden, replacement{marked.Error(), marked.WithoutDir()})
-			return
-		}
-		switch wrapped := err.(type) {
-		case interface{ Unwrap() error }:
-			if cause := wrapped.Unwrap(); cause != nil {
-				find(cause)
-			}
-		case interface{ Unwrap() []error }:
-			for _, cause := range wrapped.Unwrap() {
-				find(cause)
-			}
-		}
-	}
-	find(failure)
-	// One failure can quote another, so the longest text goes first.
-	slices.SortStableFunc(hidden, func(a, b replacement) int { return len(b.text) - len(a.text) })
-	text := failure.Error()
-	for _, part := range hidden {
-		text = strings.ReplaceAll(text, part.text, part.shown)
-	}
-	return text
-}
-
 // detachedOwnerReplies carries the replies of an owner that has named itself
 // and knows whether it has sent one.
 type detachedOwnerReplies struct {
@@ -535,8 +493,8 @@ func (w *detachedOwnerReplies) tryReportLockWait(owner coremetadata.ProcessIdent
 		return false
 	}
 	w.answered, w.settled, w.reported = true, true, true
-	text := detachedReplyText(fmt.Errorf("%w: %w", detachedOwnerRegistryLockWait, wait.Err()))
-	_ = json.NewEncoder(w.Writer).Encode(processDetachedReply{Owner: owner, Binding: w.starting, Error: text})
+	reason := fmt.Errorf("%w: %w", detachedOwnerRegistryLockWait, wait.Err())
+	_ = json.NewEncoder(w.Writer).Encode(processDetachedReply{Owner: owner, Binding: w.starting, Error: reason.Error()})
 	return true
 }
 
@@ -592,10 +550,9 @@ func newProcessDetachedLog(registryPath string, binding processhost.Binding) (*p
 			return nil, errors.New("process-detached-log-binding-invalid")
 		}
 	}
-	stateDir := filepath.Dir(filepath.Dir(registryPath))
-	dir := filepath.Join(stateDir, "process-owners")
+	dir := filepath.Join(filepath.Dir(filepath.Dir(registryPath)), "process-owners")
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, localstate.MarkFileError(stateDir, err)
+		return nil, err
 	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 || !localipc.OwnedByCurrentUser(info) {
@@ -604,7 +561,7 @@ func newProcessDetachedLog(registryPath string, binding processhost.Binding) (*p
 	// #nosec G304 -- single-component binding names under the exact owned private state directory; exclusive nofollow creation cannot replace or follow an existing log.
 	file, err := os.OpenFile(filepath.Join(dir, binding.Agent+"-"+binding.Generation+".log"), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
-		return nil, localstate.MarkFileError(stateDir, err)
+		return nil, err
 	}
 	return &processDetachedLog{file: file}, nil
 }

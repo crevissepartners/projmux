@@ -337,7 +337,7 @@ func (s *Store) load(validate bool) (coremetadata.Registry, MigrationResult, err
 		if existed && requiresDurableMigration(onDiskVersion, report) {
 			backup, reportPath, err := s.writeMigratedRegistry(registry, onDiskVersion, report)
 			if err != nil {
-				return s.fileFailure(err)
+				return err
 			}
 			migration.BackupPath = backup
 			migration.ReportPath = reportPath
@@ -385,14 +385,14 @@ func (s *Store) LoadReadOnly() (coremetadata.Registry, error) {
 			}
 			return coremetadata.NewRegistry(), nil
 		}
-		return coremetadata.Registry{}, readFailure(fmt.Errorf("metadata: stat registry %s: %w", s.path, err))
+		return coremetadata.Registry{}, fmt.Errorf("metadata: stat registry %s: %w", s.path, err)
 	}
 	registry, _, _, err := s.readWithoutRepair()
 	if err != nil {
 		return coremetadata.Registry{}, err
 	}
 	if err := registry.Validate(); err != nil {
-		return coremetadata.Registry{}, readFailure(err)
+		return coremetadata.Registry{}, err
 	}
 	return registry, nil
 }
@@ -417,7 +417,7 @@ func (s *Store) LoadDegradedReadOnly() (coremetadata.Registry, error) {
 			}
 			return coremetadata.NewRegistry(), nil
 		}
-		return coremetadata.Registry{}, readFailure(fmt.Errorf("metadata: stat registry %s: %w", s.path, err))
+		return coremetadata.Registry{}, fmt.Errorf("metadata: stat registry %s: %w", s.path, err)
 	}
 	registry, _, _, err := s.readWithoutRepair()
 	return registry, err
@@ -631,7 +631,7 @@ func (s *Store) Migrate() (MigrationResult, error) {
 		}
 		backup, reportPath, err := s.writeMigratedRegistry(registry, onDiskVersion, report)
 		if err != nil {
-			return s.fileFailure(err)
+			return err
 		}
 		out.BackupPath = backup
 		out.ReportPath = reportPath
@@ -663,11 +663,6 @@ func (s *Store) readWithoutRepair() (coremetadata.Registry, int, bool, error) {
 }
 
 func (s *Store) readWithoutRepairWithReport() (coremetadata.Registry, int, bool, coremetadata.MigrationReport, error) {
-	registry, version, existed, report, err := s.readContent()
-	return registry, version, existed, report, readFailure(err)
-}
-
-func (s *Store) readContent() (coremetadata.Registry, int, bool, coremetadata.MigrationReport, error) {
 	data, err := os.ReadFile(s.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -731,9 +726,9 @@ func (s *Store) initialized() (bool, error) {
 			return false, nil
 		}
 		if errors.Is(err, fs.ErrPermission) {
-			return false, readFailure(fmt.Errorf("metadata: stat initialized marker %s: %w: %w", s.markerPath, ErrRegistryPermission, err))
+			return false, fmt.Errorf("metadata: stat initialized marker %s: %w: %w", s.markerPath, ErrRegistryPermission, err)
 		}
-		return false, readFailure(fmt.Errorf("metadata: stat initialized marker %s: %w", s.markerPath, err))
+		return false, fmt.Errorf("metadata: stat initialized marker %s: %w", s.markerPath, err)
 	}
 	return true, nil
 }
@@ -742,8 +737,8 @@ func (s *Store) initialized() (bool, error) {
 // message is actionable without this store choosing a recovery for the
 // operator. Restoring a copy is deliberately a separate, reviewed decision.
 func (s *Store) stateLossError(state string) error {
-	return readFailure(fmt.Errorf("metadata: %w: %s records a completed registry write but %s is %s; restore a verified copy from %s, or remove the marker to accept an empty registry",
-		ErrRegistryStateLost, s.markerPath, s.path, state, s.recoveryDir))
+	return fmt.Errorf("metadata: %w: %s records a completed registry write but %s is %s; restore a verified copy from %s, or remove the marker to accept an empty registry",
+		ErrRegistryStateLost, s.markerPath, s.path, state, s.recoveryDir)
 }
 
 // refuseDegradedMutation classifies a damaged Registry into one actionable
@@ -765,7 +760,7 @@ func (s *Store) refuseDegradedMutation() error {
 	} else {
 		mode.Cause = registry.Validate()
 	}
-	return readFailure(mode.Error())
+	return mode.Error()
 }
 
 // mapDegradedMutationError closes the race between the lock-free gate and the
@@ -778,18 +773,18 @@ func (s *Store) mapDegradedMutationError(fallback error) error {
 		mode := inspection.DegradedMode()
 		mode.Cause = fallback
 		if degraded := mode.Error(); degraded != nil {
-			return readFailure(degraded)
+			return degraded
 		}
 	}
-	return readFailure(fallback)
+	return fallback
 }
 
 func (s *Store) write(registry coremetadata.Registry, migrating bool, onDiskVersion int, report coremetadata.MigrationReport) error {
 	if migrating {
 		_, _, err := s.writeMigratedRegistry(registry, onDiskVersion, report)
-		return s.fileFailure(err)
+		return err
 	}
-	return s.fileFailure(s.writeAfterBackup(registry, true, false))
+	return s.writeAfterBackup(registry, true, false)
 }
 
 const migrationReportSuffix = ".migration-report.json"
@@ -1398,7 +1393,7 @@ func (s *Store) withLockContext(ctx context.Context, operation LockOperation, fn
 		return err
 	}
 	if err := localstate.EnsurePrivateDir(filepath.Dir(s.lockPath)); err != nil {
-		return s.fileFailure(fmt.Errorf("metadata: create lock dir: %w", err))
+		return fmt.Errorf("metadata: create lock dir: %w", err)
 	}
 	if observer := s.currentLockObserver(); observer != nil {
 		return s.withObservedLockContext(ctx, operation, observer, fn)
@@ -1534,12 +1529,12 @@ func (s *Store) acquireLockWithDeadline(ctx context.Context, timeout time.Durati
 
 	held, err := s.acquireRegistryFlock(ctx, deadline, timeout)
 	if err != nil {
-		return nil, s.fileFailure(err)
+		return nil, err
 	}
 	lease := &registryLease{store: s, flock: held}
 	if err := s.acquireLegacyMarker(ctx, deadline, timeout, sleep); err != nil {
 		lease.release()
-		return nil, s.fileFailure(err)
+		return nil, err
 	}
 	lease.marker = true
 	return lease, nil
