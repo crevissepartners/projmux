@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -387,77 +388,84 @@ func TestInitializedLifecycleClientKeepsFullJSONResponseBudgetAndCumulativeWire(
 		{name: "one past", responseSize: lifecycleJSONBytes + 1, wantOverflow: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			clientConn, serverConn := net.Pipe()
-			client := newJSONLLifecycleClient(clientConn, PeerIdentity{PID: 10, OwnerUID: 1000, Start: "test:initialized-budget"})
-			serverDone := make(chan error, 1)
-			requestsReady := make(chan struct{})
-			go func() {
-				reader := bufio.NewReader(serverConn)
-				initRequest, err := reader.ReadBytes('\n')
-				if err != nil || !bytes.Contains(initRequest, []byte(`"method":"initialize"`)) {
-					serverDone <- errors.New("missing initialize request")
-					return
-				}
-				initBase := []byte(`{"id":1,"result":{}}`)
-				initResponse := make([]byte, lifecycleInitializeLimit+1)
-				copy(initResponse, initBase)
-				for index := len(initBase); index < lifecycleInitializeLimit; index++ {
-					initResponse[index] = ' '
-				}
-				initResponse[lifecycleInitializeLimit] = '\n'
-				if _, err := serverConn.Write(initResponse); err != nil {
+			// Scanning 16 MiB under the race detector can outlast a wall-clock
+			// deadline on a busy runner. In the bubble the deadline passes only
+			// when every goroutine is blocked, so it still catches a hang.
+			synctest.Test(t, func(t *testing.T) {
+				clientConn, serverConn := net.Pipe()
+				defer serverConn.Close()
+				client := newJSONLLifecycleClient(clientConn, PeerIdentity{PID: 10, OwnerUID: 1000, Start: "test:initialized-budget"})
+				defer client.Close()
+				serverDone := make(chan error, 1)
+				requestsReady := make(chan struct{})
+				go func() {
+					reader := bufio.NewReader(serverConn)
+					initRequest, err := reader.ReadBytes('\n')
+					if err != nil || !bytes.Contains(initRequest, []byte(`"method":"initialize"`)) {
+						serverDone <- errors.New("missing initialize request")
+						return
+					}
+					initBase := []byte(`{"id":1,"result":{}}`)
+					initResponse := make([]byte, lifecycleInitializeLimit+1)
+					copy(initResponse, initBase)
+					for index := len(initBase); index < lifecycleInitializeLimit; index++ {
+						initResponse[index] = ' '
+					}
+					initResponse[lifecycleInitializeLimit] = '\n'
+					if _, err := serverConn.Write(initResponse); err != nil {
+						serverDone <- err
+						return
+					}
+					initialized, err := reader.ReadBytes('\n')
+					if err != nil || !bytes.Contains(initialized, []byte(`"method":"initialized"`)) {
+						serverDone <- errors.New("missing initialized notification")
+						return
+					}
+					readRequest, err := reader.ReadBytes('\n')
+					if err != nil || !bytes.Contains(readRequest, []byte(`"method":"thread/read"`)) {
+						serverDone <- errors.New("missing thread/read request")
+						return
+					}
+					close(requestsReady)
+					responseBase := []byte(`{"id":2,"result":{"thread":{"id":"thread-initialized","status":{"type":"idle"},"turns":[]}}}`)
+					response := make([]byte, test.responseSize+1)
+					copy(response, responseBase)
+					for index := len(responseBase); index < test.responseSize; index++ {
+						response[index] = ' '
+					}
+					response[test.responseSize] = '\n'
+					_, err = serverConn.Write(response)
 					serverDone <- err
-					return
-				}
-				initialized, err := reader.ReadBytes('\n')
-				if err != nil || !bytes.Contains(initialized, []byte(`"method":"initialized"`)) {
-					serverDone <- errors.New("missing initialized notification")
-					return
-				}
-				readRequest, err := reader.ReadBytes('\n')
-				if err != nil || !bytes.Contains(readRequest, []byte(`"method":"thread/read"`)) {
-					serverDone <- errors.New("missing thread/read request")
-					return
-				}
-				close(requestsReady)
-				responseBase := []byte(`{"id":2,"result":{"thread":{"id":"thread-initialized","status":{"type":"idle"},"turns":[]}}}`)
-				response := make([]byte, test.responseSize+1)
-				copy(response, responseBase)
-				for index := len(responseBase); index < test.responseSize; index++ {
-					response[index] = ' '
-				}
-				response[test.responseSize] = '\n'
-				_, err = serverConn.Write(response)
-				serverDone <- err
-			}()
+				}()
 
-			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-			defer cancel()
-			if err := client.initialize(ctx, "test", true); err != nil {
-				t.Fatalf("initialize: %v", err)
-			}
-			if client.budget.jsonBytes != 0 || client.budget.wireBytes != lifecycleInitializeLimit+1 || client.budget.frames != 1 {
-				t.Fatalf("post-initialize budget=%+v", client.budget)
-			}
-			snapshot, err := client.readProjected(ctx, "thread-initialized", methodThreadRead, lifecycleThreadReadParams{ThreadID: "thread-initialized", IncludeTurns: true}, lifecycleFull)
-			<-requestsReady
-			if test.wantOverflow {
-				if !errors.Is(err, ErrPayloadTooLarge) {
-					t.Fatalf("one-past snapshot=%+v err=%v", snapshot, err)
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+				defer cancel()
+				if err := client.initialize(ctx, "test", true); err != nil {
+					t.Fatalf("initialize: %v", err)
 				}
-			} else if err != nil || snapshot.ThreadID != "thread-initialized" || client.budget.jsonBytes != lifecycleJSONBytes {
-				t.Fatalf("boundary snapshot=%+v budget=%+v err=%v", snapshot, client.budget, err)
-			}
-			_ = client.Close()
-			_ = serverConn.Close()
-			serverErr := <-serverDone
-			if !test.wantOverflow && serverErr != nil {
-				t.Fatalf("synthetic initialized server: %v", serverErr)
-			}
-			wantWireFloor := lifecycleInitializeLimit + 1 + test.responseSize
-			if client.budget.wireBytes < wantWireFloor || client.budget.wireBytes > lifecycleWireBytes {
-				t.Fatalf("cumulative wire=%d, want >=%d and <=%d", client.budget.wireBytes, wantWireFloor, lifecycleWireBytes)
-			}
+				if client.budget.jsonBytes != 0 || client.budget.wireBytes != lifecycleInitializeLimit+1 || client.budget.frames != 1 {
+					t.Fatalf("post-initialize budget=%+v", client.budget)
+				}
+				snapshot, err := client.readProjected(ctx, "thread-initialized", methodThreadRead, lifecycleThreadReadParams{ThreadID: "thread-initialized", IncludeTurns: true}, lifecycleFull)
+				<-requestsReady
+				if test.wantOverflow {
+					if !errors.Is(err, ErrPayloadTooLarge) {
+						t.Fatalf("one-past snapshot=%+v err=%v", snapshot, err)
+					}
+				} else if err != nil || snapshot.ThreadID != "thread-initialized" || client.budget.jsonBytes != lifecycleJSONBytes {
+					t.Fatalf("boundary snapshot=%+v budget=%+v err=%v", snapshot, client.budget, err)
+				}
+				_ = client.Close()
+				_ = serverConn.Close()
+				serverErr := <-serverDone
+				if !test.wantOverflow && serverErr != nil {
+					t.Fatalf("synthetic initialized server: %v", serverErr)
+				}
+				wantWireFloor := lifecycleInitializeLimit + 1 + test.responseSize
+				if client.budget.wireBytes < wantWireFloor || client.budget.wireBytes > lifecycleWireBytes {
+					t.Fatalf("cumulative wire=%d, want >=%d and <=%d", client.budget.wireBytes, wantWireFloor, lifecycleWireBytes)
+				}
+			})
 		})
 	}
 }
