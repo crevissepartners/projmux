@@ -18,6 +18,8 @@ import (
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
+	"github.com/crevissepartners/projmux/pkg/projmux"
+	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
 // A detached create or resume whose owner cannot read the Registry is told so
@@ -138,5 +140,56 @@ func TestDetachedReplyKeepsOtherRegistryFailures(t *testing.T) {
 	}
 	if _, err := storage.Update(keep); err == nil || detachedReplyText(err) != err.Error() || !strings.Contains(err.Error(), "open registry lock") {
 		t.Fatalf("lock = %v", err)
+	}
+}
+
+// The reservation refuses a Registry that reads but holds an invalid name. That
+// is a usage error too, and its text still names the file.
+func TestDetachedCreateHidesAnInvalidRegistryPath(t *testing.T) {
+	binary := sdkCreateBinary(t)
+	caller, _, err := localipc.Process(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := shortTempDomain(t)
+	state, bin := filepath.Join(root, "state", "projmux"), filepath.Join(root, "bin")
+	if err := errors.Join(os.Mkdir(bin, 0700), os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nexit 3\n"), 0700)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Dir(state))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	client, err := projmux.NewClient(projmux.Options{HomeDir: root, StateDir: state, ConfigDir: filepath.Join(root, "config", "projmux"), SocketPath: filepath.Join(root, "unused.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"target", "other-project"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.CreateProject(context.Background(), core.CreateProjectRequest{Root: filepath.Join(root, name), Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	registry := intmetadata.PathFor(state)
+	raw, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged := bytes.ReplaceAll(raw, []byte(`"name": "other-project"`), []byte(`"name": "bad name"`))
+	if bytes.Equal(raw, damaged) {
+		t.Fatal("the fixture holds no name to damage")
+	}
+	if err := os.WriteFile(registry, damaged, 0600); err != nil {
+		t.Fatal(err)
+	}
+	request := processDetachedRequest{Caller: caller, RegistryPath: registry, Options: processAgentCreateOptions{Provider: "claude", Project: selector.Ref{Kind: coremetadata.KindProject, Name: "target"}, NewWindow: &coremetadata.BootstrapWindow{Name: "mywin"}}}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	var output bytes.Buffer
+	reply, err := mutationruntime.ProcessDetachedLauncher{Executable: binary, PayloadDir: root}.Launch(ctx, request, &output, &output)
+	if err == nil || err.Error() != "process-detached-registry-unreadable" || reply.ErrorCode != "create-request-invalid" {
+		t.Fatalf("caller read %v (code %q)", err, reply.ErrorCode)
 	}
 }
