@@ -527,9 +527,8 @@ source read names the file in `UnreadableDeliveries`. A failure to save a new
 question into a readable file still ends the Agent; a failure to close the
 record of an ended one does not, and is tried again.
 
-The owner writes one `agent saved questions: ... result=retrying error=...` line
-to stderr when it starts to retry and one with `result=recovered` when it has
-caught up.
+The owner journals why it retries and that it caught up; see
+[saved question retries](operational-diagnostics.md#saved-question-retries).
 
 ## Changing the launch configuration
 

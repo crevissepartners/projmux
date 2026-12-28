@@ -48,9 +48,17 @@ func TestSDKQuestionSourceSurvivesDamagedHeldFileProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Nobody reads the owner's stderr: a line written there while it retries
+	// would end it with SIGPIPE.
+	unread, stderr, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = stderr
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	_ = stderr.Close()
 	defer func() { _ = in.Close(); _ = cmd.Wait() }()
 	line, err := bufio.NewReader(out).ReadString('\n')
 	if err != nil {
@@ -70,6 +78,9 @@ func TestSDKQuestionSourceSurvivesDamagedHeldFileProcess(t *testing.T) {
 		return err == nil && len(list.ExactQuestions) == 1 && len(list.Questions) == 2 && len(list.UnreadableDeliveries) == 0
 	}
 	processCLIUntil(t, ctx, whole)
+	if err = unread.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	saved, err := os.ReadFile(st.Path())
 	if err != nil {

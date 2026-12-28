@@ -6,11 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/diagnostics"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
@@ -282,38 +284,73 @@ func TestCodexControlHidesEndedQuestionItCouldNotClose(t *testing.T) {
 // An owner that cannot write the end of a question keeps its provider, says why
 // once, and closes the record once it can.
 func TestProcessOwnedWaitKeepsProviderWhenQuestionCannotClose(t *testing.T) {
-	f, id := endedQuestionFixture(t)
-	allow := refuseQuestionLock(t, f.control.questions)
-	result := &processAgentCreateResult{Binding: f.binding, Handle: f.handle, Provider: aiModeClaude, registryPath: f.path}
-	_, result.stopRecorder = newProcessOwnerStop(context.Background(), f.path, f.binding)
-	lines := make(chan string, 16)
-	result.stopRecorder.setStderr(lineWriter(lines))
-	syncs := newOwnedWaitSyncs()
-	runOwnedWaitForTest(t, result, func(processhost.Snapshot) error { return f.control.syncControls(context.Background()) }, f.control.syncControls, syncs)
-	syncs.more(t, 2, "a question that cannot be closed")
-	if s, err := f.handle.Observe(f.binding); err != nil || s.State != "ready" || s.Exit != nil {
-		t.Fatalf("the refused close changed the provider: %+v %v", s, err)
-	}
-	if line := <-lines; !strings.Contains(line, "result=retrying error=") || !strings.Contains(line, "permission denied") {
-		t.Fatalf("cause: %q", line)
-	}
-	allow()
-	select {
-	case line := <-lines:
-		if !strings.Contains(line, "result=recovered") {
-			t.Fatalf("after the first cause: %q", line)
+	// closes checks the owner around a refused close of the one record of store.
+	closes := func(t *testing.T, result *processAgentCreateResult, store *agentquestion.Store, sync func(context.Context) error, end func()) {
+		t.Helper()
+		b := result.Binding
+		q, err := store.List(b.Agent)
+		if err != nil || len(q) != 1 || q[0].State != agentquestion.StateWaiting {
+			t.Fatalf("questions %+v %v", q, err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the owner never caught up")
+		allow := refuseQuestionLock(t, store)
+		syncs := newOwnedWaitSyncs()
+		runOwnedWaitForTest(t, result, func(processhost.Snapshot) error { return sync(context.Background()) }, sync, syncs)
+		end()
+		journal := diagnostics.NewStore(filepath.Join(filepath.Dir(filepath.Dir(result.registryPath)), diagnostics.LogDirName, diagnostics.LogFileName))
+		until := func(codes ...string) {
+			t.Helper()
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				events, err := journal.Read()
+				var got []string
+				for _, event := range events {
+					if event.Event == "agent.questions.sync" {
+						got = append(got, event.Code)
+					}
+				}
+				if slices.Equal(got, codes) {
+					return
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("journal %v %v, want %v", got, err, codes)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		until("questions.sync.close")
+		syncs.more(t, 2, "a question that cannot be closed")
+		if s, err := result.Handle.Observe(b); err != nil || s.State != "ready" || s.Exit != nil {
+			t.Fatalf("the refused close changed the provider: %+v %v", s, err)
+		}
+		until("questions.sync.close")
+		allow()
+		until("questions.sync.close", "questions.sync.recovered")
+		syncs.idle(t, result.Handle, b)
+		// The stored state, not Get's: Get reads an elapsed deadline as expired.
+		if raw, err := os.ReadFile(store.Path()); err != nil || strings.Contains(string(raw), `"state":"waiting"`) {
+			t.Fatalf("ended question %s %v", raw, err)
+		}
 	}
-	if record, found, err := f.control.questions.Get(id); err != nil || !found || record.State != agentquestion.StateClosed {
-		t.Fatalf("ended question %+v %v %v", record, found, err)
-	}
+	t.Run(aiModeClaude, func(t *testing.T) {
+		f, _ := endedQuestionFixture(t)
+		result := &processAgentCreateResult{Binding: f.binding, Handle: f.handle, Provider: aiModeClaude, registryPath: f.path}
+		closes(t, result, f.control.questions, f.control.syncControls, func() {})
+	})
+	t.Run("codex-async", func(t *testing.T) {
+		f := newAsyncProcessFixture(t, nativeAppAsyncFrames[:2], true)
+		b := f.endpoint.binding
+		f.control.questionWindow = 2 * time.Second
+		f.turn(t, "first", "fixture")
+		f.wait(t, func(s processhost.Snapshot) bool { return len(s.AsyncQuestions) == 1 && s.Turn == "" })
+		if err := f.control.syncControls(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		result := &processAgentCreateResult{Binding: b, Handle: f.endpoint.handle, Provider: aiModeCodex, codexEndpoint: f.endpoint, registryPath: f.path}
+		closes(t, result, f.control.questions.AsyncStore(), f.control.syncControls, func() {
+			f.wait(t, func(s processhost.Snapshot) bool { return len(s.AsyncQuestions) == 1 && s.AsyncQuestions[0].Closed })
+		})
+	})
 }
-
-type lineWriter chan string
-
-func (w lineWriter) Write(p []byte) (int, error) { w <- string(p); return len(p), nil }
 
 // refuseQuestionLock makes every write of store fail before it reads the file.
 func refuseQuestionLock(t *testing.T, store *agentquestion.Store) (allow func()) {

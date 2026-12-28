@@ -196,7 +196,7 @@ func savedQuestionsRetryable(err error) bool {
 func closeSavedQuestion(store *agentquestion.Store, id string, reason agentquestion.CloseReason) error {
 	_, err := store.Close(id, reason)
 	if err == nil || errors.Is(err, agentquestion.ErrNotFound) {
-		return nil
+		return nil // A record that is gone does not wait either.
 	}
 	if err = unreadableSaved(err); savedQuestionsUnreadable(err) {
 		return err
@@ -404,7 +404,8 @@ func captureExactQuestions(provider string, b processhost.Binding, snap processh
 	if provider == aiModeCodex {
 		if err := captureAsyncQuestions(b, snap, records, store, window); savedQuestionsUnreadable(err) {
 			unreadable = err
-		} else if err != nil {
+		} else if err != nil && !savedQuestionsRetryable(err) {
+			// The owner's synchronization reports and retries a failed close.
 			return err
 		}
 	}

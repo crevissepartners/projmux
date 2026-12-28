@@ -84,20 +84,18 @@ func (r *processOwnerStopRecorder) record(reason diagnostics.OwnerStopReason) {
 	processWriteOwnerStopStderr(stderr, line)
 }
 
-// recordSavedQuestions tells the owner's stderr once why saved questions are
-// synchronized again, and once, with a nil cause, that they are caught up.
+// recordSavedQuestions journals once why saved questions are synchronized
+// again, and once, with a nil cause, that they are caught up. It writes no
+// stderr: this owner lives on, and a closed pipe there would end it.
 func (r *processOwnerStopRecorder) recordSavedQuestions(cause error) {
 	if r == nil {
 		return
 	}
-	result := "recovered"
-	if cause != nil {
-		result = fmt.Sprintf("retrying error=%q", cause.Error())
+	kind := "close"
+	if savedQuestionsUnreadable(cause) {
+		kind = "unreadable"
 	}
-	r.mu.Lock()
-	stderr := r.stderr
-	r.mu.Unlock()
-	processWriteOwnerStopStderr(stderr, fmt.Sprintf("agent saved questions: agent=uid:%s generation=%s result=%s\n", r.binding.Agent, r.binding.Generation, result))
+	r.journal.RecordQuestionsSync(r.binding.Agent, kind, cause == nil)
 }
 
 // A holder may leave stderr as an unread, full pipe. Give the supplemental

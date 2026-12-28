@@ -77,7 +77,7 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 			return errors.Join(err, observeErr)
 		}
 		snap.State = "unknown"
-		if captureErr := c.captureAsyncSnapshot(snap); captureErr != nil && !savedQuestionsUnreadable(captureErr) {
+		if captureErr := c.captureAsyncSnapshot(snap); captureErr != nil && !savedQuestionsRetryable(captureErr) {
 			return errors.Join(err, captureErr)
 		}
 		for id, r := range c.records {
@@ -97,7 +97,7 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 		return err
 	}
 	var retry error
-	if err = c.captureAsyncSnapshot(snap); savedQuestionsUnreadable(err) {
+	if err = c.captureAsyncSnapshot(snap); savedQuestionsRetryable(err) {
 		retry = err
 	} else if err != nil {
 		return err
