@@ -21,6 +21,7 @@ var nonSettingPathSymbols = map[string]string{
 	"PreviewStateFileName":               "state under StateDir, not a setting",
 	"LiveResourcesSampleFileName":        "state under StateDir, not a setting",
 	"StatusbarDefaultsSeedStateFileName": "state under StateDir, not a setting",
+	"DefaultProfileSeedStateFileName":    "state under StateDir, not a setting",
 	"PostCreateHookFileName":             "a script inside the declared hooks/ directory",
 	"PostAttachHookFileName":             "a script inside the declared hooks/ directory",
 	"PreCreateHookFileName":              "a script inside the declared hooks/ directory",
@@ -125,7 +126,7 @@ func TestEveryConfigPathSymbolDeclaresItsLayer(t *testing.T) {
 		}
 	}
 
-	stateOnly := map[string]bool{"PreviewStateFileName": true, "LiveResourcesSampleFileName": true, "StatusbarDefaultsSeedStateFileName": true}
+	stateOnly := map[string]bool{"PreviewStateFileName": true, "LiveResourcesSampleFileName": true, "StatusbarDefaultsSeedStateFileName": true, "DefaultProfileSeedStateFileName": true}
 	for _, file := range files {
 		ast.Inspect(file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
