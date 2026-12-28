@@ -64,19 +64,6 @@ func calledFrom(name string) bool {
 type countedHandle struct {
 	processOwnedHandle
 	stops atomic.Int32
-	// asked, when set, runs once before the first Snapshot with this many
-	// pending requests is returned to anyone.
-	asked   func()
-	pending int
-	once    sync.Once
-}
-
-func (h *countedHandle) Observe(b processhost.Binding) (processhost.Snapshot, error) {
-	s, err := h.processOwnedHandle.Observe(b)
-	if err == nil && h.asked != nil && len(s.Pending) == h.pending {
-		h.once.Do(h.asked)
-	}
-	return s, err
 }
 
 func (h *countedHandle) Stop(b processhost.Binding) error {
@@ -106,6 +93,12 @@ type unverifiedRun struct {
 	syncs int
 }
 
+// holdRequests is where a provider fixture, its hooks done, has yet to ask: it
+// waits there while the file "hold" exists and says so with "held".
+const holdRequests = `   while os.path.exists(os.path.join(os.environ['HOME'],'hold')):
+    open(os.path.join(os.environ['HOME'],'held'),'w').close();__import__('time').sleep(0.005)
+`
+
 func newUnverifiedRun(t *testing.T, provider string) *unverifiedRun {
 	t.Helper()
 	r := &unverifiedRun{t: t, provider: provider}
@@ -115,7 +108,8 @@ func newUnverifiedRun(t *testing.T, provider string) *unverifiedRun {
 	if provider == aiModeClaude {
 		f := newProcessClaudeFixture(t, func(root, _ string) processhost.Command {
 			// The provider keeps every answer it receives.
-			text := mustPatchFixture(processClaudeProviderFixture, "'wire_echo':frame})\n", `'wire_echo':frame})
+			text := mustPatchFixture(processClaudeProviderFixture, "   request_count+=1\n", holdRequests+"   request_count+=1\n")
+			text = mustPatchFixture(text, "'wire_echo':frame})\n", `'wire_echo':frame})
   with open(os.path.join(os.environ['HOME'],'answered'),'a') as f:f.write(json.dumps(frame['response']['response'])+'\n')
 `)
 			return processhost.Command{Path: "python3", Args: []string{"-u", "-c", text}, Env: append(os.Environ(), "HOME="+root), Dir: root}
@@ -123,7 +117,10 @@ func newUnverifiedRun(t *testing.T, provider string) *unverifiedRun {
 		r.root, r.binding, path, handle = f.root, f.binding, f.path, f.handle
 		r.turn = func(prompt string) { f.turn(t, "first", prompt) }
 	} else {
-		f := newProcessCodexFixture(t, nil)
+		f := newProcessCodexFixture(t, func(root, _ string, env []string) processhost.Command {
+			text := mustPatchFixture(processCodexProviderFixture, "   emit(a);emit(q);", holdRequests+"   emit(a);emit(q);")
+			return processhost.Command{Path: "python3", Args: []string{"-u", "-c", text}, Env: env, Dir: root}
+		})
 		r.root, r.binding, path, handle, endpoint = f.root, f.endpoint.binding, f.path, f.endpoint.handle, f.endpoint
 		r.turn = func(string) { f.turn(t, "first", "controls") }
 	}
@@ -159,6 +156,23 @@ func newUnverifiedRun(t *testing.T, provider string) *unverifiedRun {
 	r.handle = &countedHandle{processOwnedHandle: handle}
 	r.result.Handle = r.handle
 	return r
+}
+
+// turnInto opens a turn whose requests come only after fault is in place, so
+// no order of the owner's reads can save them first.
+func (r *unverifiedRun) turnInto(prompt string, fault func(*unverifiedRun) func()) (mend func()) {
+	r.t.Helper()
+	hold := filepath.Join(r.root, "hold")
+	if err := os.WriteFile(hold, nil, 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+	r.turn(prompt)
+	r.until("the turn about to ask", func() bool { _, err := os.Stat(filepath.Join(r.root, "held")); return err == nil })
+	mend = fault(r)
+	if err := os.Remove(hold); err != nil {
+		r.t.Fatal(err)
+	}
+	return mend
 }
 
 func (r *unverifiedRun) snapshot() processhost.Snapshot {
@@ -321,6 +335,15 @@ func holdLock(path func(*unverifiedRun) string) func(*unverifiedRun) func() {
 	}
 }
 
+// refuseRegistry makes the Registry unreadable. Holding its lock keeps out a
+// writer that has read it already and would replace the refused file.
+func refuseRegistry(r *unverifiedRun) func() {
+	r.t.Helper()
+	release := holdLock(func(r *unverifiedRun) string { return r.result.registryPath })(r)
+	defer release()
+	return refuseFile(r.t, r.result.registryPath, 0)
+}
+
 // openFiles counts this process's descriptors of path where /proc shows them.
 func openFiles(path string) (n int) {
 	links, _ := filepath.Glob("/proc/self/fd/*")
@@ -358,11 +381,10 @@ func TestProcessOwnerKeepsProviderThroughUnverifiedFailures(t *testing.T) {
 	approvals := func(r *unverifiedRun) string { return r.approvals.Path() }
 	questions := func(r *unverifiedRun) string { return r.questions.Path() }
 	registry := func(r *unverifiedRun) string { return r.result.registryPath }
-	registryUnreadable := func(r *unverifiedRun) func() { return refuseFile(r.t, registry(r), 0) }
 	both := "question=waiting approval=waiting"
 	for _, c := range []struct {
 		name, provider, prompt string
-		// arrives breaks before the owner sees the request; else after it was
+		// arrives breaks before the provider asks; else after the request was
 		// saved.
 		arrives      bool
 		fault        func(*unverifiedRun) func()
@@ -372,8 +394,8 @@ func TestProcessOwnerKeepsProviderThroughUnverifiedFailures(t *testing.T) {
 		{name: "process-read", provider: aiModeCodex, fault: readChild(func(int) (coremetadata.ProcessIdentity, int, error) {
 			return coremetadata.ProcessIdentity{}, 0, syscall.EMFILE
 		}), during: both, want: both, code: "controls.sync.unverified"},
-		{name: "registry-read", provider: aiModeClaude, prompt: "permission", fault: registryUnreadable, during: "approval=waiting", want: "approval=waiting", code: "controls.sync.io"},
-		{name: "registry-read", provider: aiModeCodex, fault: registryUnreadable, during: both, want: both, code: "controls.sync.io"},
+		{name: "registry-read", provider: aiModeClaude, prompt: "permission", fault: refuseRegistry, during: "approval=waiting", want: "approval=waiting", code: "controls.sync.io"},
+		{name: "registry-read", provider: aiModeCodex, fault: refuseRegistry, during: both, want: both, code: "controls.sync.io"},
 		{name: "registry-write", provider: aiModeClaude, prompt: "permission", arrives: true, fault: refuseLock(registry), during: "approval=waiting", want: "approval=waiting", code: "controls.sync.io"},
 		{name: "registry-write", provider: aiModeCodex, arrives: true, fault: refuseLock(registry), during: both, want: both, code: "controls.sync.io"},
 		{name: "registry-lock", provider: aiModeClaude, prompt: "permission", arrives: true, fault: holdLock(registry), during: "approval=waiting", want: "approval=waiting", code: "controls.sync.lock-timeout"},
@@ -390,11 +412,12 @@ func TestProcessOwnerKeepsProviderThroughUnverifiedFailures(t *testing.T) {
 			r := newUnverifiedRun(t, c.provider)
 			asked := strings.Count(c.want, "=")
 			var mend func()
-			if c.arrives {
-				r.handle.asked, r.handle.pending = func() { mend = c.fault(r) }, asked
-			}
 			end := r.own()
-			r.turn(c.prompt)
+			if c.arrives {
+				mend = r.turnInto(c.prompt, c.fault)
+			} else {
+				r.turn(c.prompt)
+			}
 			r.until("the provider's requests", func() bool { return len(r.snapshot().Pending) == asked })
 			if !c.arrives {
 				r.until("saved requests", func() bool { return r.saved() == c.want })
@@ -656,10 +679,8 @@ func TestProcessAttentionListWhileUnverified(t *testing.T) {
 		pane, _ := reg.Pane(r.binding.Pane)
 		return len(pane.Status.ProcessSession.Pending)
 	}
-	var writable func()
-	r.handle.asked, r.handle.pending = func() { writable = refuseLock(func(*unverifiedRun) string { return r.result.registryPath })(r) }, 1
 	r.own()
-	r.turn("permission")
+	writable := r.turnInto("permission", refuseLock(func(r *unverifiedRun) string { return r.result.registryPath }))
 	r.until("the journaled failure", func() bool { return len(r.controlsJournal()) > 0 })
 	waits := func() bool {
 		rows, err := list()
@@ -671,7 +692,7 @@ func TestProcessAttentionListWhileUnverified(t *testing.T) {
 	}
 	writable()
 	r.until("the recorded request", func() bool { return counted() == 1 })
-	readable := refuseFile(t, r.result.registryPath, 0)
+	readable := refuseRegistry(r)
 	if rows, err := list(); err == nil {
 		t.Fatalf("listed without the Registry: %+v", rows)
 	}
