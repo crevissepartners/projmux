@@ -218,6 +218,17 @@ func (r *unverifiedRun) saved() string {
 	return strings.Join(out, " ")
 }
 
+// counted is how many requests the Registry records for this run.
+func (r *unverifiedRun) counted() int {
+	r.t.Helper()
+	reg, err := intmetadata.NewStore(r.result.registryPath).LoadReadOnly()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	pane, _ := reg.Pane(r.binding.Pane)
+	return len(pane.Status.ProcessSession.Pending)
+}
+
 // received lists the answers the provider itself read.
 func (r *unverifiedRun) received() []string {
 	var out []string
@@ -335,10 +346,12 @@ func holdLock(path func(*unverifiedRun) string) func(*unverifiedRun) func() {
 	}
 }
 
-// refuseRegistry makes the Registry unreadable. Holding its lock keeps out a
-// writer that has read it already and would replace the refused file.
+// refuseRegistry makes the Registry unreadable once it records every pending
+// request: a writer still on its way would restore the file's mode or replace
+// the file. Taking the lock lets the last writer finish.
 func refuseRegistry(r *unverifiedRun) func() {
 	r.t.Helper()
+	r.until("the recorded requests", func() bool { return r.counted() == len(r.snapshot().Pending) })
 	release := holdLock(func(r *unverifiedRun) string { return r.result.registryPath })(r)
 	defer release()
 	return refuseFile(r.t, r.result.registryPath, 0)
@@ -671,14 +684,6 @@ func TestProcessAttentionListWhileUnverified(t *testing.T) {
 	list := func() ([]attentionPaneRow, error) {
 		return (&attentionCommand{process: newRegistryProcessAttentionConsumer(snapshotResourceRegistry)}).processPaneRows()
 	}
-	counted := func() int {
-		reg, err := intmetadata.NewStore(r.result.registryPath).LoadReadOnly()
-		if err != nil {
-			t.Fatal(err)
-		}
-		pane, _ := reg.Pane(r.binding.Pane)
-		return len(pane.Status.ProcessSession.Pending)
-	}
 	r.own()
 	writable := r.turnInto("permission", refuseLock(func(r *unverifiedRun) string { return r.result.registryPath }))
 	r.until("the journaled failure", func() bool { return len(r.controlsJournal()) > 0 })
@@ -687,11 +692,11 @@ func TestProcessAttentionListWhileUnverified(t *testing.T) {
 		return err == nil && len(rows) == 1 && rows[0].AIState == "waiting"
 	}
 	r.until("the listed wait", waits)
-	if counted() != 0 {
+	if r.counted() != 0 {
 		t.Fatal("an unwritable Registry counts the request")
 	}
 	writable()
-	r.until("the recorded request", func() bool { return counted() == 1 })
+	r.until("the recorded request", func() bool { return r.counted() == 1 })
 	readable := refuseRegistry(r)
 	if rows, err := list(); err == nil {
 		t.Fatalf("listed without the Registry: %+v", rows)
