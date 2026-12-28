@@ -9,6 +9,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/crevissepartners/projmux/internal/state"
 )
 
 // FragmentsDirName holds app-managed guidance fragments below ConfigDir.
@@ -146,17 +148,13 @@ func appendFragments(root *os.Root, settings Settings, appendPart func([]byte) e
 // readGuidancePart bounds reads as well as checking metadata: a file can grow
 // after stat. os.Root confines any links in the existing user-file path.
 func readGuidancePart(root *os.Root, name string) ([]byte, bool, error) {
-	info, err := root.Stat(name)
+	file, err := openRegular(root, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
-	if err != nil {
-		return nil, false, fmt.Errorf("read agent guidance %s: %w", name, err)
-	}
-	if !info.Mode().IsRegular() {
+	if errors.Is(err, state.ErrNotRegular) {
 		return nil, false, fmt.Errorf("agent guidance %s is not a regular file", name)
 	}
-	file, err := root.Open(name)
 	if err != nil {
 		return nil, false, fmt.Errorf("read agent guidance %s: %w", name, err)
 	}
@@ -169,4 +167,14 @@ func readGuidancePart(root *os.Root, name string) ([]byte, bool, error) {
 		return nil, false, fmt.Errorf("agent guidance %s exceeds the limit of %d bytes", name, MaxSize)
 	}
 	return content, true, nil
+}
+
+// openRegular opens name with state.OpenRegular after a Stat of its own, so a
+// path that cannot be inspected keeps the Stat error guidance has always shown.
+func openRegular(root *os.Root, name string) (*os.File, error) {
+	if _, err := root.Stat(name); err != nil {
+		return nil, err
+	}
+	file, _, err := state.OpenRegular(root, name)
+	return file, err
 }

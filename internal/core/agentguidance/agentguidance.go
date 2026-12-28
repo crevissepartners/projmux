@@ -318,7 +318,7 @@ func (s Store) readSnapshot(digest string) (_ string, _ []byte, err error) {
 	if !info.Mode().IsRegular() {
 		return "", nil, fmt.Errorf("agent guidance snapshot %s is not a regular file", path)
 	}
-	file, err := root.Open(name)
+	file, _, err := state.OpenRegular(root, name)
 	if err != nil {
 		return "", nil, fmt.Errorf("read agent guidance snapshot: %w", err)
 	}
@@ -359,7 +359,7 @@ func snapshotHolds(dir, name string, content []byte) bool {
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	file, err := root.Open(name)
+	file, _, err := state.OpenRegular(root, name)
 	if err != nil {
 		return false
 	}

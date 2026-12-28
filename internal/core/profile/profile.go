@@ -541,21 +541,14 @@ func readUserFile(dir, name string) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	defer root.Close()
-	file, err := root.Open(name + FileExt)
-	if errors.Is(err, fs.ErrNotExist) {
+	file, _, err := state.OpenRegular(root, name+FileExt)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, state.ErrNotRegular) {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, err
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, false, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, false, nil
-	}
 	content, err := ReadLimited(file)
 	if err != nil {
 		return nil, false, err
