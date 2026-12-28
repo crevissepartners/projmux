@@ -99,6 +99,8 @@ func (c *Client) agentPersonaWithResume(ctx context.Context, q runtime.AgentPers
 	}
 	q.Spelling = "agent persona " + q.Action
 	q.Noun = "persona"
+	// A rerun command names the app socket: outside tmux the CLI needs one.
+	q.Socket = personaSocketName(q.SocketPath)
 	var planned runtime.AgentRestartPlan
 	var resumed core.ResumeAgentResult
 	admitted := context.WithoutCancel(ctx)

@@ -145,10 +145,10 @@ func TestPersonaRunningWithoutSocketRestoresRecordedState(t *testing.T) {
 	f := personaBoundaryDiskFixture(t, state, cfg, home, socket, executable, true)
 	before := projectRegistry(t, state)
 	old, _ := before.Agent(f.uid)
-	check := func(err error, diagnostics string) {
+	check := func(err error, diagnostics, retry string) {
 		t.Helper()
 		if err == nil || !strings.Contains(err.Error(), "exact tmux socket") || !strings.Contains(err.Error(), "persona annotations were restored") ||
-			!strings.Contains(diagnostics, "re-running the same command recovers:") {
+			!strings.Contains(diagnostics, retry) {
 			t.Fatalf("missing socket: error=%v diagnostics=%q", err, diagnostics)
 		}
 		current := projectRegistry(t, state)
@@ -166,12 +166,12 @@ func TestPersonaRunningWithoutSocketRestoresRecordedState(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	cli := sdkRelaunchCLI(t, state, cfg, socket, executable, home)
 	err := cli.runPersona([]string{"attach", "uid:" + f.uid, "--yes", "--socket-path", socket, "-o", "json", "--", "reviewer"}, "persona", &stdout, &stderr)
-	check(err, stderr.String())
+	check(err, stderr.String(), "re-running the same command recovers:")
 	if stdout.Len() != 0 {
 		t.Fatalf("failed attach printed a success result: %q", stdout.String())
 	}
 	result, sdkErr := personaAppSDK(f, "attach", socket, false)
-	check(sdkErr, strings.Join(result.Notices, "\n"))
+	check(sdkErr, strings.Join(result.Notices, "\n"), "call AttachAgentPersona again with that SocketPath")
 	if sdkErr.Error() != err.Error() {
 		t.Fatalf("refusal differs: CLI %v; SDK %v", err, sdkErr)
 	}
@@ -195,6 +195,7 @@ func TestOfflinePersonaAttachRetainsDigestWhenResumeIsDisabled(t *testing.T) {
 			}
 			var err error
 			var diagnostics string
+			retry := "projmux agent resume uid:" + f.uid
 			if caller == "cli" {
 				cli := sdkRelaunchCLI(t, state, cfg, socket, executable, home)
 				var out, stderr bytes.Buffer
@@ -207,9 +208,10 @@ func TestOfflinePersonaAttachRetainsDigestWhenResumeIsDisabled(t *testing.T) {
 				var result core.AgentPersonaResult
 				result, err = personaAppSDK(f, "attach", socket, false)
 				diagnostics = strings.Join(result.Notices, "\n")
+				retry = "call AttachAgentPersona again with that SocketPath"
 			}
 			if err == nil || !strings.Contains(err.Error(), "AI agent claude is disabled") ||
-				!strings.Contains(diagnostics, "projmux agent resume uid:"+f.uid) {
+				!strings.Contains(diagnostics, retry) {
 				t.Fatalf("disabled resume: error=%v diagnostics=%q", err, diagnostics)
 			}
 			reg := projectRegistry(t, state)

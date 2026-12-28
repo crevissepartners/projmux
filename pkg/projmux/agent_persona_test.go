@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -55,8 +56,10 @@ func TestAgentPersonaSDKFailureStateAndPartialResult(t *testing.T) {
 			} else if !reflect.DeepEqual(metadata.PersonaAnnotationsOf(*a), metadata.PersonaAnnotationsOf(*old)) {
 				t.Fatal("failed stop did not restore persona")
 			}
-			if (mode == "error" || mode == "empty") && out.Recovery == "" {
-				t.Fatal("unknown stop has no rerun command")
+			if mode == "error" || mode == "empty" {
+				if out.Recovery != "" || !strings.Contains(strings.Join(out.Notices, "\n"), personaSocketPathRetry(p.Target.Metadata.UID, runner.socket)) {
+					t.Fatalf("unknown stop lost the SDK retry: recovery=%q notices=%q", out.Recovery, out.Notices)
+				}
 			}
 			if runner.stops != 1 || runner.resumes != 0 {
 				t.Fatalf("replayed operation %+v", runner)
@@ -64,6 +67,13 @@ func TestAgentPersonaSDKFailureStateAndPartialResult(t *testing.T) {
 		})
 	}
 }
+
+// personaSocketPathRetry is the guidance of a failed attach on socket, which
+// the Client's options chose here.
+func personaSocketPathRetry(uid, socket string) string {
+	return "No CLI command is sure to resume Agent uid:" + uid + " on tmux socket " + strconv.Quote(socket) + "; call AttachAgentPersona again with that SocketPath and the same Persona."
+}
+
 func TestAgentPersonaSDKAdmission(t *testing.T) {
 	c, _, p, runner := relaunchFailureFixture(t)
 	for _, tc := range []struct {
@@ -140,7 +150,7 @@ func TestAgentPersonaSDKResumeFailureRetainsAttachAndRecovery(t *testing.T) {
 		t.Fatal(e)
 	}
 	result, e := c.agentPersona(context.Background(), runtime.AgentPersonaRequest{Action: "attach", Persona: "reviewer", Confirm: true}, "uid:"+p.Target.Metadata.UID, "", "", runner)
-	if e == nil || result.Recovery == "" || result.NewPaneUID != "" || result.NewPersona != "reviewer" {
+	if e == nil || result.Recovery != "" || result.NewPaneUID != "" || result.NewPersona != "reviewer" {
 		t.Fatalf("%+v %v", result, e)
 	}
 	reg, loadErr := store.NewStore(store.PathFor(c.paths.StateDir)).LoadReadOnly()
@@ -154,8 +164,9 @@ func TestAgentPersonaSDKResumeFailureRetainsAttachAndRecovery(t *testing.T) {
 	if runner.stops != 1 {
 		t.Fatal("stop replayed")
 	}
-	if !errors.Is(e, runner.observeCause) || !strings.HasPrefix(result.Recovery, "projmux agent resume uid:"+p.Target.Metadata.UID) || !strings.Contains(result.Recovery, " --socket-path "+runner.socket) {
-		t.Fatalf("Offline recovery lost the cause or exact route: %+v %v", result, e)
+	retry := personaSocketPathRetry(p.Target.Metadata.UID, runner.socket)
+	if !errors.Is(e, runner.observeCause) || !strings.HasSuffix(e.Error(), retry) || !strings.Contains(strings.Join(result.Notices, "\n"), retry) {
+		t.Fatalf("Offline failure lost the cause or the SDK retry: %+v %v", result, e)
 	}
 }
 
