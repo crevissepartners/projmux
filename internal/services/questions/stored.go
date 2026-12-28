@@ -2,6 +2,7 @@ package questions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/crevissepartners/projmux/internal/config"
@@ -21,6 +22,47 @@ func hostRecords(st *agentquestion.Store, agentUID string) (held, async []agentq
 		return held, nil, err
 	}
 	return held, async, nil
+}
+
+// savedRead collects what a read that survives a damaged file could not read:
+// the View.Delivery of each such file and its error.
+type savedRead struct {
+	unreadable []string
+	errs       []error
+}
+
+func (r *savedRead) note(delivery string, err error) {
+	if err != nil {
+		r.unreadable = append(r.unreadable, delivery)
+		r.errs = append(r.errs, err)
+	}
+}
+
+// failed is the error of a read that no saved question file answered.
+func (r *savedRead) failed() error {
+	if len(r.errs) < len(savedDeliveries) {
+		return nil
+	}
+	return errors.Join(r.errs...)
+}
+
+// savedDeliveries is the View.Delivery of each saved question file.
+var savedDeliveries = []string{deliveryHeld, deliveryAsync, deliveryCLIAsync}
+
+const (
+	deliveryHeld     = "held-question"
+	deliveryAsync    = "async"
+	deliveryCLIAsync = "async-message"
+)
+
+// readableHostRecords is hostRecords for a read that survives a damaged file:
+// each file is read on its own, and one that cannot be read is noted in r.
+func readableHostRecords(st *agentquestion.Store, agentUID string, r *savedRead) (held, async []agentquestion.Record) {
+	held, err := st.List(agentUID)
+	r.note(deliveryHeld, err)
+	async, err = st.AsyncStore().List(agentUID)
+	r.note(deliveryAsync, err)
+	return held, async
 }
 
 // cliHistory reads an Agent's CLI async records and files each in byID.
@@ -50,14 +92,23 @@ func ownedCLI(st *agentquestion.Store, agentUID, id string) (agentquestion.CLIAs
 // record. An async record is read first, so an unreadable held store does not
 // hide it.
 func ownedSaved(st *agentquestion.Store, agentUID, id string) (agentquestion.Record, bool, error) {
+	r, found, err := ownedAsync(st, agentUID, id)
+	if err != nil || found {
+		return r, found, err
+	}
+	return ownedHeld(st, agentUID, id)
+}
+
+func ownedAsync(st *agentquestion.Store, agentUID, id string) (agentquestion.Record, bool, error) {
 	r, found, err := st.AsyncStore().Get(id)
-	if err != nil {
+	if err != nil || !found || r.AgentUID != agentUID || r.Delivery != "async" {
 		return agentquestion.Record{}, false, err
 	}
-	if found && r.AgentUID == agentUID && r.Delivery == "async" {
-		return r, true, nil
-	}
-	r, found, err = st.Get(id)
+	return r, true, nil
+}
+
+func ownedHeld(st *agentquestion.Store, agentUID, id string) (agentquestion.Record, bool, error) {
+	r, found, err := st.Get(id)
 	if err != nil {
 		return agentquestion.Record{}, false, err
 	}
@@ -115,8 +166,10 @@ func (c Service) projectStored(list *List, agent coremetadata.Agent, records []a
 }
 
 // Stored projects the Agent's saved questions as they are: held, then async,
-// then CLI async records, each oldest first. It asks no host, reads no
-// Registry and writes nothing.
+// then CLI async records, each oldest first. A file that cannot be read is
+// named in UnreadableDeliveries and does not hide the others; only when none
+// can be read does Stored fail. It asks no host, reads no Registry and writes
+// nothing.
 func (c Service) Stored(ctx context.Context, agent coremetadata.Agent) (List, error) {
 	if err := ctx.Err(); err != nil {
 		return List{}, err
@@ -125,25 +178,27 @@ func (c Service) Stored(ctx context.Context, agent coremetadata.Agent) (List, er
 	if err != nil {
 		return List{}, fmt.Errorf("agent question list: %w", err)
 	}
-	records, async, err := hostRecords(st, agent.Metadata.UID)
-	if err != nil {
-		return List{}, fmt.Errorf("agent question list: %w", err)
-	}
+	var saved savedRead
+	records, async := readableHostRecords(st, agent.Metadata.UID, &saved)
 	records = append(records, async...)
 	byID := map[string]agentquestion.CLIAsyncRecord{}
 	cli, err := cliHistory(st, agent.Metadata.UID, byID)
-	if err != nil {
+	saved.note(deliveryCLIAsync, err)
+	if err := saved.failed(); err != nil {
 		return List{}, fmt.Errorf("agent question list: %w", err)
 	}
 	list := c.emptyList(agent)
+	list.UnreadableDeliveries = saved.unreadable
 	c.projectStored(&list, agent, append(records, cli...), byID)
 	setItemIDs(&list, agent.Metadata.UID, async)
 	return list, ctx.Err()
 }
 
-// StoredQuestion is Stored's view of one question, found by id the way answer
-// and decline find a saved record. Only the namespaces up to the one holding
-// it are read.
+// StoredQuestion is Stored's view of one question, looked up in the order
+// answer and decline use. Only the namespaces up to the one holding it are
+// read, and one that cannot be read does not hide the question in the next.
+// When no readable file holds id, a file that could not be read is the error:
+// the question may be in it, so it is not reported as not found.
 func (c Service) StoredQuestion(ctx context.Context, agent coremetadata.Agent, id string) (View, error) {
 	if err := ctx.Err(); err != nil {
 		return View{}, err
@@ -158,14 +213,17 @@ func (c Service) StoredQuestion(ctx context.Context, agent coremetadata.Agent, i
 	}
 	byID := map[string]agentquestion.CLIAsyncRecord{}
 	var record agentquestion.Record
-	cli, found, err := ownedCLI(st, agent.Metadata.UID, id)
-	if err != nil {
-		return View{}, fmt.Errorf("agent question list: %w", err)
-	}
+	cli, found, cliErr := ownedCLI(st, agent.Metadata.UID, id)
 	if found {
 		byID[id], record = cli, cli.Record
-	} else if record, found, err = ownedSaved(st, agent.Metadata.UID, id); err != nil {
-		return View{}, fmt.Errorf("agent question list: %w", err)
+	} else {
+		var asyncErr, heldErr error
+		if record, found, asyncErr = ownedAsync(st, agent.Metadata.UID, id); !found {
+			record, found, heldErr = ownedHeld(st, agent.Metadata.UID, id)
+		}
+		if err := errors.Join(cliErr, asyncErr, heldErr); !found && err != nil {
+			return View{}, fmt.Errorf("agent question list: %w", err)
+		}
 	}
 	if !found {
 		return View{}, notFound

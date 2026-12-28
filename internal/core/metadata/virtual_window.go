@@ -29,11 +29,7 @@ func (m Mutator) CreateProcessWindow(reg *Registry, projectUID string, declared 
 	if err != nil {
 		return Window{}, Agent{}, Pane{}, err
 	}
-	paneName := agent.Metadata.Name + "-pane"
-	if ValidateName(paneName) != nil {
-		paneName = ""
-	}
-	pane, err := m.AttachAgentPane(&next, agent.Metadata.UID, BootstrapPane{Name: paneName, CWD: opts.Workspace.CWD, Labels: opts.Labels}, opts.OperationID)
+	pane, err := m.AttachAgentPane(&next, agent.Metadata.UID, BootstrapPane{Name: AgentPaneName(agent.Metadata.Name), CWD: opts.Workspace.CWD, Labels: opts.Labels}, opts.OperationID)
 	if err != nil {
 		return Window{}, Agent{}, Pane{}, err
 	}

@@ -148,8 +148,10 @@ func (c *Client) ListQuestionsWithOptions(ctx context.Context, agentRef string, 
 // does not close a waiting async question that no host holds; an elapsed
 // deadline still reads as expired, and a secret answer is left out. A held
 // Codex question set with a secret prompt reads CanAnswer false. The
-// source fields and ExactQuestions are empty. Each call reads the Registry
-// once to resolve agentRef, and writes nothing.
+// source fields and ExactQuestions are empty. A question file that cannot be
+// read is named in UnreadableDeliveries and does not hide the other files'
+// questions; the read fails only when none can be read. Each call reads the
+// Registry once to resolve agentRef, and writes nothing.
 func (c *Client) ReadStoredQuestions(ctx context.Context, agentRef string) (core.QuestionList, error) {
 	agent, err := c.questionAgent(ctx, agentRef, "agent question list", "ReadStoredQuestions agentRef")
 	if err != nil {
@@ -169,7 +171,8 @@ func (c *Client) ReadStoredQuestions(ctx context.Context, agentRef string) (core
 
 // ReadStoredQuestion is the entry of ReadStoredQuestions with questionID. No
 // such question of the Agent, including another Agent's or a malformed ID, is
-// a CodeQuestionNotFound refusal. Its Delivery tells what AnswerQuestion will
+// a CodeQuestionNotFound refusal; when a question file could not be read, that
+// error is returned instead, since the question may be in it. Its Delivery tells what AnswerQuestion will
 // do without a host: an "async-message" question can be answered, while an
 // "async" one needs its current process host.
 func (c *Client) ReadStoredQuestion(ctx context.Context, agentRef, questionID string) (core.QuestionView, error) {

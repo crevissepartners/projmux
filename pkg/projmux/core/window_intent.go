@@ -6,8 +6,8 @@ package core
 // `create window --provider` commits. The Window and its Agent commit together
 // or not at all.
 //
-// Name and Labels belong to the Window; its Agent takes a generated name, as
-// on the CLI route. Host is tmux (the empty default, as in CreateAgentRequest)
+// Name and Labels belong to the Window; its Agent is named by Agent.Name.
+// Host is tmux (the empty default, as in CreateAgentRequest)
 // or process, which requires Detach and an Agent. No host is inferred from the
 // config.
 type WindowCreateIntent struct {
@@ -47,6 +47,11 @@ type WindowCreateIntent struct {
 // conversation has its endpoint and generation checked when the Window is
 // created.
 type WindowIntentAgent struct {
+	// Name names the new Agent from its creation, so the first session history
+	// row already records it. Empty takes a generated name, the Agent's UID, as
+	// on the CLI route. A name another Agent of the Project has is refused and
+	// nothing is created.
+	Name                                           string
 	Provider, Profile, Instructions, Model, Effort string
 	Payload                                        []string
 	Labels                                         []string

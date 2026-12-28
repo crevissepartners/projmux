@@ -60,8 +60,9 @@ func TestResourceErrorKindReadsEqualErrorsIs(t *testing.T) {
 
 // TestPublicMutationErrorShapesForResourceKinds pins what the public mutation
 // paths return for each resource cause: a bare cause, a Refusal that carries it,
-// or a Refusal with its Code only. The public reads see the cause only in the
-// first two shapes, exactly as errors.Is does.
+// or a Refusal with its Code only. The public reads see the cause in the first
+// two shapes, exactly as errors.Is does. A Refusal with its Code only is
+// recognized for not found and for no other kind.
 func TestPublicMutationErrorShapesForResourceKinds(t *testing.T) {
 	reg := metadata.NewRegistry()
 	for _, kind := range []metadata.Kind{metadata.KindWindow, metadata.KindPane, metadata.KindAgent} {
@@ -93,7 +94,7 @@ func TestPublicMutationErrorShapesForResourceKinds(t *testing.T) {
 		// CreateProject refusals carry the Code only.
 		err = projectRefusal(c.sentinel)
 		r = nil
-		if !errors.As(err, &r) || r.Code != c.code || errors.Unwrap(err) != nil || errors.Is(err, c.sentinel) {
+		if !errors.As(err, &r) || r.Code != c.code || errors.Unwrap(err) != nil || errors.Is(err, c.sentinel) != (c.code == CodeResourceNotFound) {
 			t.Errorf("projectRefusal(%v): %T %v", c.sentinel, err, err)
 		}
 		// Window, Pane and Agent creation keep the cause under a Failure.
@@ -107,7 +108,7 @@ func TestPublicMutationErrorShapesForResourceKinds(t *testing.T) {
 	// A selector that matches nothing is a Refusal with its Code only.
 	err := resourceRefusal(&selector.SelectorError{Op: "resolve agent", Detail: "no match", Kind: metadata.KindAgent, Want: selector.CardinalityExactOne, Got: 0})
 	var r *Refusal
-	if !errors.As(err, &r) || r.Code != CodeResourceNotFound || errors.Unwrap(err) != nil || IsResourceNotFound(err) {
+	if !errors.As(err, &r) || r.Code != CodeResourceNotFound || errors.Unwrap(err) != nil || !IsResourceNotFound(err) || IsUsageError(err) {
 		t.Errorf("resourceRefusal of an empty selection: %T %v", err, err)
 	}
 	// A cause the classifier does not know passes through unchanged.

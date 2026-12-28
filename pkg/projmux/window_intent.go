@@ -133,7 +133,7 @@ func (c *Client) checkWindowIntent(ctx context.Context, intent core.WindowCreate
 		}
 		return checked, ctx.Err()
 	}
-	req := core.CreateAgentRequest{Host: intent.Host, Detach: intent.Detach, Project: intent.Project, Provider: agent.Provider, Profile: agent.Profile, Instructions: agent.Instructions, Model: agent.Model, Effort: agent.Effort, Labels: agent.Labels, CwdFrom: agent.CwdFrom, Payload: agent.Payload, Creator: agent.Creator, SocketPath: intent.SocketPath, Operator: agent.Operator}
+	req := core.CreateAgentRequest{Name: agent.Name, Host: intent.Host, Detach: intent.Detach, Project: intent.Project, Provider: agent.Provider, Profile: agent.Profile, Instructions: agent.Instructions, Model: agent.Model, Effort: agent.Effort, Labels: agent.Labels, CwdFrom: agent.CwdFrom, Payload: agent.Payload, Creator: agent.Creator, SocketPath: intent.SocketPath, Operator: agent.Operator}
 	if agent.Resume != nil {
 		req.Provider, req.Cwd = agent.Resume.Provider, agent.Resume.Cwd
 	}
@@ -155,6 +155,19 @@ func (c *Client) checkWindowIntent(ctx context.Context, intent core.WindowCreate
 	if settings := planner.Settings; settings.Instructions != "" {
 		if err := planner.SettingsService().CheckPersonaLaunch("create agent", settings.Instructions, settings.InstructionsOption); err != nil {
 			return checked, createRefusal(err, "CreateAgentRequest")
+		}
+	}
+	if agent.Name != "" {
+		reg, err := resources.Load(c.paths)
+		if err != nil {
+			return checked, resourceRefusal(err)
+		}
+		project, err := checked.agent.execution.ResolveProject(reg, scope)
+		if err != nil {
+			return checked, createRefusal(err, "WindowCreateIntent")
+		}
+		if err := reg.CheckNewAgentName(project.Metadata.UID, agent.Name); err != nil {
+			return checked, createRefusal(err, "WindowCreateIntent")
 		}
 	}
 	if checked.cwdPane != "" {
@@ -248,7 +261,7 @@ func (c *Client) createTmuxWindowFromIntent(ctx context.Context, intent core.Win
 	machine := agent.agentCreation(native, &declined)
 	request := mutationruntime.WindowAgentRequest{
 		Window:     mutationruntime.WindowRequest{Name: intent.Name, Labels: checked.labels, Payload: checked.agentReq.Payload},
-		Agent:      mutationruntime.AgentCreateRequest{Provider: provider, Placement: "right", Payload: checked.agentReq.Payload, Labels: agent.labels},
+		Agent:      mutationruntime.AgentCreateRequest{CreateSelection: mutationruntime.CreateSelection{Name: checked.agentReq.Name}, Provider: provider, Placement: "right", Payload: checked.agentReq.Payload, Labels: agent.labels},
 		CwdPaneUID: checked.cwdPane,
 	}
 	var resume *mutationruntime.ResumePickerCreate

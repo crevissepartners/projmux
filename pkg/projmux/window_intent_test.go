@@ -3,9 +3,11 @@ package projmux
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/receipt"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/aisessions"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/sessionhistory"
 	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/tmux"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
@@ -226,6 +229,43 @@ func TestWindowIntentCLIParity(t *testing.T) {
 		}
 	})
 
+	t.Run("agent-name", func(t *testing.T) {
+		intent := f.intent(&core.WindowIntentAgent{Name: "reviewer", Provider: "claude"})
+		intent.Name = "review"
+		result, err := f.c.CreateWindowFromIntent(ctx, intent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored := requireAgentOnlyWindow(t, f.registry(t), result)
+		if stored.Metadata.Name != "reviewer" || result.Agent.Metadata.Name != "reviewer" || result.Window.Metadata.Name != "review" {
+			t.Fatalf("Agent %q, Window %q", stored.Metadata.Name, result.Window.Metadata.Name)
+		}
+		// A taken Agent name leaves nothing, and refuses before a tmux Window
+		// exists: the next Window takes the very next tmux id.
+		before, tmuxBefore := f.registry(t), f.tmuxWindows(t)
+		var refusal *Refusal
+		taken := f.intent(&core.WindowIntentAgent{Name: "reviewer", Provider: "claude"})
+		_, previewed := f.c.PreflightWindowIntent(ctx, taken)
+		_, created := f.c.CreateWindowFromIntent(ctx, taken)
+		for _, err := range []error{previewed, created} {
+			if !errors.As(err, &refusal) || refusal.Code != CodeResourceNameConflict {
+				t.Fatalf("taken Agent name: %v", err)
+			}
+		}
+		if after := f.registry(t); len(after.Windows) != len(before.Windows) || len(after.Agents) != len(before.Agents) || f.tmuxWindows(t) != tmuxBefore {
+			t.Fatal("a refused Agent name changed the Registry or tmux")
+		}
+		last := f.run("display-message", "-p", "-t", result.PaneID, "#{window_id}")
+		next, err := f.c.CreateWindowFromIntent(ctx, f.intent(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lastID, nextID int
+		if _, err := fmt.Sscanf(last+" "+f.run("display-message", "-p", "-t", next.PaneID, "#{window_id}"), "@%d @%d", &lastID, &nextID); err != nil || nextID != lastID+1 {
+			t.Fatalf("tmux window ids %d then %d (%v): the refused create made a Window", lastID, nextID, err)
+		}
+	})
+
 	t.Run("resume", func(t *testing.T) {
 		// The resume picker's create: the Agent's Pane alone in a new Window,
 		// in the conversation's directory, with the conversation recorded as
@@ -235,7 +275,7 @@ func TestWindowIntentCLIParity(t *testing.T) {
 		id := "11111111-2222-4333-8444-000000000020"
 		cwd := filepath.Join(f.workspace, "sub")
 		f.writeClaudeResumeSession(t, id, cwd, time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC))
-		agent := &core.WindowIntentAgent{Resume: &core.ResumeSelection{Provider: "claude", Conversation: id, Source: aisessions.SourceClaudeTranscript, Cwd: cwd}}
+		agent := &core.WindowIntentAgent{Name: "resumed", Resume: &core.ResumeSelection{Provider: "claude", Conversation: id, Source: aisessions.SourceClaudeTranscript, Cwd: cwd}}
 		if preview, err := f.c.PreflightWindowIntent(ctx, f.intent(agent)); err != nil || preview.Shell || preview.Provider != "claude" {
 			t.Fatalf("preview %+v %v", preview, err)
 		}
@@ -246,6 +286,11 @@ func TestWindowIntentCLIParity(t *testing.T) {
 		stored := requireAgentOnlyWindow(t, f.registry(t), result)
 		if ref := stored.Status.SessionRef; ref == nil || ref.Claude == nil || ref.Claude.SessionID != id || stored.Spec.Workspace.CWD != cwd {
 			t.Fatalf("resumed Agent workspace %q session %+v", stored.Spec.Workspace.CWD, ref)
+		}
+		// The first history row already names the Agent, not its UID.
+		history, err := sessionhistory.Read(f.state, stored.Metadata.UID)
+		if err != nil || len(history.Records) != 1 || history.Records[0].Source != sessionhistory.SourceObserved || history.Records[0].AgentName != "resumed" {
+			t.Fatalf("session history %+v %v", history, err)
 		}
 		for _, notice := range result.Notices {
 			if strings.Contains(notice, "session history not recorded") {
@@ -464,5 +509,47 @@ func TestWindowIntentProcessReceipt(t *testing.T) {
 	}
 	if string(got.Operation) != "create.window" || strings.Join(ops, " ") != "Window/win-a/created agent/agent-a/created" || strings.Join(got.SelectedWindowUIDs, " ") != "win-a" || got.Profile == nil || got.Profile.Name != "coder" {
 		t.Fatalf("receipt %s %v %v %+v", got.Operation, ops, got.SelectedWindowUIDs, got.Profile)
+	}
+}
+
+// The Agent's Pane takes a name derived from the Agent's, so an ordinary Pane
+// that has it refuses the Agent name before any tmux object exists.
+func TestWindowIntentRefusesTakenAgentPaneName(t *testing.T) {
+	f := newWindowIntentFixture(t)
+	ctx := context.Background()
+	shell, err := f.c.CreateWindowFromIntent(ctx, f.intent(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.c.CreatePane(ctx, core.CreatePaneRequest{Project: "uid:" + f.project, Window: "uid:" + shell.Window.Metadata.UID, Name: "reviewer-pane"}); err != nil {
+		t.Fatal(err)
+	}
+	windowNumber := func(paneID string) int {
+		t.Helper()
+		n, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(f.run("display-message", "-p", "-t", paneID, "#{window_id}")), "@"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := windowNumber(shell.PaneID)
+	onTmux := f.intent(&core.WindowIntentAgent{Name: "reviewer", Provider: "claude"})
+	onProcess := onTmux
+	onProcess.Host, onProcess.Detach = "process", true
+	_, tmuxPreview := f.c.PreflightWindowIntent(ctx, onTmux)
+	_, processPreview := f.c.PreflightWindowIntent(ctx, onProcess)
+	_, created := f.c.CreateWindowFromIntent(ctx, onTmux)
+	for _, err := range []error{tmuxPreview, processPreview, created} {
+		var refusal *Refusal
+		if !errors.As(err, &refusal) || refusal.Code != CodeResourceNameConflict {
+			t.Fatalf("taken Agent Pane name: %v", err)
+		}
+	}
+	next, err := f.c.CreateWindowFromIntent(ctx, f.intent(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := windowNumber(next.PaneID); after != before+1 {
+		t.Fatalf("a refused create made a tmux window: @%d then @%d", before, after)
 	}
 }
