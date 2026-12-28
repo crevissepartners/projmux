@@ -234,7 +234,8 @@ const (
 	// rest stay held.
 	heldReleaseStop
 	// heldReleaseUndecidable means the target's helper did not answer its probe
-	// while the target was not blocked, or the Registry could not be read. The
+	// or nothing proved the target ended while it was not blocked, or the
+	// Registry could not be read. The
 	// same record is judged again after a wait.
 	heldReleaseUndecidable
 	// heldReleaseBlocked means the target awaits its operator. The release
@@ -416,11 +417,10 @@ func (c *agentCommand) releaseHeldMessage(record messagestore.Record) (heldRelea
 	}
 	target := current.Clone()
 	route, routeErr := c.resolveMessageTargetRoute(registry, target)
-	var unanswered claudeProbeUnansweredError
-	if errors.As(routeErr, &unanswered) {
-		// A live target too busy to answer its probe is not stale. A target
-		// that awaits its operator is watched; otherwise the record is judged
-		// again after a wait.
+	if routeErr != nil && agentmessages.RouteUndecided(context.Background(), c.messagePaths.registryPath, registry, target, record.Envelope.Target, routeErr) {
+		// A target too busy to answer its probe, or one that nothing proves
+		// ended, is not stale. A target that awaits its operator is watched;
+		// otherwise the record is judged again after a wait.
 		if claudeAgentAwaitsOperator(target, c.messageClock()) {
 			return heldReleaseBlocked, target, nil
 		}

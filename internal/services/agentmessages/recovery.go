@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	message "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	store "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	claude "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
@@ -56,6 +57,23 @@ func (s Service) explainRefusal(ctx context.Context, reg metadata.Registry, a me
 	default:
 		return refusal
 	}
+}
+
+// RouteUndecided reports that refusal, the failure to resolve the route of a,
+// does not prove that a message to target can no longer be delivered: the
+// helper was late, or nothing shows that it or its provider ended. A message
+// that already has a receipt is ended only on proof. An Agent that now runs
+// another activation is such a proof, whatever the refusal.
+func RouteUndecided(ctx context.Context, registryPath string, reg metadata.Registry, a metadata.Agent, target message.Route, refusal error) bool {
+	pane, found := reg.Pane(a.Status.PaneRef)
+	if !found || pane.Metadata.UID != target.PaneUID || pane.Status.Activation.Generation != target.ActivationGeneration {
+		return false
+	}
+	if unansweredProbe(refusal) {
+		return true
+	}
+	var stale staleClaudeRoute
+	return errors.As(refusal, &stale) && judgeClaudeHelper(ctx, registryPath, reg, a) == claudeHelperUnjudged
 }
 
 // judgeClaudeHelper reads, without writing or waiting for another try, why a

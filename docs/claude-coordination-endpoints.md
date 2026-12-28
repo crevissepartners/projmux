@@ -63,7 +63,9 @@ its sockets is gone or was replaced, or the Registry or the process host answers
 with another registration. A check that could not be made or judged (a late or
 broken host answer, a Registry that did not read, a failed inspection) proves
 nothing: the helper stays, refuses delivery while the check fails, and serves the
-same registration again once it passes. The supervisor independently detects
+same registration again once it passes. Such a refusal says that it judged
+nothing: the readiness socket answers the byte `2` instead of closing, and a
+coordination answer keeps its kind and reason and adds `unjudged`. The supervisor independently detects
 helper death while the provider remains alive, clears only that exact lease, and removes orphaned
 helper files. Provider exit keeps the existing lock-free termination journal
 boundary; it never waits for the cleanup watcher's Registry transaction.
@@ -266,6 +268,34 @@ proves zero writes. Release retries the same oldest record while busy; an
 actual session-correlated result wakes release again, including after a
 10-minute release window ended. Capacity, stale authority, lost replies, and
 partial or uncertain provider writes do not qualify for busy holding.
+
+### Held while the target could not be confirmed
+
+A helper that is late, or that could not judge its registration or the
+envelope's route, proves nothing about the target. Each readiness or eligibility
+probe that ends so is made once more, 100ms later, with every identity check
+repeated. A push that ends so is brought to the helper once more too, but only
+when nothing of it was written: the connection was never made, or the helper
+answered `unjudged`, which it does only before the durable handoff and the
+provider write. If the second try decides nothing either, the message is kept
+`held` with reason `target-unconfirmed`, and the release below brings it again:
+
+```text
+<messageRef>	held	target-unconfirmed	delivery resumes automatically when the target Agent answers; check projmux agent message status <messageRef>; do not resend
+```
+
+After the durable handoff the helper itself repeats a route check that judged
+nothing. If the repeat judges nothing either, the message ends `failed` with the
+known zero-write reason.
+
+A push whose answer was lost after it was sent is not sent again. The helper is
+asked for that message's status once; if it does not know the end either, the
+outcome is unknown, as before.
+
+A stored message ends as `stale` only on proof: the Agent is gone or runs
+another activation, or its helper or provider is shown to have ended. While
+nothing is proved, a release judges the message again later and
+`agent message status` leaves it as it is; its deadline still ends it.
 
 Codex targets are never held. An observation older than the 30-minute
 interaction freshness window reads as `unknown` and does not block.

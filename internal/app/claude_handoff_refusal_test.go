@@ -8,6 +8,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/agentdelivery"
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
 type journalingClaudeDialogueBroker struct {
@@ -16,9 +17,12 @@ type journalingClaudeDialogueBroker struct {
 	refused   []diagnostics.ClaudeHandoffRouteStage
 }
 
-func (b *journalingClaudeDialogueBroker) CurrentJournaled(envelope coremessage.Envelope) bool {
+func (b *journalingClaudeDialogueBroker) CurrentJournaled(envelope coremessage.Envelope) error {
 	b.journaled++
-	return b.Current(envelope)
+	if !b.Current(envelope) {
+		return processhost.ErrStale
+	}
+	return nil
 }
 
 func (b *journalingClaudeDialogueBroker) RecordTargetRefusal(_ coremessage.Envelope, stage diagnostics.ClaudeHandoffRouteStage) {

@@ -29,6 +29,8 @@ type claudeProviderPostOutcome struct {
 	// is journaled, never sent; a failed fence journals itself and leaves it
 	// empty.
 	Refused diagnostics.ClaudeHandoffRouteStage
+	// Unjudged marks a refusal before any write by a check that judged nothing.
+	Unjudged bool
 }
 
 func (o claudeProviderPostOutcome) Ambiguous() bool {

@@ -80,6 +80,8 @@ func HeldReceiptAction(receipt Receipt) string {
 	switch receipt.Delivery.Reason {
 	case deferredHoldReason:
 		return "delivery resumes when the claimant wakes this Agent; check projmux agent message status " + receipt.MessageRef + "; do not resend"
+	case HoldReasonUnconfirmed:
+		return "delivery resumes automatically when the target Agent answers; check projmux agent message status " + receipt.MessageRef + "; do not resend"
 	case claudeHoldReasonTurnActive:
 		return "delivery resumes automatically when the target Agent's active turn ends; check projmux agent message status " + receipt.MessageRef + "; do not resend"
 	}

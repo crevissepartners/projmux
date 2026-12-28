@@ -254,7 +254,7 @@ func claudeOwnerDeliveryCheck(t *testing.T) claudeDeliveryCheck {
 			LeaseProcess: lease, SessionID: "session", RegistrationGeneration: "registered"}}}
 	request := claudeProcessCheck{Binding: b, Session: "session", Input: &claudeProcessInput{RegistrationGeneration: "registered"}}
 	return claudeDeliveryCheck{path: store.Path(), agentUID: b.Agent, paneUID: b.Pane, generation: b.Generation,
-		current: func() bool { return service.inputCurrent(request, lease) }}
+		current: func() bool { current, _ := service.inputCurrent(request, lease); return current }}
 }
 
 var claudeDeliveryChecks = map[string]func(*testing.T) claudeDeliveryCheck{

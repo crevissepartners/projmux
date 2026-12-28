@@ -61,6 +61,11 @@ impl Request {
     }
 }
 
+/// What a readiness asker reads. A connection closed without either is the proof
+/// that the registration is over.
+const LEASE_READY: u8 = 1;
+const LEASE_UNJUDGED: u8 = 2;
+
 /// Somebody who is answered once a comparison that began after they asked says
 /// that nothing changed.
 enum Waiter {
@@ -278,7 +283,7 @@ impl Holder {
     fn compared_as(&mut self, same: bool) {
         for waiter in std::mem::take(&mut self.waiting) {
             match waiter {
-                Waiter::Lease(stream) if same => self.answer_lease(stream),
+                Waiter::Lease(stream) if same => self.answer_lease(stream, LEASE_READY),
                 Waiter::Lease(stream) => self.lease_waiting.push(stream),
                 Waiter::Direct(stream, _, _, known) if same => answer(stream, known.as_bytes()),
                 Waiter::Direct(stream, data, asker, _) => self.queue.push_back(Request::new(stream, &data, asker)),
@@ -404,9 +409,8 @@ impl Holder {
         let askers = self.judging.take().unwrap_or_default();
         match verdict {
             "ended" => self.over = Some(evidence),
-            "current" => askers.into_iter().for_each(|stream| self.answer_lease(stream)),
-            // Closed without the byte: this helper cannot say that it is current.
-            _ => {}
+            "current" => askers.into_iter().for_each(|stream| self.answer_lease(stream, LEASE_READY)),
+            _ => askers.into_iter().for_each(|stream| self.answer_lease(stream, LEASE_UNJUDGED)),
         }
         self.judge_later();
         self.judge = !self.lease_waiting.is_empty();
@@ -414,8 +418,8 @@ impl Holder {
 
     /// At the limit the oldest goes first: the newest asker is the one still to
     /// look.
-    fn answer_lease(&mut self, mut stream: UnixStream) {
-        if stream.write_all(&[1]).is_ok() {
+    fn answer_lease(&mut self, mut stream: UnixStream, byte: u8) {
+        if stream.write_all(&[byte]).is_ok() {
             if self.held.len() >= HOLDS {
                 self.held.pop_front();
             }
@@ -475,7 +479,8 @@ impl Holder {
         for (_, undo) in std::mem::take(&mut self.undo) {
             self.undoing.extend(self.ask_host(&undo));
         }
-        if self.judging.take().is_some() {
+        if let Some(askers) = self.judging.take() {
+            askers.into_iter().for_each(|stream| self.answer_lease(stream, LEASE_UNJUDGED));
             self.judge_later();
         }
         if !started {
@@ -489,7 +494,9 @@ impl Holder {
             self.refuse(request);
         }
         self.judge = false;
-        self.lease_waiting.clear();
+        for stream in std::mem::take(&mut self.lease_waiting) {
+            self.answer_lease(stream, LEASE_UNJUDGED);
+        }
         self.judge_later();
     }
 
