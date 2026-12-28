@@ -73,6 +73,42 @@ class ProcessHostCLIRunnerTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no longer consuming"):
                 runner.check_fixture_files(root)
 
+    def test_file_that_consumes_only_through_a_fixture_fails_inventory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            directory = root / "internal/app"
+            directory.mkdir(parents=True)
+            for filename in runner.FILES:
+                (directory / filename).write_text('const cli = "PMX_TEST_CLI"\n')
+            (directory / runner.FILES[0]).write_text(
+                "package app\n\n"
+                'const cliVariable = "PMX_TEST_CLI"\n\n'
+                "func copied(t *testing.T) string { return os.Getenv(cliVariable) }\n\n"
+                "func (f fixture) start(t *testing.T) { copied(t) }\n\n"
+                "var indirect = func(t *testing.T) { copied(t) }\n\n"
+                "var first, second = other, copied\n\n"
+                "var path, _ = os.LookupEnv(cliVariable)\n\n"
+                "var (\n\tthird, fourth = other, copied\n)\n")
+            # A helper file without tests of its own is not a consumer.
+            (directory / "helper_test.go").write_text(
+                "package app\n\nfunc helper(t *testing.T) { copied(t) }\n")
+            extra = directory / "extra_test.go"
+            for body in ("copied(t)", "nested(t)", "fixture{}.start(t)", "indirect(t)", "helper(t)", "second(t)", "fourth(t)",
+                         "each(t, copied)", "source := `\nfunc main() {\n}\n`\n\tcopied(t)"):
+                with self.subTest(body=body):
+                    extra.write_text("package app\n\nfunc nested(t *testing.T) { copied(t) }\n\n"
+                                     f"func TestExtra(t *testing.T) {{\n\t{body}\n}}\n")
+                    with self.assertRaisesRegex(ValueError, "unlisted=.*extra_test.go"):
+                        runner.check_fixture_files(root)
+            for body in ("other(t)", "_ = other(t)", "// copied(t)", 'other(t, "copied")', "value.copied(t)"):
+                with self.subTest(body=body):
+                    extra.write_text("package app\n\nfunc TestExtra(t *testing.T) {\n\t" + body + "\n}\n")
+                    runner.check_fixture_files(root)
+            # The external test package has names of its own.
+            extra.write_text("package app_test\n\nfunc copied(t *testing.T) {}\n\n"
+                             "func TestExtra(t *testing.T) { copied(t) }\n")
+            runner.check_fixture_files(root)
+
     def test_timeout_partial_metadata_is_bounded_private_and_preserves_failure(self):
         sentinel = "private-timeout-fixture-sentinel"
         event = {"Action": "run", "Test": "TestFixture/" + sentinel, "Output": sentinel}
