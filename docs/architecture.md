@@ -49,6 +49,11 @@ counts the optional `docs/repo-layout.local.md` table.
 
 - Imports point down the table, apart from the exceptions below. Nothing
   imports `internal/app` except `cmd/projmux`.
+- A subpackage `internal/app/<name>` holds one command family that
+  `internal/app` imports. It never imports `internal/app` back or a sibling
+  subpackage: what it needs from the application is passed in by `internal/app`,
+  or moves to a lower layer. Go refuses the import back as a cycle; no test
+  enforces the sibling rule.
 - `internal/testutil` and `internal/tools` sit beside the stack. Only tests
   import `internal/testutil`, and nothing imports `internal/tools`.
 - `internal/core` stays free of tmux and process I/O. Clocks, uid sources, and

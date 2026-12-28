@@ -89,8 +89,11 @@ original, so it reads the original from the durable store and judges it by the
 same checks. It reads the store only while its own route is the Agent's current
 authority: for a tmux Agent the one the Registry records, for a process Agent
 the owning host's live registration matched against the Registry. A replaced or
-unregistered helper, or a process helper whose host does not answer, reads and
-writes nothing and is refused with `broker-reply-helper-not-current`.
+unregistered helper, a helper that cannot read the Registry, or a process helper
+whose host does not answer does not read the original, writes nothing, and is
+refused with `broker-reply-helper-not-current`. As in most refusals that come
+from the helper, it still looks in the store for an earlier reply to that
+original, to name it in `previousRef`.
 `broker-reply-original-not-found` means the original is in neither the helper
 nor the store.
 
@@ -120,7 +123,7 @@ stored.
 | `broker-reply-original-not-delivered` | The original never reached its target, so there is nothing to answer. | Inspect the original with `agent message status`; do not reply to it. |
 | `broker-reply-original-without-envelope` | The helper holds the ref, but not as an Agent message it can answer. | Send a new message without `--reply-to`. |
 | `broker-reply-helper-closed` | The replying Agent's Claude helper is shutting down, for example for a restart. | Wait for the new helper to register, then send the reply. |
-| `broker-reply-helper-not-current` | The Registry no longer names this helper as the Agent's current one; it was replaced. | Wait for the current helper to register, then send the reply. |
+| `broker-reply-helper-not-current` | The helper could not prove that it is the Agent's current one: it was replaced, the Registry could not be read, or a process Agent's host did not answer. | Wait until the Agent is registered and its host answers, then send the reply. |
 | `broker-reply-unavailable` | The helper runs without a message broker and can commit no reply. | Relaunch the Agent so it starts a helper with one. |
 | `broker-reply-store-unavailable` | The helper could not use the durable message store. | Check the state directory, then send the reply. |
 | `broker-reply-store-busy` | Another writer held the message store. | Send the reply again. |

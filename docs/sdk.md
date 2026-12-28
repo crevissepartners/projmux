@@ -362,7 +362,10 @@ limit, per-provider budgets, Codex catalog routes and collision rules. `Cwd`
 is absolute and defaults to the Project root; `Provider` empty lists every
 enabled provider. A `core.ResumeCandidate` carries what a selection needs
 (`Provider`, `Conversation`, `Source`, `Cwd`) and the row summary (`Title`,
-`Branch`, `UpdatedAt`); no transcript or preview text is read. Reading the
+`Branch`, `UpdatedAt`). For Claude transcripts and Codex rollouts these come
+from at most the first 100 lines of each file scanned, so `Title` can be text
+of the conversation; the last messages and the turn count the picker shows for
+a focused row are not read. Reading the
 Codex catalog may start the default Codex app-server proxy, as the picker
 does. Each call runs its own discovery and shares no state with another call.
 
@@ -2133,10 +2136,13 @@ ref is known) before deciding.
   `CodeOperatorRequestExpired`, `CodeOperatorRequestBodyMismatch`,
   `CodeOperatorRequestNotFound` and `CodeOperatorRequestStoreUnavailable`. A
   send that ran but whose result could not be recorded returns
-  `CodeOperatorRequestRecordFailed` together with the receipt: the message may
-  have been sent, so read the result and `MessageStatus` before queueing it
-  again with the same text unless you accept a possible duplicate; the request
-  stays `delivering` and is never claimed again. A target
+  `CodeOperatorRequestRecordFailed`, and the request stays `delivering` and is
+  never claimed again. When the result's `Receipt` has a `MessageRef`, the
+  message was accepted and may have been sent: read the receipt, and
+  `MessageStatus` with that ref, before queueing the same text again, unless
+  you accept a possible duplicate. When it has none, the send ended before it
+  had a receipt, there is no ref to give `MessageStatus`, and the error text
+  holds the send's own cause. A target
   that is gone or not Claude ends the request as `failed` and is not retried.
   This is the one SDK entry whose only caller is a client that has confirmed
   the person. The SDK does not check a session or authenticate anyone: that the
@@ -3163,8 +3169,17 @@ grants no authority and cannot be serialized.
 
 `NewResourceContextProjector(graph)` indexes one graph and its `For(kind, uid)`
 returns a `core.ResourceContext`: `Value`, `Source` and `Observed`, by the
-CLI's precedence (a live Window name or Pane title only from a managed runtime
-ref, then Agent topic or provider, command, or the Window fallback). An unknown
+CLI's precedence, which differs by kind:
+
+- Window: its live name, then the topic of the Agent that owns its anchor Pane,
+  that Agent's provider, the anchor Pane's command, and the Window fallback name.
+- Agent: its topic, then its provider.
+- Pane: the topic of the Agent that owns it, then its live title, then its
+  command. It never uses the provider, so a Pane whose Agent has a topic reports
+  that topic with `Observed` false even while it has a live title.
+- Project: the base name of its root. ControlSession: its session name.
+
+A live Window name or Pane title counts only from a managed runtime ref. An unknown
 UID or kind is the zero value; it never falls back to the resource name. The
 projector copies what it reads, so later changes to the graph do not reach it.
 Contexts are presentation only; they are not admission evidence, and mutations

@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crevissepartners/projmux/internal/cli"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
 func TestLifecycleReasonRules(t *testing.T) {
@@ -316,5 +319,89 @@ func TestIdleSleepStopRecordedOnce(t *testing.T) {
 		if err := json.Unmarshal(bytes.TrimSpace(raw), &keys); err != nil || keys["reason"] != "idle-sleep" {
 			t.Fatalf("record = %s err = %v", raw, err)
 		}
+	}
+}
+
+// idleOwnedHandle is an owned provider that stops when its idle watch asks.
+type idleOwnedHandle struct {
+	*triggerOwnedHandle
+	asked func()
+}
+
+func (h *idleOwnedHandle) IdleReport(processhost.Binding, int) (processhost.IdleReport, error) {
+	return processhost.IdleReport{IdleSince: time.Now().Add(-time.Hour)}, nil
+}
+
+func (h *idleOwnedHandle) StopIfIdle(b processhost.Binding, _ int, _ time.Duration) (processhost.IdleReport, bool, error) {
+	h.asked()
+	return processhost.IdleReport{}, true, h.Stop(b)
+}
+
+// One sleep of an owned generation, from the idle watch through the owned Wait,
+// leaves one automatic line for that generation. A generation whose Wait was
+// not recorded leaves none.
+func TestIdleSleepOfAnOwnedGenerationRecordsItsStop(t *testing.T) {
+	for _, recorded := range []bool{true, false} {
+		t.Run(fmt.Sprintf("wait recorded %t", recorded), func(t *testing.T) {
+			f := newIdleSleepFixture(t)
+			f.set(5 * time.Minute)
+			store, b := sessionBindingFixture(t, aiModeClaude)
+			if _, _, err := store.UpdateConvergent(func(reg *coremetadata.Registry) error {
+				agent, _ := reg.Agent(b.Agent)
+				agent.Status.SessionRef = &coremetadata.AgentSessionRef{Provider: aiModeClaude, ObservedAt: f.now,
+					Claude: &coremetadata.ClaudeSessionRef{SessionID: "session", TranscriptPath: f.transcript}}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			f.sleeper.agents.loadRegistry = store.LoadReadOnly
+			f.sleeper.agents.store = &resourceStore{stateDir: func() (string, error) { return dir, nil }}
+			handle := &idleOwnedHandle{triggerOwnedHandle: &triggerOwnedHandle{
+				ready:   processhost.Snapshot{Binding: b, Provider: aiModeClaude, State: "ready", Session: "session", Connection: b.Operation},
+				stopped: make(chan struct{}), observed: make(chan struct{})}, asked: func() {}}
+			if !recorded {
+				// The Registry gives the Pane to another generation, so the
+				// Wait of this one is refused.
+				handle.asked = func() {
+					if _, _, err := store.UpdateConvergent(func(reg *coremetadata.Registry) error {
+						pane, _ := reg.Pane(b.Pane)
+						pane.Status.ProcessSession.Binding.Generation = "generation-after"
+						return nil
+					}); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			owner := &processAgentCreateResult{Binding: b, Handle: handle, Provider: aiModeClaude, registryPath: store.Path()}
+			wait, _ := ownedWaitForGenerationTest(t, owner)
+			ctx, end := context.WithTimeout(f.sleeper.withContext(processOwnerLifetime{}.withContext(context.Background())), 30*time.Second)
+			defer end()
+			go func() {
+				<-f.waiting
+				f.round <- f.now
+			}()
+			asleep, err := wait.runGeneration(ctx, end, nil, io.Discard)
+			if owner.waitRecorded != recorded || (asleep != nil) != recorded || (err == nil) != recorded {
+				t.Fatalf("waitRecorded = %t asleep = %t err = %v", owner.waitRecorded, asleep != nil, err)
+			}
+			if asleep != nil {
+				asleep.release()
+			}
+			lines := readLifecycleCLILines(t, filepath.Join(dir, "agent-lifecycle-records.jsonl"))
+			if !recorded {
+				if len(lines) != 0 {
+					t.Fatalf("recorded an unconfirmed stop: %+v", lines)
+				}
+				return
+			}
+			if len(lines) != 1 {
+				t.Fatalf("lines = %+v", lines)
+			}
+			if line := lines[0]; line.Phase != "settled" || line.Operation != "stop" || line.Via != "automatic" || line.Result != "succeeded" ||
+				line.Agent.UID != b.Agent || line.Before.PaneUID != b.Pane || line.Before.Generation != b.Generation {
+				t.Fatalf("line = %+v", line)
+			}
+		})
 	}
 }
