@@ -31,10 +31,12 @@ var operatorCreatorProducers = map[string]map[string]bool{
 	"pkg/projmux/create_agent.go":                                    {"DecideOperatorCreator": true, "OperatorCreatorClient": true},
 }
 
-// operatorCreatorSeams are the shared runtime entrypoints that build an
-// operator creator record, whether called by selector or, inside their own
-// package, by name.
-var operatorCreatorSeams = map[string]bool{"OperatorAgentCreator": true, "DecideOperatorCreator": true}
+// operatorCreatorSeams are the shared entrypoints that build an operator
+// creator, whether called by selector or, inside their own package, by name:
+// the runtime ones build the record, and the SDK's core.NewOperatorCreator
+// builds the value CreateAgentRequest.Operator carries. NewOperatorCreator has
+// no listed producer: only a program that embeds the SDK names its operator.
+var operatorCreatorSeams = map[string]bool{"OperatorAgentCreator": true, "DecideOperatorCreator": true, "NewOperatorCreator": true}
 
 // TestNoArgvPathBuildsAnOperatorCreator is the negative audit for the operator
 // creator basis. Outside internal/core/metadata, a non-test Go file that names

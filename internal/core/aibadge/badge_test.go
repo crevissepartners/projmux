@@ -16,6 +16,8 @@ func TestAggregatePriorityContract(t *testing.T) {
 		{name: "complete beats progress", current: InProgress, next: ResponseComplete, want: ResponseComplete},
 		{name: "progress does not beat complete", current: ResponseComplete, next: InProgress, want: ResponseComplete},
 		{name: "none yields progress", current: "", next: InProgress, want: InProgress},
+		{name: "input keeps its place over equal approval", current: InputRequired, next: ApprovalRequired, want: InputRequired},
+		{name: "approval keeps its place over equal input", current: ApprovalRequired, next: InputRequired, want: ApprovalRequired},
 	}
 
 	for _, tt := range cases {

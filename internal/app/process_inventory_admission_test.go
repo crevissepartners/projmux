@@ -40,7 +40,7 @@ func TestProcessInvocationSnapshotKeepsSelectorAndNavigationConsistent(t *testin
 	project, _ := reg.Project(window.Metadata.OwnerUID())
 	project.Status.Conditions = []coremetadata.Condition{{Type: coremetadata.ConditionMissingRoot, Status: coremetadata.ConditionTrue}}
 	key := runtime.inventory().Declared[0]
-	for _, status := range []resourcegraph.Status{resourcegraph.StatusUnknown, resourcegraph.StatusLive} {
+	for _, status := range []resourcegraph.Status{resourcegraph.StatusUnknown, resourcegraph.StatusLive, resourcegraph.StatusOffline} {
 		reader := &runtimeDiagnosticsReader{processes: func(context.Context, coremetadata.Registry) resourcegraph.ProcessInventory {
 			return resourcegraph.ProcessInventory{Declared: []resourcegraph.ProcessKey{key}, Observed: []resourcegraph.ProcessObservation{{Key: key, Status: status}}}
 		}}
