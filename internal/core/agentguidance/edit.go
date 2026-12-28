@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/crevissepartners/projmux/internal/state"
 )
 
 // EditError classifies failures of the public editing surface.
@@ -77,17 +79,13 @@ func (v editState) revision() string {
 
 // editPartRead keeps reads bounded and confines symlinks to the config root.
 func editPartRead(root *os.Root, name string) ([]byte, bool, error) {
-	info, err := root.Stat(name)
+	f, _, err := state.OpenRegular(root, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
-	if err != nil {
-		return nil, false, editError("unreadable", err)
-	}
-	if !info.Mode().IsRegular() {
+	if errors.Is(err, state.ErrNotRegular) {
 		return nil, false, editError("unreadable", fmt.Errorf("%s is not a regular file", name))
 	}
-	f, err := root.Open(name)
 	if err != nil {
 		return nil, false, editError("unreadable", err)
 	}

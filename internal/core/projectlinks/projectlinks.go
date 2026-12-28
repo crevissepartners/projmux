@@ -494,17 +494,13 @@ func (s Store) Load(uid string) (Rules, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return Rules{}, nil
 	}
+	if errors.Is(err, state.ErrNotRegular) {
+		return Rules{}, fmt.Errorf("read project links %q: %s is not a regular file", uid, path)
+	}
 	if err != nil {
 		return Rules{}, fmt.Errorf("read project links %q: %w", uid, err)
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return Rules{}, fmt.Errorf("read project links %q: %w", uid, err)
-	}
-	if !info.Mode().IsRegular() {
-		return Rules{}, fmt.Errorf("read project links %q: %s is not a regular file", uid, path)
-	}
 	content, err := io.ReadAll(io.LimitReader(file, MaxFileSize+1))
 	if err != nil {
 		return Rules{}, fmt.Errorf("read project links %q: %w", uid, err)
@@ -651,25 +647,18 @@ func (s Store) Delete(uid string) error {
 	return nil
 }
 
-// openProjectLinksFile opens name inside dir through an os.Root, so the open
-// cannot leave dir: not through "..", and not through a symlink that points
-// outside it. A missing dir reports fs.ErrNotExist like a missing file. It
-// checks the file type before it opens, because opening a FIFO for reading
-// waits for a writer.
+// openProjectLinksFile opens the regular file name inside dir through an
+// os.Root, so the open cannot leave dir: not through "..", and not through a
+// symlink that points outside it. A missing dir reports fs.ErrNotExist like a
+// missing file.
 func openProjectLinksFile(dir, name string) (*os.File, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	info, err := root.Stat(name)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", filepath.Join(dir, name))
-	}
-	return root.Open(name)
+	file, _, err := state.OpenRegular(root, name)
+	return file, err
 }
 
 // writeProjectLinksAtomic writes content to a hidden temporary file beside

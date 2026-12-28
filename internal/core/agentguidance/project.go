@@ -58,17 +58,13 @@ func (s ProjectStore) Load(uid string) (Guidance, error) {
 	}
 	defer root.Close()
 	name := filepath.Base(path)
-	info, err := root.Stat(name)
+	file, _, err := state.OpenRegular(root, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Guidance{Source: SourceOff}, nil
 	}
-	if err != nil {
-		return Guidance{}, fmt.Errorf("read Project guidance: %w", err)
-	}
-	if !info.Mode().IsRegular() {
+	if errors.Is(err, state.ErrNotRegular) {
 		return Guidance{}, fmt.Errorf("project guidance %s is not a regular file", path)
 	}
-	file, err := root.Open(name)
 	if err != nil {
 		return Guidance{}, fmt.Errorf("read Project guidance: %w", err)
 	}

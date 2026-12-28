@@ -237,7 +237,7 @@ func (s SnapshotStore) readSnapshot(digest string) (_ string, _ []byte, err erro
 	if !info.Mode().IsRegular() {
 		return "", nil, fmt.Errorf("project link rules snapshot %s is not a regular file", path)
 	}
-	file, err := root.Open(name)
+	file, _, err := state.OpenRegular(root, name)
 	if err != nil {
 		return "", nil, fmt.Errorf("read project link rules snapshot: %w", err)
 	}
@@ -278,7 +278,7 @@ func snapshotHolds(dir, name string, content []byte) bool {
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	file, err := root.Open(name)
+	file, _, err := state.OpenRegular(root, name)
 	if err != nil {
 		return false
 	}

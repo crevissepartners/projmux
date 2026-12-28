@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"unicode/utf8"
+
+	"github.com/crevissepartners/projmux/internal/state"
 )
 
 // ProjectFile keeps exact stored bytes separate from Load's effective guidance.
@@ -98,19 +100,15 @@ func (s ProjectStore) editState(uid string) (v projectEditState, err error) {
 	if err != nil {
 		return v, editError("unreadable", err)
 	}
-	if !info.Mode().IsRegular() {
+	f, before, err := state.OpenRegular(root, name)
+	if errors.Is(err, state.ErrNotRegular) {
 		return v, editError("unreadable", errors.New("project guidance is not a regular file"))
 	}
-	f, err := root.Open(name)
 	if err != nil {
 		return v, editError("unreadable", err)
 	}
 	defer f.Close()
-	before, err := f.Stat()
-	if err != nil {
-		return v, editError("unreadable", err)
-	}
-	if !before.Mode().IsRegular() || !os.SameFile(info, before) {
+	if !os.SameFile(info, before) {
 		return v, editError("unreadable", errors.New("project guidance changed while opening"))
 	}
 	content, err := readProjectPrefix(f)

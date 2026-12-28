@@ -194,21 +194,17 @@ func (s Store) Load(name string) (Persona, error) {
 	if err != nil {
 		return Persona{}, err
 	}
-	file, err := openIn(s.dir, name+FileExt)
+	file, _, err := openIn(s.dir, name+FileExt)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Persona{}, &Error{Reason: ReasonNotFound, Name: name, Detail: "does not exist at " + path}
+	}
+	if errors.Is(err, state.ErrNotRegular) {
+		return Persona{}, &Error{Reason: ReasonNotFound, Name: name, Detail: "is not a regular file at " + path}
 	}
 	if err != nil {
 		return Persona{}, fmt.Errorf("read instructions %q: %w", name, err)
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return Persona{}, fmt.Errorf("read instructions %q: %w", name, err)
-	}
-	if !info.Mode().IsRegular() {
-		return Persona{}, &Error{Reason: ReasonNotFound, Name: name, Detail: "is not a regular file at " + path}
-	}
 	content, err := ReadLimited(file)
 	if err != nil {
 		var refusal *Error
@@ -334,21 +330,14 @@ func (s Store) List() ([]Entry, error) {
 // the directory read and the stat, or that is not a regular file, is skipped.
 func describe(dir, name string) (Entry, bool, error) {
 	path := filepath.Join(dir, name+FileExt)
-	file, err := openIn(dir, name+FileExt)
-	if errors.Is(err, fs.ErrNotExist) {
+	file, info, err := openIn(dir, name+FileExt)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, state.ErrNotRegular) {
 		return Entry{}, false, nil
 	}
 	if err != nil {
 		return Entry{}, false, fmt.Errorf("list instructions: %w", err)
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return Entry{}, false, fmt.Errorf("list instructions: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return Entry{}, false, nil
-	}
 	hash := sha256.New()
 	size, err := io.Copy(hash, file)
 	if err != nil {
@@ -449,7 +438,7 @@ func (s Store) WriteSnapshot(content []byte) (Snapshot, error) {
 // exactly content. Any read failure -- including a missing directory -- is
 // "no", which makes the caller write the snapshot.
 func snapshotHolds(dir, name string, content []byte) bool {
-	file, err := openIn(dir, name)
+	file, _, err := openIn(dir, name)
 	if err != nil {
 		return false
 	}
@@ -458,16 +447,16 @@ func snapshotHolds(dir, name string, content []byte) bool {
 	return err == nil && bytes.Equal(existing, content)
 }
 
-// openIn opens name inside dir through an os.Root, so the open cannot leave
-// dir: not through "..", and not through a symlink that points outside it. A
-// missing dir reports fs.ErrNotExist like a missing file.
-func openIn(dir, name string) (*os.File, error) {
+// openIn opens the regular file name inside dir through an os.Root, so the
+// open cannot leave dir: not through "..", and not through a symlink that
+// points outside it. A missing dir reports fs.ErrNotExist like a missing file.
+func openIn(dir, name string) (*os.File, fs.FileInfo, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer root.Close()
-	return root.Open(name)
+	return state.OpenRegular(root, name)
 }
 
 // writeAtomic writes content to a hidden temporary file beside path and
