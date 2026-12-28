@@ -20,6 +20,7 @@ type commits struct {
 	mu            sync.Mutex
 	answer        error
 	block         bool // Answer only when the caller gives up.
+	slow          time.Duration
 	tries, inside int
 	overlapped    bool
 }
@@ -29,8 +30,9 @@ func (c *commits) commit(ctx context.Context, _ Binding, _ string) error {
 	c.tries++
 	c.inside++
 	c.overlapped = c.overlapped || c.inside > 1
-	answer, block := c.answer, c.block
+	answer, block, slow := c.answer, c.block, c.slow
 	c.mu.Unlock()
+	time.Sleep(slow)
 	if block {
 		<-ctx.Done()
 		answer = ctx.Err()
@@ -180,30 +182,72 @@ func TestClaudeResumeOutlastsItsInitLimitWhileBinding(t *testing.T) {
 	}
 }
 
-// A goal turn that the resume opened talks and asks while the binding fails.
+// A goal turn that the resume opened asks, and may go on talking, while the
+// binding fails or waits for the Registry.
 func TestCodexSessionBindingIsTriedAgain(t *testing.T) {
-	c := &commits{answer: errRegistryDown}
-	host := c.host(t)
-	launch := Launch{Binding: resumedBinding(), Command: fixtureCommand("codex-goal-resume-busy")}
-	record := SessionRecord{Provider: "codex", Binding: binding(), Connection: "old", Session: "thread"}
-	time.AfterFunc(2*time.Second, func() { c.set(nil) })
-	p, err := host.ResumeCodex(context.Background(), launch, codexSettings(), record)
-	if err != nil {
-		t.Fatalf("resume: %v after %d binding writes", err, c.count())
+	for _, tc := range []struct {
+		name, mode string
+		commits    *commits
+		down       time.Duration
+		tries      int
+	}{
+		{"fails, talking", "codex-goal-resume-busy", &commits{answer: errRegistryDown}, 2 * time.Second, 4},
+		{"fails, quiet", "codex-goal-resume-asks", &commits{answer: errRegistryDown}, 150 * time.Millisecond, 2},
+		{"waits, talking", "codex-goal-resume-busy", &commits{slow: time.Second}, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := tc.commits
+			host := c.host(t)
+			var child *Handle
+			launch := Launch{Binding: resumedBinding(), Command: fixtureCommand(tc.mode), Spawned: &SpawnCallback{Publish: func(_ context.Context, p *Handle) error { child = p; return nil }}}
+			record := SessionRecord{Provider: "codex", Binding: binding(), Connection: "old", Session: "thread"}
+			var unbound Snapshot
+			go func() {
+				c.await(t, 1)
+				time.Sleep(tc.down / 2)
+				unbound, _ = child.Observe(launch.Binding)
+				time.Sleep(tc.down / 2)
+				c.set(nil)
+			}()
+			p, err := host.ResumeCodex(context.Background(), launch, codexSettings(), record)
+			if err != nil {
+				t.Fatalf("resume: %v after %d binding writes", err, c.count())
+			}
+			t.Cleanup(func() {
+				_ = p.Stop(launch.Binding)
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_, _ = p.Wait(ctx, launch.Binding)
+			})
+			if tc.down > 0 && (unbound.State != "starting" || len(unbound.AsyncQuestions) != 0) {
+				t.Fatalf("while unbound: %+v", unbound)
+			}
+			s := observeCodexUntil(t, p, launch.Binding, func(s Snapshot) bool { return len(s.AsyncQuestions) == 1 })
+			if s.State != "ready" || s.Session != "thread" || s.Turn != "goal-resumed" || s.AsyncQuestions[0].Closed || c.count() < tc.tries || c.overlapped {
+				t.Fatalf("resumed: %+v after %d binding writes", s, c.count())
+			}
+			if tc.mode != "codex-goal-resume-busy" {
+				return
+			}
+			s = observeCodexUntil(t, p, launch.Binding, func(s Snapshot) bool { return len(s.Pending) == 1 })
+			a := Authority{Binding: launch.Binding, Connection: s.Connection, Session: s.Session}
+			if err := p.RespondApproval(context.Background(), a, s.Pending[0], codexappserver.DecisionDecline); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
-	t.Cleanup(func() {
-		_ = p.Stop(launch.Binding)
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_, _ = p.Wait(ctx, launch.Binding)
-	})
-	s, _ := p.Observe(launch.Binding)
-	if s.State != "ready" || s.Session != "thread" || s.Turn != "goal-resumed" || len(s.Pending) != 1 || c.count() < 4 || c.overlapped {
-		t.Fatalf("resumed: %+v after %d binding writes", s, c.count())
-	}
-	a := Authority{Binding: launch.Binding, Connection: s.Connection, Session: s.Session}
-	if err := p.RespondApproval(context.Background(), a, s.Pending[0], codexappserver.DecisionDecline); err != nil {
-		t.Fatal(err)
+}
+
+func observeCodexUntil(t *testing.T, p *CodexHandle, b Binding, done func(Snapshot) bool) Snapshot {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		s, err := p.Observe(b)
+		if err != nil || time.Now().After(end) {
+			t.Fatalf("observed: %+v %v", s, err)
+		}
+		if done(s) {
+			return s
+		}
 	}
 }
 

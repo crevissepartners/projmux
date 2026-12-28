@@ -79,7 +79,7 @@ func (c *codexAdapter) collectAsyncQuestionLocked(n codexappserver.Notification)
 			return true, nil
 		}
 	}
-	if p.state != "ready" || event.Turn != p.turn || p.connection == "" {
+	if p.state != "ready" && p.committing == nil || event.Turn != p.turn || p.connection == "" {
 		return true, ErrStale
 	}
 	if len(p.asyncQuestions) >= p.host.limits.Requests {
@@ -125,6 +125,10 @@ func (c *CodexHandle) RetainAsyncQuestion(b Binding, request Request, deadline t
 }
 
 func (p *Handle) asyncSnapshotLocked() []AsyncQuestion {
+	if p.state == "starting" {
+		// One read while the session is being bound is shown once it is.
+		return nil
+	}
 	out := make([]AsyncQuestion, 0, len(p.asyncQuestions))
 	for i := range p.asyncQuestions {
 		q := &p.asyncQuestions[i]

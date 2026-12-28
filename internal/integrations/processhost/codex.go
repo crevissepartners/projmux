@@ -348,13 +348,8 @@ func (c *codexAdapter) initialize(startup context.Context) error {
 		return ErrClosed
 	}
 	// The handshake budget is Codex's, not the Registry's. A resumed goal can
-	// run a turn while the binding is tried again: its frames are then read into
-	// the ordinary bounded history instead of the short reply queue. Nobody can
-	// answer them, as control stays locked here.
-	bound, err := p.commitSessionLocked(startup, thread.ThreadID, func() error {
-		p.session, c.awaitingReply = thread.ThreadID, false
-		return c.drainReplyLocked()
-	})
+	// run a turn meanwhile, whose frames consume keeps.
+	bound, err := p.commitSessionLocked(startup, thread.ThreadID)
 	if err != nil {
 		return err
 	}
@@ -814,6 +809,15 @@ func (c *codexAdapter) consume(n codexappserver.Notification) error {
 			return nil
 		}
 		n = codexappserver.Notification{Reply: n.Reply}
+	}
+	if c.awaitingReply && p.committing != nil && len(c.replyQueue) >= p.host.limits.Events {
+		// The Registry can keep a binding waiting for longer than the short reply
+		// queue lasts. The thread is known, so its frames go into the ordinary
+		// bounded history from here on. Nobody can answer them before "ready".
+		p.session, c.awaitingReply = p.committing.session, false
+		if err := c.drainReplyLocked(); err != nil {
+			return err
+		}
 	}
 	if c.awaitingReply {
 		if len(c.replyQueue) >= p.host.limits.Events {

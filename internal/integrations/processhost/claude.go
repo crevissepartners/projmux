@@ -926,7 +926,7 @@ func (p *Handle) consumeFrame(raw, payload []byte) error {
 		}
 		// This is the only reader, so output waits in the provider's pipe
 		// while the binding is tried again: nothing it asks is taken yet.
-		if bound, err := p.commitSessionLocked(p.completionContext, frame.Session, nil); !bound {
+		if bound, err := p.commitSessionLocked(p.completionContext, frame.Session); !bound {
 			return err
 		}
 		p.state, p.turnOpen = "ready", true

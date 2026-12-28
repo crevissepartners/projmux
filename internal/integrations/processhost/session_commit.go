@@ -7,11 +7,11 @@ import (
 	"time"
 )
 
-// A session binding that proved nothing is tried again after commitRetryMin,
-// doubling up to commitRetryMax.
+// A session binding that proved nothing is tried again after CommitRetryMin,
+// doubling up to CommitRetryMax.
 const (
-	commitRetryMin = 100 * time.Millisecond
-	commitRetryMax = time.Second
+	CommitRetryMin = 100 * time.Millisecond
+	CommitRetryMax = time.Second
 )
 
 // sessionCommit is a session binding that is being written.
@@ -29,13 +29,13 @@ type sessionCommit struct {
 //
 // p.mu is released while Commit runs and between tries, so that Stop, Observe
 // and hooks never wait for the Registry; state stays "starting", which admits
-// no answer. unjudged, when set, runs once under p.mu after the first failure.
-func (p *Handle) commitSessionLocked(ctx context.Context, session string, unjudged func() error) (bool, error) {
+// no answer.
+func (p *Handle) commitSessionLocked(ctx context.Context, session string) (bool, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	p.committing = &sessionCommit{session: session, cancel: cancel}
 	defer func() { p.committing = nil }()
-	for wait := commitRetryMin; ; wait = min(2*wait, commitRetryMax) {
+	for wait := CommitRetryMin; ; wait = min(2*wait, CommitRetryMax) {
 		p.mu.Unlock()
 		err := p.host.tx.Commit(ctx, p.launch.Binding, session)
 		p.mu.Lock()
@@ -45,12 +45,6 @@ func (p *Handle) commitSessionLocked(ctx context.Context, session string, unjudg
 		}
 		if ctx.Err() == nil && !errors.Is(err, ErrNotJudged) {
 			return false, fmt.Errorf("binding CAS: %w", err)
-		}
-		if ctx.Err() == nil && unjudged != nil {
-			if err := unjudged(); err != nil {
-				return false, err
-			}
-			unjudged = nil
 		}
 		if p.state == "starting" && ctx.Err() == nil {
 			p.mu.Unlock()

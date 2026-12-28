@@ -101,8 +101,13 @@ type boundFixture struct {
 
 func startBoundFixture(t *testing.T, provider string, fault *bindFault) boundFixture {
 	t.Helper()
+	return startBoundFixtureIn(t, context.Background(), provider, fault)
+}
+
+func startBoundFixtureIn(t *testing.T, ctx context.Context, provider string, fault *bindFault) boundFixture {
+	t.Helper()
 	settled := func(s processhost.Snapshot) bool { return s.Exit != nil || s.State == "ready" && s.Turn == "" }
-	ctx := fault.context(context.Background())
+	ctx = fault.context(ctx)
 	if provider == aiModeClaude {
 		f := newProcessClaudeFixtureWithOwnerContext(t, nil, "", shortTempDomain(t), productProcessOwnerCheck, ctx)
 		f.turn(t, "first", "ordinary")
@@ -146,15 +151,33 @@ func TestProcessProviderSurvivesOneFailedSessionBinding(t *testing.T) {
 	}
 }
 
-// Codex writes the endpoint of a bound thread in a second transaction.
+// Codex writes the endpoint of a bound thread in a second transaction, and reads
+// the Registry again to check its route.
 func TestCodexProviderSurvivesOneFailedEndpointRecord(t *testing.T) {
-	fault := &bindFault{after: func(path string, _ processhost.Binding, _ int) {
-		allow := refuseRegistryWrites(t, path)
-		time.AfterFunc(300*time.Millisecond, allow)
-	}}
-	f := startBoundFixture(t, aiModeCodex, fault)
-	if s := f.snapshot; s.Exit != nil || s.Failure != "" || boundSession(t, f.path, f.binding) != f.session {
-		t.Fatalf("provider=%s failure=%q registry=%q", s.State, s.Failure, boundSession(t, f.path, f.binding))
+	for _, refuse := range []struct {
+		name string
+		file func(t *testing.T, path string) (allow func())
+	}{
+		{"write", refuseRegistryWrites},
+		{"read", func(t *testing.T, path string) func() { return refuseFile(t, path, 0) }},
+	} {
+		t.Run(refuse.name, func(t *testing.T) {
+			var down error
+			failure := new(processBindFailure)
+			fault := &bindFault{after: func(path string, _ processhost.Binding, _ int) {
+				allow := refuse.file(t, path)
+				time.AfterFunc(200*time.Millisecond, func() { down = failure.get(); allow() })
+			}}
+			ctx := context.WithValue(context.Background(), processBindFailureKey{}, failure)
+			f := startBoundFixtureIn(t, ctx, aiModeCodex, fault)
+			reported := failure.get()
+			if s := f.snapshot; s.Exit != nil || s.Failure != "" || boundSession(t, f.path, f.binding) != f.session {
+				t.Fatalf("provider=%s failure=%q registry=%q", s.State, s.Failure, boundSession(t, f.path, f.binding))
+			}
+			if down == nil || !strings.Contains(down.Error(), "permission denied") || reported != nil {
+				t.Fatalf("a detached caller is told %v, and %v after the recovery", down, reported)
+			}
+		})
 	}
 }
 

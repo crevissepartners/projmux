@@ -565,7 +565,9 @@ succeeds:
 
 - `projmux diagnostics log --component agent` shows `agent.controls.sync` once
   when the owner starts to retry and once when it caught up.
-- `describe agent` shows no `SessionID` or `ThreadID` yet.
+- `describe agent` shows no `SessionID` yet. Codex records its conversation first
+  and then where it is reached; while only that second write fails, `ThreadID` is
+  shown although the Agent cannot be controlled yet.
 - Claude's first turn runs, but what it asks is not taken from it yet: nothing is
   allowed, denied or listed, and it waits. `agent turn start` is refused with
   `turn-not-open`.

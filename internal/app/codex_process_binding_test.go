@@ -581,7 +581,9 @@ func TestCodexProcessBindingSingleWriterAndExactTokens(t *testing.T) {
 		bad := before
 		change(&bad)
 		reg, _ := f.store.LoadDegradedReadOnly()
-		if _, reason := coremetadata.ResolveProcessCodexRoute(reg, e.binding.Agent, bad, func(proof coremetadata.CodexProcessRouteEvidence) bool { return e.current(context.Background(), proof) }); reason == "" {
+		if _, reason := coremetadata.ResolveProcessCodexRoute(reg, e.binding.Agent, bad, func(proof coremetadata.CodexProcessRouteEvidence) bool {
+			return e.state(context.Background(), proof) == nil
+		}); reason == "" {
 			t.Fatal("self assertion registered")
 		}
 	}

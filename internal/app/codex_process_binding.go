@@ -73,12 +73,8 @@ func (e *codexProcessEndpoint) goingToSleep(ctx context.Context) error {
 	return nil
 }
 
-func (e *codexProcessEndpoint) current(ctx context.Context, evidence coremetadata.CodexProcessRouteEvidence) bool {
-	return e.state(ctx, evidence) == nil
-}
-
-// state is current with its reason: processhost.Unjudged tells a check that
-// could not be made from a proof.
+// state checks that evidence still names this endpoint's live provider:
+// processhost.Unjudged tells a check that could not be made from a proof.
 func (e *codexProcessEndpoint) state(ctx context.Context, evidence coremetadata.CodexProcessRouteEvidence) error {
 	if evidence != e.evidence {
 		return processhost.ErrStale
@@ -270,14 +266,14 @@ func startProcessCodexConversation(ctx context.Context, host *processhost.Host, 
 	}
 	writer := processBindWriter{store: intmetadata.NewStore(registryPath)}
 	err = retryProcessBinding(ctx, endpoint.handle, b, func() error {
-		// Live kernel/provider checks stay outside the Registry transaction.
-		if err := endpoint.state(ctx, endpoint.evidence); processhost.Unjudged(err) {
-			return notJudged(err)
-		} else if err != nil {
-			return processhost.ErrStale
-		}
-		if err := writer.write(ctx, func(update processBindUpdate) error {
-			return updateProcessAgentSession(registryPath, b, &obs, false, true, update, func(reg *coremetadata.Registry) error {
+		return writer.write(ctx, func(update processBindUpdate) error {
+			// Live kernel/provider checks stay outside the Registry transaction.
+			if err := endpoint.state(ctx, endpoint.evidence); processhost.Unjudged(err) {
+				return err
+			} else if err != nil {
+				return processhost.ErrStale
+			}
+			err := updateProcessAgentSession(registryPath, b, &obs, false, true, update, func(reg *coremetadata.Registry) error {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
@@ -289,14 +285,12 @@ func startProcessCodexConversation(ctx context.Context, host *processhost.Host, 
 				}
 				return intmetadata.DefaultMutator().RecordProcessActivation(reg, activation, endpoint.evidence.ThreadID)
 			})
-		}); err != nil {
+			if err != nil {
+				return err
+			}
+			_, err = endpoint.route(ctx)
 			return err
-		}
-		_, err := endpoint.route(ctx)
-		if processhost.Unjudged(err) {
-			return notJudged(err)
-		}
-		return err
+		})
 	})
 	// The reservation belongs to the create/resume caller. Route rollback
 	// closes only this owned endpoint and child; the caller must persist actual

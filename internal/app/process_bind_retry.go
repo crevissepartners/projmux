@@ -55,10 +55,11 @@ type processBindWriter struct {
 	failing     bool
 }
 
-// write runs one transaction and says what a failure of it means. A refusal by
-// the transaction read a whole Registry, so it judged this run and is returned
-// as it is. Any other failure is ErrNotJudged: the Registry could not be
-// locked, read or written. The owner journals the first one and the recovery.
+// write runs one transaction, with the checks around it, and says what a failure
+// means. A refusal by the transaction read a whole Registry, so it judged this
+// run and is returned as it is, like the proof of a check. Any other failure is
+// ErrNotJudged: the Registry could not be locked, read or written, or a check
+// could not be made. The owner journals the first one and the recovery.
 func (w *processBindWriter) write(ctx context.Context, transaction func(processBindUpdate) error) error {
 	if w.lockTimeout != nil && w.store.LockHeld() {
 		return w.lockTimeout
@@ -80,7 +81,7 @@ func (w *processBindWriter) write(ctx context.Context, transaction func(processB
 		}
 		w.failing = false
 		processBindFailureOf(ctx).set(nil)
-	case !refused && ctx.Err() == nil:
+	case !refused && processhost.Unjudged(err) && ctx.Err() == nil:
 		processBindFailureOf(ctx).set(err)
 		err = notJudged(err)
 		if errors.Is(err, intmetadata.ErrLockTimeout) {
@@ -97,7 +98,7 @@ func (w *processBindWriter) write(ctx context.Context, transaction func(processB
 // retryProcessBinding repeats bind while it proves nothing about the run, as
 // long as the caller waits and the provider is there.
 func retryProcessBinding(ctx context.Context, handle *processhost.CodexHandle, b processhost.Binding, bind func() error) error {
-	for {
+	for wait := processhost.CommitRetryMin; ; wait = min(2*wait, processhost.CommitRetryMax) {
 		err := bind()
 		if !errors.Is(err, processhost.ErrNotJudged) {
 			return err
@@ -108,7 +109,7 @@ func retryProcessBinding(ctx context.Context, handle *processhost.CodexHandle, b
 		select {
 		case <-ctx.Done():
 			return err
-		case <-time.After(processSavedControlRetry):
+		case <-time.After(wait):
 		}
 	}
 }

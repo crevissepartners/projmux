@@ -123,7 +123,7 @@ func codexFixture(mode string) {
 			if mode == "codex-resume-wrong-thread" {
 				id = "another-thread"
 			}
-			if mode == "codex-goal-resume" || mode == "codex-goal-resume-busy" {
+			if strings.HasPrefix(mode, "codex-goal-resume") {
 				emit("thread/tokenUsage/updated", map[string]any{"threadId": id, "turnId": "completed-root"})
 				current = "goal-resumed"
 				emit("turn/started", map[string]any{"threadId": id, "turn": map[string]string{"id": current}})
@@ -132,6 +132,9 @@ func codexFixture(mode string) {
 				codexFixtureSubagentNoise(emit, answered, 512)
 			}
 			reply(map[string]any{"thread": map[string]string{"id": id}, "model": "fixture-model", "reasoningEffort": "high", "sandbox": map[string]string{"type": "readOnly"}, "approvalPolicy": "on-request"})
+			if strings.HasPrefix(mode, "codex-goal-resume-") {
+				emit("item/completed", map[string]any{"threadId": id, "turnId": current, "item": map[string]any{"type": "agentMessage", "id": "call_resumed", "delivery": "async", "questions": []any{map[string]any{"title": "Pick", "options": []string{"A", "B"}}}}})
+			}
 			if mode == "codex-goal-resume-busy" {
 				// The resumed goal's turn asks once and goes on talking.
 				_ = out.Encode(map[string]any{"id": 1, "method": "item/commandExecution/requestApproval", "params": map[string]any{"threadId": id, "turnId": current, "itemId": "item", "startedAtMs": 1, "command": "echo fixture", "cwd": "/fixture", "availableDecisions": []string{"accept", "decline", "cancel"}}})
