@@ -279,3 +279,36 @@ func TestClaudePeerMessageWaitsForTheTurnItNeverEntered(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Claude's own turn may also end before the helper says how the write ended.
+// Only the first word on it counts, and only a zero-write frees the operation.
+func TestClaudePeerMessageSettlesAfterTheTurn(t *testing.T) {
+	for _, outcome := range []string{"written", "unknown", "zero"} {
+		t.Run(outcome, func(t *testing.T) {
+			p := start(t, testHost(t, nil), "normal")
+			a := bound(t, p)
+			if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != nil {
+				t.Fatal(err)
+			}
+			fixtureFrame(t, p, map[string]any{"type": "fixture-provider-output"})
+			observeUntil(t, p, func(Snapshot) bool { return turnOpen(p) })
+			fixtureFrame(t, p, map[string]any{"type": "fixture-result"})
+			observeUntil(t, p, func(s Snapshot) bool { return s.Turn == "" })
+			if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != ErrStale {
+				t.Fatal("admitted before its outcome was known", err)
+			}
+			if err := p.FinishClaudeMessage(context.Background(), a, "peer", outcome == "written", outcome == "unknown"); err != nil {
+				t.Fatal(err)
+			}
+			want := ErrStale
+			if outcome == "zero" {
+				want = nil
+			} else if err := p.FinishClaudeMessage(context.Background(), a, "peer", false, false); err != nil {
+				t.Fatal("a later word on it", err)
+			}
+			if _, err := p.ReserveClaudePeerMessage(context.Background(), a, "peer", 1); err != want {
+				t.Fatalf("reserved again: %v, want %v", err, want)
+			}
+		})
+	}
+}

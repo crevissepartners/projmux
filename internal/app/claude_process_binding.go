@@ -396,7 +396,9 @@ func (s *claudeProcessService) check(ctx context.Context, request claudeProcessC
 	} else if err := s.checkHook(ctx, operation, binding, process.PID, request.Session); err != nil {
 		// Only these two judge the binding; anything else failed to judge it.
 		refused.Unjudged = !errors.Is(err, processhost.ErrStale) && !errors.Is(err, processhost.ErrClosed)
-		return refused
+		if !refused.Unjudged || !s.endsReservation(request, peer) {
+			return refused
+		}
 	}
 	registrationBefore := s.registration
 	switch operation {
@@ -652,8 +654,20 @@ func (s *claudeProcessService) inputCurrent(request claudeProcessCheck, peer cor
 		s.forgetHookJudgment()
 		return false, err == nil
 	}
+	return s.inputRegistered(request, peer), true
+}
+
+// inputRegistered is the part of inputCurrent that the owner itself holds.
+func (s *claudeProcessService) inputRegistered(request claudeProcessCheck, peer coremetadata.ProcessIdentity) bool {
 	registration := s.registration
-	return registration != nil && registration.Ready && registration.Authority.Process == s.ownedProcess && registration.Authority.SessionID == request.Session && registration.Authority.LeaseProcess == peer && registration.Authority.RegistrationGeneration == request.Input.RegistrationGeneration, true
+	return registration != nil && registration.Ready && registration.Authority.Process == s.ownedProcess && registration.Authority.SessionID == request.Session && registration.Authority.LeaseProcess == peer && registration.Authority.RegistrationGeneration == request.Input.RegistrationGeneration
+}
+
+// endsReservation reports an input that only ends a reservation, from the helper
+// the owner registered. The reservation was admitted on a whole judgment, so a
+// Registry that cannot be read now must not keep it.
+func (s *claudeProcessService) endsReservation(request claudeProcessCheck, peer coremetadata.ProcessIdentity) bool {
+	return request.Input != nil && request.Input.Phase == "finish" && s.inputRegistered(request, peer)
 }
 
 func (s *claudeProcessService) input(ctx context.Context, request claudeProcessCheck, peer coremetadata.ProcessIdentity, snap processhost.Snapshot) claudeProcessCheckResult {
@@ -661,7 +675,7 @@ func (s *claudeProcessService) input(ctx context.Context, request claudeProcessC
 	if request.Input.Connection != snap.Connection {
 		return result
 	}
-	if current, judged := s.inputCurrent(request, peer); !current {
+	if current, judged := s.inputCurrent(request, peer); !current && (judged || !s.endsReservation(request, peer)) {
 		result.Unjudged = !judged
 		return result
 	}
@@ -954,11 +968,25 @@ func (p *processClaudeProviderPoster) Post(content string, fence func() bool) (c
 
 func (p *processClaudeProviderPoster) postReserved(content string, fence func() bool) (claudeProviderPostOutcome, error) {
 	outcome, postErr := p.native.Post(content, fence)
-	_, finishErr := p.exchange(content, "finish", outcome)
+	finishErr := p.finish(content, outcome)
 	if finishErr != nil && postErr == nil && !outcome.FullFrameWritten {
 		postErr = finishErr
 	}
 	return outcome, postErr
+}
+
+// finish tells the host how a reserved message's write ended. A host that says it
+// judged nothing still holds the reservation, so it is told once more; a repeat
+// of what the host has recorded changes nothing.
+func (p *processClaudeProviderPoster) finish(content string, outcome claudeProviderPostOutcome) error {
+	unjudged := false
+	return settleClaudeCheck(func() error {
+		result, err := p.exchange(content, "finish", outcome)
+		if unjudged = result.Unjudged; unjudged && err == nil {
+			err = processhost.ErrStale
+		}
+		return err
+	}, func(error) bool { return unjudged })
 }
 
 func dialProcessClaudeHost(proof claudeProcessProof) (*net.UnixConn, error) {

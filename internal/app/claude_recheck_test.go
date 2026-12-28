@@ -6,8 +6,10 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -23,6 +25,7 @@ import (
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"github.com/crevissepartners/projmux/internal/services/agentmessages"
 )
 
@@ -512,5 +515,98 @@ func TestClaudeFenceAfterTheHandoffIsAskedOnceMore(t *testing.T) {
 		if delivered := got.State == agentdelivery.StateDelivered; delivered != (tc.writes == 1) || poster.calls != tc.writes || broker.handoffs != 1 || broker.journaled != 2 || got.Ambiguous {
 			t.Errorf("unjudged %d times: %+v writes=%d fences=%d", tc.unjudged, got, poster.calls, broker.journaled)
 		}
+	}
+}
+
+// The one more route check may outlast the message. It is not written then.
+func TestClaudeFenceJudgesTheDeadlineAfterItsProof(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	clock := now
+	hub := qualifiedPushHub(now)
+	hub.now = func() time.Time { return clock }
+	poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+	broker := &expiringFenceBroker{expire: func() { clock = now.Add(time.Minute) }}
+	got := hub.submitPush(dialogueEnvelope("message-late-proof", now.Add(time.Minute)), broker, poster)
+	if got.State != agentdelivery.StateFailed || got.Ambiguous || poster.calls != 0 || broker.handoffs != 1 {
+		t.Fatalf("%+v writes=%d", got, poster.calls)
+	}
+}
+
+type expiringFenceBroker struct {
+	journalingClaudeDialogueBroker
+	expire func()
+}
+
+func (b *expiringFenceBroker) CurrentJournaled(coremessage.Envelope) error {
+	b.expire()
+	return nil
+}
+
+// A host that could not judge the end of a reservation still holds it, so it is
+// told once more. One that did not answer may have ended it, and is not.
+func TestClaudeReservationEndIsToldOnceMore(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		first claudeProcessCheckResult
+		err   error
+		told  int
+	}{
+		{"judged", claudeProcessCheckResult{Valid: true, Admitted: true}, nil, 1},
+		{"not judged", claudeProcessCheckResult{Unjudged: true}, nil, 2},
+		{"input not judged", claudeProcessCheckResult{Valid: true, Unjudged: true}, nil, 2},
+		{"no answer", claudeProcessCheckResult{}, localipc.ErrFrameReadDeadline, 1},
+	} {
+		told := 0
+		poster := &processClaudeProviderPoster{ask: func(claudeProcessProof, claudeProcessCheck) (claudeProcessCheckResult, error) {
+			if told++; told == 1 {
+				return tc.first, tc.err
+			}
+			return claudeProcessCheckResult{Valid: true, Admitted: true}, nil
+		}}
+		if err := poster.finish("content", claudeProviderPostOutcome{}); !errors.Is(err, tc.err) || told != tc.told {
+			t.Errorf("%s: %v after %d", tc.name, err, told)
+		}
+	}
+}
+
+// The owner ends a reservation of its registered helper without the Registry,
+// and admits none without it.
+func TestClaudeOwnerEndsAReservationWithoutTheRegistry(t *testing.T) {
+	f := newProcessClaudeFixture(t, processClaudeLeaseReadyProvider)
+	proof := f.proof(t, func() bool { return processClaudeLeaseHookWaitComplete(f.root) })
+	registration, err := lookupClaudeProcessRegistration(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := &claudeProcessService{registryPath: filepath.Join(t.TempDir(), "metadata", "registry.json"), handle: f.handle, binding: f.binding,
+		ownedProcess: proof.Process, registration: registration}
+	if err := os.MkdirAll(service.registryPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	snap := f.wait(t, func(s processhost.Snapshot) bool { return s.Turn == "" })
+	content := `{"kind":"projmux-coordination","messageRef":"message-owner"}`
+	turn := fmt.Sprintf("endpoint-%x", sha256.Sum256([]byte("message-owner")))
+	authority := processhost.Authority{Binding: f.binding, Connection: snap.Connection, Session: snap.Session}
+	if _, err := f.handle.ReserveClaudePeerMessage(context.Background(), authority, turn, len(content)); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(phase string, peer coremetadata.ProcessIdentity) claudeProcessCheckResult {
+		return service.input(context.Background(), claudeProcessCheck{Binding: f.binding, Session: registration.Authority.SessionID,
+			Input: &claudeProcessInput{Connection: snap.Connection, RegistrationGeneration: registration.Authority.RegistrationGeneration, Content: content, Phase: phase}}, peer, snap)
+	}
+	helper := registration.Authority.LeaseProcess
+	if got := ask("reserve-before-handoff", helper); got.Admitted || !got.Unjudged {
+		t.Fatalf("reserve = %+v", got)
+	}
+	if got := ask("finish", proof.Process); got.Admitted {
+		t.Fatalf("another process ended the reservation: %+v", got)
+	}
+	if got := ask("finish", helper); !got.Admitted || got.Unjudged {
+		t.Fatalf("finish = %+v", got)
+	}
+	if after, _ := f.handle.Observe(f.binding); after.MessageReservation != "" || after.Turn != "" {
+		t.Fatalf("the reservation stayed: %+v", after)
 	}
 }

@@ -162,7 +162,10 @@ type Handle struct {
 	usedTurns              map[string]bool
 	// unwrittenTurn is the current turn's operation when that operation was a
 	// peer message proven unwritten and Claude kept the turn as its own.
-	unwrittenTurn         string
+	unwrittenTurn string
+	// unsettledMessage is the last peer message that opened its own turn while
+	// its helper has not said how the write ended. Its turn may end first.
+	unsettledMessage      string
 	usedTurnOrder         []string
 	compaction            *Compaction
 	compactionItem        string // Provider identities of compaction.

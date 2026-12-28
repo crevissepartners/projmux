@@ -623,6 +623,7 @@ func (p *Handle) reserveClaudeMessage(ctx context.Context, a Authority, turn str
 	p.carriedJoined = nil
 	p.messageReservation = "awaiting-message-handoff"
 	p.messageOutcomeRecorded = false
+	p.unsettledMessage = turn
 	p.startMessageReservationTimerLocked(turn)
 	p.emitLocked("message-reserved", nil, nil)
 	return TurnAdmission{Turn: turn, Origin: TurnOriginMessage}, nil
@@ -671,7 +672,15 @@ func (p *Handle) FinishClaudeMessage(ctx context.Context, a Authority, turn stri
 		return nil
 	}
 	// The stream can complete before the helper reports its write outcome.
+	unsettled := p.unsettledMessage == turn
+	if unsettled {
+		p.unsettledMessage = ""
+	}
 	if p.turn != turn || p.messageOutcomeRecorded {
+		if unsettled && p.turn != turn && !written && !uncertain {
+			// The turn that ended was Claude's own.
+			p.forgetUnwrittenTurnLocked(turn)
+		}
 		return nil
 	}
 	if p.messageReservation == "" {

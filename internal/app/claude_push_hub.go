@@ -122,13 +122,15 @@ func (h *claudeCoordinationHub) submitPush(envelope claudeCoordinationEnvelope, 
 		}
 	}
 	// The fence both before the reservation and before the provider write.
-	fence := func() bool {
+	inTime := func() bool {
 		if !envelope.Deadline.After(h.now()) {
 			refused(claudeProviderPostOutcome{Refused: diagnostics.ClaudeHandoffStageDeadlinePassed})
 			return false
 		}
-		return broker != nil && prove()
+		return true
 	}
+	// The proof takes time, and a write may follow it at once.
+	fence := func() bool { return inTime() && broker != nil && prove() && inTime() }
 	if process {
 		outcome, reserveErr := processPoster.reserve(content, fence, true)
 		joined = outcome.Joined
@@ -156,7 +158,7 @@ func (h *claudeCoordinationHub) submitPush(envelope claudeCoordinationEnvelope, 
 			OutcomeKnown: true,
 		})
 		if process {
-			_, _ = processPoster.exchange(content, "finish", claudeProviderPostOutcome{})
+			_ = processPoster.finish(content, claudeProviderPostOutcome{})
 		}
 		if errors.Is(handoffErr, errClaudeRouteUnjudged) {
 			return retry(message.delivery)
@@ -167,7 +169,7 @@ func (h *claudeCoordinationHub) submitPush(envelope claudeCoordinationEnvelope, 
 	// pre-write boundary so an expired message can never reach the provider.
 	if !envelope.Deadline.After(h.now()) {
 		if process {
-			_, _ = processPoster.exchange(content, "finish", claudeProviderPostOutcome{})
+			_ = processPoster.finish(content, claudeProviderPostOutcome{})
 		}
 		message.delivery, _ = agentdelivery.Reduce(message.delivery, agentdelivery.Event{
 			Kind: agentdelivery.EventExpire, MessageRef: envelope.MessageRef, Reason: "ttl-after-durable-handoff",
