@@ -9,6 +9,7 @@ import (
 
 	m "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
+	"github.com/crevissepartners/projmux/internal/integrations/processquestions"
 )
 
 const (
@@ -160,14 +161,27 @@ func TestSecretListHeldCodexIsNotAnswerableAndKeepsNoSecret(t *testing.T) {
 // TestSecretListClaudeHeldWaitingStaysAnswerable pins the exclusion: a Claude
 // held secret question is answered through the store, so it stays answerable.
 func TestSecretListClaudeHeldWaitingStaysAnswerable(t *testing.T) {
-	s, reg, st, _ := sourceFixture(t)
-	secretListHeld(t, st, "claude", "", false)
+	s, reg, st, d := sourceFixture(t)
+	held := secretListHeld(t, st, "claude", "", false)
+	// The running host still waits for it; a question it does not list has ended.
+	listed := true
+	d.read = func(context.Context) ([]processquestions.ExactQuestion, error) {
+		if !listed {
+			return nil, nil
+		}
+		return []processquestions.ExactQuestion{{QuestionID: held.ID, Delivery: "held-question", CanAnswer: true, State: agentquestion.StateWaiting}}, nil
+	}
 	// ListWithSource is left out: on this process fixture it makes every saved
 	// held question not answerable (source.go), which is not what is pinned here.
 	for surface, view := range secretListSurfacesFor(t, s, reg.Agents[0], false) {
 		if !view.CanAnswer || view.State != agentquestion.StateWaiting {
 			t.Fatalf("%s hides a waiting Claude held secret question: %+v", surface, view)
 		}
+	}
+	listed = false
+	list, err := s.List(context.Background(), reg.Agents[0])
+	if err != nil || len(list.Questions) != 1 || list.Questions[0].CanAnswer {
+		t.Fatalf("List offers a question its running host does not wait for: %+v %v", list, err)
 	}
 }
 

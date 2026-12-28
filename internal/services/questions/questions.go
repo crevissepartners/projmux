@@ -244,6 +244,13 @@ func (c Service) projectRecords(result *List, agent coremetadata.Agent, process 
 		if record.Delivery != "async-message" && process && agent.Status.Phase != coremetadata.PhaseRunning {
 			view.CanAnswer = false
 		}
+		// A running host answers only the questions it still lists; a waiting
+		// record it no longer lists is one it has yet to close.
+		if view.Delivery == "held-question" && process && view.CanAnswer {
+			view.CanAnswer = slices.ContainsFunc(result.ExactQuestions, func(exact processquestions.ExactQuestion) bool {
+				return exact.QuestionID == record.ID && exact.CanAnswer
+			})
+		}
 		for i, question := range questions {
 			// Claude always takes free text, as its popup and BuildAnswers do;
 			// Codex takes it only when the question sets isOther.

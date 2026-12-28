@@ -1427,7 +1427,8 @@ remains available. No provider is started. This API does not batch reads or set 
 batch deadlines, concurrency limits and per-Agent unavailable reporting.
 
 `ListQuestions` and zero options preserve the original behavior, error order
-and JSON bytes, with source fields and item IDs omitted. This is an explicit
+and JSON bytes, with source fields and item IDs omitted. A held question of a
+running process Agent reads `CanAnswer=true` only while its host still lists it. This is an explicit
 existing-host read option, not a file-only question API.
 
 

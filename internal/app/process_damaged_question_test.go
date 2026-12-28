@@ -15,6 +15,8 @@ import (
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"github.com/crevissepartners/projmux/pkg/projmux"
+	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
 // damageQuestionFile replaces a saved question file with bytes no reader
@@ -245,10 +247,34 @@ func TestCodexControlHidesEndedQuestionItCouldNotClose(t *testing.T) {
 	f := newProcessCodexFixture(t, nil)
 	ctx := context.Background()
 	b := f.endpoint.binding
+	state := filepath.Dir(filepath.Dir(f.path))
+	f.control.questions = agentquestion.NewStore(state)
+	processQuestionCallbacks.Store(b, processQuestionCallback(f.control.exactQuestions))
+	t.Cleanup(func() { processQuestionCallbacks.Delete(b) })
+	client, err := projmux.NewClient(projmux.Options{StateDir: state, ConfigDir: filepath.Join(f.root, "config"), HomeDir: f.root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := processAgentCreateResult{Binding: b, Provider: aiModeCodex, Handle: f.endpoint.handle, codexEndpoint: f.endpoint, registryPath: f.path}
+	// listed is the public list's saved view of the one question.
+	listed := func(snap processhost.Snapshot) core.QuestionView {
+		t.Helper()
+		if err := result.recordProcessSnapshot(snap); err != nil {
+			t.Fatal(err)
+		}
+		list, err := client.ListQuestions(ctx, "uid:"+b.Agent)
+		if err != nil || len(list.Questions) != 1 {
+			t.Fatalf("public list %+v %v", list, err)
+		}
+		return list.Questions[0]
+	}
 	f.turn(t, "first", "controls")
 	snap := f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 2 })
 	if err := f.control.syncControls(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if v := listed(snap); !v.CanAnswer {
+		t.Fatalf("a pending question cannot be answered: %+v", v)
 	}
 	views, err := f.control.exactQuestions(ctx, processQuestionRequest{Binding: b})
 	if err != nil || len(views) != 1 {
@@ -262,12 +288,15 @@ func TestCodexControlHidesEndedQuestionItCouldNotClose(t *testing.T) {
 			}
 		}
 	}
-	f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 1 })
+	snap = f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 1 })
 	allow := refuseQuestionLock(t, f.control.questions)
 	id := views[0].QuestionID
 	views, err = f.control.exactQuestions(ctx, processQuestionRequest{Binding: b})
 	if _, tracked := f.control.records[id]; err != nil || len(views) != 0 || !tracked {
 		t.Fatalf("list with a refused write: %+v %v tracked=%t", views, err, tracked)
+	}
+	if v := listed(snap); v.CanAnswer {
+		t.Fatalf("the public list offers an ended question: %+v", v)
 	}
 	if _, err = f.control.exactQuestions(ctx, processQuestionRequest{Binding: b, QuestionID: id, Selections: selections}); !errors.Is(err, processhost.ErrStale) {
 		t.Fatalf("answer to an ended question: %v", err)
