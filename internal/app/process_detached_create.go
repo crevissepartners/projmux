@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -245,7 +247,6 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 		}
 		return runProcessDetachedRelaunchOwner(conn, encoder, decoder, req, identity, command, resume)
 	}
-	hideDetachedRegistryReads(command, resume)
 	if req.Resume != nil {
 		if resume == nil {
 			return errors.New("process-detached-resume-unavailable")
@@ -288,7 +289,7 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 	result, err := command.startProcessAgent(startup, request)
 	fail := func(cause error) error {
 		cleanup := command.failProcessCreate(&result, cause)
-		_ = encoder.Encode(processDetachedReply{Owner: identity, Binding: result.Binding, Error: cleanup.Error(), ErrorCode: mutationruntime.ProcessCreateErrorCode(cause)})
+		_ = encoder.Encode(processDetachedReply{Owner: identity, Binding: result.Binding, Error: detachedReplyText(cleanup), ErrorCode: mutationruntime.ProcessCreateErrorCode(cause)})
 		return cleanup
 	}
 	if err != nil {
@@ -383,51 +384,36 @@ func (r detachedOwnerReason) because(cause error) error {
 	return fmt.Errorf("%w: %w", r, cause)
 }
 
-// detachedRegistryReadError is a failed read of the Registry in the owner of a
-// detached create or resume. A reply is built from its text, so the text is the
-// code alone; the cause names absolute paths and is kept for errors.Is and As.
-type detachedRegistryReadError struct{ cause error }
-
-func (e *detachedRegistryReadError) Error() string {
-	return detachedOwnerRegistryUnreadable.Error()
-}
-func (e *detachedRegistryReadError) Unwrap() []error {
-	return []error{detachedOwnerRegistryUnreadable, e.cause}
-}
-
-// hideDetachedRegistryReads makes every Registry read of this owner fail by code.
-func hideDetachedRegistryReads(command *createCommand, resume *agentCommand) {
-	hide := func(read func() (coremetadata.Registry, error)) func() (coremetadata.Registry, error) {
-		if read == nil {
-			return nil
+// detachedReplyText is the text of a failure as a create or resume reply sends
+// it. The text of a failed Registry read names absolute paths, so its code
+// stands in its place; the rest, such as what remains to clean up, is kept.
+func detachedReplyText(failure error) string {
+	var reads []string
+	var find func(error)
+	find = func(err error) {
+		if read, ok := err.(*intmetadata.ReadError); ok {
+			reads = append(reads, read.Error())
+			return
 		}
-		return func() (coremetadata.Registry, error) {
-			reg, err := read()
-			if err != nil {
-				err = &detachedRegistryReadError{cause: err}
+		switch wrapped := err.(type) {
+		case interface{ Unwrap() error }:
+			if cause := wrapped.Unwrap(); cause != nil {
+				find(cause)
 			}
-			return reg, err
-		}
-	}
-	store := command.store
-	store.load, store.snapshot = hide(store.load), hide(store.snapshot)
-	if resume != nil {
-		resume.loadRegistry = hide(resume.loadRegistry)
-	}
-	if update := store.update; update != nil {
-		store.update = func(change func(*coremetadata.Registry) error) (coremetadata.Registry, error) {
-			read := false
-			reg, err := update(func(reg *coremetadata.Registry) error {
-				read = true
-				return change(reg)
-			})
-			// Waiting for the lock is not a failed read: it says who holds it.
-			if err != nil && !read && !errors.Is(err, intmetadata.ErrLockTimeout) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-				err = &detachedRegistryReadError{cause: err}
+		case interface{ Unwrap() []error }:
+			for _, cause := range wrapped.Unwrap() {
+				find(cause)
 			}
-			return reg, err
 		}
 	}
+	find(failure)
+	// One read failure can quote another, so the longest text goes first.
+	slices.SortFunc(reads, func(a, b string) int { return len(b) - len(a) })
+	text := failure.Error()
+	for _, read := range reads {
+		text = strings.ReplaceAll(text, read, detachedOwnerRegistryUnreadable.Error())
+	}
+	return text
 }
 
 // detachedOwnerReplies carries the replies of an owner that has named itself

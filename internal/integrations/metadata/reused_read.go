@@ -79,7 +79,7 @@ func (s *Store) loadReused(validate bool) (coremetadata.Registry, error) {
 	}
 	if validate && !entry.validated {
 		if err := entry.registry.Validate(); err != nil {
-			return coremetadata.Registry{}, err
+			return coremetadata.Registry{}, readFailure(err)
 		}
 		entry.validated = true
 	}

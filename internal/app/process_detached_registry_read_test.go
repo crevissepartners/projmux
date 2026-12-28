@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
@@ -89,33 +89,54 @@ func TestDetachedOwnerFirstReplyHidesTheRegistryPath(t *testing.T) {
 	}
 }
 
-// A transaction hides only a failure to read. What its change refused, and who
-// holds the lock, still reach the caller.
-func TestDetachedOwnerRegistryUpdateHidesOnlyAFailedRead(t *testing.T) {
-	refused := errors.New("process creation scope changed during preparation")
-	unread := errors.New("open /private/registry.json")
-	locked := fmt.Errorf("metadata: %w; holder: pid 42", intmetadata.ErrLockTimeout)
-	for _, tc := range []struct {
-		name          string
-		before, after error
-		want          string
-	}{
-		{name: "read", before: unread, want: "process-detached-registry-unreadable"},
-		{name: "lock", before: locked, want: locked.Error()},
-		{name: "change", after: refused, want: refused.Error()},
+// A Registry lost after the reservation fails a read of its own, and then the
+// cleanup. The reply names no path and still says what remains.
+func TestDetachedReplyHidesARegistryLostAfterReservation(t *testing.T) {
+	root := t.TempDir()
+	registry := intmetadata.PathFor(root)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(registry), 0700), os.WriteFile(filepath.Join(filepath.Dir(registry), "registry.initialized"), []byte("{}"), 0600)); err != nil {
+		t.Fatal(err)
+	}
+	binding := processhost.Binding{Host: "op-new", Project: "proj-source", Window: "win-source", Agent: "agent-source", Pane: "pane-source", Generation: "generation-new", Operation: "op-new"}
+	_, lost := captureManagedCodexBaseOwner(registry, binding)
+	if !errors.Is(lost, intmetadata.ErrRegistryStateLost) {
+		t.Fatalf("read = %v", lost)
+	}
+	owner := processAgentCreateResult{Binding: binding, Provider: aiModeCodex, registryPath: registry}
+	resumed := processAgentResumeResult{Binding: binding, owner: owner, previousRecord: &coremetadata.ProcessSessionRecord{}}
+	storage := intmetadata.NewStore(registry)
+	command := &createCommand{store: &resourceStore{load: storage.LoadReadOnly, snapshot: storage.LoadReadOnly, update: storage.Update, mutator: intmetadata.DefaultMutator, stateDir: func() (string, error) { return root, nil }}}
+	for name, failure := range map[string]error{
+		"create": command.failProcessCreate(&owner, lost),
+		"resume": resumed.fail(lost),
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			command := &createCommand{store: &resourceStore{update: func(change func(*coremetadata.Registry) error) (coremetadata.Registry, error) {
-				if tc.before != nil {
-					return coremetadata.Registry{}, tc.before
-				}
-				return coremetadata.Registry{}, change(&coremetadata.Registry{})
-			}}}
-			hideDetachedRegistryReads(command, nil)
-			_, err := command.store.update(func(*coremetadata.Registry) error { return tc.after })
-			if err == nil || err.Error() != tc.want || !(errors.Is(err, tc.before) || errors.Is(err, tc.after)) {
-				t.Fatalf("update failed with %v, want %s", err, tc.want)
-			}
-		})
+		text := detachedReplyText(failure)
+		if !strings.Contains(failure.Error(), root) || strings.Contains(text, root) || !strings.Contains(text, "process-detached-registry-unreadable") || !strings.Contains(text, "agent-source") {
+			t.Fatalf("%s reply = %q, failure = %q", name, text, failure)
+		}
+	}
+}
+
+// Only a failed read is replaced. A Registry that reads but cannot be locked,
+// and a change that was refused, keep their own text.
+func TestDetachedReplyKeepsOtherRegistryFailures(t *testing.T) {
+	storage := intmetadata.NewStore(intmetadata.PathFor(t.TempDir()))
+	keep := func(*coremetadata.Registry) error { return nil }
+	if _, err := storage.Update(keep); err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("process creation scope changed during preparation")
+	if _, err := storage.Update(func(*coremetadata.Registry) error { return refused }); err == nil || detachedReplyText(err) != refused.Error() {
+		t.Fatalf("change = %v", err)
+	}
+	flock := storage.Path() + ".flock"
+	if err := errors.Join(os.Remove(flock), os.Mkdir(flock, 0700)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.LoadReadOnly(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.Update(keep); err == nil || detachedReplyText(err) != err.Error() || !strings.Contains(err.Error(), "open registry lock") {
+		t.Fatalf("lock = %v", err)
 	}
 }

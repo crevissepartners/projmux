@@ -102,7 +102,11 @@ func (c *agentCommand) processResumeCandidate(request processAgentResumeRequest)
 func (c *agentCommand) readProcessResumeCandidate(request processAgentResumeRequest) (processResumeCandidate, bool, error) {
 	reg, err := c.loadRegistry()
 	if err != nil {
-		return processResumeCandidate{}, false, MapMetadataError(err)
+		if coremetadata.IsUsageError(err) {
+			// Keeps the cause, so a detached owner still sees a failed read.
+			err = usageErrorFor(err.Error(), err)
+		}
+		return processResumeCandidate{}, false, err
 	}
 	candidate, err := mutationruntime.ResolveProcessResumeCandidate(reg, c.resumeCandidateRequest(request.options))
 	return candidate, errors.Is(err, processhost.ErrResumeRefused) || errors.Is(err, processhost.ErrStale), MapMetadataError(err)
