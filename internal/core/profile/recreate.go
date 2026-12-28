@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/crevissepartners/projmux/internal/state"
 )
 
 // ReasonRestoreFailed means replacement failed and the original could not be
@@ -106,21 +108,14 @@ func (s Store) recreateSnapshot(name, path string) ([]byte, os.FileMode, error) 
 		return nil, 0, err
 	}
 	defer root.Close()
-	file, err := root.Open(name + FileExt)
-	if errors.Is(err, fs.ErrNotExist) {
+	file, info, err := state.OpenRegular(root, name+FileExt)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, state.ErrNotRegular) {
 		return nil, 0, missing()
 	}
 	if err != nil {
 		return nil, 0, err
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, 0, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, 0, missing()
-	}
 	content, err := ReadLimited(file)
 	if err != nil {
 		return nil, 0, named(err, name)

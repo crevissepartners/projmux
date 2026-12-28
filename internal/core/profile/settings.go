@@ -122,15 +122,11 @@ func settingsSnapshotHolds(dir, name string, content []byte) bool {
 		return false
 	}
 	defer root.Close()
-	file, err := root.Open(name)
+	file, _, err := state.OpenRegular(root, name)
 	if err != nil {
 		return false
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
 	existing, err := io.ReadAll(io.LimitReader(file, int64(len(content))+1))
 	return err == nil && bytes.Equal(existing, content)
 }

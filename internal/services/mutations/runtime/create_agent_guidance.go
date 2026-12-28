@@ -336,7 +336,7 @@ func ReadSystemPromptPart(path string) (_ []byte, err error) {
 		return nil, err
 	}
 	defer root.Close()
-	file, err := root.Open(filepath.Base(path))
+	file, _, err := state.OpenRegular(root, filepath.Base(path))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("no system prompt file at %s", path)
 	}
@@ -607,7 +607,7 @@ func ReadPersonaSnapshot(path string) (_ []byte, err error) {
 		return nil, err
 	}
 	defer root.Close()
-	file, err := root.Open(filepath.Base(path))
+	file, _, err := state.OpenRegular(root, filepath.Base(path))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("no instructions snapshot at %s", path)
 	}

@@ -756,3 +756,24 @@ func TestLoadNormalizesEmptyListsAndURLsToNil(t *testing.T) {
 		t.Fatalf("Load(empty) = %+v, %v; want zero Rules", got, err)
 	}
 }
+
+// TestEscapingLinkErrorKeepsItsText pins the error of a rules file that is a
+// symlink out of the rules directory.
+func TestEscapingLinkErrorKeepsItsText(t *testing.T) {
+	t.Parallel()
+	store, uid := NewStore(t.TempDir()), newProjectUID(t)
+	path, err := store.Path(uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(store.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), path); err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("read project links %q: statat %s.json: path escapes from parent", uid, uid)
+	if _, err := store.Load(uid); err == nil || err.Error() != want {
+		t.Fatalf("Load = %v, want %s", err, want)
+	}
+}

@@ -123,7 +123,10 @@ func deferredSnapshotDigest(path string) (_ string, err error) {
 	if !info.Mode().IsRegular() {
 		return "", DeferredRefused("launch snapshot is not a regular file")
 	}
-	file, err := os.Open(path) // #nosec G304 -- resolved launch snapshot, never provider input.
+	file, err := openLaunchSnapshot(path)
+	if errors.Is(err, localstate.ErrNotRegular) {
+		return "", DeferredRefused("launch snapshot is not a regular file")
+	}
 	if err != nil {
 		return "", err
 	}
@@ -131,6 +134,22 @@ func deferredSnapshotDigest(path string) (_ string, err error) {
 	_, err = io.Copy(hash, file)
 	err = errors.Join(err, file.Close())
 	return fmt.Sprintf("%x", hash.Sum(nil)), err
+}
+
+// openLaunchSnapshot opens the snapshot at path with OpenRegular. Its errors
+// name the whole path, as those of os.Open do.
+func openLaunchSnapshot(path string) (*os.File, error) {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	file, _, err := localstate.OpenRegular(root, filepath.Base(path))
+	var pathError *os.PathError
+	if errors.As(err, &pathError) {
+		err = &os.PathError{Op: "open", Path: path, Err: pathError.Err}
+	}
+	return file, err
 }
 
 // Claude's resolved grammar has two file-valued flags. Workspace roots are
