@@ -132,7 +132,8 @@ func launchProcessDetached(ctx context.Context, executable string, request proce
 	if request.Resume == nil {
 		before, err := command.store.snapshot()
 		if err != nil {
-			return err
+			// As the owner would answer: the text alone, not a usage error.
+			return errors.New(err.Error())
 		}
 		launcher.CleanupCreate = mutationruntime.DetachedCreateCleanup{Load: command.store.snapshot, Before: before, Name: request.Options.Name}.Await
 	}
