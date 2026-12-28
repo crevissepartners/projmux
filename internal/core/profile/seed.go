@@ -67,10 +67,9 @@ func (s Store) SeedDefault(record string, now time.Time) (string, error) {
 		if err := state.EnsurePrivateDir(s.dir); err != nil {
 			return "", fmt.Errorf("create profile directory: %w", err)
 		}
-		path := filepath.Join(s.dir, SeedName+FileExt)
-		switch err := createExclusive(path, []byte(seedContent)); {
+		switch err := createExclusive(s.dir, SeedName+FileExt, []byte(seedContent)); {
 		case err == nil:
-			created = path
+			created = filepath.Join(s.dir, SeedName+FileExt)
 		case !errors.Is(err, fs.ErrExist):
 			return "", fmt.Errorf("create profile %q: %w", SeedName, err)
 		}
@@ -82,11 +81,16 @@ func (s Store) SeedDefault(record string, now time.Time) (string, error) {
 	return created, nil
 }
 
-// createExclusive writes content to path only when nothing is there, so a
+// createExclusive writes content to dir/name only when nothing is there, so a
 // profile stored since the directory was read stays as it is. The directory
-// must exist.
-func createExclusive(path string, content []byte) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, state.PrivateFileMode)
+// must exist, and the open cannot leave it.
+func createExclusive(dir, name string, content []byte) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, state.PrivateFileMode)
 	if err != nil {
 		return err
 	}
@@ -95,7 +99,7 @@ func createExclusive(path string, content []byte) error {
 		err = closeErr
 	}
 	if err != nil {
-		_ = os.Remove(path)
+		_ = root.Remove(name)
 	}
 	return err
 }
