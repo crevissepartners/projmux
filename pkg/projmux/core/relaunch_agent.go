@@ -2,7 +2,11 @@ package core
 
 // RelaunchAgentRequest restarts one exact Claude or Codex Agent in its
 // recorded conversation. Nil Profile/Instructions preserve the layer; a pointer
-// to an empty string selects none. SocketPath is an explicit absolute socket.
+// to an empty string selects none. SocketName is a tmux socket name, as CLI
+// --socket; SocketPath is an absolute socket path, as CLI --socket-path. Setting
+// both is refused. Either one replaces Options.SocketPath, and a blank
+// SocketName is unset. A name is resolved once, to the path of the server that
+// answers to it, before anything is stopped.
 // No actor, active Pane, destination or first prompt is inferred.
 // Process destinations require Detach; Binding optionally fences the source generation.
 // AllowHostLost opts a same-host process relaunch into recovering an Agent whose
@@ -17,6 +21,7 @@ type RelaunchAgentRequest struct {
 	Model, Effort         string
 	Profile, Instructions *string
 	Reset                 []string
+	SocketName            string
 	SocketPath            string
 	DryRun, Confirm       bool
 	AllowHostLost         bool
@@ -26,7 +31,8 @@ type RelaunchAgentRequest struct {
 // RelaunchAgentResult keeps the plan even when execution fails. Recovery names
 // the exact Agent and conversation when an immediate recovery is available.
 // Recovery is empty after a fresh phase refusal; inspect the error, notices and
-// receipt before further action. Operations are never automatically replayed.
+// receipt before further action. It is also empty when the request named a
+// socket: a CLI resume picks its own server, so Notices says how to retry. Operations are never automatically replayed.
 //
 // CurrentModel and CurrentEffort are the model and effort the Agent records
 // from its last launch, the CLI's currentModel and currentEffort. They can
