@@ -89,14 +89,6 @@ func (r *AgentResumeExecution) Operation(spelling string, plan AgentResumePlan, 
 			return err
 		}
 
-		// The reply-only activation is recorded, so every later resume of
-		// the Agent launches it again. An Agent that records it already is
-		// left as it was.
-		if plan.DialogueReplyOnly {
-			if _, err := mutator.SetAgentDialogueReplyOnly(working, plan.AgentUID); err != nil {
-				return MapMetadataError(err)
-			}
-		}
 		// An unlayered launch records only its overrides, as before.
 		if plan.EffortOverride != "" && !r.Layered {
 			if _, err := mutator.SetAgentEffort(working, plan.AgentUID, plan.EffortOverride, plan.SettingSource()); err != nil {
@@ -178,7 +170,6 @@ func (r *AgentResumeExecution) Operation(spelling string, plan AgentResumePlan, 
 		if err != nil {
 			return err
 		}
-		activation.DialogueReplyOnly = plan.DialogueReplyOnly
 
 		workTitle := title
 		workLaunchArgv := launchArgv

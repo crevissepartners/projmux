@@ -112,15 +112,12 @@ type claudeCoordinationMessage struct {
 }
 
 type claudeCoordinationHub struct {
-	replyExecutable       string
 	mu                    sync.Mutex
 	now                   func() time.Time
 	messages              map[string]*claudeCoordinationMessage
 	storeReplies          map[string]*claudeReplyReservation
 	boundary              uint64
 	closed                bool
-	qualification         *claudeQualificationState
-	qualifiedVersion      string
 	boundaryAnnouncements atomic.Uint64
 	replyBoundaryLost     atomic.Bool
 }
@@ -153,7 +150,6 @@ func (h *claudeCoordinationHub) close() {
 		return
 	}
 	h.closed = true
-	h.closeQualificationLocked()
 	for _, message := range h.messages {
 		message.delivery, _ = agentdelivery.Reduce(message.delivery, agentdelivery.Event{Kind: agentdelivery.EventStale,
 			MessageRef: message.envelope.MessageRef, Reason: "helper-restart"})
@@ -177,8 +173,6 @@ func validCoordinationRef(value string) bool {
 // claudeCoordinationHandler answers coordination requests for one registration.
 // It is given each request and its peer, and owns no socket.
 type claudeCoordinationHandler struct {
-	profile *claudeDialogueObservedState
-	tool    *claudeReplyToolGate
 	// Serialize reply commits without making official hooks wait for each other.
 	// A concurrent boundary announces invalidation before trying this mutex.
 	hookMu sync.Mutex
@@ -522,17 +516,10 @@ func validClaudeAssistantReply(value string) bool {
 }
 
 func startClaudeCoordinationServerWithPoster(listener *localipc.Listener, route coremetadata.AgentRouteRef, state func() error,
-	broker claudeDialogueBroker, poster claudeProviderPoster, tool ...*claudeReplyToolGate,
+	broker claudeDialogueBroker, poster claudeProviderPoster,
 ) *claudeCoordinationServer {
 	handler := &claudeCoordinationHandler{hub: newClaudeCoordinationHub(), route: route, state: state,
 		broker: broker, poster: poster}
-	if len(tool) == 1 && tool[0] != nil {
-		handler.tool = tool[0]
-		handler.hub.replyExecutable = tool[0].policy.Executable
-		if tool[0].profile != nil {
-			handler.profile = &claudeDialogueObservedState{peer: tool[0].profileObserver}
-		}
-	}
 	server := &claudeCoordinationServer{claudeCoordinationHandler: handler, listener: listener, done: make(chan struct{})}
 	go server.serve()
 	return server
@@ -582,59 +569,16 @@ func (s *claudeCoordinationHandler) answer(request claudeCoordinationRequest, re
 	switch request.Operation {
 	case "probe":
 		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "ready"}
-	case "profile-observe":
-		accepted := s.recordDialogueObservation(peer, parent, request.Observation)
-		kind := "profile-refused"
-		if accepted {
-			kind = "profile-observed"
-		}
-		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: kind}
-	case "profile-evidence":
-		evidence, available := s.dialogueProfileEvidence()
-		response := claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "profile-unavailable"}
-		if available {
-			response.Kind = "profile-evidence"
-			response.ProfileEvidence = &evidence
-			response.ToolEvidence = s.dialogueToolEvidence()
-		}
-		return &response
 	case "eligibility":
-		// Delivery no longer requires the isolated reply-only profile or a
-		// completed explicit-reply qualification. Any current activation that
-		// owns a provider poster can receive. This deliberately drops the
-		// isolation gate: peer text reaches a fully capable session as a user
-		// turn, and the reply path stays the only thing qualification governs.
+		// Any current activation that owns a provider poster can receive: peer
+		// text reaches a fully capable session as a user turn. The answer's
+		// words are the wire contract with askers of other versions.
 		kind, reason := "unqualified", "exact-version-isolated-qualification-required"
 		if s.poster != nil {
 			kind, reason = "qualified", "exact-public-init-and-explicit-reply"
 		}
 		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: kind,
 			ProviderVersion: claudeFrozenFrameProviderVersion, Reason: reason}
-	case "qualify":
-		if !s.dialogueProfileCurrent() || !s.tool.ready() {
-			return &claudeCoordinationResponse{Version: claudeCoordinationVersion,
-				Kind: "qualification-refused", Reason: "pinned-reply-execution-required"}
-		}
-		if request.Qualification == nil || !request.ExplicitOptIn {
-			return &claudeCoordinationResponse{Version: claudeCoordinationVersion,
-				Kind: "qualification-refused", Reason: "missing-public-init-evidence"}
-		}
-		evidence := *request.Qualification
-		if s.profile != nil {
-			current, ok := s.dialogueProfileEvidence()
-			if !ok {
-				return nil
-			}
-			evidence = current
-		}
-		response := s.hub.beginExplicitQualification(evidence, s.route, request.Envelope, s.broker, s.poster)
-		return &response
-	case "qualification-status":
-		if !s.dialogueProfileCurrent() {
-			return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "qualification-failed", QualificationRef: request.QualificationRef, ProviderVersion: claudeFrozenFrameProviderVersion, Reason: "reply-observer-not-current"}
-		}
-		response := s.hub.qualificationResponse(request.QualificationRef)
-		return &response
 	case "submit":
 		if s.poster == nil || request.Envelope == nil || !request.Envelope.valid(time.Now(), s.route) {
 			return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "refused"}
@@ -658,30 +602,14 @@ func (s *claudeCoordinationHandler) answer(request claudeCoordinationRequest, re
 		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "boundary-closed"}
 	case "stop-reply":
 		// Stop text has no reply authority. Kept as a quiet compatibility sink
-		// for an older installed hook; it cannot qualify or publish a message.
+		// for an older installed hook; it cannot publish a message.
 		return &claudeCoordinationResponse{Version: claudeCoordinationVersion,
 			Kind: "reply-refused", Reason: "explicit-reply-required"}
-	case "tool-prepare", "tool-consume":
-		var result *claudeReplyToolResult
-		toolErr := errClaudeReplyTool
-		if s.tool != nil && s.dialogueProfileCurrent() && request.SessionID == authority.SessionID {
-			if request.Operation == "tool-prepare" && request.ToolInput != nil {
-				result, toolErr = s.tool.prepare(*request.ToolInput, peer, s.route, s.hub, s.broker)
-			} else if request.Operation == "tool-consume" && request.ToolInput == nil {
-				result, toolErr = s.tool.consume(request.ToolMarker, peer, s.route, s.hub, s.broker)
-			}
-		}
-		kind := "tool-refused"
-		if toolErr == nil {
-			kind = "tool-permitted"
-		}
-		return &claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: kind, ToolResult: result}
 	case "explicit-reply":
-		// The reply-only profile is no longer required to reply. The caller
-		// must still be a descendant of the exact provider process and match
+		// The caller must be a descendant of the exact provider process and match
 		// its session, so the reply provably comes from inside this activation.
 		if request.ReplyEnvelope == nil || request.SessionID != authority.SessionID ||
-			!claudeProviderDescendant(peer, authority.Process) || (s.tool != nil && !s.tool.authorizeCommit(peer, *request.ReplyEnvelope)) {
+			!claudeProviderDescendant(peer, authority.Process) {
 			return &claudeCoordinationResponse{Version: claudeCoordinationVersion,
 				Kind: "reply-refused", Reason: "exact-provider-caller-required"}
 		}
@@ -702,9 +630,6 @@ func (s *claudeCoordinationServer) Close() {
 	s.hub.close()
 	_ = s.listener.Close()
 	<-s.done
-	if s.tool != nil {
-		s.tool.close()
-	}
 }
 
 func resolveCurrentClaudeCoordinationActivation(registryPath, paneUID, generation string) (coremetadata.AgentRouteRef, bool) {
@@ -757,9 +682,9 @@ func runClaudeMessageBoundaryInput(args []string, _ io.Reader, getenv func(strin
 }
 
 type claudeCoordinationTarget = claudeadapter.CoordinationTarget
-type claudeCoordinationRequest = claudeadapter.CoordinationRequest[claudeDialogueObservation, claudeCoordinationEnvelope, claudeQualificationEvidence, claudeReplyToolInput, coremessage.Envelope]
-type claudeCoordinationResponse = claudeadapter.CoordinationResponse[claudeDialogueToolEvidence, claudeQualificationEvidence, claudeReplyToolResult, agentdelivery.Delivery, coremessage.Delivery]
+type claudeCoordinationRequest = claudeadapter.CoordinationRequest[claudeCoordinationEnvelope, coremessage.Envelope]
+type claudeCoordinationResponse = claudeadapter.CoordinationResponse[agentdelivery.Delivery, coremessage.Delivery]
 type claudeCoordinationCallError = claudeadapter.CoordinationCallError
 
 // Bind app payload types to the adapter protocol without another transport implementation.
-var requestClaudeCoordination = claudeadapter.CallCoordination[claudeDialogueObservation, claudeCoordinationEnvelope, claudeQualificationEvidence, claudeReplyToolInput, coremessage.Envelope, claudeDialogueToolEvidence, claudeReplyToolResult, agentdelivery.Delivery, coremessage.Delivery]
+var requestClaudeCoordination = claudeadapter.CallCoordination[claudeCoordinationEnvelope, coremessage.Envelope, agentdelivery.Delivery, coremessage.Delivery]

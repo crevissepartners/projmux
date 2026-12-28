@@ -17,7 +17,7 @@ import (
 type AgentSettingsFlags struct {
 	Profile, ProfileProjectUID, Instructions, InstructionsOption, Model, Effort, Host, ResumeConversation string
 	Labels, Payload                                                                                       []string
-	DialogueReplyOnly, InteractiveOnly                                                                    bool
+	InteractiveOnly                                                                                       bool
 	PersonaLaunch                                                                                         PersonaLaunch
 	ProfileLaunch                                                                                         ProfileLaunch
 }
@@ -70,9 +70,6 @@ const (
 	// profileReasonCodexCLIUntrusted refuses a Codex CLI launch because this
 	// Codex version accepts untrusted only on the native app-server lane.
 	profileReasonCodexCLIUntrusted = "codex-cli-untrusted-approval-unsupported"
-	// profileReasonLaneUnsupported refuses a profile on the reply-only
-	// activation, whose launch is fixed.
-	profileReasonLaneUnsupported = "profile-lane-unsupported"
 	// profileReasonProviderMismatch refuses a create whose provider is not
 	// the one the profile names. A provider-neutral profile never mismatches.
 	profileReasonProviderMismatch = "profile-provider-mismatch"
@@ -306,10 +303,6 @@ func (c *AgentSettings) ResolveCreateProfile(spelling, provider string, flags *A
 	if Spec.Provider != "" && Spec.Provider != provider {
 		return createAgentUsage(profileReasonProviderMismatch, fmt.Sprintf("%s %s: profile %q is for provider %s, not %s (%s); create the Agent with provider %s, or pass "+c.Fields.Option("profile")+" none to create without a profile; nothing was created",
 			spelling, Option, Name, Spec.Provider, provider, profileReasonProviderMismatch, Spec.Provider))
-	}
-	if flags.DialogueReplyOnly {
-		return createAgentUsage(profileReasonLaneUnsupported, fmt.Sprintf("%s %s: profile %q cannot apply to %s (%s); nothing was created",
-			spelling, Option, Name, c.Fields.Option(DialogueReplyOnlyFlag), profileReasonLaneUnsupported))
 	}
 	claude := provider == "claude"
 	codexNative := NativeCodexFreshCreateRequired(provider, flags.InteractiveOnly, flags.Payload, flags.Host, flags.ResumeConversation)

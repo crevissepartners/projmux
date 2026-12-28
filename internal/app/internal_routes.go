@@ -134,12 +134,6 @@ func (c *internalCommand) Run(args []string, stdout, stderr io.Writer) error {
 		return runClaudeEndpointWorker(rest, c.claudeRegistration)
 	case claudeEndpointFinalizeRoute:
 		return runClaudeEndpointFinalize(rest, c.claudeRegistration)
-	case "claude-dialogue-exec":
-		return runClaudeDialogueExec(rest)
-	case "claude-dialogue-observe":
-		return runClaudeDialogueObserver(rest, stdout)
-	case "claude-reply-tool":
-		return runClaudeReplyTool(rest, stdout)
 	case claudeQuestionHookRoute:
 		// The AskUserQuestion PreToolUse hook `agent integrate claude`
 		// installs. It prints a decision only for an answered question and

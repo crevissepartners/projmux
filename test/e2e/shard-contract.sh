@@ -314,13 +314,6 @@ if python3 "$root/scripts/e2e-evidence.py" route --manifest "$manifest" L21 >/de
 fi
 echo ">> stable-ID replay routing is closed and fail-closed"
 
-# The live dialogue canary's own contract is test/agent_dialogue_canary_test.py
-# (make ci-contract). Only the opt-in version matrix is pinned here.
-dialogue_matrix="$root/scripts/agent-dialogue-version-stress.sh"
-grep -Fq 'PMX_DIALOGUE_VERSION_STRESS:-' "$dialogue_matrix"
-grep -Fq 'label<TAB>/absolute/executable-runner' "$dialogue_matrix"
-echo ">> dialogue version matrix remains opt-in"
-
 # Replay result acceptance is exact: even valid terminal evidence from a
 # neighbouring contract in the routed shard must be rejected as an extra.
 replay_root="$(mktemp -d)"

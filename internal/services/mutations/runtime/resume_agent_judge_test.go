@@ -3,7 +3,6 @@ package runtime
 import (
 	"errors"
 	"fmt"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -39,8 +38,10 @@ func resumeJudgeFixture(t *testing.T) (coremetadata.Registry, *coremetadata.Agen
 	return registry, &agent
 }
 
-func resumeJudgeReplyOnly(_ *coremetadata.Registry, agent *coremetadata.Agent) {
-	agent.Metadata.Annotations = map[string]string{coremetadata.AnnotationAgentDialogueReplyOnly: coremetadata.DialogueReplyOnlyOn}
+// resumeJudgeOldReplyOnlyMark leaves the annotation that the removed reply-only
+// Claude mode wrote. A record may still hold it.
+func resumeJudgeOldReplyOnlyMark(_ *coremetadata.Registry, agent *coremetadata.Agent) {
+	agent.Metadata.Annotations = map[string]string{"projmux.io/dialogue-reply-only": "on"}
 }
 
 func TestJudgeResumeAgentTable(t *testing.T) {
@@ -52,8 +53,6 @@ func TestJudgeResumeAgentTable(t *testing.T) {
 		model string
 
 		effort string
-
-		reply bool
 
 		afterErr bool
 
@@ -73,7 +72,7 @@ func TestJudgeResumeAgentTable(t *testing.T) {
 	}{
 		{name: "pass", wantStage: ResumeAgentNone, wantAfter: 1, wantResolve: 1},
 		{name: "validate phase", mutate: func(_ *coremetadata.Registry, a *coremetadata.Agent) { a.Status.Phase = coremetadata.PhaseRunning }, wantUsage: true, wantStage: ResumeAgentValidate, wantText: "resume only rebinds"},
-		{name: "validate reply only launch fixed", mutate: resumeJudgeReplyOnly, model: "opus", wantUsage: true, wantStage: ResumeAgentValidate, wantText: "reply-only-launch-fixed"},
+		{name: "old reply only mark takes a model", mutate: resumeJudgeOldReplyOnlyMark, model: "opus", effort: "high", wantStage: ResumeAgentNone, wantAfter: 1, wantResolve: 1},
 		{name: "validate before plan", mutate: resumeJudgeRunningWithoutRef, wantUsage: true, wantStage: ResumeAgentValidate, wantText: "resume only rebinds"},
 		{name: "plan no session ref", mutate: func(_ *coremetadata.Registry, a *coremetadata.Agent) { a.Status.SessionRef = nil }, wantStage: ResumeAgentPlan, wantText: "no provider session ref"},
 		{name: "plan provider mismatch", mutate: func(_ *coremetadata.Registry, a *coremetadata.Agent) { a.Spec.Provider = "codex" }, wantStage: ResumeAgentPlan, wantText: "mismatched conversation"},
@@ -93,7 +92,7 @@ func TestJudgeResumeAgentTable(t *testing.T) {
 				tc.mutate(&registry, agent)
 			}
 			after, resolve := 0, 0
-			in := ResumeAgentJudgment{Model: tc.model, Effort: tc.effort, DialogueReplyOnly: tc.reply}
+			in := ResumeAgentJudgment{Model: tc.model, Effort: tc.effort}
 			in.Spelling, in.Registry, in.Agent = "agent resume", registry, agent
 			in.AfterPlan = func(AgentResumePlan) error {
 				after++
@@ -148,52 +147,39 @@ func resumeJudgeNoAnchor(registry *coremetadata.Registry, agent *coremetadata.Ag
 }
 
 // TestJudgeResumeAgentMergesTheRequest pins what the passing judgment hands the
-// rebind: the resolved workspace, the recorded or requested reply-only mode and
-// the model and effort overrides.
+// rebind: the resolved workspace and the model and effort overrides. The mark
+// of the removed reply-only mode changes neither.
 func TestJudgeResumeAgentMergesTheRequest(t *testing.T) {
 	cases := []struct {
 		name string
 
-		recorded bool
-
-		reply bool
+		oldMark bool
 
 		model string
 
 		effort string
-
-		wantReply bool
 	}{
-		{name: "plain", wantReply: false},
-		{name: "recorded reply only", recorded: true, wantReply: true},
-		{name: "requested reply only", reply: true, wantReply: true},
-		{name: "overrides", model: "opus", effort: "high", wantReply: false},
+		{name: "plain"},
+		{name: "overrides", model: "opus", effort: "high"},
+		{name: "old reply only mark", oldMark: true},
+		{name: "old reply only mark with overrides", oldMark: true, model: "opus", effort: "high"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			registry, agent := resumeJudgeFixture(t)
-			if tc.recorded {
-				resumeJudgeReplyOnly(&registry, agent)
+			if tc.oldMark {
+				resumeJudgeOldReplyOnlyMark(&registry, agent)
 			}
 			var gotProvider, gotCWD string
-			in := ResumeAgentJudgment{Model: tc.model, Effort: tc.effort, DialogueReplyOnly: tc.reply}
+			in := ResumeAgentJudgment{Model: tc.model, Effort: tc.effort}
 			in.Spelling, in.Registry, in.Agent = "agent resume", registry, agent
 			in.ResolveWorkspace = func(_ string, _ coremetadata.Registry, owner coremetadata.Project, provider, cwd string, _ []string) (coremetadata.AgentWorkspace, error) {
 				gotProvider, gotCWD = provider, cwd
 				return coremetadata.AgentWorkspace{CWD: owner.Spec.Root + "/resolved"}, nil
 			}
 			plan, stage, err := JudgeResumeAgent(in)
-			if tc.reply && runtime.GOOS != "linux" {
-				if stage != ResumeAgentValidate || err == nil || !strings.Contains(err.Error(), "requires Linux") || gotProvider != "" {
-					t.Fatalf("judgment = %q, %v, resolver read %q; want a validate refusal that needs Linux and no workspace read", stage, err, gotProvider)
-				}
-				return
-			}
 			if stage != ResumeAgentNone || err != nil {
 				t.Fatalf("judgment = %q, %v; want a pass", stage, err)
-			}
-			if plan.DialogueReplyOnly != tc.wantReply {
-				t.Errorf("reply-only = %t, want %t", plan.DialogueReplyOnly, tc.wantReply)
 			}
 			if plan.ModelOverride != tc.model || plan.EffortOverride != tc.effort {
 				t.Errorf("overrides = %q/%q, want %q/%q", plan.ModelOverride, plan.EffortOverride, tc.model, tc.effort)
@@ -208,12 +194,10 @@ func TestJudgeResumeAgentMergesTheRequest(t *testing.T) {
 	}
 }
 
-// TestPrepareAgentResumeRecordsReplyOnlyWithoutARequest pins that the shared
-// preparation, which the persona and relaunch callers use, records the Agent's
-// reply-only activation and carries no overrides.
-func TestPrepareAgentResumeRecordsReplyOnlyWithoutARequest(t *testing.T) {
+// TestPrepareAgentResumeCarriesNoOverrides pins that the shared preparation,
+// which the persona and relaunch callers use, carries no overrides.
+func TestPrepareAgentResumeCarriesNoOverrides(t *testing.T) {
 	registry, agent := resumeJudgeFixture(t)
-	resumeJudgeReplyOnly(&registry, agent)
 	in := ResumeAgentPreparation{Spelling: "agent resume", Registry: registry, Agent: agent}
 	in.ResolveWorkspace = func(string, coremetadata.Registry, coremetadata.Project, string, string, []string) (coremetadata.AgentWorkspace, error) {
 		return coremetadata.AgentWorkspace{CWD: "/fixture/resolved"}, nil
@@ -222,7 +206,7 @@ func TestPrepareAgentResumeRecordsReplyOnlyWithoutARequest(t *testing.T) {
 	if stage != ResumeAgentNone || err != nil {
 		t.Fatalf("preparation = %q, %v; want a pass", stage, err)
 	}
-	if !plan.DialogueReplyOnly || plan.ModelOverride != "" || plan.EffortOverride != "" {
-		t.Errorf("plan reply-only=%t overrides=%q/%q, want recorded reply-only and no overrides", plan.DialogueReplyOnly, plan.ModelOverride, plan.EffortOverride)
+	if plan.ModelOverride != "" || plan.EffortOverride != "" {
+		t.Errorf("plan overrides=%q/%q, want none", plan.ModelOverride, plan.EffortOverride)
 	}
 }

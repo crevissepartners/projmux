@@ -37,13 +37,10 @@ func codexHostRelaunchRefuse(target coremetadata.Agent) func(reason, detail stri
 // the transfer journal.
 func (c *agentCommand) checkCodexHostRelaunch(target coremetadata.Agent, request agentRelaunchRequest) error {
 	refuse := codexHostRelaunchRefuse(target)
-	if coremetadata.RecordsDialogueReplyOnly(target.Metadata.Annotations) {
-		return refuse(replyOnlyReasonLaunchFixed, "has a fixed reply-only launch")
-	}
 	if request.host == "tmux" && len(request.prompt) != 0 {
 		return usageError("agent relaunch: a first prompt applies only to the process target; nothing was changed")
 	}
-	if err := requireLaunchOptions(agentRelaunchSpelling, aiModeCodex, request.model, request.effort, false, "nothing was changed"); err != nil {
+	if err := requireLaunchOptions(agentRelaunchSpelling, aiModeCodex, request.model, request.effort, "nothing was changed"); err != nil {
 		return err
 	}
 	if c.rebind == nil || c.rebind.create == nil {

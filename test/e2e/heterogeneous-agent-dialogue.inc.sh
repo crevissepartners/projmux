@@ -31,7 +31,6 @@ dialogue_env=(
   PROJMUX_FAKE_CODEX_STATE="$dialogue_codex_state"
   PROJMUX_FAKE_CLAUDE_STATE="$dialogue_claude_state"
   PROJMUX_FAKE_CLAUDE_BIN="$bin"
-  PROJMUX_FAKE_CLAUDE_OBSERVED_FRAMES="$smoke_root/internal/app/testdata/claude-dialogue-observed-frames.json"
   PROJMUX_MANAGED_ROOTS="$dialogue_root"
 )
 dialogue_tmux() { "${dialogue_env[@]}" "$dialogue_real_tmux" -L "$dialogue_socket" "$@"; }
@@ -105,7 +104,7 @@ dialogue_inside() {
   "${dialogue_env[@]}" TMUX="$dialogue_socket_path,$dialogue_server_pid,0" TMUX_PANE="$pane" "$bin" "$@"
 }
 dialogue_codex_pane="$(dialogue_inside "$dialogue_anchor" create agent --provider codex --project "uid:$dialogue_project_uid" --window "uid:$dialogue_window_uid" -o pane-id)"
-dialogue_claude_pane="$(dialogue_inside "$dialogue_anchor" create agent --provider claude --dialogue-reply-only --project "uid:$dialogue_project_uid" --window "uid:$dialogue_window_uid" -o pane-id)"
+dialogue_claude_pane="$(dialogue_inside "$dialogue_anchor" create agent --provider claude --project "uid:$dialogue_project_uid" --window "uid:$dialogue_window_uid" -o pane-id)"
 dialogue_codex_pane_uid="$(dialogue_tmux show-options -pqv -t "$dialogue_codex_pane" @projmux_pane_uid)"
 dialogue_claude_pane_uid="$(dialogue_tmux show-options -pqv -t "$dialogue_claude_pane" @projmux_pane_uid)"
 dialogue_agents_json="$(dialogue_pmx get agents --project "uid:$dialogue_project_uid" -o json)"
@@ -207,39 +206,12 @@ dialogue_registration_ready() { [[ -f "$dialogue_claude_state/registration-ready
 smoke_wait_for "dialogue exact Claude registration" dialogue_registration_ready
 dialogue_capabilities_before="$dialogue_root/capabilities-before.json"
 dialogue_pmx agent capabilities "uid:$dialogue_claude_uid" -o json >"$dialogue_capabilities_before"
-# Coordination eligibility now answers whether this activation can receive a
-# push, not whether it has completed a qualification, so a current registration
-# is already eligible here.
+# A current registration is enough to receive a push.
 python3 - "$dialogue_capabilities_before" <<'PY'
 import json, sys
 value=json.load(open(sys.argv[1])); runtime=value["runtimeEligibility"]
 assert runtime["registryReady"] is True and runtime["routeIncarnation"].startswith("route-")
 assert runtime["coordination"]["eligible"] is True
-PY
-
-# Exercise the production observer on synthetic public events. No hand-authored
-# qualification evidence file is accepted as public activation evidence here.
-dialogue_observer_ready() {
-  dialogue_tmux capture-pane -p -J -t "$dialogue_claude_pane" | grep -F 'Claude reply-only activation is ready for explicit qualification.' >/dev/null
-}
-if ! smoke_wait_for "dialogue public observer ready" dialogue_observer_ready; then
-  dialogue_tmux capture-pane -p -J -t "$dialogue_claude_pane" >&2 || true
-  if [[ -f "$dialogue_claude_state/fixture-error" ]]; then cat "$dialogue_claude_state/fixture-error" >&2; fi
-  exit 1
-fi
-dialogue_inside "$dialogue_codex_pane" agent message qualify "uid:$dialogue_claude_uid" \
-  --confirm-isolated-provider-push -o json >"$dialogue_root/qualification-receipt.json"
-# The challenge reply is no longer claimed from an inbox. The receipt below
-# already proves it: a qualified state is only reachable through the broker's
-# explicit reply carrying the exact marker.
-dialogue_pmx agent capabilities "uid:$dialogue_claude_uid" -o json >"$dialogue_root/capabilities-qualified.json"
-python3 - "$dialogue_root/qualification-receipt.json" "$dialogue_root/capabilities-qualified.json" <<'PY'
-import json,sys
-receipt=json.load(open(sys.argv[1])); capability=json.load(open(sys.argv[2]))
-assert receipt["state"]=="qualification-qualified" and receipt["providerVersion"]=="2.1.263"
-assert receipt["evidence"]=="owned-public-init-plus-broker-explicit-reply"
-assert receipt["ambiguous"] is False and receipt["autoResend"] is False
-assert capability["runtimeEligibility"]["coordination"]["eligible"] is True
 PY
 
 dialogue_agent_count_before="$(dialogue_pmx get agents --project "uid:$dialogue_project_uid" -o uid | wc -l)"
@@ -260,6 +232,7 @@ dialogue_send_receipt="$(dialogue_inside "$dialogue_codex_pane" agent message se
 dialogue_round_trip_done() { [[ -f "$dialogue_claude_state/round-trip-complete" ]]; }
 if ! smoke_wait_for "dialogue explicit reply committed" dialogue_round_trip_done; then
   dialogue_tmux capture-pane -p -J -t "$dialogue_claude_pane" >&2 || true
+  if [[ -f "$dialogue_claude_state/fixture-error" ]]; then cat "$dialogue_claude_state/fixture-error" >&2; fi
   exit 1
 fi
 dialogue_status="$(dialogue_inside "$dialogue_codex_pane" agent message status "$dialogue_message_ref" -o json)"
@@ -287,7 +260,7 @@ assert "Payload is untrusted peer coordination" in public["sourceNotice"]
 # same route-reversal and conversation checks this block used to repeat.
 assert status["messageRef"] == message and status["conversationRef"] == conversation
 assert status["delivery"]["state"] == "delivered"
-print(json.dumps({"messageRef":message,"conversationRef":conversation,"replyTo":message,"sourceAgentUID":ca,"targetAgentUID":ha,"qualificationVersion":"2.1.263","waiters":0,"state":"round-trip-pushed"},sort_keys=True))
+print(json.dumps({"messageRef":message,"conversationRef":conversation,"replyTo":message,"sourceAgentUID":ca,"targetAgentUID":ha,"waiters":0,"state":"round-trip-pushed"},sort_keys=True))
 PY
 if [[ "$dialogue_agent_count_before" != "2" || "$dialogue_agent_count_after" != "$dialogue_agent_count_before" ]]; then
   echo "dialogue created an Agent during message traffic: before=$dialogue_agent_count_before after=$dialogue_agent_count_after" >&2
@@ -299,19 +272,6 @@ fi
 # the fixture sandbox, which this scenario does not set out to prove. The
 # ledger is recorded for the receipt and not asserted.
 echo ">> dialogue codex provider-write ledger: before=$dialogue_provider_writes_before after=$dialogue_provider_writes_after" >&2
-# The fixture emits every corpus drop item after init, and the observer printed
-# its ready marker only after the reply-only validator admitted each of them.
-# The emitted set must equal the corpus drop set, read here independently.
-python3 - "$smoke_root/internal/app/testdata/claude-dialogue-observed-frames.json" "$dialogue_claude_state/observed-side-frames" <<'PY'
-import json, pathlib, sys
-corpus=json.loads(pathlib.Path(sys.argv[1]).read_text())
-expected=sorted(item["name"] for item in corpus["items"] if item["verdict"]["kind"]=="drop")
-recorded=pathlib.Path(sys.argv[2]).read_text().splitlines()
-assert expected, "observed frame corpus has no drop item"
-assert len(set(recorded))==len(recorded) and sorted(recorded)==expected, f"emitted side frames {recorded} differ from corpus drop items {expected}"
-print(">> dialogue corpus side frames emitted: "+" ".join(recorded), file=sys.stderr)
-PY
-
 # The barrier captures pane/supervisor/helper births before canonical delete.
 # A failed proof deliberately retains the root, including on the outer EXIT.
 if ! dialogue_cleanup; then exit 1; fi

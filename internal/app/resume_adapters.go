@@ -197,10 +197,10 @@ func (c *aiCommand) resumeLaunchService() *mutationruntime.ResumeLaunchService {
 }
 
 func (p agentResumePlan) sharedPlan() mutationruntime.AgentResumePlan {
-	return mutationruntime.AgentResumePlan{DialogueReplyOnly: p.dialogueReplyOnly, AgentUID: p.agentUID, AgentName: p.agentName, Provider: p.provider, ConversationID: p.conversationID, Ref: p.ref, ProjectUID: p.projectUID, ProjectRoot: p.projectRoot, Project: p.project, Workspace: p.workspace, Topic: p.topic, WindowUID: p.windowUID, AnchorUID: p.anchorUID, Shared: p.shared, Annotations: p.annotations, ModelOverride: p.modelOverride, EffortOverride: p.effortOverride, OverrideSource: p.overrideSource, LayerChanges: p.layerChanges.shared(), StoppedPane: mutationruntime.StoppedAgentPane{UID: p.stoppedPane.uid, Name: p.stoppedPane.name}, VirtualWindow: p.retiredProcess != nil && p.virtualWindow}
+	return mutationruntime.AgentResumePlan{AgentUID: p.agentUID, AgentName: p.agentName, Provider: p.provider, ConversationID: p.conversationID, Ref: p.ref, ProjectUID: p.projectUID, ProjectRoot: p.projectRoot, Project: p.project, Workspace: p.workspace, Topic: p.topic, WindowUID: p.windowUID, AnchorUID: p.anchorUID, Shared: p.shared, Annotations: p.annotations, ModelOverride: p.modelOverride, EffortOverride: p.effortOverride, OverrideSource: p.overrideSource, LayerChanges: p.layerChanges.shared(), StoppedPane: mutationruntime.StoppedAgentPane{UID: p.stoppedPane.uid, Name: p.stoppedPane.name}, VirtualWindow: p.retiredProcess != nil && p.virtualWindow}
 }
 func localAgentResumePlan(p mutationruntime.AgentResumePlan) agentResumePlan {
-	return agentResumePlan{dialogueReplyOnly: p.DialogueReplyOnly, agentUID: p.AgentUID, agentName: p.AgentName, provider: p.Provider, conversationID: p.ConversationID, ref: p.Ref, projectUID: p.ProjectUID, projectRoot: p.ProjectRoot, project: p.Project, workspace: p.Workspace, topic: p.Topic, windowUID: p.WindowUID, anchorUID: p.AnchorUID, shared: p.Shared, annotations: p.Annotations, modelOverride: p.ModelOverride, effortOverride: p.EffortOverride, overrideSource: p.OverrideSource, layerChanges: localAgentSettingsRequest(p.LayerChanges), stoppedPane: stoppedAgentPane{uid: p.StoppedPane.UID, name: p.StoppedPane.Name}, virtualWindow: p.VirtualWindow}
+	return agentResumePlan{agentUID: p.AgentUID, agentName: p.AgentName, provider: p.Provider, conversationID: p.ConversationID, ref: p.Ref, projectUID: p.ProjectUID, projectRoot: p.ProjectRoot, project: p.Project, workspace: p.Workspace, topic: p.Topic, windowUID: p.WindowUID, anchorUID: p.AnchorUID, shared: p.Shared, annotations: p.Annotations, modelOverride: p.ModelOverride, effortOverride: p.EffortOverride, overrideSource: p.OverrideSource, layerChanges: localAgentSettingsRequest(p.LayerChanges), stoppedPane: stoppedAgentPane{uid: p.StoppedPane.UID, name: p.StoppedPane.Name}, virtualWindow: p.VirtualWindow}
 }
 func planAgentResume(s string, r coremetadata.Registry, a *coremetadata.Agent, retiring ...bool) (agentResumePlan, error) {
 	p, e := mutationruntime.BuildAgentResumePlan(s, r, a, retiring...)
@@ -223,9 +223,6 @@ func (r *agentRebinder) sharedResumePreparation() mutationruntime.AgentResumePre
 			v, e := r.resolveSettings(provider, a, localAgentSettingsRequest(q))
 			return v.shared(), e
 		},
-	}
-	if l, ok := r.launcher.(claudeDialogueLauncher); ok {
-		p.Dialogue = l.PlanClaudeDialogueLaunch
 	}
 	if l, ok := r.launcher.(agentResumeModelLauncher); ok {
 		p.PlanWithModel = func(provider string, w coremetadata.AgentWorkspace, id string, a map[string]string, m string) (mutationruntime.AgentResumeLaunch, error) {

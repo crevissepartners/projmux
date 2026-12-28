@@ -42,7 +42,7 @@ func validateSDKProcessResumeWire(wire processDetachedResumeRequest) error {
 		return err
 	}
 	if wire.WaitForPeer && wire.Prompt.Kind != "" {
-		return usageError("agent resume: --wait-for-peer cannot be combined with a prompt or --dialogue-reply-only")
+		return usageError("agent resume: --wait-for-peer cannot be combined with a prompt")
 	}
 	return nil
 }

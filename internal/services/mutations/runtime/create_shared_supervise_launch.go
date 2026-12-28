@@ -30,9 +30,6 @@ func SuperviseArgv(binary string, spec SuperviseSpec, argv0 string, child []stri
 	if spec.RegistryPath != "" {
 		argv = append(argv, "--registry-path", spec.RegistryPath)
 	}
-	if spec.DialogueReplyOnly {
-		argv = append(argv, "--"+DialogueReplyOnlyFlag)
-	}
 	if spec.ServerDefaultCommand {
 		argv = append(argv, "--"+SuperviseServerDefaultCommandFlag)
 	}

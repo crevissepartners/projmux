@@ -556,13 +556,12 @@ func TestUnreadableAgentGuidanceLaunchesWithoutItWithOneNoticeAndRecordsNothing(
 	}
 }
 
-// TestAgentGuidanceLeavesCodexAndReplyOnlyLaunchesUnchanged is acceptance 7:
+// TestAgentGuidanceLeavesOtherCodexLaunchesUnchanged is acceptance 7:
 // a launch the guidance does not reach plans none and launches with the argv
 // it had before, even with a digest annotation recorded. That is every Codex
 // launch but a fresh create that starts its own thread -- a Codex resume, a
-// create without a prompt, --interactive-only, a resume-picker create -- and
-// the Claude reply-only lane.
-func TestAgentGuidanceLeavesCodexAndReplyOnlyLaunchesUnchanged(t *testing.T) {
+// create without a prompt, --interactive-only, a resume-picker create.
+func TestAgentGuidanceLeavesOtherCodexLaunchesUnchanged(t *testing.T) {
 	planner := agentLaunchArgvTestCommand(t)
 	for _, provider := range []string{aiModeCodex, aiModeAntigravity} {
 		if guidance := planner.PlanAgentGuidance(provider, nil); guidance.active {
@@ -592,7 +591,6 @@ func TestAgentGuidanceLeavesCodexAndReplyOnlyLaunchesUnchanged(t *testing.T) {
 		"codex":                  {},
 		"codex interactive-only": {payload: prompted, interactiveOnly: true},
 		"codex resume":           {payload: prompted, resumeConversation: resumeFixtureConversation},
-		"reply-only":             {dialogueReplyOnly: true},
 	} {
 		provider := aiModeClaude
 		if strings.HasPrefix(name, "codex") {

@@ -93,7 +93,6 @@ type claudeEndpointBootstrap struct {
 	HookProcess                 coremetadata.ProcessIdentity
 	Socket                      string
 	Token                       string
-	ReplyTool                   *claudeReplyToolPolicy
 	ProcessProof                *claudeProcessProof
 }
 
@@ -335,15 +334,11 @@ func claudeRegistrationBootstrap(reg coremetadata.Registry, registryPath string,
 	if err != nil {
 		return matched, diagnostics.ClaudeRegistrationHookIdentity
 	}
-	replyTool, err := captureClaudeReplyToolPolicy(env)
-	if err != nil {
-		return matched, diagnostics.ClaudeRegistrationReplyToolPolicy
-	}
 	return claudeEndpointBootstrap{RegistryPath: registryPath, AgentUID: agent.Metadata.UID, PaneUID: paneUID, Generation: generation,
 		Registration:                coremetadata.ClaudeRegistration{Authority: authority},
 		PriorRegistrationGeneration: priorGeneration,
 		HookProcess:                 hookProcess,
-		Socket:                      socket, Token: token, ReplyTool: replyTool, ProcessProof: proof}, claudeRegistrationProceed
+		Socket:                      socket, Token: token, ProcessProof: proof}, claudeRegistrationProceed
 }
 
 // The process hook proves its own kernel ancestry before the helper starts.
@@ -877,22 +872,14 @@ func serveClaudeRegistration(ctx context.Context, bootstrap claudeEndpointBootst
 			idle.poster(livePoster)
 		}
 	}
-	var replyTool *claudeReplyToolGate
-	if bootstrap.ReplyTool != nil {
-		replyTool, err = newClaudeReplyToolGate(*bootstrap.ReplyTool)
-		if err != nil {
-			return diagnostics.ClaudeRegistrationReplyToolGate
-		}
-	}
 	var coordination *claudeCoordinationServer
 	serveCoordination := func() {
-		coordination = startClaudeCoordinationServerWithPoster(coordinationListener, expectedRoute, state, dialogueBroker, providerPoster, replyTool)
+		coordination = startClaudeCoordinationServerWithPoster(coordinationListener, expectedRoute, state, dialogueBroker, providerPoster)
 		coordinationListenerOwned = false
 	}
 	defer func() { coordination.Close() }()
-	// A reply tool keeps state in this process, and only a process host proves
-	// a registration by pid.
-	handOver := idle.handOver != nil && bootstrap.ProcessProof != nil && replyTool == nil
+	// Only a process host proves a registration by pid.
+	handOver := idle.handOver != nil && bootstrap.ProcessProof != nil
 	if !handOver {
 		runtime.UnlockOSThread()
 		serveCoordination()

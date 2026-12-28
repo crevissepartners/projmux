@@ -11,22 +11,13 @@ const (
 	// CreateAgentLaneInteractiveOnly is --interactive-only on a provider with no
 	// native thread to opt out of.
 	CreateAgentLaneInteractiveOnly CreateAgentLaneStage = "interactive-only"
-	// CreateAgentLaneLaunchOptions is a model or effort the provider or the
-	// reply-only mode cannot take.
-	CreateAgentLaneLaunchOptions CreateAgentLaneStage = "launch-options"
-	// CreateAgentLanePersona is instructions the provider or the reply-only mode
+	// CreateAgentLaneLaunchOptions is a model or effort the provider
 	// cannot take.
+	CreateAgentLaneLaunchOptions CreateAgentLaneStage = "launch-options"
+	// CreateAgentLanePersona is instructions the provider cannot take.
 	CreateAgentLanePersona CreateAgentLaneStage = "persona"
-	// CreateAgentLaneProfile is a profile combined with the reply-only mode.
-	CreateAgentLaneProfile CreateAgentLaneStage = "profile-lane"
-	// CreateAgentLaneDialogue is a reply-only request the provider, the payload
-	// or the platform cannot take.
-	CreateAgentLaneDialogue CreateAgentLaneStage = "dialogue"
 	// CreateAgentLaneWorkspace is a --cwd or --add-dir value no state can rescue.
 	CreateAgentLaneWorkspace CreateAgentLaneStage = "workspace"
-	// CreateAgentLaneAfterWorkspace is the caller's own step between the
-	// stateless refusals and the profile resolution.
-	CreateAgentLaneAfterWorkspace CreateAgentLaneStage = "after-workspace"
 	// CreateAgentLaneResolveProfile is the profile resolution itself.
 	CreateAgentLaneResolveProfile CreateAgentLaneStage = "resolve-profile"
 	// CreateAgentLaneRecheckLaunch is the launch option check of what the
@@ -52,10 +43,6 @@ type CreateAgentLanes struct {
 	// Cwd and AddDirs are the stateless workspace values.
 	Cwd     string
 	AddDirs []string
-	// AfterWorkspace is the caller's own step that runs after the stateless
-	// workspace refusal and before the profile is read; nil is none. The CLI
-	// uses it to check that its launcher can start a reply-only Agent.
-	AfterWorkspace func() error
 	// ResolveProfile reads the profile and merges it into the settings; nil
 	// leaves the settings as they are (a resume reads the recorded profile
 	// itself).
@@ -64,8 +51,7 @@ type CreateAgentLanes struct {
 
 // JudgeCreateAgentLanes is the one order of the argv-only refusals of a tmux
 // create agent and of the profile resolution that follows them: interactive-only,
-// launch options, persona, profile lane, dialogue mode, stateless workspace,
-// the caller's step, profile resolution, and, when the profile applied a launch,
+// launch options, persona, stateless workspace, profile resolution, and, when the profile applied a launch,
 // the launch options and the persona again over what it merged in. The first
 // refusal wins and names its stage; nothing after it is read.
 //
@@ -77,25 +63,14 @@ func JudgeCreateAgentLanes(in CreateAgentLanes) (CreateAgentLaneStage, error) {
 	if err := fields.RequireInteractiveOnlyProvider(in.Spelling, in.Provider, settings.InteractiveOnly); err != nil {
 		return CreateAgentLaneInteractiveOnly, err
 	}
-	if err := fields.RequireLaunchOptions(in.Spelling, in.Provider, settings.Model, settings.Effort, settings.DialogueReplyOnly, "nothing was created"); err != nil {
+	if err := fields.RequireLaunchOptions(in.Spelling, in.Provider, settings.Model, settings.Effort, "nothing was created"); err != nil {
 		return CreateAgentLaneLaunchOptions, err
 	}
 	if err := fields.RequirePersonaLane(in.Spelling, in.Provider, *settings); err != nil {
 		return CreateAgentLanePersona, err
 	}
-	if err := fields.RequireProfileLane(in.Spelling, settings.Profile, settings.DialogueReplyOnly); err != nil {
-		return CreateAgentLaneProfile, err
-	}
-	if err := fields.RequireDialogueMode(in.Provider, settings.DialogueReplyOnly, settings.Payload); err != nil {
-		return CreateAgentLaneDialogue, err
-	}
 	if err := RefuseStatelessAgentWorkspace(in.Provider, in.Cwd, in.AddDirs); err != nil {
 		return CreateAgentLaneWorkspace, err
-	}
-	if in.AfterWorkspace != nil {
-		if err := in.AfterWorkspace(); err != nil {
-			return CreateAgentLaneAfterWorkspace, err
-		}
 	}
 	if in.ResolveProfile != nil {
 		if err := in.ResolveProfile(settings); err != nil {
@@ -103,7 +78,7 @@ func JudgeCreateAgentLanes(in CreateAgentLanes) (CreateAgentLaneStage, error) {
 		}
 	}
 	if settings.ProfileLaunch.Active() {
-		if err := fields.RequireLaunchOptions(in.Spelling, in.Provider, settings.Model, settings.Effort, settings.DialogueReplyOnly, "nothing was created"); err != nil {
+		if err := fields.RequireLaunchOptions(in.Spelling, in.Provider, settings.Model, settings.Effort, "nothing was created"); err != nil {
 			return CreateAgentLaneRecheckLaunch, err
 		}
 		if err := fields.RequirePersonaLane(in.Spelling, in.Provider, *settings); err != nil {

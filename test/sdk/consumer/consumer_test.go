@@ -439,7 +439,7 @@ func TestExternalAgentCreateConsumer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var out core.CreateAgentResult
-	out, err = c.CreateAgent(ctx, core.CreateAgentRequest{Project: "uid:project", Window: "uid:window", Provider: "claude", Profile: "none", Instructions: "reviewer", Model: "sonnet", Effort: "high", Cwd: "/workspace", AddDirs: []string{"/another"}, InteractiveOnly: false, DialogueReplyOnly: false, Name: "worker", Labels: []string{"role=worker"}, Placement: "right", CwdFrom: "project", Payload: []string{"review"}, Creator: "uid:agent", SocketPath: "/explicit/socket"})
+	out, err = c.CreateAgent(ctx, core.CreateAgentRequest{Project: "uid:project", Window: "uid:window", Provider: "claude", Profile: "none", Instructions: "reviewer", Model: "sonnet", Effort: "high", Cwd: "/workspace", AddDirs: []string{"/another"}, InteractiveOnly: false, Name: "worker", Labels: []string{"role=worker"}, Placement: "right", CwdFrom: "project", Payload: []string{"review"}, Creator: "uid:agent", SocketPath: "/explicit/socket"})
 	if !errors.Is(err, context.Canceled) || out.Agent.Metadata.UID != "" {
 		t.Fatalf("%+v %v", out, err)
 	}
@@ -472,7 +472,7 @@ func TestExternalResumeAgent(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var result core.ResumeAgentResult
-	result, err = c.ResumeAgent(ctx, core.ResumeAgentRequest{Ref: "uid:agent", Project: "uid:project", Window: "uid:window", Model: "sonnet", Effort: "high", DialogueReplyOnly: false, SocketPath: "/explicit/socket"})
+	result, err = c.ResumeAgent(ctx, core.ResumeAgentRequest{Ref: "uid:agent", Project: "uid:project", Window: "uid:window", Model: "sonnet", Effort: "high", SocketPath: "/explicit/socket"})
 	if !errors.Is(err, context.Canceled) || result.PaneID != "" {
 		t.Fatalf("cancelled external resume: %+v %v", result, err)
 	}

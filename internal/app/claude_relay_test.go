@@ -498,7 +498,6 @@ func TestClaudeRelayRefusesAnotherHandoff(t *testing.T) {
 		"another version":     func(h *claudeRelayHandoff) { h.Version++ },
 		"another process":     func(h *claudeRelayHandoff) { h.Bootstrap.Registration.Authority.LeaseProcess.Start = "other" },
 		"no process host":     func(h *claudeRelayHandoff) { h.Bootstrap.ProcessProof = nil },
-		"reply tool":          func(h *claudeRelayHandoff) { h.Bootstrap.ReplyTool = &claudeReplyToolPolicy{} },
 		"no token":            func(h *claudeRelayHandoff) { h.Bootstrap.Token = "" },
 		"a relative registry": func(h *claudeRelayHandoff) { h.Bootstrap.RegistryPath = "metadata/registry.json" },
 	} {

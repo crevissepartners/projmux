@@ -13,24 +13,18 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/codexbroker"
 )
 
-func TestCodexHostMoveMissingAuthorityAndReplyOnlyAreMutationFree(t *testing.T) {
-	for _, reply := range []bool{false, true} {
-		t.Run(map[bool]string{false: "missing-authority", true: "reply-only"}[reply], func(t *testing.T) {
-			f := newRelaunchFixture(t)
-			agent, _ := f.store.registry.Agent(personaAttachAgent)
-			agent.Spec.Provider = aiModeCodex
-			agent.Status.SessionRef = nativeTestSessionRef(nativeTestRoute("test-codex", coremetadata.CodexGenerationCurrent), "thread")
-			if reply {
-				agent.Metadata.Annotations[coremetadata.AnnotationAgentDialogueReplyOnly] = coremetadata.DialogueReplyOnlyOn
-			}
-			before := f.store.registry.Clone()
-			_, _, err := runRoute(t, f.command, "relaunch", "uid:"+personaAttachAgent, "--host", "process", "--dry-run", "--socket-path", "/isolated/tmux.sock")
-			if err == nil || f.store.writes != 0 || f.store.transactions != 0 || !reflect.DeepEqual(before, f.store.registry) || len(f.deletes.killed) != 0 {
-				t.Fatalf("err=%v writes=%d", err, f.store.writes)
-			}
-		})
+func TestCodexHostMoveMissingAuthorityIsMutationFree(t *testing.T) {
+	f := newRelaunchFixture(t)
+	agent, _ := f.store.registry.Agent(personaAttachAgent)
+	agent.Spec.Provider = aiModeCodex
+	agent.Status.SessionRef = nativeTestSessionRef(nativeTestRoute("test-codex", coremetadata.CodexGenerationCurrent), "thread")
+	before := f.store.registry.Clone()
+	_, _, err := runRoute(t, f.command, "relaunch", "uid:"+personaAttachAgent, "--host", "process", "--dry-run", "--socket-path", "/isolated/tmux.sock")
+	if err == nil || f.store.writes != 0 || f.store.transactions != 0 || !reflect.DeepEqual(before, f.store.registry) || len(f.deletes.killed) != 0 {
+		t.Fatalf("err=%v writes=%d", err, f.store.writes)
 	}
 }
+
 func TestCodexTransferJournalPreservesFullSourceAndWaitArchive(t *testing.T) {
 	f := newRelaunchFixture(t)
 	source := f.agent(t).Clone()

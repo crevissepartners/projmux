@@ -40,8 +40,8 @@ func (c *Client) resumeProcessAgent(ctx context.Context, req core.ResumeAgentReq
 	default:
 		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "ResumeAgentRequest.HostLost must be empty, require or refuse"}
 	}
-	if !req.Detach || req.DialogueReplyOnly || req.SocketPath != "" || (req.WaitForPeer && req.Prompt != "") {
-		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "ResumeAgentRequest process requires Detach and does not support SocketPath, DialogueReplyOnly, or a prompt with WaitForPeer"}
+	if !req.Detach || req.SocketPath != "" || (req.WaitForPeer && req.Prompt != "") {
+		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "ResumeAgentRequest process requires Detach and does not support SocketPath or a prompt with WaitForPeer"}
 	}
 	if !filepath.IsAbs(c.projmuxExecutable) {
 		return result, &Refusal{Code: CodeExecutableInvalid, message: "Options.ProjmuxExecutable must name an absolute projmux executable"}
@@ -81,7 +81,7 @@ func (c *Client) resumeProcessAgent(ctx context.Context, req core.ResumeAgentReq
 			return result, resourceRefusal(err)
 		}
 		if len(disk.PanesOf(agent.Metadata.UID)) == 0 {
-			if err := (mutationruntime.AgentInputFields{}).RequireLaunchOptions("agent resume", agent.Spec.Provider, req.Model, req.Effort, false, "nothing was changed"); err != nil {
+			if err := (mutationruntime.AgentInputFields{}).RequireLaunchOptions("agent resume", agent.Spec.Provider, req.Model, req.Effort, "nothing was changed"); err != nil {
 				return result, &Refusal{Code: CodeResumeRequestInvalid, AgentUID: agent.Metadata.UID, message: err.Error(), cause: err}
 			}
 		}

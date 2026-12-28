@@ -43,7 +43,7 @@ func TestResumeAgentPlanRefusalSDKCLIClassification(t *testing.T) {
 	registry := projectRegistry(t, state)
 	agent, _ := registry.Agent(uid)
 	command := &agentCommand{resolveWorkspace: resolveAgentWorkspaceFor}
-	cliErr := command.resumeResolvedAgent(flag.NewFlagSet("resume", flag.ContinueOnError), resourceQueryFlags{}, registry, agent, "", "", false, nil, io.Discard, io.Discard)
+	cliErr := command.resumeResolvedAgent(flag.NewFlagSet("resume", flag.ContinueOnError), resourceQueryFlags{}, registry, agent, "", "", nil, io.Discard, io.Discard)
 	if cliErr == nil || metadata.IsUsageError(cliErr) || !strings.Contains(cliErr.Error(), "no provider session ref") {
 		t.Fatalf("CLI error = %v, want a plain no-session-ref refusal", cliErr)
 	}

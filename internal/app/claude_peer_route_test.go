@@ -190,7 +190,6 @@ func TestClaudeHelperHandoffNamesUnprovenSource(t *testing.T) {
 		envelope := dialogueForRoute("message-unproven-"+test.name, f.claudeRoute, time.Now().UTC())
 		envelope.BrokerEnvelope.Source = test.source
 		hub := newClaudeCoordinationHub()
-		setFrameBudgetReplyExecutable(hub)
 		poster := &frameBudgetRecordingPoster{token: "token"}
 		delivery := hub.submitPush(envelope, broker, poster)
 		if delivery.State != agentdelivery.StateFailed || delivery.Reason != "broker-handoff-persist-failed" || delivery.Ambiguous || poster.calls != 0 {
@@ -232,7 +231,6 @@ func TestClaudeProcessHelperReservationNamesUnprovenSource(t *testing.T) {
 		envelope := dialogueForRoute("message-reservation-unproven-"+test.name, f.claudeRoute, time.Now().UTC())
 		envelope.BrokerEnvelope.Source = test.source
 		hub := newClaudeCoordinationHub()
-		setFrameBudgetReplyExecutable(hub)
 		native := &frameBudgetRecordingPoster{token: "token"}
 		poster := &processClaudeProviderPoster{proof: f.claudeProof, native: native, state: func() error { return nil }}
 		before, _ := f.claude.handle.Observe(f.claude.binding)

@@ -747,8 +747,7 @@ Foreground default output starts with
 successful resume then prints the existing `foreground=owned` result.
 Detached claims report `foreground=detached claim=waiting`, and other selected
 projections keep their format with ownership on stderr. `-o none` suppresses
-output. The waiting flag cannot accompany a prompt,
-`--dialogue-reply-only`, or a tmux Agent.
+output. The waiting flag cannot accompany a prompt or a tmux Agent.
 
 While that exact claimant process lives, peer sends are accepted with
 `held` / `target-awaiting-resume` and exit 0. Check `agent message status <ref>`;
@@ -861,8 +860,7 @@ direction. Moving to tmux takes no first prompt. Keep stdin open while the
 process owner should run. Omitting `--host` retains the existing host.
 
 `--dry-run -o json` reports `currentHost`, `targetHost`, and the additive
-`host-changed` relaunch reason. Busy Agents require `--yes`. Reply-only Agents
-are refused before mutation. If the exact old writer's
+`host-changed` relaunch reason. Busy Agents require `--yes`. If the exact old writer's
 retirement is unknown, no new child starts. A failed target launch retains the
 previous launch recipe and conversation; follow its exact recovery command.
 
@@ -884,7 +882,7 @@ unknown exits and changed state. It then resumes the original thread with a
 fresh native activation and completes the reservation after that writer is
 ready. Successful recovery retains the failed target's actual exit in the
 private operation record. A dry-run or refusal starts no provider and changes
-no stored recipe. The same instruction, sandbox, approval and reply-only guards
+no stored recipe. The same instruction, sandbox and approval guards
 apply to moves as to existing relaunch operations.
 
 ## Recovering a conversation after its owner was lost

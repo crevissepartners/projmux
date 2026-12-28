@@ -47,8 +47,7 @@ func CoordinationEligible(path string, route coremetadata.AgentRouteRef) bool {
 // CoordinationRequest and CoordinationResponse define the helper wire schema.
 // App-owned payload types stay parameters; read probes decode unused payloads as JSON.
 
-type CoordinationRequest[Observation, Envelope, Qualification, ToolInput, ReplyEnvelope any] struct {
-	Observation      *Observation       `json:"observation,omitempty"`
+type CoordinationRequest[Envelope, ReplyEnvelope any] struct {
 	Version          int                `json:"version"`
 	Operation        string             `json:"operation"`
 	Target           CoordinationTarget `json:"target"`
@@ -58,28 +57,19 @@ type CoordinationRequest[Observation, Envelope, Qualification, ToolInput, ReplyE
 	AssistantMessage string             `json:"assistantMessage,omitempty"`
 	ReplyEnvelope    *ReplyEnvelope     `json:"replyEnvelope,omitempty"`
 	StopHookActive   bool               `json:"stopHookActive,omitempty"`
-	Qualification    *Qualification     `json:"qualification,omitempty"`
-	QualificationRef string             `json:"qualificationRef,omitempty"`
-	ToolInput        *ToolInput         `json:"toolInput,omitempty"`
-	ToolMarker       string             `json:"toolMarker,omitempty"`
-	ExplicitOptIn    bool               `json:"explicitOptIn,omitempty"`
 }
 
-type CoordinationResponse[ToolEvidence, Qualification, ToolResult, Delivery, ReplyDelivery any] struct {
-	ToolEvidence     []ToolEvidence `json:"toolEvidence,omitempty"`
-	ProfileEvidence  *Qualification `json:"profileEvidence,omitempty"`
-	Version          int            `json:"version"`
-	Kind             string         `json:"kind"`
-	Delivery         Delivery       `json:"delivery,omitzero"`
-	ReplyRef         string         `json:"replyRef,omitempty"`
-	ReplyCreated     bool           `json:"replyCreated,omitempty"`
-	ReplyDelivery    *ReplyDelivery `json:"replyDelivery,omitempty"`
-	Reason           string         `json:"reason,omitempty"`
-	QualificationRef string         `json:"qualificationRef,omitempty"`
-	ProviderVersion  string         `json:"providerVersion,omitempty"`
-	Ambiguous        bool           `json:"ambiguous,omitempty"`
-	ToolResult       *ToolResult    `json:"toolResult,omitempty"`
-	AutoResend       bool           `json:"autoResend"`
+type CoordinationResponse[Delivery, ReplyDelivery any] struct {
+	Version         int            `json:"version"`
+	Kind            string         `json:"kind"`
+	Delivery        Delivery       `json:"delivery,omitzero"`
+	ReplyRef        string         `json:"replyRef,omitempty"`
+	ReplyCreated    bool           `json:"replyCreated,omitempty"`
+	ReplyDelivery   *ReplyDelivery `json:"replyDelivery,omitempty"`
+	Reason          string         `json:"reason,omitempty"`
+	ProviderVersion string         `json:"providerVersion,omitempty"`
+	Ambiguous       bool           `json:"ambiguous,omitempty"`
+	AutoResend      bool           `json:"autoResend"`
 	// Unjudged marks a refusal the helper answered because it could not judge
 	// now, not because the registration ended. Nothing was written for it. The
 	// kind and reason stay what they were, so an older asker reads the refusal
@@ -181,38 +171,38 @@ func CoordinationSocket(registryPath string, target CoordinationTarget) string {
 	return ActivationLeaseDir(registryPath, target.PaneUID, target.Generation) + "/coord-" + hex.EncodeToString(digest[:12]) + ".sock"
 }
 
-func CallCoordination[O, E, Q, I, B, T, R, D, RD any](ctx context.Context, registryPath string, route coremetadata.AgentRouteRef, request CoordinationRequest[O, E, Q, I, B]) (CoordinationResponse[T, Q, R, D, RD], error) {
+func CallCoordination[E, B, D, RD any](ctx context.Context, registryPath string, route coremetadata.AgentRouteRef, request CoordinationRequest[E, B]) (CoordinationResponse[D, RD], error) {
 	target, ok := TargetForRoute(route)
 	if !ok || request.Target != target {
-		return CoordinationResponse[T, Q, R, D, RD]{}, errors.New("claude coordination route is stale")
+		return CoordinationResponse[D, RD]{}, errors.New("claude coordination route is stale")
 	}
 	path := CoordinationSocket(registryPath, target)
 	dialer := net.Dialer{Timeout: localipc.DialTimeout}
 	connection, err := dialer.DialContext(ctx, "unix", path)
 	if err != nil {
-		return CoordinationResponse[T, Q, R, D, RD]{}, CoordinationCallError{TimedOut: coordinationTimedOut(err)}
+		return CoordinationResponse[D, RD]{}, CoordinationCallError{TimedOut: coordinationTimedOut(err)}
 	}
 	defer connection.Close()
 	stopCancellation := context.AfterFunc(ctx, func() { _ = connection.Close() })
 	defer stopCancellation()
 	unixConnection, ok := connection.(*net.UnixConn)
 	if !ok {
-		return CoordinationResponse[T, Q, R, D, RD]{}, CoordinationCallError{}
+		return CoordinationResponse[D, RD]{}, CoordinationCallError{}
 	}
 	peer, _, err := localipc.PeerProcess(unixConnection)
 	if err != nil || peer != target.Authority.LeaseProcess {
-		return CoordinationResponse[T, Q, R, D, RD]{}, CoordinationCallError{}
+		return CoordinationResponse[D, RD]{}, CoordinationCallError{}
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = connection.SetDeadline(deadline)
 	}
 	if err := localipc.WriteJSON(connection, request); err != nil {
-		return CoordinationResponse[T, Q, R, D, RD]{}, CoordinationCallError{PossiblyDispatched: true, TimedOut: coordinationTimedOut(err)}
+		return CoordinationResponse[D, RD]{}, CoordinationCallError{PossiblyDispatched: true, TimedOut: coordinationTimedOut(err)}
 	}
 	_ = unixConnection.CloseWrite()
-	var response CoordinationResponse[T, Q, R, D, RD]
+	var response CoordinationResponse[D, RD]
 	if err := localipc.ReadJSON(connection, &response); err != nil || response.Version != CoordinationVersion {
-		return CoordinationResponse[T, Q, R, D, RD]{}, CoordinationCallError{PossiblyDispatched: true, TimedOut: coordinationTimedOut(err)}
+		return CoordinationResponse[D, RD]{}, CoordinationCallError{PossiblyDispatched: true, TimedOut: coordinationTimedOut(err)}
 	}
 	return response, nil
 }
@@ -323,7 +313,7 @@ func probeRegistrationLease(registryPath string, route coremetadata.AgentRouteRe
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), LeaseCoordinationProbeTimeout)
 	defer cancel()
-	response, err := CallCoordination[json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage](ctx, registryPath, route, CoordinationRequest[json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage]{
+	response, err := CallCoordination[json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage](ctx, registryPath, route, CoordinationRequest[json.RawMessage, json.RawMessage]{
 		Version: CoordinationVersion, Operation: "probe", Target: target,
 	})
 	if err != nil {
@@ -414,7 +404,7 @@ func ClassifyCoordinationEligibility(registryPath string, route coremetadata.Age
 func probeCoordinationEligibility(registryPath string, route coremetadata.AgentRouteRef, target CoordinationTarget) ProbeOutcome {
 	ctx, cancel := context.WithTimeout(context.Background(), CoordinationEligibilityTimeout)
 	defer cancel()
-	response, err := CallCoordination[json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage](ctx, registryPath, route, CoordinationRequest[json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage]{
+	response, err := CallCoordination[json.RawMessage, json.RawMessage, json.RawMessage, json.RawMessage](ctx, registryPath, route, CoordinationRequest[json.RawMessage, json.RawMessage]{
 		Version: CoordinationVersion, Operation: "eligibility", Target: target,
 	})
 	if err != nil {

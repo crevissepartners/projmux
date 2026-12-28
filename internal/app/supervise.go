@@ -125,7 +125,6 @@ func (c *superviseCommand) Run(args []string, stdout, stderr io.Writer) error {
 	generation := fs.String("generation", "", "activation generation this launch was issued")
 	operationID := fs.String("operation-id", "", "create/resume operation that issued the generation")
 	registryPath := fs.String("registry-path", "", "private creator-resolved Registry authority for an Agent launch")
-	dialogueReplyOnly := fs.Bool(claudeDialogueReplyOnlyFlag, false, "private next-activation reply profile")
 	argv0 := fs.String("argv0", "", "argv[0] the child is exec'd with; a leading '-' requests a login shell")
 	serverDefault := fs.Bool(superviseServerDefaultCommandFlag, false, "run the server's own default pane command instead of a child")
 	if err := fs.Parse(args); err != nil {
@@ -146,12 +145,11 @@ func (c *superviseCommand) Run(args []string, stdout, stderr io.Writer) error {
 		return usageError("internal supervise requires a command after --")
 	}
 	spec := superviseSpec{
-		PaneUID:           strings.TrimSpace(*paneUID),
-		AgentUID:          strings.TrimSpace(*agentUID),
-		Generation:        strings.TrimSpace(*generation),
-		OperationID:       strings.TrimSpace(*operationID),
-		RegistryPath:      *registryPath,
-		DialogueReplyOnly: *dialogueReplyOnly,
+		PaneUID:      strings.TrimSpace(*paneUID),
+		AgentUID:     strings.TrimSpace(*agentUID),
+		Generation:   strings.TrimSpace(*generation),
+		OperationID:  strings.TrimSpace(*operationID),
+		RegistryPath: *registryPath,
 	}
 	if !spec.Valid() {
 		return usageError("internal supervise requires --pane-uid and --generation")
@@ -168,10 +166,6 @@ func (c *superviseCommand) Run(args []string, stdout, stderr io.Writer) error {
 		outcome, err = c.runActivation(child, strings.TrimSpace(*argv0), spec)
 	} else {
 		outcome, err = c.run(child, strings.TrimSpace(*argv0))
-	}
-	if errors.Is(err, errClaudeDialogueCleanup) {
-		c.recordOutcome(spec, outcome, stderr)
-		return err
 	}
 	if err != nil {
 		// The child never started. That is a launch failure, not a

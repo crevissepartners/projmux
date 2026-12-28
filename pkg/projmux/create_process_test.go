@@ -23,7 +23,6 @@ func TestCreateProcessUnsupportedBeforeEffects(t *testing.T) {
 		{Host: "process", Detach: true, CwdFrom: "pane"},
 		{Host: "process", Detach: true, Provider: "antigravity"},
 		{Host: "process", Detach: true, InteractiveOnly: true},
-		{Host: "process", Detach: true, DialogueReplyOnly: true},
 		{Detach: true},
 		{Host: "unknown"},
 	}

@@ -585,10 +585,10 @@ func TestResumeWithPersonaAndProjectLinkRulesPassesOneCompositeFile(t *testing.T
 	}
 }
 
-// TestProjectLinkRulesLeaveCodexAndReplyOnlyLaunchesUnchanged pins that the
-// rules are Claude-only: Codex, and the Claude reply-only lane, launch with
-// the argv they had before, even with a digest annotation or rules present.
-func TestProjectLinkRulesLeaveCodexAndReplyOnlyLaunchesUnchanged(t *testing.T) {
+// TestProjectLinkRulesLeaveCodexLaunchesUnchanged pins that the
+// rules are Claude-only: Codex launches with the argv it had before, even with
+// a digest annotation or rules present.
+func TestProjectLinkRulesLeaveCodexLaunchesUnchanged(t *testing.T) {
 	planner := agentLaunchArgvTestCommand(t)
 	paths := linkRulesPaths(t, planner)
 	store := newFakeResourceStore(t)
@@ -620,8 +620,7 @@ func TestProjectLinkRulesLeaveCodexAndReplyOnlyLaunchesUnchanged(t *testing.T) {
 
 	create := &createCommand{agents: &projectLinksAgentLauncher{fakeAgentLauncher: newFakeAgentLauncher(), planner: planner}}
 	for name, flags := range map[string]resourceCreateFlags{
-		"codex":      {},
-		"reply-only": {dialogueReplyOnly: true},
+		"codex": {},
 	} {
 		provider := aiModeClaude
 		if name == "codex" {

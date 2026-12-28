@@ -129,38 +129,15 @@ func TestLiveClaudeBrokerCurrentReadsSessionIncarnation(t *testing.T) {
 	}
 }
 
-// R3: the reply tool gate's check of the original's target.
-func TestClaudeReplyToolGateReadsSessionIncarnation(t *testing.T) {
-	fixture := newClaudeCoordinationTestFixture(t)
-	now := time.Now().UTC()
-	for _, test := range incarnationCases(t, fixture) {
-		t.Run(test.name, func(t *testing.T) {
-			hub := qualifiedPushHub(now)
-			broker := &failingClaudeDialogueBroker{}
-			poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
-			original := dialogueForRoute("message-r3", fixture.route, now)
-			original.BrokerEnvelope.Target.Incarnation = test.value
-			if got := hub.submitPush(original, broker, poster); got.State != agentdelivery.StateDelivered {
-				t.Fatalf("original not delivered: %+v", got)
-			}
-			argv := []string{"projmux", "agent", "message", "send", "uid:" + original.BrokerEnvelope.Source.AgentUID,
-				"--reply-to", original.MessageRef, "--", "answer"}
-			if got := hub.permitsExplicitTool(argv, fixture.route, broker); got != test.accept {
-				t.Fatalf("permitsExplicitTool = %t, want %t", got, test.accept)
-			}
-		})
-	}
-}
-
 // R4: the helper's check of an explicit reply's source.
 func TestClaudeExplicitReplyCommitReadsSessionIncarnation(t *testing.T) {
 	fixture := newClaudeCoordinationTestFixture(t)
 	now := time.Now().UTC()
 	for _, test := range incarnationCases(t, fixture) {
 		t.Run(test.name, func(t *testing.T) {
-			hub := qualifiedPushHub(now)
+			hub := clockedPushHub(now)
 			broker := &failingClaudeDialogueBroker{}
-			poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+			poster := &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 			original := dialogueForRoute("message-r4", fixture.route, now)
 			original.BrokerEnvelope.Target.Incarnation = test.value
 			hub.submitPush(original, broker, poster)
@@ -218,27 +195,6 @@ func TestAgentMessageStatusReadsSessionIncarnation(t *testing.T) {
 			stale := receipt.Delivery.State == coremessage.StateStale && receipt.Delivery.Reason == "target-activation-stale"
 			if stale == test.accept || (adapter.statuses == 1) != test.accept {
 				t.Fatalf("status delivery=%+v adapter statuses=%d, want current=%t", receipt.Delivery, adapter.statuses, test.accept)
-			}
-		})
-	}
-}
-
-// R6: qualification evidence's route incarnation, through valid and
-// validExplicit.
-func TestClaudeQualificationEvidenceReadsSessionIncarnation(t *testing.T) {
-	fixture := newClaudeCoordinationTestFixture(t)
-	now := time.Now().UTC()
-	for _, test := range incarnationCases(t, fixture) {
-		t.Run(test.name, func(t *testing.T) {
-			explicit := exactQualificationEvidence(fixture.route, now)
-			explicit.RouteIncarnation = test.value
-			if got := explicit.validExplicit(now, fixture.route); got != test.accept {
-				t.Fatalf("validExplicit = %t, want %t", got, test.accept)
-			}
-			plain := explicit
-			plain.Tools, plain.ReplyExecutionGate = []string{}, false
-			if got := plain.valid(now, fixture.route); got != test.accept {
-				t.Fatalf("valid = %t, want %t", got, test.accept)
 			}
 		})
 	}
@@ -377,24 +333,6 @@ func TestReplacedClaudeHelperWritesNothingEvenWithSessionIncarnation(t *testing.
 			forCurrent.BrokerEnvelope.Target.Incarnation = session
 			if forReplaced.valid(now, f.route) || forCurrent.valid(now, replaced) {
 				t.Fatal("session incarnation carried an envelope across helpers")
-			}
-
-			// Qualification: evidence from the replaced helper, carrying the
-			// session value, is refused before any challenge is written.
-			hub := newClaudeCoordinationHub()
-			hub.now = func() time.Time { return now }
-			evidence := exactQualificationEvidence(replaced, now)
-			evidence.RouteIncarnation = session
-			challenge := qualificationTestEnvelope(f.route, now)
-			challenge.BrokerEnvelope.Target.Incarnation = session
-			qualificationBroker := &failingClaudeDialogueBroker{}
-			poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
-			if evidence.validExplicit(now, f.route) {
-				t.Fatal("replaced helper evidence valid for current route")
-			}
-			if got := hub.beginExplicitQualification(evidence, f.route, &challenge, qualificationBroker, poster); got.Kind != "qualification-refused" ||
-				poster.calls != 0 || qualificationBroker.handoffs != 0 || hub.qualifiedVersion != "" {
-				t.Fatalf("replaced helper qualified: %+v posts=%d handoffs=%d", got, poster.calls, qualificationBroker.handoffs)
 			}
 
 			// Explicit reply: a caller holding the replaced route reaches the

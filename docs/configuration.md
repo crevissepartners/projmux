@@ -1743,7 +1743,7 @@ with an example link resolved for that Project, as text appended with
 `--append-system-prompt-file`. The Project is the one that owns
 the Agent's Window in the Registry, never the one its working directory is
 under. A Codex Agent gets them only on a fresh create with a prompt (see
-below); the Claude reply-only lane does not get them.
+below).
 
 - Create passes the rules and records their digest on the Agent
   (`projmux.io/project-link-rules-digest`). With instructions too, Claude is
@@ -1900,7 +1900,6 @@ or update any app-owned fragment; apps manage their own fragments separately.
   and a Codex create without a prompt or with `--interactive-only`, do not
   receive it. A thread keeps the developer instructions it was started with,
   so a changed guidance reaches a Codex Agent only through a new create.
-- The Claude reply-only lane does not receive the guidance.
 
 The guidance and the files composed from it are content-addressed below the
 state directory, in `agent-guidance/`.
@@ -1957,7 +1956,7 @@ resume or relaunch; the first input uses the prepared snapshot.
 Unreadable, non-regular or oversized files let the Agent start without Project
 instructions and emit `project-guidance-unavailable`. Existing digest annotations
 are preserved on this failure so a later readable launch can recover. Other
-prompt layers remain enabled. Claude reply-only launches omit this layer.
+prompt layers remain enabled.
 Codex existing threads keep their original developer instructions: only a fresh
 create receives new Project instructions.
 

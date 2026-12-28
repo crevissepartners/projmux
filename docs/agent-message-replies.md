@@ -52,12 +52,9 @@ refused as `invalid-explicit-reply-correlation`. When one of the original's
 Agents is now in another provider conversation (another Claude session), the
 reply is refused with `explicit-reply-conversation-changed` and stores
 nothing; the original cannot be answered there, so send a new message without
-`--reply-to`. A `--dialogue-reply-only` Agent's reply tool follows the same
-rule for the original's sender: it still permits a reply to a sender
-relaunched into the same conversation, and denies one to a sender now in
-another conversation. Source metadata remains an unverified routing
+`--reply-to`. Source metadata remains an unverified routing
 claim; an explicit reply also requires the registered provider's descendant
-caller and any existing qualification and execution guard.
+caller.
 
 When a reply fails, `agent message send` exits nonzero and reports its ref,
 underlying reason, outcome uncertainty, and safe action. Inspect the durable
@@ -77,8 +74,7 @@ then send a new reply ref on the same original correlation:
 projmux agent message send uid:<original-source-agent> --reply-to <original-request-ref> --message-ref <fresh-reply-ref> -- '<corrected reply>'
 ```
 
-Omitting `--message-ref` generates a fresh ref. In the qualified reply-only
-execution guard, use the existing bounded command without that flag:
+Omitting `--message-ref` generates a fresh ref:
 
 ```sh
 projmux agent message send uid:<original-source-agent> --reply-to <original-request-ref> -- '<corrected reply>'
@@ -296,8 +292,8 @@ so takeover cannot write the frame twice. With no live claim, the existing
 Offline-target refusal and exit remain unchanged; messages never start an
 unclaimed provider automatically.
 
-For a Claude source's explicit reply, original delivery, correlation,
-qualification and the single-reply reservation still apply. Only a proved
+For a Claude source's explicit reply, original delivery, correlation
+and the single-reply reservation still apply. Only a proved
 claimed target can replace the unavailable live target route. A Claude helper
 started before this behavior was installed keeps its previous refusal until
 its Agent is relaunched; installation does not replace running helpers.

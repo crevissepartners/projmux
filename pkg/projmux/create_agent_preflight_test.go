@@ -177,7 +177,6 @@ func TestPreflightCreateAgentProcessShape(t *testing.T) {
 		process(core.CreateAgentRequest{Detach: true, Provider: "claude", Placement: "down"}),
 		process(core.CreateAgentRequest{Detach: true, Provider: "claude", CwdFrom: "pane"}),
 		process(core.CreateAgentRequest{Detach: true, Provider: "claude", InteractiveOnly: true}),
-		process(core.CreateAgentRequest{Detach: true, Provider: "claude", DialogueReplyOnly: true}),
 		process(core.CreateAgentRequest{Detach: true, Provider: "antigravity"}),
 		// The shape is refused before the settings.
 		process(core.CreateAgentRequest{Provider: "claude", Profile: "absent"}),

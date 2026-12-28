@@ -21,7 +21,6 @@ const (
 type ResumeAgentRequest struct {
 	Ref, Project, Window string
 	Model, Effort        string
-	DialogueReplyOnly    bool
 	SocketPath           string
 	// Process-only inputs. Binding, when nonzero, fences the observed generation.
 	Detach, WaitForPeer bool

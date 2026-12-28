@@ -124,7 +124,7 @@ func TestSDKDetachedProcessResumeFrozenDomainsAndClaims(t *testing.T) {
 				}
 				stale := created.Binding
 				stale.Generation = "stale"
-				for _, req := range []core.ResumeAgentRequest{{Ref: ref, Detach: true, Binding: stale}, {Ref: ref}, {Ref: ref, Detach: true, DialogueReplyOnly: true}, {Ref: ref, Detach: true, WaitForPeer: true, Prompt: "forbidden"}, {Ref: ref, Detach: true, SocketPath: "/no/socket"}} {
+				for _, req := range []core.ResumeAgentRequest{{Ref: ref, Detach: true, Binding: stale}, {Ref: ref}, {Ref: ref, Detach: true, WaitForPeer: true, Prompt: "forbidden"}, {Ref: ref, Detach: true, SocketPath: "/no/socket"}} {
 					if _, e := c.ResumeAgent(ctx, req); e == nil {
 						t.Fatalf("accepted unsupported request %+v", req)
 					}

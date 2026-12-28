@@ -23,7 +23,6 @@ func isolateCallerContextCLI(t *testing.T) {
 	t.Setenv("PROJMUX_CWD", "")
 	t.Setenv("TMUX", "")
 	t.Setenv("TMUX_PANE", "")
-	t.Setenv(internalClaudeDialogueProfileEnv, "")
 }
 
 func setControlCallerFixtureAgentOffline(t *testing.T, store *fakeResourceStore) {

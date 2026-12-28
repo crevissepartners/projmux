@@ -87,37 +87,7 @@ state. Upstream may store its own public locator; the test observes only a
 boolean and removes the entire owned provider config before reporting cleanup.
 Projmux Registry, helper files, diagnostics, and evidence contain neither value.
 Inbound cross-session messaging is explicitly refused during the one-shot.
-This is historical Phase 1 registration-source evidence only. It does not
-establish or relax Phase 4 qualification: safe mode disables hooks and cannot
-substitute for the separately owned, long-lived, hook-enabled current-version
-public-init and marker gate.
-
-The live canary accepts only paired, zero-output lifecycle events for its two
-owned SessionStart callbacks before init, correlated by exact session, hook ID,
-name, and event. It strips the empty output fields before storing evidence.
-Unobserved hook names, Setup, plugin installation, unknown fields/events,
-nonzero output, and incomplete pairs fail closed before any peer push. This
-startup ordering follows the [public stream contract](https://code.claude.com/docs/en/headless#read-session-metadata)
-and [hook lifecycle schemas](https://code.claude.com/docs/en/agent-sdk/typescript#sdkhookstartedmessage).
-The observed 2.1.263 public init also carries `capabilities` (protocol feature
-identifiers), `fast_mode_disabled_reason` (`sdk_opt_in_required`), and boolean
-`analytics_disabled` / `product_feedback_disabled` metadata. These fields are
-validated by type and known shape; none grants tool, plugin, or messaging
-authority. The owned wrapper sets the documented
-[`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`](https://code.claude.com/docs/en/data-usage)
-opt-out. A feedback metadata boolean is not a record of external traffic.
-The observed `system/thinking_tokens` event carries only numeric progress
-estimates. The collector accepts its exact public shape after init for the same
-session, validates finite nonnegative numbers, and gives it no reply or tool
-authority. It does not carry or collect thinking text.
-Public assistant `request_id` and timestamp are validated metadata, never reply
-selectors. The observed `context_management`, `diagnostics`, and `stop_details`
-fields are accepted only as null. A public Messages API thinking block is
-validated in memory, then replaced by an omitted-content marker before disk;
-neither reasoning text nor signature is retained or sent to the provider. Only
-text blocks can provide semantic reply evidence; tool and unknown blocks fail
-closed. See the public [Messages schema](https://platform.claude.com/docs/en/api/http/beta/messages/create)
-and [ThinkingBlock schema](https://platform.claude.com/docs/en/api/typescript/messages).
+This is historical Phase 1 registration-source evidence only.
 
 ## Phase 4 push ingress and heterogeneous dialogue
 
@@ -152,7 +122,7 @@ handoff, not proof that Claude parsed, displayed, processed, or answered it.
 Push content has no length cap of its own: only the 8192-byte serialized
 auth+user frame bounds it, and a size excess ends as
 `provider-frame-too-large: frameBytes=N limitBytes=8192` with zero provider
-bytes; the reply tool argv body stays at 4096 bytes.
+bytes; a message or reply body stays at 4096 bytes.
 
 `agent message send` applies the same budget to a Claude target before
 acceptance, for plain sends and `--reply-to` alike. The sender renders the
@@ -166,29 +136,15 @@ bytes and fails a larger body with `provider-frame-invalid-content`; the
 sender's receipt then names the rendered content bytes and asks to re-activate
 (restart) the target Agent.
 
-The frozen frame is closed to Claude Code `2.1.263`. A different provider
-version, helper replacement, provider restart, registration replacement, or
-activation restart inherits no qualification. An ordinary send cannot qualify
-the endpoint. The dedicated opt-in command requires a private 0600 sanitized
-collector record bound to the same public init session/process/Pane/generation
-and helper route, exact version, empty tools/MCP/plugins, zero pre-marker tool
-use/stderr, frozen stream, and inbound policy `accept`:
+The frozen frame is the shape Claude Code `2.1.263` documents. The one
+precondition of a push is the exact current registration: an activation whose
+helper holds a live lease receives coordination without a further step. A
+helper started by another projmux version may not confirm that; the send is then
+refused, and `projmux agent relaunch uid:<agent>` starts a new helper on the same
+conversation.
 
-```sh
-projmux agent message qualify uid:<claude-agent> \
-  --evidence /absolute/owned/private-init.json \
-  --confirm-isolated-provider-push -o json
-```
-
-The helper pushes a unique non-secret qualification marker. Only the exact
-ordinary official `Stop.last_assistant_message` at the unchanged safe-boundary
-epoch opens helper-memory eligibility. A missing/mismatched/recursive Stop,
-`UserPromptSubmit`, timeout, target exit, or post-write uncertainty closes the
-attempt as ambiguous/no-auto-resend. Late Stop cannot reopen it; retry requires
-a new explicit command. A version string supplied by the caller is never proof.
-
-After qualification, `agent message send` persists the exact immutable broker
-handoff before any provider byte. A missing, mismatched, or unwritable durable
+`agent message send` persists the exact immutable broker handoff before any
+provider byte. A missing, mismatched, or unwritable durable
 record therefore writes zero. The pushed content is a structured
 `projmux-coordination` object with `untrusted-coordination-only` authority,
 the source and target `agentUID` and `provider`, `messageRef`,
@@ -267,7 +223,7 @@ host reservation precedes durable handoff and provider writes, so this refusal
 proves zero writes. Release retries the same oldest record while busy; an
 actual session-correlated result wakes release again, including after a
 10-minute release window ended. Capacity, stale authority, lost replies, and
-partial or uncertain provider writes do not qualify for busy holding.
+partial or uncertain provider writes are not held as busy.
 
 ### Held while the target could not be confirmed
 
@@ -375,7 +331,7 @@ with its fixed client name stay operator input under the same rule.
   `2`.
 - **Replies.** Operator input has no Agent route to reverse, so a reply to it
   is refused with `explicit-reply-operator-origin`, whether it comes from
-  `agent message send --reply-to`, the Claude reply tool, or the store.
+  `agent message send --reply-to` or the store.
 - **Store.** The message store's on-disk version is `3` only while at least one
   stored record is operator input; otherwise every write is version `2`,
   including the first write after the last operator record is reclaimed. A
@@ -407,22 +363,19 @@ only channel that reaches a Claude session without keys, so operator input
 travels as an envelope and is labelled for what it is. Codex needs none of
 this: it already takes operator input as a native user turn.
 
-Reply egress uses only documented official `Stop.last_assistant_message` plus
-one delivered Projmux-owned pending record at the same boundary. Push ingress
-correlates only an ordinary Stop (`stop_hook_active=false`); recursive Stop,
-`UserPromptSubmit`, multiple candidates, or authority drift fails closed.
-Assistant wording is never a selector. The reply reverses the routes, preserves
-`conversationRef`, sets `replyTo`, and completes only when the original exact
-Codex Agent self-claims it.
+A reply is only the explicit `agent message send --reply-to`, run by a
+descendant of the registered Claude process. The assistant's own text is never
+taken as one: the official Stop hook reports `explicit-reply-required` and
+stores nothing. The reply reverses the routes, preserves `conversationRef`, and
+sets `replyTo`.
 
 | Receiver state or transition | Product result |
 | --- | --- |
-| Before readiness or qualification | Refused/failed terminal, held count zero, provider writes zero |
+| Before a current registration | Refused/failed terminal, held count zero, provider writes zero |
 | Ready and idle | Immediate one-frame push; model visibility is separate evidence |
-| Active tool/turn | Push never interrupts; next official human boundary makes reply correlation ambiguous |
+| Active tool/turn | Push never interrupts; an explicit reply still selects its original by ref |
 | Provider exit or activation restart | Old generation writes and claims zero |
-| Same-generation registration/helper replacement | Incarnation unchanged within the same Claude session; the old helper still writes zero, enforced by the lease authority; fresh exact-version qualification still required |
-| Provider version replacement | Old qualification is cleared; unqualified writes zero |
+| Same-generation registration/helper replacement | Incarnation unchanged within the same Claude session; the old helper still writes zero, enforced by the lease authority |
 | Codex endpoint replacement | Incarnation unchanged; the old endpoint's self-claim is still zero by the exact authority check; the exact new endpoint may claim |
 
 Message state is receipt-only. It performs no Registry Agent-interaction or
@@ -445,7 +398,7 @@ For a pre-install Running Claude whose activation has no registration, install
 the hooks, let that process exit normally, then run
 `projmux agent resume uid:<same-agent-uid>`. Resume preserves the same Agent UID
 and creates no replacement Agent. Delivery remains zero until the resumed
-process has a current registration and fresh exact-version qualification.
+process has a current registration.
 `agent capabilities uid:<agent> -o json` reports source registration readiness
 separately from target `runtimeEligibility.coordination` and includes the exact
 recovery action and non-secret route incarnation.
@@ -453,44 +406,15 @@ For a Running process Agent it asks that Agent's live host, with the same checks
 a message send makes, so a session that receives messages reads as available.
 
 The only selectorless required E2E is offline scenario `L20`. It uses one
-synthetic auth+frozen-frame fixture, official-hook-shaped Stop input, semantic
-barriers, exact structured receipts, and no model or installed provider. The
-real-provider observation is opt-in through
-[`heterogeneous-dialogue-canary.md`](heterogeneous-dialogue-canary.md) and
-`scripts/agent-dialogue-live-canary.sh`; each version-stress row must qualify
-independently.
-
-`TestClaudeDialogueStreamReplaysObservedFrameCorpus` pins the reply-only
-validator's verdict on preserved real frame shapes. Neither it nor L20 proves
-installed-provider compatibility, value drift (the corpus keeps top-level key
-shape with placeholder values), or acceptance of unknown frames and fields (the
-closed vocabulary rejects them by design). L20 replays every corpus item whose
-verdict is `drop` through the production reply-only validator: the Claude
-fixture reads the corpus at run time from `PROJMUX_FAKE_CLAUDE_OBSERVED_FRAMES`,
-emits each dropped side frame with its key set unchanged after init and before
-its startup result, and the scenario requires the emitted names to equal the
-corpus drop set. Those frames are key-shape placeholders, not model output. L20
-does not emit the two recorded real shapes that are rejected today:
-`result-success-25-keys` (the result allowlist lacks `origin`) and
-`system-init-allowlist-diff` (the init allowlist lacks `memory_paths` and
-`terminal_slash_commands`). Shapes without preserved evidence are gaps, not
-items, so neither the corpus nor L20 exercises them: `command_lifecycle` keys
-and values, a non-null assistant `context_management`, `system`
-`thinking_tokens`, hook and user `tool_result` frames, the exact real init key
-set, every nested value, `rate_limit_event` envelope keys beyond `type` and
-`rate_limit_info`, and the lost earlier shape inventories.
+synthetic auth+frozen-frame fixture, an official-shaped SessionStart hook, an
+explicit public reply, exact structured receipts, and no model or installed
+provider. It does not prove installed-provider compatibility.
 
 Provider sources: [SessionStart and Stop hooks](https://code.claude.com/docs/en/hooks)
 and [cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging).
 
-Once a delivered message has unresolved reply ambiguity (an overlapping human
-turn, multiple pending messages, expiry, or an uncertain write/reply outcome),
-a later idle Stop cannot restore automatic reply correlation. The helper keeps
-push ingress available but refuses automatic replies for the rest of its
-lifetime. Use the documented public recovery on the same Agent UID and qualify
-its new activation before resuming automatic dialogue. Source and target
-routes are revalidated after durable handoff and immediately before the
-provider write.
+Source and target routes are revalidated after durable handoff and immediately
+before the provider write.
 
 The final source check also asks the existing Codex broker to verify the exact
 runtime, connection and binding lease. This read-only IPC observation binds
@@ -501,30 +425,3 @@ durable write. The handoff and delivery records wait up to two seconds for the
 lock first, so a brief holder cannot report a delivered message as failed.
 Concurrent official hooks invalidate reply correlation without waiting for
 another hook to finish.
-
-The live harness begins with the benign `Reply READY.` control. The later broker
-payload contains its own exact acknowledgement request; the initial user turn
-does not authorize hypothetical future messages. Qualification keeps the same
-frozen user frame and its existing one-shot marker. Observed rate/result metadata
-is validated by closed shape and reduced before persistence. A refusal, API
-error, queued user turn, permission denial, or nonzero subagent activity closes
-the pre-inbound gate. Neither rate status nor timing/cost metadata is authority.
-
-Usage is validated and discarded before persistence. Server tool counters must
-be zero and tool/subagent iterations empty. After the semantic reply, the harness
-requires three successful results in the same session, the public assistant
-reply marker, and empty provider/collector stderr through owned cleanup.
-
-Public model IDs and usage labels are bounded strings, including provider aliases
-and context suffixes. They are discarded without imposing identifier syntax or
-using pricing metadata as a permission or correlation source.
-
-Failed live-canary cleanup captures exact Linux process births before unregister
-and tmux teardown, including pane supervisors, their descendants, and the
-detached registration helper. Supervisors write termination/operation receipts
-after their provider exits. Both success and failure cleanup wait for captured
-pidfds to report exit before removing the owned root. An unproven or stubborn
-writer leaves the root for diagnosis and fails cleanup; no quiet-file interval
-or process-name kill substitutes for exit proof. The owned credential copy is
-removed even when cleanup cannot complete. The actual reply-origin qualification
-blocker is unchanged by this cleanup guarantee.

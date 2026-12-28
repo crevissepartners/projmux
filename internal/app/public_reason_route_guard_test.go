@@ -75,14 +75,11 @@ const (
 // already a flagSetNameExceptions row reuses that row's routes. It is closed:
 // a row no site uses is stale.
 var publicReasonExceptions = map[string]publicReasonException{
-	`internal/services/mutations/runtime/create_execution.go PrimaryWindowRef spelling`:                                                 {routes: publicReasonCreateResourceRoutes, reason: publicReasonDynamicReason},
-	`internal/app/create_agent_host.go (*createCommand).resolveNewAgentHost spelling`:                                                   {routes: append(slices.Clone(publicReasonCreateAgentRoutes), "create window"), reason: publicReasonDynamicReason},
-	`internal/services/mutations/runtime/create_agent_guards.go (AgentInputFields).RequirePersonaLane spelling`:                         {routes: publicReasonCreateAgentRoutes, reason: publicReasonDynamicReason},
-	`internal/services/mutations/runtime/create_agent_guards.go (AgentInputFields).RequireCanonicalProvider c.Option("provider")`:       {routes: publicReasonCreateResourceRoutes, reason: publicReasonDynamicReason},
-	`internal/services/mutations/runtime/create_agent_guards.go (AgentInputFields).RequireProfileLane spelling`:                         {routes: publicReasonCreateAgentRoutes, reason: publicReasonDynamicReason},
-	`internal/services/mutations/runtime/create_agent_guards.go (AgentInputFields).RequireDialogueMode c.Option("dialogue-reply-only")`: {routes: publicReasonCreateAgentRoutes, reason: publicReasonDynamicReason},
-	`internal/services/mutations/runtime/create_agent_guards.go (AgentInputFields).RequireLaunchOptions c.Option("model")`:              {routes: append(slices.Clone(publicReasonCreateAgentRoutes), "agent resume", "agent relaunch"), reason: publicReasonDynamicReason},
-	`internal/services/mutations/runtime/create_agent_guards.go (AgentInputFields).RequireLaunchOptions c.Option("effort")`:             {routes: append(slices.Clone(publicReasonCreateAgentRoutes), "agent resume", "agent relaunch"), reason: publicReasonDynamicReason},
+	`internal/services/mutations/runtime/create_execution.go PrimaryWindowRef spelling`:                                           {routes: publicReasonCreateResourceRoutes, reason: publicReasonDynamicReason},
+	`internal/app/create_agent_host.go (*createCommand).resolveNewAgentHost spelling`:                                             {routes: append(slices.Clone(publicReasonCreateAgentRoutes), "create window"), reason: publicReasonDynamicReason},
+	`internal/services/mutations/runtime/create_agent_guards.go (AgentInputFields).RequirePersonaLane spelling`:                   {routes: publicReasonCreateAgentRoutes, reason: publicReasonDynamicReason},
+	`internal/services/mutations/runtime/create_agent_guards.go (AgentInputFields).RequireCanonicalProvider c.Option("provider")`: {routes: publicReasonCreateResourceRoutes, reason: publicReasonDynamicReason},
+	`internal/services/mutations/runtime/create_agent_guards.go (AgentInputFields).RequireLaunchOptions c.Option("effort")`:       {routes: append(slices.Clone(publicReasonCreateAgentRoutes), "agent resume", "agent relaunch"), reason: publicReasonDynamicReason},
 	// Dynamic spellings: the canonical `<verb> <kind|provider>` spelling the
 	// dispatch built, handed to a shared helper.
 	`internal/app/codex_native_thread.go requireInteractiveOnlyProvider spelling`:                 {routes: publicReasonCreateAgentRoutes, reason: publicReasonDynamicReason},

@@ -20,8 +20,6 @@ import (
 // random bytes in hex.
 var frameBudgetTestToken = strings.Repeat("9f", 24)
 
-const frameBudgetTestExecutable = "/home/user/go/bin/projmux"
-
 // claudeFrameBudgetSymbolBody is a payload-limit body that still fits the
 // private coordination envelope but not the provider frame: its quotes and
 // newlines are escaped once in the envelope and again in the frame.
@@ -54,12 +52,6 @@ func (p *frameBudgetRecordingPoster) Post(content string, _ func() bool) (claude
 	return writeClaudeProviderPushFrame(&p.writer, frame), nil
 }
 
-func setFrameBudgetReplyExecutable(hub *claudeCoordinationHub) {
-	hub.mu.Lock()
-	defer hub.mu.Unlock()
-	hub.replyExecutable = frameBudgetTestExecutable
-}
-
 // frameBudgetEnvelope carries route UIDs and refs of production length so the
 // envelope overhead around the body is realistic.
 func frameBudgetEnvelope(route coremetadata.AgentRouteRef, payload string) claudeCoordinationEnvelope {
@@ -82,13 +74,12 @@ func TestClaudePushAcceptedPayloadLimitBodyIsDeliveredInOneFrameWithinBudget(t *
 				t.Fatalf("fixture body is %d bytes", len(test.body))
 			}
 			fixture := newClaudeCoordinationTestFixture(t)
-			setFrameBudgetReplyExecutable(fixture.server.hub)
 			poster := &frameBudgetRecordingPoster{token: frameBudgetTestToken}
 			broker := &failingClaudeDialogueBroker{}
 			fixture.server.poster, fixture.server.broker = poster, broker
 			envelope := frameBudgetEnvelope(fixture.route, test.body)
-			content, err := providerCoordinationContent(envelope, frameBudgetTestExecutable)
-			if err != nil || !strings.Contains(content, "execute "+frameBudgetTestExecutable+" with argv") {
+			content, err := providerCoordinationContent(envelope)
+			if err != nil || !strings.Contains(content, "execute the configured exact projmux executable with argv") {
 				t.Fatal("real coordination envelope unavailable")
 			}
 			delivery, err := liveAgentMessageClaudeAdapter{}.Submit(context.Background(), fixture.registryPath, fixture.route, *envelope.BrokerEnvelope)
@@ -122,7 +113,6 @@ func TestClaudePushSymbolHeavyPayloadLimitBodyReportsSizedFrameRefusalThroughRec
 		t.Fatalf("fixture body is %d bytes", len(body))
 	}
 	fixture := newClaudeCoordinationTestFixture(t)
-	setFrameBudgetReplyExecutable(fixture.server.hub)
 	poster := &frameBudgetRecordingPoster{token: frameBudgetTestToken}
 	broker := &failingClaudeDialogueBroker{}
 	fixture.server.poster, fixture.server.broker = poster, broker
@@ -130,7 +120,7 @@ func TestClaudePushSymbolHeavyPayloadLimitBodyReportsSizedFrameRefusalThroughRec
 	if private, _ := json.Marshal(envelope); !envelope.valid(time.Now(), fixture.route) {
 		t.Fatalf("fixture must fit the private coordination envelope: %d bytes", len(private)+1)
 	}
-	content, err := providerCoordinationContent(envelope, frameBudgetTestExecutable)
+	content, err := providerCoordinationContent(envelope)
 	if err != nil {
 		t.Fatal("real coordination envelope unavailable")
 	}
@@ -204,14 +194,13 @@ func TestClaudePushSizeExcessEndsSizedNeverInvalidContentOrUnsupported(t *testin
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			hub := newClaudeCoordinationHub()
-			setFrameBudgetReplyExecutable(hub)
 			envelope := frameBudgetEnvelope(fixture.route, "x")
-			base, err := providerCoordinationContent(envelope, frameBudgetTestExecutable)
+			base, err := providerCoordinationContent(envelope)
 			if err != nil {
 				t.Fatal("base coordination envelope unavailable")
 			}
 			envelope.BrokerEnvelope.Payload = test.payload(len(base))
-			content, err := providerCoordinationContent(envelope, frameBudgetTestExecutable)
+			content, err := providerCoordinationContent(envelope)
 			if err != nil || !test.fits(content) {
 				t.Fatalf("fixture content bytes=%d error=%v", len(content), err)
 			}
@@ -242,26 +231,5 @@ func TestClaudePushSizeExcessEndsSizedNeverInvalidContentOrUnsupported(t *testin
 				t.Fatalf("outcome=%+v error=%v", outcome, err)
 			}
 		})
-	}
-}
-
-func TestClaudeReplyToolArgvBodyKeepsPayloadByteLimit(t *testing.T) {
-	executable := "/owned/projmux"
-	command := func(body string) string {
-		return executable + " agent message send uid:codex-agent --reply-to message-a -- '" + body + "'"
-	}
-	accepted := strings.Repeat("x", coremessage.MaxPayloadBytes)
-	if argv, err := parseClaudeReplyCommand(command(accepted), executable); err != nil || len(argv) != 9 || argv[8] != accepted {
-		t.Fatalf("4096-byte reply argv body refused: %v", err)
-	}
-	rejected := strings.Repeat("x", coremessage.MaxPayloadBytes+1)
-	if len(command(rejected)) > coremessage.MaxPayloadBytes+1024 {
-		t.Fatal("fixture must reach the argv body check, not the command length bound")
-	}
-	if _, err := parseClaudeReplyCommand(command(rejected), executable); err == nil {
-		t.Fatal("4097-byte reply argv body accepted")
-	}
-	if validClaudeAssistantReply(rejected) || !validClaudeProviderPushContent(rejected) {
-		t.Fatal("reply argv body limit leaked into push content judgment")
 	}
 }

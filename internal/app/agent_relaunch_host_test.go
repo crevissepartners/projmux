@@ -42,18 +42,12 @@ func TestRelaunchHostGrammar(t *testing.T) {
 func TestClaudeHostRelaunchEarlyRefusalsWriteNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name, host, prompt, want string
-		reply                    bool
 	}{
-		{"missing prompt", "process", "", "requires -- <prompt>", false},
-		{"blank prompt", "process", " ", "requires -- <prompt>", false},
-		{"reply-only", "process", "continue", replyOnlyReasonLaunchFixed, true},
+		{"missing prompt", "process", "", "requires -- <prompt>"},
+		{"blank prompt", "process", " ", "requires -- <prompt>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRelaunchFixture(t)
-			if tc.reply {
-				a, _ := f.store.registry.Agent(personaAttachAgent)
-				a.Metadata.Annotations[coremetadata.AnnotationAgentDialogueReplyOnly] = coremetadata.DialogueReplyOnlyOn
-			}
 			before := f.store.registry.Clone()
 			args := []string{"relaunch", "uid:" + personaAttachAgent, "--host", tc.host, "--dry-run"}
 			if tc.prompt != "" {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"github.com/crevissepartners/projmux/internal/services/agentmessages"
-	"strings"
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/core/agentdelivery"
@@ -197,7 +196,6 @@ func (h *claudeCoordinationHub) commitExplicitReply(reply coremessage.Envelope,
 		}
 		return response
 	}
-	h.expireQualificationLocked(h.now())
 	message := h.messages[reply.ReplyTo]
 	if message != nil && !message.carried {
 		return h.judgeExplicitReplyLocked(reply, source, broker, refuse, explicitReplyOriginal{
@@ -269,14 +267,6 @@ func (h *claudeCoordinationHub) judgeExplicitReplyLocked(reply coremessage.Envel
 	if reply.Deadline.After(original.deadline) {
 		return refuse("explicit-reply-deadline-extended")
 	}
-	// A reply is a qualification answer only when it answers the pending
-	// challenge. Ordinary replies no longer have to wait for qualification;
-	// the challenge itself still has to match its marker exactly.
-	state := h.qualification
-	qualification := state != nil && state.state == "pending" && state.ref == reply.ReplyTo
-	if qualification && (!state.frameComplete || reply.Payload != state.marker) {
-		return refuse("qualification-challenge-only")
-	}
 	reservation := original.reservation
 	if reservation.replyReserved {
 		return refuse("broker-reply-outcome-unknown")
@@ -328,12 +318,6 @@ func (h *claudeCoordinationHub) judgeExplicitReplyLocked(reply coremessage.Envel
 	}
 	reservation.replyReserved = false
 	reservation.replyRef = reply.MessageRef
-	if qualification {
-		h.qualification.state = "qualified"
-		h.qualification.reason = "exact-public-init-and-explicit-reply"
-		h.qualification.ambiguous = false
-		h.qualifiedVersion = claudeFrozenFrameProviderVersion
-	}
 	kind := "reply-accepted"
 	if !created {
 		// Older callers only dispatch reply-accepted. A replay must not give
@@ -341,75 +325,4 @@ func (h *claudeCoordinationHub) judgeExplicitReplyLocked(reply coremessage.Envel
 		kind = "reply-replayed"
 	}
 	return claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: kind, ReplyRef: reply.MessageRef, ReplyCreated: created}
-}
-
-func (e claudeQualificationEvidence) validExplicit(now time.Time, route coremetadata.AgentRouteRef) bool {
-	if len(e.Tools) != 1 || e.Tools[0] != "Bash" || !e.ReplyExecutionGate {
-		return false
-	}
-	// All existing exact version/process/lease and no MCP/plugin/effect checks
-	// remain mandatory; tools=[] is replaced by the bounded explicit tool.
-	e.Tools = []string{}
-	return e.valid(now, route)
-}
-
-func (h *claudeCoordinationHub) beginExplicitQualification(evidence claudeQualificationEvidence,
-	route coremetadata.AgentRouteRef, envelope *claudeCoordinationEnvelope, broker claudeDialogueBroker,
-	poster claudeProviderPoster,
-) claudeCoordinationResponse {
-	h.mu.Lock()
-	now := h.now()
-	refuse := claudeCoordinationResponse{Version: claudeCoordinationVersion, Kind: "qualification-refused",
-		Reason: "invalid-public-init-or-broker-challenge"}
-	if h.closed || !evidence.validExplicit(now, route) || envelope == nil || !envelope.valid(now, route) ||
-		envelope.BrokerEnvelope == nil || envelope.BrokerEnvelope.Source.Provider != "codex" || envelope.BrokerEnvelope.ReplyTo != "" ||
-		!strings.HasPrefix(envelope.MessageRef, "qualification-") || broker == nil || poster == nil {
-		h.mu.Unlock()
-		return refuse
-	}
-	h.expireQualificationLocked(now)
-	if h.qualification != nil {
-		// One attempt for this exact helper incarnation. An uncertain write or
-		// timeout cannot silently create another challenge and resend.
-		response := h.qualificationResponseLocked()
-		h.mu.Unlock()
-		return response
-	}
-	state := &claudeQualificationState{ref: envelope.MessageRef, marker: claudeQualificationMarkerPrefix + envelope.MessageRef,
-		state: "writing", expiresAt: envelope.Deadline}
-	h.qualification = state
-	content, err := providerCoordinationContent(*envelope, h.replyExecutable)
-	if err != nil || broker.MarkHandoff(*envelope.BrokerEnvelope) != nil {
-		state.state, state.reason = "failed", "qualification-provider-write-zero"
-		response := h.qualificationResponseLocked()
-		h.mu.Unlock()
-		return response
-	}
-	// Match ordinary submitPush: publish the durable original and delivered
-	// message before any explicit reply can enter. The provider write has its
-	// existing bounded deadline; reply speed cannot race this publication.
-	defer h.mu.Unlock()
-	outcome, postErr := poster.Post(content, func() bool {
-		return envelope.Deadline.After(h.now()) && broker.Current(*envelope.BrokerEnvelope)
-	})
-	if state.state != "writing" || h.closed {
-		state.ambiguous = outcome.WroteAny
-		return qualificationResponseForState(state)
-	}
-	if postErr != nil || !outcome.FullFrameWritten {
-		state.state, state.reason = "failed", "qualification-provider-write-zero"
-		if outcome.WroteAny {
-			state.reason, state.ambiguous = "qualification-provider-outcome-unknown", true
-		}
-		return h.qualificationResponseLocked()
-	}
-	state.frameComplete = true
-	if broker.MarkDelivered(*envelope.BrokerEnvelope, h.now()) != nil {
-		state.state, state.reason, state.ambiguous = "failed", "qualification-provider-outcome-unknown", true
-		return h.qualificationResponseLocked()
-	}
-	h.messages[envelope.MessageRef] = &claudeCoordinationMessage{envelope: *envelope,
-		delivery: agentdelivery.Delivery{MessageRef: envelope.MessageRef, State: agentdelivery.StateDelivered}}
-	state.state = "pending"
-	return h.qualificationResponseLocked()
 }

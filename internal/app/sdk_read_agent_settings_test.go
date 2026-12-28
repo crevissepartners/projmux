@@ -35,7 +35,7 @@ func readSettingsFixture(t *testing.T, state, window, name, provider, host, root
 		if err != nil {
 			return err
 		}
-		conversation := "11111111-2222-4333-8444-" + map[string]string{"claude-tmux": "000000000001", "codex-tmux": "000000000002", "claude-process": "000000000003", "codex-process": "000000000004", "claude-reply-only": "000000000005", "claude-reasons": "000000000006"}[name]
+		conversation := "11111111-2222-4333-8444-" + map[string]string{"claude-tmux": "000000000001", "codex-tmux": "000000000002", "claude-process": "000000000003", "codex-process": "000000000004", "claude-old-mark": "000000000005", "claude-reasons": "000000000006"}[name]
 		if host == "tmux" {
 			if _, err := m.ReleaseAgentPane(reg, uid, metadata.AgentExitNormal, ""); err != nil {
 				return err
@@ -117,7 +117,7 @@ func TestReadAgentSettingsMatchesCLIRelaunchDryRun(t *testing.T) {
 		{"codex-tmux", "codex", "tmux", nil},
 		{"claude-process", "claude", "process", nil},
 		{"codex-process", "codex", "process", nil},
-		{"claude-reply-only", "claude", "tmux", map[string]string{metadata.AnnotationAgentDialogueReplyOnly: metadata.DialogueReplyOnlyOn}},
+		{"claude-old-mark", "claude", "tmux", map[string]string{"projmux.io/dialogue-reply-only": "on"}},
 		{"claude-reasons", "claude", "tmux", map[string]string{metadata.AnnotationAgentPersona: "reviewer", metadata.AnnotationAgentPersonaDigest: persona.Digest([]byte("REVIEWER_V1")), metadata.AnnotationAgentEffort: "low"}},
 	} {
 		uids[f.name] = readSettingsFixture(t, state, window, f.name, f.provider, f.host, root, f.annotations)
@@ -172,9 +172,9 @@ func TestReadAgentSettingsMatchesCLIRelaunchDryRun(t *testing.T) {
 			}
 		})
 	}
-	// The fixtures must exercise the prompt parts: every Agent but the
-	// reply-only one passes the guidance its host plans.
-	if !slices.Contains(byUID[uids["claude-tmux"]].Reasons, agentsettings.ReasonGuidanceChanged) || slices.Contains(byUID[uids["claude-reply-only"]].Reasons, agentsettings.ReasonGuidanceChanged) {
+	// The fixtures must exercise the prompt parts. The mark of the removed
+	// reply-only mode is ignored, so that Agent passes the guidance too.
+	if !slices.Contains(byUID[uids["claude-tmux"]].Reasons, agentsettings.ReasonGuidanceChanged) || !slices.Contains(byUID[uids["claude-old-mark"]].Reasons, agentsettings.ReasonGuidanceChanged) {
 		t.Fatalf("prompt parts not exercised: %+v", read.Agents)
 	}
 }

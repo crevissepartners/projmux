@@ -37,8 +37,6 @@ SHA256_LITERAL = re.compile(r"[0-9a-f]{64}")
 # the reviewed security baselines; a new entry needs the same justification.
 AUDITED_TREES = ("test", "scripts")
 SHA256_ALLOWLIST = {
-    "scripts/agent-dialogue-codex-observation.py": "pinned Codex JSON-RPC schema digests",
-    "scripts/agent-dialogue-native-policy.py": "pinned Codex config schema digests",
     "test/e2e/evidence-contract.sh": "aaaa/bbbb placeholder digests in a golden line",
     "test/integration/linux-smoke.sh": "all-zero checksum fixture for an update flow",
 }

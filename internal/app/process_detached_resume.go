@@ -39,12 +39,9 @@ func (r processDetachedResumeRequest) options() processAgentResumeOptions {
 	return opts
 }
 
-func (c *agentCommand) runDetachedProcessResume(agent coremetadata.Agent, flags resourceQueryFlags, model, effort string, dialogueOnly, peer bool, prompt []string, stdout, stderr io.Writer) error {
-	if dialogueOnly {
-		return usageError("agent resume: --detach does not support --dialogue-reply-only")
-	}
+func (c *agentCommand) runDetachedProcessResume(agent coremetadata.Agent, flags resourceQueryFlags, model, effort string, peer bool, prompt []string, stdout, stderr io.Writer) error {
 	if peer && len(prompt) > 0 {
-		return usageError("agent resume: --wait-for-peer cannot be combined with a prompt or --dialogue-reply-only")
+		return usageError("agent resume: --wait-for-peer cannot be combined with a prompt")
 	}
 	mode, err := resolveLifecycleProjection("agent resume", flags.output)
 	if err != nil {

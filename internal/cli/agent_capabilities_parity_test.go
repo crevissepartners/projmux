@@ -48,20 +48,23 @@ func TestAgentCapabilityCatalogRoutesMatchExecutableHelpGraph(t *testing.T) {
 	}
 }
 
-func TestClaudeQualificationRouteIsExplicitJSONAgentDelivery(t *testing.T) {
+// The reply-only Claude mode and the qualification command that served only it
+// are gone from every route and its help.
+func TestCatalogNamesNoReplyOnlyClaudeMode(t *testing.T) {
 	t.Parallel()
-
-	_, route, ok := Resolve([]string{"agent", "message", "qualify"})
-	if !ok || route.Name != "qualify" || route.Invocation != InvocationExplicit ||
-		route.Effects == nil || route.Effects.DomainEffect == nil ||
-		route.Effects.DomainEffect.Kind != DomainEffectAgentDelivery ||
-		!slices.Contains(route.Outputs, OutputModeJSON) {
-		t.Fatalf("qualification route = %#v, found=%t", route, ok)
+	if _, ok := LookupCanonicalRoute("agent message qualify"); ok {
+		t.Error("agent message qualify is still a route")
 	}
-	help := strings.Join(route.Usage, "\n")
-	for _, required := range []string{"--evidence", "--confirm-isolated-provider-push", "-o json"} {
-		if !strings.Contains(help, required) {
-			t.Fatalf("qualification help omits %q: %s", required, help)
+	for _, route := range CanonicalRoutes() {
+		_, help, ok := Resolve(strings.Fields(route.Spelling))
+		if !ok {
+			t.Fatalf("%s does not resolve", route.Spelling)
+		}
+		text := strings.Join(append([]string{route.Spelling, route.Summary, help.Summary}, help.Usage...), "\n")
+		for _, gone := range []string{"dialogue-reply-only", "reply-only", "message qualify"} {
+			if strings.Contains(text, gone) {
+				t.Errorf("%s still names %q", route.Spelling, gone)
+			}
 		}
 	}
 }

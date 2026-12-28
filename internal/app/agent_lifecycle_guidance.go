@@ -21,7 +21,6 @@ type agentSettingsApplication = mutationruntime.AgentSettingsApplication
 type agentSettingApplication = mutationruntime.AgentSettingApplication
 
 type agentApplicationSource struct {
-	replyOnly      bool
 	nativeReady    bool
 	provider, host string
 	modelArg       string
@@ -35,7 +34,7 @@ type agentApplicationSource struct {
 }
 
 func (s agentApplicationSource) shared() mutationruntime.AgentApplicationSource {
-	return mutationruntime.AgentApplicationSource{ReplyOnly: s.replyOnly, NativeReady: s.nativeReady, Provider: s.provider, Host: s.host, ModelArg: s.modelArg, Settings: s.settings.shared(), Resumed: s.resumed.shared(), Guidance: s.guidance.shared(), Links: s.links.shared(), Workspace: s.workspace, Annotations: s.annotations, Snapshot: s.snapshot}
+	return mutationruntime.AgentApplicationSource{NativeReady: s.nativeReady, Provider: s.provider, Host: s.host, ModelArg: s.modelArg, Settings: s.settings.shared(), Resumed: s.resumed.shared(), Guidance: s.guidance.shared(), Links: s.links.shared(), Workspace: s.workspace, Annotations: s.annotations, Snapshot: s.snapshot}
 }
 
 // Called only after launch preparation/commit succeeds, with the actual values

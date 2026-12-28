@@ -253,10 +253,10 @@ func TestClaudeExplicitReplyStoreRefusalsKeepCauseAndUnknownReservation(t *testi
 		t.Run(tc.reason, func(t *testing.T) {
 			fixture := newClaudeCoordinationTestFixture(t)
 			now := time.Now().UTC()
-			hub := qualifiedPushHub(now)
+			hub := clockedPushHub(now)
 			broker := &failingClaudeDialogueBroker{replyErr: tc.err}
 			original := dialogueForRoute("original", fixture.route, now)
-			poster := &qualificationPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
+			poster := &providerPosterRecorder{outcome: claudeProviderPostOutcome{FullFrameWritten: true, WroteAny: true}}
 			hub.submitPush(original, broker, poster)
 			reply := explicitTestReply(*original.BrokerEnvelope, "answer")
 			got := hub.commitExplicitReply(reply, fixture.route, broker)
@@ -276,21 +276,12 @@ func TestClaudeExplicitReplyStoreRefusalsKeepCauseAndUnknownReservation(t *testi
 	}
 }
 
-func TestClaudeExplicitReplyGuardRetryRetainsQualificationAndRouteFences(t *testing.T) {
-	f, command, broker, writer, original := explicitReplyCommandFixture(t)
+func TestClaudeExplicitReplyRetryRetainsRouteFence(t *testing.T) {
+	_, command, broker, writer, original := explicitReplyCommandFixture(t)
 	writer.mode = "zero"
 	_, _ = runExplicitFixtureCommand(t, command, original, "failed", "answer")
-	argv := []string{"/owned/projmux", "agent", "message", "send", "uid:" + original.Source.AgentUID, "--reply-to", original.MessageRef, "--", "corrected"}
-	hub := f.server.hub
-	if hub.permitsExplicitTool(argv, f.route, broker) {
-		t.Fatal("retry relaxed qualification")
-	}
-	hub.qualifiedVersion = claudeFrozenFrameProviderVersion
-	if !hub.permitsExplicitTool(argv, f.route, broker) {
-		t.Fatal("qualified known-zero retry permanently consumed guard")
-	}
 	broker.current = false
-	if hub.permitsExplicitTool(argv, f.route, broker) {
+	if _, err := runExplicitFixtureCommand(t, command, original, "stale", "corrected"); err == nil {
 		t.Fatal("retry relaxed exact route")
 	}
 	broker.current = true
@@ -298,7 +289,7 @@ func TestClaudeExplicitReplyGuardRetryRetainsQualificationAndRouteFences(t *test
 	if _, err := runExplicitFixtureCommand(t, command, original, "manual", "corrected"); err != nil {
 		t.Fatal(err)
 	}
-	if hub.permitsExplicitTool(argv, f.route, broker) {
-		t.Fatal("delivered reply reopened guarded execution")
+	if _, err := runExplicitFixtureCommand(t, command, original, "again", "corrected"); err == nil {
+		t.Fatal("a delivered reply was followed by another")
 	}
 }

@@ -461,17 +461,11 @@ func claudeLeaseProbeNextAction(agent coremetadata.Agent) string {
 }
 
 // claudeUnqualifiedNextAction answers the branch whose lease is ready and whose
-// only gap is current-version qualification.
-//
-// `agent message qualify` is genuinely callable here -- it refuses on a missing
-// lease, and this branch is reached only after the lease probe passed -- so the
-// sentence keeps it and states the two preconditions it really has: the caller
-// must be the exact current Codex source, and the activation must expose a
-// reply-only observer for evidence. What the sentence drops is the `otherwise`
-// tail, which handed a Running Agent a resume it refuses. When the precondition
-// is not met there is no in-place command, and saying so is the honest answer.
+// helper did not confirm that this Claude can receive a message. A current
+// helper always confirms it, so the helper is from another projmux version and
+// a relaunch, which starts a new one, is what replaces it.
 func claudeUnqualifiedNextAction(agent coremetadata.Agent) string {
-	return "the registration lease is ready and only the exact-version qualification is missing, so nothing here needs re-registering: if this activation has the reply-only profile ready, from the exact current Codex source run projmux agent message qualify uid:" + agent.Metadata.UID + " --confirm-isolated-provider-push -o json (fresh current observer; no Agent recreation). If this activation has no reply-only profile, no command qualifies it in place -- that profile is fixed when the activation starts, so only a replacement Claude activation carrying it can qualify, and this Agent has to stop Running before one can take its place."
+	return "the registration lease is ready, but the helper that holds it did not confirm that this Claude can receive a message; it was probably started by another projmux version. Run `projmux agent relaunch uid:" + agent.Metadata.UID + "` to start a new helper on the same conversation."
 }
 
 func (p Probes) RegistrationShape(registry coremetadata.Registry, agent coremetadata.Agent) coremetadata.ClaudeRegistrationShape {
@@ -491,11 +485,8 @@ func (p Probes) RegistrationShape(registry coremetadata.Registry, agent coremeta
 
 // claudeRegistrationNextAction is what actually works for one shape.
 //
-// Every sentence here was measured rather than guessed. The string this
-// replaced named `agent resume --dialogue-reply-only` and `agent message
-// qualify` for all three shapes: resume refuses a Running Agent, and qualify
-// needs the very lease that is missing, so the product's only recovery advice
-// was unexecutable in each case it was printed for.
+// Every sentence here was measured rather than guessed: `agent resume`, for
+// one, refuses a Running Agent.
 func claudeRegistrationNextAction(shape coremetadata.ClaudeRegistrationShape, agentUID string) string {
 	switch shape {
 	case coremetadata.ClaudeRegistrationNeverStarted:

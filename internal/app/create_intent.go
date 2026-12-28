@@ -993,9 +993,6 @@ func pickerSettingsNotice(settings agentSettingsLaunch, name string) string {
 // writes its snapshots, exactly as runResourceAgent and createAgent do for the
 // typed command. An answer that resolves no profile is left untouched.
 func (c *createCommand) prepareIntentProfile(provider string, flags *resourceCreateFlags) error {
-	if err := requireProfileLane(canonicalCreateAgent, *flags); err != nil {
-		return err
-	}
 	if err := c.resolveCreateProfile(canonicalCreateAgent, provider, flags); err != nil {
 		return err
 	}

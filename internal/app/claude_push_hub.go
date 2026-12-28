@@ -73,16 +73,14 @@ func (h *claudeCoordinationHub) submitPush(envelope claudeCoordinationEnvelope, 
 		})
 		return message.delivery
 	}
-	// Delivery no longer waits for an explicit-reply qualification. A live
-	// poster is the whole precondition; qualification now governs only the
-	// reply path.
+	// A live poster is the whole precondition of delivery.
 	if poster == nil {
 		message.delivery, _ = agentdelivery.Reduce(message.delivery, agentdelivery.Event{
 			Kind: agentdelivery.EventRefuse, MessageRef: envelope.MessageRef, Reason: "exact-provider-version-unqualified",
 		})
 		return message.delivery
 	}
-	content, err := providerCoordinationContent(envelope, h.replyExecutable)
+	content, err := providerCoordinationContent(envelope)
 	if err != nil {
 		message.delivery, _ = agentdelivery.Reduce(message.delivery, agentdelivery.Event{
 			Kind: agentdelivery.EventRefuse, MessageRef: envelope.MessageRef, Reason: "provider-frame-unsupported",

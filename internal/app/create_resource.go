@@ -103,8 +103,7 @@ type resourceCreateFlags struct {
 	// thread binding, which is what keeps "no native authority" a thing the
 	// operator asked for rather than a silent consequence of an unreachable
 	// endpoint.
-	interactiveOnly   bool
-	dialogueReplyOnly bool
+	interactiveOnly bool
 	// model and effort choose what a new Claude Agent runs with. They are
 	// passed to the provider as its own --model and --effort, and both are
 	// recorded as Agent annotations. Every resume passes the effort again; the
@@ -445,7 +444,6 @@ func parseResourceCreateFlags(spelling string, args []string, stderr io.Writer, 
 		}
 	}
 	if shape.provider {
-		fs.BoolVar(&out.dialogueReplyOnly, claudeDialogueReplyOnlyFlag, false, "claude only: a headless activation with an isolated explicit reply tool, recorded so every resume of the Agent stays reply-only; qualification required")
 		fs.StringVar(&out.provider, "provider", "", "Agent provider: "+strings.Join(cli.AgentProviders(), "|"))
 		fs.StringVar(&out.cwd, "cwd", "", "effective Agent working directory (defaults to Project root)")
 		fs.Var(&out.addDirs, "add-dir", "repeatable additional writable root")

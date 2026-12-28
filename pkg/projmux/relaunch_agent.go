@@ -157,7 +157,7 @@ func (c *Client) relaunchAgent(ctx context.Context, q core.RelaunchAgentRequest,
 				// tmux relaunch does.
 				if provider == "codex" {
 					q, _, _ = runtime.RelaunchSettingsRequest(q, runtime.RelaunchSettingsTarget{Provider: provider, Host: "tmux", Project: plan.Project, Annotations: target.Metadata.Annotations}, guidance)
-				} else if !plan.DialogueReplyOnly {
+				} else {
 					q = q.WithPromptParts(guidance.PlanAgentGuidance(provider, target.Metadata.Annotations), guidance.PlanProjectLinks(provider, plan.Project, target.Metadata.Annotations))
 				}
 				settings, err := runtime.ResolveAgentSettings(c.paths, provider, target.Metadata.Annotations, q)

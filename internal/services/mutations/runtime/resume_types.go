@@ -9,9 +9,8 @@ import (
 // agentResumePlan is one preflighted rebind: everything `agent resume` fixed
 // from the read-only registry before it opened the store.
 type AgentResumePlan struct {
-	DialogueReplyOnly bool
-	AgentUID          string
-	AgentName         string
+	AgentUID  string
+	AgentName string
 	// provider is the union discriminator of the stored ref, which is the
 	// provider whose resume argv will be built.
 	Provider string

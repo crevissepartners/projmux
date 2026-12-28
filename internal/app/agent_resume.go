@@ -59,10 +59,9 @@ var _ agentResumeLauncher = (*aiCommand)(nil)
 // agentResumePlan is one preflighted rebind: everything `agent resume` fixed
 // from the read-only registry before it opened the store.
 type agentResumePlan struct {
-	codexTransfer     *codexNativeRebindTransfer
-	dialogueReplyOnly bool
-	agentUID          string
-	agentName         string
+	codexTransfer *codexNativeRebindTransfer
+	agentUID      string
+	agentName     string
 	// provider is the union discriminator of the stored ref, which is the
 	// provider whose resume argv will be built.
 	provider string
@@ -419,7 +418,7 @@ func (r *agentRebinder) rebind(spelling string, plan agentResumePlan, stdout, st
 		fmt.Fprintln(stderr, settingsNotice)
 	}
 
-	application := preparedAgentSettingsApplication(agentApplicationSource{modelArg: settings.model(plan.modelOverride), nativeReady: usedNative, replyOnly: plan.dialogueReplyOnly, provider: plan.provider, host: "tmux", settings: settings, resumed: resumed, guidance: guidance, links: links, workspace: workspace, annotations: plan.launchAnnotations()})
+	application := preparedAgentSettingsApplication(agentApplicationSource{modelArg: settings.model(plan.modelOverride), nativeReady: usedNative, provider: plan.provider, host: "tmux", settings: settings, resumed: resumed, guidance: guidance, links: links, workspace: workspace, annotations: plan.launchAnnotations()})
 	if r.settingsApplication != nil {
 		r.settingsApplication(application)
 	} else {

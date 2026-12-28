@@ -63,20 +63,18 @@ const synopsisDeprecatedPersonaReason = "deprecated spelling of --instructions: 
 // without dashes). A row whose flag is no longer registered on that route, is
 // already in its Usage, or (category c) is no longer refused, is stale.
 var synopsisFlagExceptions = map[string]synopsisFlagException{
-	"create agent persona":                   {reason: synopsisDeprecatedPersonaReason},
-	"create codex persona":                   {reason: synopsisDeprecatedPersonaReason},
-	"create claude persona":                  {reason: synopsisDeprecatedPersonaReason},
-	"create codex provider":                  {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/create_agent.go:(*createCommand).resolveCreateProvider", probe: []string{"create", "codex", "--provider", "codex"}},
-	"create codex dialogue-reply-only":       {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/claude_dialogue_profile.go:requireClaudeDialogueMode", probe: []string{"create", "codex", "--dialogue-reply-only"}},
-	"create claude provider":                 {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/create_agent.go:(*createCommand).resolveCreateProvider", probe: []string{"create", "claude", "--provider", "claude"}},
-	"create claude interactive-only":         {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/codex_native_thread.go:requireInteractiveOnlyProvider", probe: []string{"create", "claude", "--interactive-only"}},
-	"create antigravity provider":            {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/create_agent.go:(*createCommand).resolveCreateProvider", probe: []string{"create", "antigravity", "--provider", "antigravity"}},
-	"create antigravity model":               {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/claude_launch_options.go:requireClaudeLaunchOptions", probe: []string{"create", "antigravity", "--model", "opus"}},
-	"create antigravity effort":              {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/claude_launch_options.go:requireClaudeLaunchOptions", probe: []string{"create", "antigravity", "--effort", "high"}},
-	"create antigravity interactive-only":    {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/codex_native_thread.go:requireInteractiveOnlyProvider", probe: []string{"create", "antigravity", "--interactive-only"}},
-	"create antigravity instructions":        {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/claude_launch_options.go:requirePersonaLane", probe: []string{"create", "antigravity", "--instructions", "reviewer"}},
-	"create antigravity persona":             {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/claude_launch_options.go:requirePersonaLane", probe: []string{"create", "antigravity", "--persona", "reviewer"}},
-	"create antigravity dialogue-reply-only": {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/claude_dialogue_profile.go:requireClaudeDialogueMode", probe: []string{"create", "antigravity", "--dialogue-reply-only"}},
+	"create agent persona":                {reason: synopsisDeprecatedPersonaReason},
+	"create codex persona":                {reason: synopsisDeprecatedPersonaReason},
+	"create claude persona":               {reason: synopsisDeprecatedPersonaReason},
+	"create codex provider":               {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/create_agent.go:(*createCommand).resolveCreateProvider", probe: []string{"create", "codex", "--provider", "codex"}},
+	"create claude provider":              {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/create_agent.go:(*createCommand).resolveCreateProvider", probe: []string{"create", "claude", "--provider", "claude"}},
+	"create claude interactive-only":      {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/codex_native_thread.go:requireInteractiveOnlyProvider", probe: []string{"create", "claude", "--interactive-only"}},
+	"create antigravity provider":         {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/create_agent.go:(*createCommand).resolveCreateProvider", probe: []string{"create", "antigravity", "--provider", "antigravity"}},
+	"create antigravity model":            {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/claude_launch_options.go:requireClaudeLaunchOptions", probe: []string{"create", "antigravity", "--model", "opus"}},
+	"create antigravity effort":           {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/claude_launch_options.go:requireClaudeLaunchOptions", probe: []string{"create", "antigravity", "--effort", "high"}},
+	"create antigravity interactive-only": {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/codex_native_thread.go:requireInteractiveOnlyProvider", probe: []string{"create", "antigravity", "--interactive-only"}},
+	"create antigravity instructions":     {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/claude_launch_options.go:requirePersonaLane", probe: []string{"create", "antigravity", "--instructions", "reviewer"}},
+	"create antigravity persona":          {reason: synopsisProviderShortcutReason, refusedBy: "internal/app/claude_launch_options.go:requirePersonaLane", probe: []string{"create", "antigravity", "--persona", "reviewer"}},
 }
 
 // synopsisFlagAliases is the closed table of flag spellings that count as one
@@ -1750,7 +1748,7 @@ import shared "example.test/service"
 const name = shared.FlagName
 `)}, {name: "synthetic/caller.go", src: []byte(`package app`)}}},
 		{importPath: servicePkg, scan: false, files: []flagParseGuardFile{{name: "synthetic/service.go", src: []byte(`package service
-const FlagName = "dialogue-reply-only"
+const FlagName = "wait-for-peer"
 func unrelatedServiceRoute() {}
 `)}}},
 	}
@@ -1761,7 +1759,7 @@ func unrelatedServiceRoute() {}
 	engine := newSynopsisFlagEngine(evaluator)
 	frame := engine.newFrame("synthetic/caller.go", nil, nil)
 	value := engine.identValue("name", frame, 0)
-	if value.kind != synopsisString || value.s != "dialogue-reply-only" {
+	if value.kind != synopsisString || value.s != "wait-for-peer" {
 		t.Fatalf("imported flag constant = %+v", value)
 	}
 	if len(evaluator.funcs[servicePkg]) != 0 {

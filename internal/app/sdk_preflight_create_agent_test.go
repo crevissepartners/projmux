@@ -37,7 +37,6 @@ func preflightRefusalCases() []preflightRefusalCase {
 		{"instructions-provider-unsupported", req(core.CreateAgentRequest{Provider: "antigravity", Instructions: "reviewer"}), base("antigravity", "--instructions", "reviewer"), projmux.CodeInstructionsProviderUnsupported},
 		{"missing-instructions", req(core.CreateAgentRequest{Provider: "claude", Instructions: "absent"}), base("claude", "--instructions", "absent"), projmux.CodePersonaNotFound},
 		{"effort", req(core.CreateAgentRequest{Provider: "claude", Effort: "bad"}), base("claude", "--effort", "bad"), projmux.CodeCreateRequestInvalid},
-		{"profile-lane", req(core.CreateAgentRequest{Provider: "claude", Profile: "claude", DialogueReplyOnly: true}), base("claude", "--profile", "claude", "--dialogue-reply-only"), projmux.CodeProfileLaneUnsupported},
 	}
 }
 

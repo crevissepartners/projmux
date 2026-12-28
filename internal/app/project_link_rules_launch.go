@@ -38,8 +38,8 @@ type codexProjectLinksPlanner interface {
 var _ codexProjectLinksPlanner = (*aiCommand)(nil)
 
 // projectLinksLaunch is what one launch does with its Project's label link
-// rules. The zero value is "not applicable" (another provider or lane, the
-// reply-only lane, no Project, or a launcher without the seam) and changes no
+// rules. The zero value is "not applicable" (another provider or lane,
+// no Project, or a launcher without the seam) and changes no
 // argv, no developer instructions and no annotation.
 //
 // The Project common instructions precede the rules, independently of whether
@@ -158,15 +158,15 @@ func planCodexProjectLinksWith(launcher any, project coremetadata.Project) proje
 // the snapshot mode off; a fresh create records only the digest. A Codex
 // fresh create (nativeCodexFreshCreateRequired) sends the rules as part of
 // its thread's developer instructions and records the digest; it passes no
-// file. The reply-only lane, every other Codex lane and every other provider
+// file. Every other Codex lane and every other provider
 // are left exactly as they were.
 func (c *createCommand) prepareProjectLinks(provider string, project coremetadata.Project, flags *resourceCreateFlags) {
 	flags.projectLinks = projectLinksLaunch{}
-	if provider == aiModeCodex && flags.resumeConversation == "" && !flags.dialogueReplyOnly {
+	if provider == aiModeCodex && flags.resumeConversation == "" {
 		flags.projectLinks = planCodexProjectLinksWith(c.agents, project)
 		return
 	}
-	if provider != aiModeClaude || flags.dialogueReplyOnly {
+	if provider != aiModeClaude {
 		return
 	}
 	var launcher any = c.agents
