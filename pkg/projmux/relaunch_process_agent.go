@@ -60,7 +60,7 @@ func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentR
 		if destination == "tmux" && q.Detach {
 			return out, bad("agent relaunch: --detach requires a process destination; nothing was changed")
 		}
-		if current == "process" && destination == "process" && q.SocketPath != "" {
+		if current == "process" && destination == "process" && (q.SocketPath != "" || q.SocketName != "") {
 			return out, bad("agent relaunch: process agents do not use a tmux socket; nothing was changed")
 		}
 		if destination == "tmux" && q.Prompt != "" {
@@ -87,6 +87,19 @@ func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentR
 		}
 	} else if q.Binding != (core.ProcessBinding{}) {
 		return out, bad("RelaunchAgentRequest.Binding requires a process source")
+	}
+	socketName, socketPath := q.SocketName, q.SocketPath
+	if socketName != "" && !q.DryRun {
+		// The owner starts the tmux destination on a path, so it gets the one
+		// server the name reaches now. The name is looked up in the environment
+		// NewClient captured, which the owner starts a missing app server in.
+		running := current == "tmux" && target.Status.Phase == m.PhaseRunning
+		if socketPath, err = relaunchNamedSocket(ctx, cliTmuxRunner{frozenTurnRunner{c}}, socketName, running); err != nil {
+			return out, err
+		}
+		if socketPath != "" {
+			socketName = ""
+		}
 	}
 	args := []string{"uid:" + target.Metadata.UID, "-o", "json"}
 	add := func(k, v string) { args = append(args, k, v) }
@@ -123,8 +136,11 @@ func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentR
 	if q.DryRun {
 		args = append(args, "--dry-run")
 	}
-	if q.SocketPath != "" {
-		add("--socket-path", q.SocketPath)
+	if socketName != "" {
+		add("--socket", socketName)
+	}
+	if socketPath != "" {
+		add("--socket-path", socketPath)
 	}
 	if q.Prompt != "" {
 		args = append(args, "--", q.Prompt)
