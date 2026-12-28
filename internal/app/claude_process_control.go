@@ -51,7 +51,7 @@ func (c *claudeProcessControl) sync(ctx context.Context) error {
 	return errors.Join(controlErr, attentionErr)
 }
 
-// syncControls returns an UnreadableSavedError, after everything else is
+// syncControls returns a savedQuestionsRetryable error, after everything else is
 // synchronized, when the saved question file cannot be read: its questions stay
 // pending, unanswered and unexpired, for the next synchronization.
 func (c *claudeProcessControl) syncControls(ctx context.Context) error {
@@ -77,7 +77,7 @@ func (c *claudeProcessControl) syncControls(ctx context.Context) error {
 		}
 		return err
 	}
-	var unreadable error
+	var retry error
 	pending := make(map[string]bool, len(snap.Pending))
 	for _, request := range snap.Pending {
 		id := processControlID(c.binding, request)
@@ -97,8 +97,8 @@ func (c *claudeProcessControl) syncControls(ctx context.Context) error {
 				}
 				_, err = c.questions.Create(agentquestion.Record{ID: id, AgentUID: c.binding.Agent, PaneUID: c.binding.Pane, SessionID: request.Session,
 					Generation: c.binding.Generation, RequestID: request.ID, Questions: input.Questions, CreatedAt: created, Deadline: created.Add(c.questionWindow)})
-				if err = unreadableSaved(c.questions, id, err); savedQuestionsUnreadable(err) {
-					unreadable = err
+				if err = unreadableSaved(err); savedQuestionsUnreadable(err) {
+					retry = err
 					continue
 				}
 			} else {
@@ -121,7 +121,7 @@ func (c *claudeProcessControl) syncControls(ctx context.Context) error {
 		if request.Kind == "question" {
 			record, found, readErr := c.questions.Get(id)
 			if readErr != nil {
-				unreadable = &processquestions.UnreadableSavedError{Cause: readErr}
+				retry = &processquestions.UnreadableSavedError{Cause: readErr}
 				continue
 			}
 			if !found {
@@ -158,17 +158,20 @@ func (c *claudeProcessControl) syncControls(ctx context.Context) error {
 	for id, request := range c.records {
 		if !pending[id] || snap.State != "ready" {
 			if err := c.closeRecord(id, request); err != nil && !c.nativeQuestions[id] {
-				unreadable = err
+				if !savedQuestionsRetryable(err) {
+					return err
+				}
+				retry = err
 				continue
 			}
 			delete(c.records, id)
 			delete(c.nativeQuestions, id)
 		}
 	}
-	return unreadable
+	return retry
 }
 
-// closeRecord reports only a saved question file that cannot be read.
+// closeRecord reports a question whose record was not closed.
 func (c *claudeProcessControl) closeRecord(id string, request processhost.Request) error {
 	if request.Kind == "question" {
 		return closeSavedQuestion(c.questions, id, agentquestion.CloseReasonHookCanceled)

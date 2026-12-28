@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -147,10 +148,11 @@ func TestProcessOwnedWaitKeepsProviderWithDamagedQuestionFile(t *testing.T) {
 	})
 }
 
-// A question that ends while its file cannot be read is closed once it can be,
-// so its record does not stay waiting.
-func TestProcessControlClosesEndedQuestionAfterDamage(t *testing.T) {
-	f := newProcessClaudeFixture(t, nil)
+// endedQuestionFixture leaves a control tracking a question the provider no
+// longer waits for, with its record still waiting.
+func endedQuestionFixture(t *testing.T) (f *processClaudeFixture, id string) {
+	t.Helper()
+	f = newProcessClaudeFixture(t, nil)
 	ctx := context.Background()
 	f.turn(t, "first", "question")
 	snap := f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 1 })
@@ -161,43 +163,113 @@ func TestProcessControlClosesEndedQuestionAfterDamage(t *testing.T) {
 	if err != nil || len(q) != 1 {
 		t.Fatalf("questions %v %v", q, err)
 	}
-	restore := damageQuestionFile(t, f.control.questions)
 	authority := processhost.Authority{Binding: f.binding, Connection: snap.Connection, Session: snap.Session}
 	if err = f.handle.Respond(ctx, authority, snap.Pending[0], processhost.Response{Answers: map[string]string{"Color?": "blue"}}); err != nil {
 		t.Fatal(err)
 	}
 	f.wait(t, func(s processhost.Snapshot) bool { return len(s.Pending) == 0 && s.Turn == "" })
-	if err = f.control.syncControls(ctx); !savedQuestionsUnreadable(err) {
-		t.Fatalf("damaged close: %v", err)
-	}
-	// A list in between does not forget it either.
-	if _, err = f.control.exactQuestions(ctx, processQuestionRequest{Binding: f.binding}); !savedQuestionsUnreadable(err) {
-		t.Fatalf("damaged list: %v", err)
-	}
-	restore()
-	if err = f.control.syncControls(ctx); err != nil {
+	return f, q[0].ID
+}
+
+func requireQuestionClosed(t *testing.T, f *processClaudeFixture, id string) {
+	t.Helper()
+	if err := f.control.syncControls(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if record, found, err := f.control.questions.Get(q[0].ID); err != nil || !found || record.State != agentquestion.StateClosed || len(f.control.records) != 0 {
+	if record, found, err := f.control.questions.Get(id); err != nil || !found || record.State != agentquestion.StateClosed || len(f.control.records) != 0 {
 		t.Fatalf("ended question %+v %v %v", record, found, err)
 	}
 }
 
-// Only a file that cannot be read is an UnreadableSavedError: a refused write
-// to a readable file stays the failure it was.
-func TestUnreadableSavedKeepsWriteFailures(t *testing.T) {
-	store := agentquestion.NewStore(t.TempDir())
-	now := time.Now().UTC()
-	if _, err := store.Create(agentquestion.Record{ID: "question-0000000000000001", AgentUID: "agent", Questions: json.RawMessage(`[{"question":"Color?","options":[{"label":"blue"}]}]`), CreatedAt: now, Deadline: now.Add(time.Hour)}); err != nil {
+// A question that ends while its record cannot be closed stays tracked and is
+// closed once it can be, so its record does not stay waiting.
+func TestProcessControlClosesEndedQuestionAfterFailure(t *testing.T) {
+	ctx := context.Background()
+	t.Run("damaged-file", func(t *testing.T) {
+		f, id := endedQuestionFixture(t)
+		restore := damageQuestionFile(t, f.control.questions)
+		if err := f.control.syncControls(ctx); !savedQuestionsUnreadable(err) {
+			t.Fatalf("damaged close: %v", err)
+		}
+		// A list in between does not forget it either.
+		if _, err := f.control.exactQuestions(ctx, processQuestionRequest{Binding: f.binding}); !savedQuestionsUnreadable(err) {
+			t.Fatalf("damaged list: %v", err)
+		}
+		restore()
+		requireQuestionClosed(t, f, id)
+	})
+	t.Run("busy-lock", func(t *testing.T) {
+		f, id := endedQuestionFixture(t)
+		lock, err := os.OpenFile(f.control.questions.Path()+".flock", os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+			t.Fatal(err)
+		}
+		err = f.control.syncControls(ctx)
+		if !savedQuestionsRetryable(err) || !errors.Is(err, agentquestion.ErrBusy) || len(f.control.records) != 1 {
+			t.Fatalf("busy close: %v tracked=%d", err, len(f.control.records))
+		}
+		if err = lock.Close(); err != nil {
+			t.Fatal(err)
+		}
+		requireQuestionClosed(t, f, id)
+	})
+	t.Run("refused-write", func(t *testing.T) {
+		f, id := endedQuestionFixture(t)
+		allow := refuseQuestionLock(t, f.control.questions)
+		if _, err := f.control.exactQuestions(ctx, processQuestionRequest{Binding: f.binding}); err != nil || len(f.control.records) != 1 {
+			t.Fatalf("list with a refused write: %v tracked=%d", err, len(f.control.records))
+		}
+		if err := f.control.syncControls(ctx); !errors.Is(err, os.ErrPermission) || savedQuestionsRetryable(err) || len(f.control.records) != 1 {
+			t.Fatalf("refused close: %v tracked=%d", err, len(f.control.records))
+		}
+		allow()
+		requireQuestionClosed(t, f, id)
+	})
+}
+
+// refuseQuestionLock makes every write of store fail before it reads the file.
+func refuseQuestionLock(t *testing.T, store *agentquestion.Store) (allow func()) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file modes")
+	}
+	path := store.Path() + ".flock"
+	if err := os.Chmod(path, 0o400); err != nil {
 		t.Fatal(err)
 	}
-	for _, failure := range []error{agentquestion.ErrCapacity, agentquestion.ErrBusy, os.ErrPermission} {
-		if err := unreadableSaved(store, "question-0000000000000001", failure); err != failure {
-			t.Errorf("write failure %v became %v", failure, err)
+	return func() {
+		t.Helper()
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Fatal(err)
 		}
 	}
+}
+
+// The first failure alone decides whether the file was unreadable: neither a
+// file repaired since nor a file damaged beside a refused lock changes it.
+func TestUnreadableSavedFollowsTheFailedRead(t *testing.T) {
+	store := agentquestion.NewStore(t.TempDir())
+	now := time.Now().UTC()
+	create := func(id string) error {
+		_, err := store.Create(agentquestion.Record{ID: id, AgentUID: "agent", Questions: json.RawMessage(`[{"question":"Color?","options":[{"label":"blue"}]}]`), CreatedAt: now, Deadline: now.Add(time.Hour)})
+		return err
+	}
+	if err := create("question-0000000000000001"); err != nil {
+		t.Fatal(err)
+	}
+	restore := damageQuestionFile(t, store)
+	err := create("question-0000000000000002")
+	restore()
+	if err = unreadableSaved(err); !savedQuestionsUnreadable(err) || !errors.Is(err, agentquestion.ErrMalformedStore) {
+		t.Errorf("a read that failed before the repair: %v", err)
+	}
+	refuseQuestionLock(t, store)
 	damageQuestionFile(t, store)
-	if err := unreadableSaved(store, "question-0000000000000001", os.ErrPermission); !savedQuestionsUnreadable(err) || !errors.Is(err, os.ErrPermission) {
-		t.Errorf("unreadable file reported as %v", err)
+	if err = unreadableSaved(create("question-0000000000000002")); savedQuestionsUnreadable(err) || !errors.Is(err, os.ErrPermission) {
+		t.Errorf("a refused lock beside a damaged file: %v", err)
 	}
 }

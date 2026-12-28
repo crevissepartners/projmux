@@ -32,7 +32,7 @@ type codexProcessControl struct {
 	nativeQuestions                map[string]bool
 }
 
-// closeRecord reports only a saved question file that cannot be read.
+// closeRecord reports a question whose record was not closed.
 func (c *codexProcessControl) closeRecord(id string, r processhost.Request) error {
 	if r.Kind == "question" {
 		return closeSavedQuestion(c.questions, id, agentquestion.CloseReasonTurnEnded)
@@ -57,7 +57,7 @@ func (c *codexProcessControl) sync(ctx context.Context) error {
 	return errors.Join(controlErr, attentionErr)
 }
 
-// syncControls returns an UnreadableSavedError, after everything else is
+// syncControls returns a savedQuestionsRetryable error, after everything else is
 // synchronized, when a saved question file cannot be read: its questions stay
 // pending, unanswered and unexpired, for the next synchronization.
 func (c *codexProcessControl) syncControls(ctx context.Context) error {
@@ -95,9 +95,9 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var unreadable error
+	var retry error
 	if err = c.captureAsyncSnapshot(snap); savedQuestionsUnreadable(err) {
-		unreadable = err
+		retry = err
 	} else if err != nil {
 		return err
 	}
@@ -117,7 +117,7 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 			}
 			captured, createErr := c.create(id, r)
 			if savedQuestionsUnreadable(createErr) {
-				unreadable = createErr
+				retry = createErr
 				continue
 			}
 			if createErr != nil {
@@ -133,7 +133,7 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 			continue
 		}
 		if err = c.answer(ctx, id, r); savedQuestionsUnreadable(err) {
-			unreadable = err
+			retry = err
 		} else if err != nil && !errors.Is(err, processhost.ErrStale) {
 			return err
 		}
@@ -141,14 +141,17 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 	for id, r := range c.records {
 		if !pending[id] {
 			if err := c.closeRecord(id, r); err != nil && !c.nativeQuestions[id] {
-				unreadable = err
+				if !savedQuestionsRetryable(err) {
+					return err
+				}
+				retry = err
 				continue
 			}
 			delete(c.records, id)
 			delete(c.nativeQuestions, id)
 		}
 	}
-	return unreadable
+	return retry
 }
 func (c *codexProcessControl) create(id string, r processhost.Request) (bool, error) {
 	var n codexappserver.Notification
@@ -165,7 +168,7 @@ func (c *codexProcessControl) create(id string, r processhost.Request) (bool, er
 			return false, errors.New("invalid codex question input")
 		}
 		_, err := c.questions.Create(agentquestion.Record{ID: id, Provider: "codex", AgentUID: e.binding.Agent, PaneUID: e.binding.Pane, SessionID: r.Session, Generation: e.binding.Generation, RequestID: r.ID, Questions: params.Questions, CreatedAt: created, Deadline: created.Add(c.questionWindow)})
-		return err == nil, unreadableSaved(c.questions, id, err)
+		return err == nil, unreadableSaved(err)
 	}
 	_, err := c.approvals.Create(agentapproval.Record{ID: id, AgentUID: e.binding.Agent, PaneUID: e.binding.Pane, SessionID: r.Session, ToolName: r.Tool, ToolInput: n.Params, CreatedAt: created, Deadline: created.Add(c.approvalWindow)})
 	if errors.Is(err, agentapproval.ErrCommittedNotSynced) {

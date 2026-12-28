@@ -144,29 +144,42 @@ func savedQuestionsUnreadable(err error) bool {
 	return errors.As(err, &unreadable)
 }
 
-// unreadableSaved returns err as an UnreadableSavedError when store's file
-// cannot be read. Any other failure, such as a refused write, is returned as is.
-func unreadableSaved(store *agentquestion.Store, id string, err error) error {
-	if err == nil {
-		return nil
+// unreadableSaved returns err as an UnreadableSavedError when the store could
+// not read its file. Any other failure, such as a lock it could not open or a
+// refused write, is returned as is.
+func unreadableSaved(err error) error {
+	var unreadable *agentquestion.UnreadableError
+	if errors.As(err, &unreadable) {
+		return &processquestions.UnreadableSavedError{Cause: err}
 	}
-	if !errors.Is(err, agentquestion.ErrMalformedStore) {
-		if _, _, readErr := store.Get(id); readErr == nil {
-			return err
-		}
-	}
-	return &processquestions.UnreadableSavedError{Cause: err}
+	return err
 }
 
-// closeSavedQuestion closes the record of a question that is no longer pending
-// and reports only a file that cannot be read: the caller keeps the question
-// and closes it once the file reads again, so it does not stay waiting.
+// questionCloseBusyError is a Close that lost the wait for the store lock.
+type questionCloseBusyError struct{ error }
+
+func (e questionCloseBusyError) Unwrap() error { return e.error }
+
+// savedQuestionsRetryable reports a synchronization that left saved questions
+// for the next one: their file cannot be read, or another process held it while
+// an ended question was to be closed. Neither is a reason to stop a provider.
+func savedQuestionsRetryable(err error) bool {
+	var busy questionCloseBusyError
+	return savedQuestionsUnreadable(err) || errors.As(err, &busy)
+}
+
+// closeSavedQuestion closes the record of a question that is no longer pending.
+// The caller forgets the question only when it returns nil, so a record that
+// was not closed does not stay waiting unnoticed.
 func closeSavedQuestion(store *agentquestion.Store, id string, reason agentquestion.CloseReason) error {
 	_, err := store.Close(id, reason)
-	if err = unreadableSaved(store, id, err); savedQuestionsUnreadable(err) {
-		return err
+	switch {
+	case errors.Is(err, agentquestion.ErrNotFound):
+		return nil
+	case errors.Is(err, agentquestion.ErrBusy):
+		return questionCloseBusyError{err}
 	}
-	return nil
+	return unreadableSaved(err)
 }
 func exactQuestionRequest(provider string, r processQuestionRequest, records map[string]processhost.Request, native map[string]bool, store *agentquestion.Store) (processhost.Request, []agentquestion.Question, agentquestion.Record, error) {
 	request, ok := records[r.QuestionID]
@@ -393,7 +406,7 @@ func captureExactQuestions(provider string, b processhost.Binding, snap processh
 				recordProvider = provider
 			}
 			if _, err = store.Create(agentquestion.Record{ID: id, Provider: recordProvider, AgentUID: b.Agent, PaneUID: b.Pane, SessionID: r.Session, Generation: b.Generation, RequestID: r.ID, Questions: questions, CreatedAt: created, Deadline: created.Add(window)}); err != nil {
-				if err = unreadableSaved(store, id, err); savedQuestionsUnreadable(err) {
+				if err = unreadableSaved(err); savedQuestionsUnreadable(err) {
 					unreadable = err
 					continue
 				}

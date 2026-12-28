@@ -922,7 +922,7 @@ release:
 				continue release
 			}
 			// The owned Wait that follows keeps retrying an unreadable question file.
-			if err = synchronize(snapshot); err != nil && !savedQuestionsUnreadable(err) {
+			if err = synchronize(snapshot); err != nil && !savedQuestionsRetryable(err) {
 				return err
 			}
 			if snapshot.Turn == "" {
@@ -941,7 +941,7 @@ release:
 			if err != nil {
 				return err
 			}
-			if err = synchronize(snapshot); savedQuestionsUnreadable(err) {
+			if err = synchronize(snapshot); savedQuestionsRetryable(err) {
 				return nil
 			}
 			return err

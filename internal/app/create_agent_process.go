@@ -426,9 +426,9 @@ func processRecordedControl(request processhost.Request) coremetadata.ProcessRec
 // Handle without change notification.
 const processOwnedRecheck = 100 * time.Millisecond
 
-// processUnreadableRecheck spaces the synchronizations of an owner with no
-// pending control while a saved question file cannot be read.
-const processUnreadableRecheck = time.Second
+// processSavedQuestionRetry spaces the synchronizations of an owner with no
+// pending control while a saved question file cannot be read or closed into.
+const processSavedQuestionRetry = time.Second
 
 // processChangeHandle is an owned Handle that reports its Snapshot changes.
 type processChangeHandle interface {
@@ -439,9 +439,10 @@ type processChangeHandle interface {
 // It wakes for child exit, the end of ctx, a Handle change (synchronized at
 // the end of its coalescing window), and a recheck only while a control is
 // pending or a saved question file cannot be read: an idle owner does not wake.
-// When ctx ends it keeps synchronizing for one more recheck interval and synchronizes once more before it stops the provider, as
-// the poll it replaces did, so a first turn that has just started still records
-// its conversation. Cancellation closes only this Handle's dedicated lifetime.
+// When ctx ends it keeps synchronizing for one more recheck interval and
+// synchronizes once more before it stops the provider, as the poll it replaces
+// did, so a first turn that has just started still records its conversation.
+// Cancellation closes only this Handle's dedicated lifetime.
 // A Handle that can check its generation also wakes on a backed-off schedule
 // to ask the Registry whether it still holds the generation: only when it does
 // not does the owner stop the provider, and then records no Wait for it.
@@ -558,8 +559,8 @@ func (r *processAgentCreateResult) waitProcessAgentWithAttention(ctx context.Con
 			// A saved question file that cannot be read hides its questions; it
 			// is no reason to stop the provider. They are synchronized again
 			// until the file reads.
-			unreadable := savedQuestionsUnreadable(failure)
-			if unreadable {
+			retry := savedQuestionsRetryable(failure)
+			if retry {
 				failure = nil
 			}
 			if failure == nil && !ending && (!attentionSeen || !reflect.DeepEqual(attentionSnapshot, snapshot)) {
@@ -571,8 +572,8 @@ func (r *processAgentCreateResult) waitProcessAgentWithAttention(ctx context.Con
 			}
 			if changes == nil || len(snapshot.Pending) > 0 {
 				recheck = time.After(processOwnedRecheck)
-			} else if unreadable {
-				recheck = time.After(processUnreadableRecheck)
+			} else if retry {
+				recheck = time.After(processSavedQuestionRetry)
 			}
 			continue
 		}
