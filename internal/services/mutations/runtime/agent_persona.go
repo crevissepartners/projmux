@@ -5,6 +5,7 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/persona"
 	"github.com/crevissepartners/projmux/internal/core/selector"
+	"strconv"
 	"strings"
 )
 
@@ -236,9 +237,14 @@ func RunAgentPersona(d AgentPersonaDependencies) (out AgentPersonaResult, retErr
 				request.Spelling, target.Metadata.Name, err, restoreErr)
 		}
 		if liveness == AgentRestartUnknown {
-			out.Recovery = PersonaRerunCommand(registry, target, request)
-			notice("projmux: could not observe whether agent/%s's managed pane %s is still alive (%v); its persona annotations were restored, and re-running the same command recovers: %s\n",
-				target.Metadata.Name, paneUID, observeErr, PersonaRerunCommand(registry, target, request))
+			if retry := personaSocketRetry(request, target.Metadata.UID); d.ObserveResumeFailure != nil && retry != "" {
+				notice("projmux: could not observe whether agent/%s's managed pane %s is still alive (%v); its persona annotations were restored. %s\n",
+					target.Metadata.Name, paneUID, observeErr, retry)
+			} else {
+				out.Recovery = PersonaRerunCommand(registry, target, request)
+				notice("projmux: could not observe whether agent/%s's managed pane %s is still alive (%v); its persona annotations were restored, and re-running the same command recovers: %s\n",
+					target.Metadata.Name, paneUID, observeErr, out.Recovery)
+			}
 			return fmt.Errorf("%s: closing agent/%s's managed pane failed and whether it is still alive could not be observed, so its persona annotations were restored: %w",
 				request.Spelling, target.Metadata.Name, err)
 		}
@@ -250,8 +256,12 @@ func RunAgentPersona(d AgentPersonaDependencies) (out AgentPersonaResult, retErr
 			observed := d.ObserveResumeFailure()
 			out.NewPaneUID = observed.NewPaneUID
 			if observed.PhaseKnown && observed.Phase == coremetadata.PhaseOffline && observed.NewPaneUID == "" {
-				out.Recovery = PersonaRecoveryCommand(registry, target) + personaSocketFlag(request)
 				notice("projmux: agent/%s records %s and was observed Offline after the persona operation: %v\n", target.Metadata.Name, DescribePersonaAnnotations(want, noun), err)
+				if retry := personaSocketRetry(request, target.Metadata.UID); retry != "" {
+					notice("projmux: %s\n", retry)
+					return fmt.Errorf("%s: agent/%s was observed Offline with its new persona annotations: %w. %s", request.Spelling, target.Metadata.Name, err, retry)
+				}
+				out.Recovery = PersonaRecoveryCommand(registry, target)
 				notice("projmux: recover with: %s\n", out.Recovery)
 				return fmt.Errorf("%s: agent/%s was observed Offline with its new persona annotations; recover with %s: %w", request.Spelling, target.Metadata.Name, out.Recovery, err)
 			}
@@ -286,14 +296,19 @@ func RunAgentPersona(d AgentPersonaDependencies) (out AgentPersonaResult, retErr
 	return out, nil
 }
 
-func personaSocketFlag(request AgentPersonaRequest) string {
-	if request.SocketPath != "" {
-		return " --socket-path " + personaCommandWord(request.SocketPath)
+// personaSocketRetry replaces the recovery command of an SDK request on a tmux
+// socket path, or is empty for one that chose none. A CLI resume picks the
+// server it runs in, else the app server, so no command is sure to start the
+// Agent on that path.
+func personaSocketRetry(request AgentPersonaRequest, uid string) string {
+	if request.SocketPath == "" {
+		return ""
 	}
-	if request.Socket != "" {
-		return " --socket " + personaCommandWord(request.Socket)
+	method, same := "AttachAgentPersona", " and the same Persona"
+	if request.Action == "detach" {
+		method, same = "DetachAgentPersona", ""
 	}
-	return ""
+	return fmt.Sprintf("No CLI command is sure to resume Agent uid:%s on tmux socket %s; call %s again with that SocketPath%s.", uid, strconv.Quote(request.SocketPath), method, same)
 }
 
 func personaInspectionCommand(registry coremetadata.Registry, agent coremetadata.Agent, pane string, request AgentPersonaRequest) string {

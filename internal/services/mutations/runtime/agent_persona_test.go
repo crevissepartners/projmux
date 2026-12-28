@@ -295,13 +295,20 @@ func TestPersonaServiceResumeFailureObservation(t *testing.T) {
 			if out.NewPaneUID != tc.observed.NewPaneUID {
 				t.Fatal("known partial Pane was lost")
 			}
-			if strings.Contains(out.Recovery, "agent resume") != tc.resume {
+			if tc.resume {
+				retry := `No CLI command is sure to resume Agent uid:agent on tmux socket "/fixture/socket"; call AttachAgentPersona again with that SocketPath and the same Persona.`
+				if out.Recovery != "" || !strings.HasSuffix(err.Error(), retry) || out.Notices[len(out.Notices)-1] != "projmux: "+retry {
+					t.Fatalf("lost the SDK retry: %+v %v", out, err)
+				}
+				return
+			}
+			if strings.Contains(out.Recovery, "agent resume") {
 				t.Fatalf("invalid resume recovery for observed state: %+v", out)
 			}
 			if !strings.Contains(out.Recovery, "/fixture/socket") || !strings.Contains(out.Recovery, "uid:agent") {
 				t.Fatalf("recovery lost exact target/route: %+v", out)
 			}
-			if !tc.resume && (!strings.Contains(out.Recovery, "projmux describe agent") || strings.Contains(err.Error(), "is Offline") || strings.Contains(strings.Join(out.Notices, "\n"), "did not resume")) {
+			if !strings.Contains(out.Recovery, "projmux describe agent") || strings.Contains(err.Error(), "is Offline") || strings.Contains(strings.Join(out.Notices, "\n"), "did not resume") {
 				t.Fatalf("unverified resume was misclassified: %+v %v", out, err)
 			}
 			if tc.observed.NewPaneUID != "" && !strings.Contains(out.Recovery, "uid:"+tc.observed.NewPaneUID) {
