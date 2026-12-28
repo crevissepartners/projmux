@@ -67,6 +67,10 @@ func (c *agentCommand) runDetachedProcessRelaunch(reg coremetadata.Registry, tar
 	if err != nil {
 		return err
 	}
+	if planned.Result.Unchanged {
+		planned.Result.DryRun = false
+		return writeAgentRelaunchResult(stdout, request, planned.Result)
+	}
 	if c.rebind == nil || c.rebind.create == nil {
 		return errors.New("agent relaunch: process launcher unavailable")
 	}

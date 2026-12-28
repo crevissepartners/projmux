@@ -2080,7 +2080,12 @@ again.
 [--dry-run] [--socket <name> | --socket-path <absolute>] [-o json]` restarts one
 existing Claude or Codex Agent on the same UID and the same provider conversation
 with other settings, all in one restart. Same-host process Claude and Codex keep
-their Pane UID as well and use a fresh generation, foreground-owned by default.
+their Pane UID as well and use a fresh generation. Its lifetime follows
+`config agent-host` when neither `--detach` nor `--host` is given: with `tmux`
+(or unset) it is foreground-owned, and with `process` it detaches as `--detach`
+does, except that a Running Agent with nothing to change reports `unchanged` and
+is left alone. `--detach=false` keeps it in the foreground. A tmux Agent stays in
+tmux with either default.
 `--detach` applies to process destinations, including `--host process`, and
 explicitly restarts even with unchanged settings or an already detached owner.
 It returns exit 0 after exact startup or a child-free claim handshake under an
@@ -2097,7 +2102,7 @@ Same-host `--dry-run` needs no prompt. Giving a prompt explicitly restarts a
 Running process Agent even when its launch settings are unchanged; use
 `agent turn start` to send a turn while keeping the current provider.
 
-Without `--detach`, the caller keeps stdin open for the Agent's lifetime;
+In the foreground, the caller keeps stdin open for the Agent's lifetime;
 EOF, INT, or TERM stops only the new owned provider. Detached ownership survives
 caller EOF, HUP, and exit, within the existing cgroup and PID namespace lifetime.
 Reboot, logout, or termination of the whole service/cgroup or PID namespace,

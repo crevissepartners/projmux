@@ -1450,8 +1450,10 @@ handshake for same-host promptless Claude. The first peer starts that claim's
 same conversation; `agent stop` releases it without fake Wait before provider
 birth and waits for actual Wait afterward. Existing writer, settings, busy/yes,
 self-target, and retirement fences remain in effect. Unsupported tmux
-destinations and dry-run are handled before Stop. Foreground relaunch without
-`--detach` keeps its existing unchanged, output, and provider exit behavior.
+destinations and dry-run are handled before Stop. With `config agent-host` set
+to `process`, a process Agent relaunched without `--detach` or `--host` detaches
+the same way, unless nothing changes. Foreground relaunch keeps its existing
+unchanged, output, and provider exit behavior.
 
 Detached ownership prints `foreground=detached`; other `-o` projections retain
 their existing format, and `-o none` suppresses displays. The owner continues

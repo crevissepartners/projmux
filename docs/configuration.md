@@ -831,7 +831,12 @@ Explicit `--host tmux|process` overrides the setting; explicit process retains
 foreground ownership. On Agent routes and shortcuts, explicit `--detach=true`
 or `--detach=false` overrides the process lifetime. Direct Window creation does
 not accept `--detach`. Shell-only Windows/Panes, internal TUI topology, SDK
-creation, and existing Agent resume/relaunch keep their existing contracts.
+creation, and existing Agent resume keep their existing contracts.
+
+With `process`, `agent relaunch` of a process Agent also detaches when neither
+`--detach` nor `--host` is given: the command returns and the Agent keeps
+running. `--detach=false` keeps it in the foreground. With `tmux`, and for a tmux
+Agent, relaunch is unchanged.
 
 A create run by a process-hosted Agent without `--host` creates a
 process-hosted Agent with detached startup, even when the saved default is

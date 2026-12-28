@@ -40,7 +40,9 @@ actual provider Wait. Foreground resume remains the default, including its
 stdin EOF and provider exit contract. `agent relaunch <agent-ref> --detach`
 restarts an existing process Agent under a new independent owner, even with
 unchanged settings or an already detached owner. It also supports an existing
-`--host process` destination. Success follows exact startup or child-free claim
+`--host process` destination. With `config agent-host` set to `process`, a
+relaunch of a process Agent without `--detach` or `--host` detaches too;
+`--detach=false` keeps it in the foreground. Success follows exact startup or child-free claim
 handshake; unsupported tmux destinations and self-target/busy refusals occur
 before Stop, and dry-run changes nothing. Direct `create window --detach` is
 unsupported.
@@ -86,7 +88,8 @@ These rules are public CLI contract for process-hosted Agents.
 - Direct `create window --detach` and tmux stop/detached resume are unsupported.
 - `agent relaunch --detach` supports existing process Agents and `--host process` destinations, explicitly restarting even with unchanged settings under an independent new owner after the existing writer and actual Wait/retirement barriers.
 - Same-host promptless Claude returns an exact child-free frozen-recipe claim handshake; first peer input starts the same conversation, and stop preserves child-free versus actual Wait semantics.
-- Foreground relaunch without --detach retains its existing unchanged/output/exit behavior.
+- With `config agent-host` set to `process`, `agent relaunch` of a process Agent without `--detach` or `--host` detaches the same way. A Running Agent with nothing to change still reports `unchanged` and is not restarted.
+- `--detach=false`, an explicit `--host process` without `--detach`, and the `tmux` default keep relaunch in the foreground with its existing unchanged/output/exit behavior.
 - Unsupported tmux destinations, self-target, busy refusals, and dry-run occur before Stop.
 - For public CLI new Agents (`create agent`, provider shortcuts, and `create window --provider <Agent provider>`), omitted `--host` follows central `config agent-host` (unset: tmux; process: detached startup).
 - Explicit host overrides that setting; explicit process retains foreground ownership.

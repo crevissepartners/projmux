@@ -163,16 +163,29 @@ func (c *agentCommand) lifecycleNotices(fs *flag.FlagSet, prompt []string) agent
 	return n
 }
 func (c *agentCommand) defaultProcessForegroundNotice(eligible bool) bool {
-	if !eligible || c.rebind == nil || c.rebind.create == nil {
+	if !eligible {
 		return false
+	}
+	byDefault, err := c.defaultHostIsProcess()
+	return err == nil && byDefault
+}
+
+// defaultHostIsProcess reads the saved config agent-host. No home directory
+// is the unset preference.
+func (c *agentCommand) defaultHostIsProcess() (bool, error) {
+	if c.rebind == nil || c.rebind.create == nil {
+		return false, nil
 	}
 	creator := c.rebind.create
 	paths, err := savedSettingsPaths(creator.homeDir, creator.lookupEnv)
+	if isMissingHome(err) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	host, err := config.LoadAgentDefaultHostFile(paths.AgentDefaultHostFile())
-	return err == nil && host == config.AgentHostProcess
+	return err == nil && host == config.AgentHostProcess, err
 }
 
 // Preserve the selected mode's display suppression, including new warnings.
@@ -196,7 +209,7 @@ func writeRelaunchLifecycleNotices(w io.Writer, request agentRelaunchRequest) {
 	if request.started != nil {
 		request.started()
 	}
-	agentLifecycleNotices{trailingPromptFlag: request.trailingPromptFlag, foreground: request.foregroundNotice && !request.detach && request.host == ""}.write(w)
+	writeAgentLifecyclePromptNotice(w, request.trailingPromptFlag)
 }
 
 // Only a committed frozen result uses the recorded-settings suffix. Ordinary

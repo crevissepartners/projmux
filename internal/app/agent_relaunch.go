@@ -82,12 +82,14 @@ type agentRelaunchResult struct {
 type agentRelaunchRequest struct {
 	trailingPromptFlag string
 	detachSet          bool
-	foregroundNotice   bool
-	agentRef           string
-	host               string
-	prompt             []string
-	model              string
-	effort             string
+	// detachInferred is a detach that came from config agent-host, not from
+	// the argv: unlike --detach it leaves an unchanged Agent alone.
+	detachInferred bool
+	agentRef       string
+	host           string
+	prompt         []string
+	model          string
+	effort         string
 	// profile and instructions are nil when not given; a pointer to "" is
 	// `none`.
 	profile       *string
@@ -169,7 +171,6 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) (ret
 		return err
 	}
 	request.allowHostLost = true
-	request.foregroundNotice = c.defaultProcessForegroundNotice(!request.detachSet && request.host == "")
 	registry, err := c.loadRegistry()
 	if err != nil {
 		return MapMetadataError(err)
@@ -192,6 +193,13 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) (ret
 		life = c.agentLifecycleOf(intmetadata.AgentLifecycleRelaunch, request.reason, registry, agent.Clone(), stderr)
 	}
 	defer func() { life.finish(returnErr) }()
+	// Judged on the projection, so that a refusal comes before a deleted
+	// headless Pane row is written back.
+	if request.detachInferred, err = c.relaunchDetachesByDefault(projected, agent.Clone(), request); err != nil {
+		life.request()
+		return err
+	}
+	request.detach = request.detach || request.detachInferred
 	if state == mutationruntime.DeletedProcessPaneRestorable {
 		if request.dryRun {
 			c, registry = c.previewingDeletedProcessPane(agent.Metadata.UID), projected
@@ -229,6 +237,29 @@ func (c *agentCommand) runRelaunch(args []string, stdout, stderr io.Writer) (ret
 		return err
 	}
 	return c.dispatchRelaunch(registry, target, request, stdout, stderr)
+}
+
+// relaunchDetachesByDefault reports a relaunch that detaches without being
+// asked: with config agent-host=process, neither --detach nor --host given,
+// and an Agent already on the process host. A tmux Agent stays in tmux, and an
+// unfinished Codex host transfer keeps the lifetime its recovery asks for.
+func (c *agentCommand) relaunchDetachesByDefault(registry coremetadata.Registry, target coremetadata.Agent, request agentRelaunchRequest) (bool, error) {
+	if request.detachSet || request.host != "" {
+		return false, nil
+	}
+	pane, ambiguous := processResumePane(registry, target.Metadata.UID)
+	if pane == nil || ambiguous || (target.Spec.Provider != aiModeClaude && target.Spec.Provider != aiModeCodex) {
+		return false, nil
+	}
+	// An unreadable journal is reported by the route judgment.
+	if _, pending, err := c.pendingCodexHostTransfer(target); err != nil || pending != nil {
+		return false, nil
+	}
+	byDefault, err := c.defaultHostIsProcess()
+	if err != nil {
+		return false, fmt.Errorf("%s: %w; nothing was changed; choose with --detach or --detach=false", agentRelaunchSpelling, err)
+	}
+	return byDefault, nil
 }
 
 // relaunchStaysInTmux reports a relaunch that dispatchRelaunch sends to the tmux
