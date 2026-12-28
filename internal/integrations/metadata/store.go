@@ -1475,6 +1475,12 @@ func (s *Store) tryBreakStaleRecoveryLock() bool {
 // it. Callers that distinguish "busy" from "broken" match on this.
 var ErrLockTimeout = errors.New("registry lock acquisition timed out")
 
+// The two layers of the lock that a waiter can find taken.
+const (
+	lockHeldByWriter = "another writer holds the registry lock"
+	lockHeldByMarker = "an install without the kernel lock still holds the marker"
+)
+
 // registryLease is one held Registry mutation lock. It is two things at once
 // during the compatibility window: the kernel flock every current install
 // queues on, and the legacy O_EXCL marker that an older install on the same
@@ -1560,11 +1566,12 @@ func (s *Store) acquireRegistryFlock(ctx context.Context, deadline time.Time, ti
 	if s.hooks.afterContendedFlock != nil {
 		s.hooks.afterContendedFlock()
 	}
+	defer s.beginLockWait(lockHeldByWriter)()
 
 	remaining := deadline.Sub(s.clock())
 	if remaining <= 0 {
 		_ = held.Close()
-		return nil, s.lockTimeoutError(deadline, timeout, "another writer holds the registry lock")
+		return nil, s.lockTimeoutError(deadline, timeout, lockHeldByWriter)
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, remaining)
 	defer cancel()
@@ -1594,7 +1601,7 @@ func (s *Store) acquireRegistryFlock(ctx context.Context, deadline time.Time, ti
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("metadata: acquire registry lock on %s: %w", s.flockPath, err)
 		}
-		return nil, s.lockTimeoutError(deadline, timeout, "another writer holds the registry lock")
+		return nil, s.lockTimeoutError(deadline, timeout, lockHeldByWriter)
 	}
 }
 
@@ -1608,7 +1615,9 @@ func (s *Store) acquireLegacyMarker(ctx context.Context, deadline time.Time, tim
 	}
 	delay := defaultLockBaseDelay
 	var empty emptyMarkerWatch
-	for {
+	endWait := func() {}
+	defer func() { endWait() }()
+	for waiting := false; ; {
 		acquired, err := s.tryCreateLegacyMarker()
 		if err != nil {
 			return err
@@ -1625,6 +1634,9 @@ func (s *Store) acquireLegacyMarker(ctx context.Context, deadline time.Time, tim
 		}
 		if err := s.lockWaitExpired(ctx, deadline, timeout); err != nil {
 			return err
+		}
+		if !waiting {
+			waiting, endWait = true, s.beginLockWait(lockHeldByMarker)
 		}
 		sleep(delay + s.lockJitter())
 		if delay < defaultLockMaxDelay {
@@ -1687,7 +1699,7 @@ func (s *Store) lockWaitExpired(ctx context.Context, deadline time.Time, timeout
 	if s.clock().Before(deadline) {
 		return nil
 	}
-	return s.lockTimeoutError(deadline, timeout, "an install without the kernel lock still holds the marker")
+	return s.lockTimeoutError(deadline, timeout, lockHeldByMarker)
 }
 
 // lockTimeoutError reports a wait that ran out, with what the waiter can still

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -36,6 +37,16 @@ const detachedLauncherPIDEnv = "PMX_INTERNAL_DETACHED_LAUNCHER_PID"
 
 // Shorter than the caller's own deadline, so the caller still reads the reason.
 const detachedLauncherEndTimeout = 20 * time.Second
+
+// An owner that has not started after detachedLockWaitReportAfter tells
+// its caller of a Registry lock wait that has lasted detachedLockWaitReportHeld.
+// The lock's own timeout is as long as the caller's deadline and starts later,
+// so its error would never be read. The time left covers what the caller spent
+// before this owner started. Tests shorten both.
+var (
+	detachedLockWaitReportAfter = 25 * time.Second
+	detachedLockWaitReportHeld  = time.Second
+)
 
 // Only the fixed internal route is argv. The request (including the initial
 // task) is an unlinked private file; the handshake is a private duplex fd.
@@ -168,6 +179,7 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 		}
 		return owner.Process.Release()
 	}
+	started := time.Now()
 	launcher, _ := strconv.Atoi(os.Getenv(detachedLauncherPIDEnv))
 	_ = os.Unsetenv(detachedLauncherPIDEnv)
 	conn, err := net.FileConn(handshake)
@@ -248,6 +260,7 @@ func runProcessDetachedRoute(route string, handshake, payload *os.File, command 
 		}
 		return runProcessDetachedRelaunchOwner(conn, encoder, decoder, req, identity, command, resume)
 	}
+	go replies.reportLockWait(identity, started.Add(detachedLockWaitReportAfter), detachedLockWaitReportHeld)
 	if req.Resume != nil {
 		if resume == nil {
 			return errors.New("process-detached-resume-unavailable")
@@ -371,6 +384,7 @@ const (
 	detachedOwnerCreateRequestInvalid   detachedOwnerReason = "process-detached-create-request-invalid"
 	detachedOwnerResumeRequestInvalid   detachedOwnerReason = "process-detached-resume-request-invalid"
 	detachedOwnerRelaunchRequestInvalid detachedOwnerReason = "process-detached-relaunch-request-invalid"
+	detachedOwnerRegistryLockWait       detachedOwnerReason = "process-detached-registry-lock-wait"
 	detachedOwnerStartFailed            detachedOwnerReason = "process-detached-owner-start-failed"
 )
 
@@ -428,23 +442,76 @@ func detachedReplyText(failure error) string {
 // and knows whether it has sent one.
 type detachedOwnerReplies struct {
 	io.Writer
+	mu       sync.Mutex
 	answered bool
+	// starting is the generation that a reply has announced as starting. Only
+	// the reply after that one settles the startup.
+	starting processhost.Binding
+	settled  bool
+	// reported means that reply was a lock wait, which ended the startup.
+	reported bool
 }
 
 func (w *detachedOwnerReplies) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.reported {
+		return 0, detachedOwnerRegistryLockWait
+	}
 	w.answered = true
+	var reply struct {
+		Phase   string
+		Binding processhost.Binding
+	}
+	if json.Unmarshal(p, &reply) == nil && reply.Phase == "starting" {
+		w.starting = reply.Binding
+	} else {
+		w.settled = true
+	}
 	return w.Writer.Write(p)
 }
 
 // finish sends why the owner ended if it has sent no reply. The caller would
 // read a bare EOF instead.
 func (w *detachedOwnerReplies) finish(owner coremetadata.ProcessIdentity, failure error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.settled = true
 	if failure == nil || w.answered {
 		return
 	}
 	reason := detachedOwnerStartFailed
 	_ = errors.As(failure, &reason)
-	_ = json.NewEncoder(w).Encode(processDetachedReply{Owner: owner, Error: reason.Error()})
+	_ = json.NewEncoder(w.Writer).Encode(processDetachedReply{Owner: owner, Error: reason.Error()})
+}
+
+// reportLockWait answers with a long wait for the Registry lock, if at some time
+// from start on there is one and the startup is not settled yet. The caller then
+// ends the startup as it does at its deadline, and knows why. Any other slow
+// startup is left to that deadline.
+func (w *detachedOwnerReplies) reportLockWait(owner coremetadata.ProcessIdentity, start time.Time, held time.Duration) {
+	for time.Sleep(time.Until(start)); ; time.Sleep(50 * time.Millisecond) {
+		if w.tryReportLockWait(owner, held) {
+			return
+		}
+	}
+}
+
+// tryReportLockWait reports true once there is nothing left to watch for.
+func (w *detachedOwnerReplies) tryReportLockWait(owner coremetadata.ProcessIdentity, held time.Duration) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.settled {
+		return true
+	}
+	wait, waiting := intmetadata.CurrentLockWait(held)
+	if !waiting {
+		return false
+	}
+	w.answered, w.settled, w.reported = true, true, true
+	text := detachedReplyText(fmt.Errorf("%w: %w", detachedOwnerRegistryLockWait, wait.Err()))
+	_ = json.NewEncoder(w.Writer).Encode(processDetachedReply{Owner: owner, Binding: w.starting, Error: text})
+	return true
 }
 
 // detachedOwnerIdentity reads the owner's identity once its launcher has ended.
