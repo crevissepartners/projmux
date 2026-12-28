@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -432,9 +433,11 @@ func TestClaudeIdleProgramEndsWithItsProvider(t *testing.T) {
 	if err := f.handle.Stop(f.binding); err != nil {
 		t.Fatal(err)
 	}
+	// The program outlives its parent, the provider. A look at it while its
+	// parent changes fails too, and proves no end.
 	f.eventually(t, "the program to end", func() bool {
-		_, _, err := localipc.Process(f.holder)
-		return err != nil
+		now, _, err := localipc.Process(f.holder)
+		return errors.Is(err, localipc.ErrProcessAbsent) || err == nil && now != f.target.Authority.LeaseProcess
 	})
 	if _, err := os.Lstat(lease); err == nil {
 		t.Error("the lease socket is left")
