@@ -87,6 +87,7 @@ class ProcessHostCLIRunnerTest(unittest.TestCase):
                 "func (f fixture) start(t *testing.T) { copied(t) }\n\n"
                 "var indirect = func(t *testing.T) { copied(t) }\n\n"
                 "var first, second = other, copied\n\n"
+                "var path, _ = os.LookupEnv(cliVariable)\n\n"
                 "var (\n\tthird, fourth = other, copied\n)\n")
             # A helper file without tests of its own is not a consumer.
             (directory / "helper_test.go").write_text(
@@ -99,7 +100,7 @@ class ProcessHostCLIRunnerTest(unittest.TestCase):
                                      f"func TestExtra(t *testing.T) {{\n\t{body}\n}}\n")
                     with self.assertRaisesRegex(ValueError, "unlisted=.*extra_test.go"):
                         runner.check_fixture_files(root)
-            for body in ("other(t)", "// copied(t)", 'other(t, "copied")', "value.copied(t)"):
+            for body in ("other(t)", "_ = other(t)", "// copied(t)", 'other(t, "copied")', "value.copied(t)"):
                 with self.subTest(body=body):
                     extra.write_text("package app\n\nfunc TestExtra(t *testing.T) {\n\t" + body + "\n}\n")
                     runner.check_fixture_files(root)

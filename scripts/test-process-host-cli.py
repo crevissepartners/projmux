@@ -126,7 +126,7 @@ def fixture_consumers(sources: dict[str, str]) -> set[str]:
             declarations.append((filename, names, uses))
     reached = {"PMX_TEST_CLI"}
     while True:
-        found = {name for _, names, uses in declarations if uses & reached for name in names} - reached - {""}
+        found = {name for _, names, uses in declarations if uses & reached for name in names} - reached - {"", "_"}
         if not found:
             break
         reached |= found
