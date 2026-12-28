@@ -426,6 +426,11 @@ func processRecordedControl(request processhost.Request) coremetadata.ProcessRec
 // Handle without change notification.
 const processOwnedRecheck = 100 * time.Millisecond
 
+// processSavedQuestionRetry spaces the synchronizations of an owner with no
+// pending control while a saved question file cannot be read or an ended question
+// could not be closed.
+const processSavedQuestionRetry = time.Second
+
 // processChangeHandle is an owned Handle that reports its Snapshot changes.
 type processChangeHandle interface {
 	Changed(processhost.Binding) (<-chan struct{}, error)
@@ -434,10 +439,11 @@ type processChangeHandle interface {
 // waitProcessAgent owns shutdown and persists only actual supervisor Wait.
 // It wakes for child exit, the end of ctx, a Handle change (synchronized at
 // the end of its coalescing window), and a recheck only while a control is
-// pending: an idle owner does not wake. When ctx ends it keeps synchronizing for one more
-// recheck interval and synchronizes once more before it stops the provider, as
-// the poll it replaces did, so a first turn that has just started still records
-// its conversation. Cancellation closes only this Handle's dedicated lifetime.
+// pending or a saved question file cannot be read: an idle owner does not wake.
+// When ctx ends it keeps synchronizing for one more recheck interval and
+// synchronizes once more before it stops the provider, as the poll it replaces
+// did, so a first turn that has just started still records its conversation.
+// Cancellation closes only this Handle's dedicated lifetime.
 // A Handle that can check its generation also wakes on a backed-off schedule
 // to ask the Registry whether it still holds the generation: only when it does
 // not does the owner stop the provider, and then records no Wait for it.
@@ -471,6 +477,8 @@ func (r *processAgentCreateResult) waitProcessAgentWithAttention(ctx context.Con
 	var attentionDone <-chan error
 	var retryAttention <-chan time.Time
 	attentionDirty, attentionFailed := false, false
+	// retrying is set while saved questions wait for another synchronization.
+	retrying := false
 	var attentionSnapshot processhost.Snapshot
 	attentionSeen := false
 	startAttention := func() {
@@ -551,6 +559,18 @@ func (r *processAgentCreateResult) waitProcessAgentWithAttention(ctx context.Con
 				continue
 			}
 			failure = syncSnapshot(snapshot)
+			// A saved question file that cannot be read hides its questions; it
+			// is no reason to stop the provider, nor is an ended question whose
+			// record was not closed. Both are synchronized again until they
+			// succeed.
+			retry := savedQuestionsRetryable(failure)
+			if retry != retrying && (retry || failure == nil) {
+				r.stopRecorder.recordSavedQuestions(failure)
+				retrying = retry
+			}
+			if retry {
+				failure = nil
+			}
 			if failure == nil && !ending && (!attentionSeen || !reflect.DeepEqual(attentionSnapshot, snapshot)) {
 				attentionSnapshot, attentionSeen = snapshot, true
 				attentionDirty = true
@@ -560,6 +580,8 @@ func (r *processAgentCreateResult) waitProcessAgentWithAttention(ctx context.Con
 			}
 			if changes == nil || len(snapshot.Pending) > 0 {
 				recheck = time.After(processOwnedRecheck)
+			} else if retry {
+				recheck = time.After(processSavedQuestionRetry)
 			}
 			continue
 		}

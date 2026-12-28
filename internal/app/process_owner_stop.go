@@ -84,6 +84,20 @@ func (r *processOwnerStopRecorder) record(reason diagnostics.OwnerStopReason) {
 	processWriteOwnerStopStderr(stderr, line)
 }
 
+// recordSavedQuestions journals once why saved questions are synchronized
+// again, and once, with a nil cause, that they are caught up. It writes no
+// stderr: this owner lives on, and a closed pipe there would end it.
+func (r *processOwnerStopRecorder) recordSavedQuestions(cause error) {
+	if r == nil {
+		return
+	}
+	kind := "close"
+	if savedQuestionsUnreadable(cause) {
+		kind = "unreadable"
+	}
+	r.journal.RecordQuestionsSync(r.binding.Agent, kind, cause == nil)
+}
+
 // A holder may leave stderr as an unread, full pipe. Give the supplemental
 // line a short completion budget so it cannot prevent provider Stop. There
 // is at most one write goroutine per owner generation; a stuck writer lasts

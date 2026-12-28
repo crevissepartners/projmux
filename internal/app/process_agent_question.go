@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -139,9 +140,68 @@ func exactQuestionViews(provider string, records map[string]processhost.Request,
 	return views, unreadable
 }
 
+// endedQuestions names the tracked questions the provider no longer waits for.
+// They are tracked only until their records are closed: a list does not show
+// them and an answer to one is stale.
+func endedQuestions(b processhost.Binding, snap processhost.Snapshot, records map[string]processhost.Request) map[string]bool {
+	ended := map[string]bool{}
+	for id, r := range records {
+		if r.Kind == "question" {
+			ended[id] = true
+		}
+	}
+	for _, r := range snap.Pending {
+		delete(ended, processControlID(b, r))
+	}
+	return ended
+}
+
+func withoutEnded(views []ExactProcessQuestion, ended map[string]bool) []ExactProcessQuestion {
+	return slices.DeleteFunc(views, func(v ExactProcessQuestion) bool { return ended[v.QuestionID] })
+}
+
 func savedQuestionsUnreadable(err error) bool {
 	var unreadable *processquestions.UnreadableSavedError
 	return errors.As(err, &unreadable)
+}
+
+// unreadableSaved returns err as an UnreadableSavedError when the store could
+// not read its file. Any other failure, such as a lock it could not open or a
+// refused write, is returned as is.
+func unreadableSaved(err error) error {
+	var unreadable *agentquestion.UnreadableError
+	if errors.As(err, &unreadable) {
+		return &processquestions.UnreadableSavedError{Cause: err}
+	}
+	return err
+}
+
+// questionCloseError is a failure to close the record of an ended question.
+type questionCloseError struct{ error }
+
+func (e questionCloseError) Unwrap() error { return e.error }
+
+// savedQuestionsRetryable reports a synchronization that left saved questions
+// for the next one: their file cannot be read, or the record of an ended
+// question was not closed. Neither is a reason to stop a provider.
+func savedQuestionsRetryable(err error) bool {
+	var unclosed questionCloseError
+	return savedQuestionsUnreadable(err) || errors.As(err, &unclosed)
+}
+
+// closeSavedQuestion closes the record of a question that is no longer pending.
+// The caller forgets the question only when it returns nil, so a record that
+// was not closed does not stay waiting unnoticed. Every error is
+// savedQuestionsRetryable.
+func closeSavedQuestion(store *agentquestion.Store, id string, reason agentquestion.CloseReason) error {
+	_, err := store.Close(id, reason)
+	if err == nil || errors.Is(err, agentquestion.ErrNotFound) {
+		return nil // A record that is gone does not wait either.
+	}
+	if err = unreadableSaved(err); savedQuestionsUnreadable(err) {
+		return err
+	}
+	return questionCloseError{err}
 }
 func exactQuestionRequest(provider string, r processQuestionRequest, records map[string]processhost.Request, native map[string]bool, store *agentquestion.Store) (processhost.Request, []agentquestion.Question, agentquestion.Record, error) {
 	request, ok := records[r.QuestionID]
@@ -204,9 +264,13 @@ func (c *claudeProcessControl) exactQuestions(ctx context.Context, r processQues
 	if err = captureExactQuestions(aiModeClaude, c.binding, snap, &c.records, &c.nativeQuestions, c.questionAnswering, c.questions, c.questionWindow, c.now); err != nil && (!r.isList() || !savedQuestionsUnreadable(err)) {
 		return nil, err
 	}
+	ended := endedQuestions(c.binding, snap, c.records)
 	if r.QuestionID == "" {
 		views, viewErr := exactQuestionViews(aiModeClaude, c.records, c.nativeQuestions, c.questions)
-		return views, cmp.Or(viewErr, err)
+		return withoutEnded(views, ended), cmp.Or(viewErr, err)
+	}
+	if ended[r.QuestionID] {
+		return nil, processhost.ErrStale
 	}
 	if r.Action == "decline" {
 		return nil, &asyncAnswerError{receipt: processquestions.AnswerReceipt{QuestionID: r.QuestionID, Delivery: "async", Code: "question-decline-unsupported"}, cause: errors.New("question-decline-unsupported")}
@@ -263,9 +327,13 @@ func (c *codexProcessControl) exactQuestions(ctx context.Context, r processQuest
 	if err = captureExactQuestions(aiModeCodex, c.endpoint.binding, snap, &c.records, &c.nativeQuestions, c.questionAnswering, c.questions, c.questionWindow, c.now); err != nil && (!r.isList() || !savedQuestionsUnreadable(err)) {
 		return nil, err
 	}
+	ended := endedQuestions(c.endpoint.binding, snap, c.records)
 	if r.QuestionID == "" {
 		views, viewErr := exactQuestionViews(aiModeCodex, c.records, c.nativeQuestions, c.questions, snap)
-		return views, cmp.Or(viewErr, err)
+		return withoutEnded(views, ended), cmp.Or(viewErr, err)
+	}
+	if ended[r.QuestionID] {
+		return nil, processhost.ErrStale
 	}
 	if request, ok := c.records[r.QuestionID]; ok && request.Kind == "async-question" {
 		return c.answerAsyncQuestion(ctx, r, snap)
@@ -336,7 +404,8 @@ func captureExactQuestions(provider string, b processhost.Binding, snap processh
 	if provider == aiModeCodex {
 		if err := captureAsyncQuestions(b, snap, records, store, window); savedQuestionsUnreadable(err) {
 			unreadable = err
-		} else if err != nil {
+		} else if err != nil && !savedQuestionsRetryable(err) {
+			// The owner's synchronization reports and retries a failed close.
 			return err
 		}
 	}
@@ -368,8 +437,8 @@ func captureExactQuestions(provider string, b processhost.Binding, snap processh
 				recordProvider = provider
 			}
 			if _, err = store.Create(agentquestion.Record{ID: id, Provider: recordProvider, AgentUID: b.Agent, PaneUID: b.Pane, SessionID: r.Session, Generation: b.Generation, RequestID: r.ID, Questions: questions, CreatedAt: created, Deadline: created.Add(window)}); err != nil {
-				if _, _, readErr := store.Get(id); readErr != nil {
-					unreadable = &processquestions.UnreadableSavedError{Cause: err}
+				if err = unreadableSaved(err); savedQuestionsUnreadable(err) {
+					unreadable = err
 					continue
 				}
 				return err
@@ -384,7 +453,9 @@ func captureExactQuestions(provider string, b processhost.Binding, snap processh
 				if provider == aiModeCodex {
 					reason = agentquestion.CloseReasonTurnEnded
 				}
-				_, _ = store.Close(id, reason)
+				if closeSavedQuestion(store, id, reason) != nil {
+					continue
+				}
 			}
 			delete(*records, id)
 			delete(*native, id)

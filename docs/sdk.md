@@ -1419,14 +1419,16 @@ and answerability. A saved file that cannot be read hides only its own
 questions: `UnreadableDeliveries` names it, as in
 [stored questions](#stored-questions), and the read fails only when none of the
 three files can be read. `ExactQuestions` then holds the questions the host could
-read without the damaged file; a host started by an earlier version still
-refuses the read with `CodeQuestionStale`. For a process Agent whose saved source cannot be
+read without the damaged file, and keeps its Agent running: a question in that
+file stays pending until the file reads again. A host started by an earlier
+version still refuses the read with `CodeQuestionStale` or ends its Agent. For a process Agent whose saved source cannot be
 opened at all, no file is read, all three are named, and a successful exact read
 remains available. No provider is started. This API does not batch reads or set a polling timeout; callers own
 batch deadlines, concurrency limits and per-Agent unavailable reporting.
 
 `ListQuestions` and zero options preserve the original behavior, error order
-and JSON bytes, with source fields and item IDs omitted. This is an explicit
+and JSON bytes, with source fields and item IDs omitted. A held question of a
+running process Agent reads `CanAnswer=true` only while its host still lists it. This is an explicit
 existing-host read option, not a file-only question API.
 
 

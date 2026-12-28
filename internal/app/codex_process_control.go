@@ -14,6 +14,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/codexappserver"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"github.com/crevissepartners/projmux/internal/integrations/processquestions"
 )
 
 // This bridge projects only the host's exact stream requests. Hooks never
@@ -31,12 +32,13 @@ type codexProcessControl struct {
 	nativeQuestions                map[string]bool
 }
 
-func (c *codexProcessControl) closeRecord(id string, r processhost.Request) {
+// closeRecord reports a question whose record was not closed.
+func (c *codexProcessControl) closeRecord(id string, r processhost.Request) error {
 	if r.Kind == "question" {
-		_, _ = c.questions.Close(id, agentquestion.CloseReasonTurnEnded)
-	} else {
-		_, _ = c.approvals.Close(id, agentapproval.CloseReasonCanceled)
+		return closeSavedQuestion(c.questions, id, agentquestion.CloseReasonTurnEnded)
 	}
+	_, _ = c.approvals.Close(id, agentapproval.CloseReasonCanceled)
+	return nil
 }
 func (c *codexProcessControl) sync(ctx context.Context) error {
 	controlErr := c.syncControls(ctx)
@@ -55,6 +57,10 @@ func (c *codexProcessControl) sync(ctx context.Context) error {
 	return errors.Join(controlErr, attentionErr)
 }
 
+// syncControls returns a savedQuestionsRetryable error, after everything else is
+// synchronized, when a saved question file cannot be read or an ended question
+// could not be closed. A question in an unreadable file stays pending and
+// undecided for the next synchronization.
 func (c *codexProcessControl) syncControls(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -71,7 +77,7 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 			return errors.Join(err, observeErr)
 		}
 		snap.State = "unknown"
-		if captureErr := c.captureAsyncSnapshot(snap); captureErr != nil {
+		if captureErr := c.captureAsyncSnapshot(snap); captureErr != nil && !savedQuestionsRetryable(captureErr) {
 			return errors.Join(err, captureErr)
 		}
 		for id, r := range c.records {
@@ -79,7 +85,7 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 				delete(c.records, id)
 				continue
 			}
-			c.closeRecord(id, r)
+			_ = c.closeRecord(id, r)
 			_ = e.handle.Expire(e.authority(), r)
 			delete(c.records, id)
 			delete(c.nativeQuestions, id)
@@ -90,7 +96,10 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err = c.captureAsyncSnapshot(snap); err != nil {
+	var retry error
+	if err = c.captureAsyncSnapshot(snap); savedQuestionsRetryable(err) {
+		retry = err
+	} else if err != nil {
 		return err
 	}
 	pending := make(map[string]bool, len(snap.Pending))
@@ -108,6 +117,10 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 				continue
 			}
 			captured, createErr := c.create(id, r)
+			if savedQuestionsUnreadable(createErr) {
+				retry = createErr
+				continue
+			}
 			if createErr != nil {
 				return createErr
 			}
@@ -120,18 +133,23 @@ func (c *codexProcessControl) syncControls(ctx context.Context) error {
 		if c.nativeQuestions[id] {
 			continue
 		}
-		if err = c.answer(ctx, id, r); err != nil && !errors.Is(err, processhost.ErrStale) {
+		if err = c.answer(ctx, id, r); savedQuestionsUnreadable(err) {
+			retry = err
+		} else if err != nil && !errors.Is(err, processhost.ErrStale) {
 			return err
 		}
 	}
 	for id, r := range c.records {
 		if !pending[id] {
-			c.closeRecord(id, r)
+			if err := c.closeRecord(id, r); err != nil && !c.nativeQuestions[id] {
+				retry = err
+				continue
+			}
 			delete(c.records, id)
 			delete(c.nativeQuestions, id)
 		}
 	}
-	return nil
+	return retry
 }
 func (c *codexProcessControl) create(id string, r processhost.Request) (bool, error) {
 	var n codexappserver.Notification
@@ -148,7 +166,7 @@ func (c *codexProcessControl) create(id string, r processhost.Request) (bool, er
 			return false, errors.New("invalid codex question input")
 		}
 		_, err := c.questions.Create(agentquestion.Record{ID: id, Provider: "codex", AgentUID: e.binding.Agent, PaneUID: e.binding.Pane, SessionID: r.Session, Generation: e.binding.Generation, RequestID: r.ID, Questions: params.Questions, CreatedAt: created, Deadline: created.Add(c.questionWindow)})
-		return err == nil, err
+		return err == nil, unreadableSaved(err)
 	}
 	_, err := c.approvals.Create(agentapproval.Record{ID: id, AgentUID: e.binding.Agent, PaneUID: e.binding.Pane, SessionID: r.Session, ToolName: r.Tool, ToolInput: n.Params, CreatedAt: created, Deadline: created.Add(c.approvalWindow)})
 	if errors.Is(err, agentapproval.ErrCommittedNotSynced) {
@@ -161,7 +179,7 @@ func (c *codexProcessControl) answer(ctx context.Context, id string, r processho
 	if r.Kind == "question" {
 		record, found, err := c.questions.Get(id)
 		if err != nil {
-			return err
+			return &processquestions.UnreadableSavedError{Cause: err}
 		}
 		if !found {
 			return agentquestion.ErrNotFound

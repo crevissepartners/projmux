@@ -1008,6 +1008,16 @@ The record is written beside the conversation, not before it goes on. It is
 omitted when the log cannot be written, when eight records are already waiting,
 or when the owner ends before a waiting record is written.
 
+## Saved question retries
+
+The owner of a process Agent does not stop its provider when it cannot read a
+saved question file or cannot close the record of an ended question. It journals
+`agent.questions.sync` once when it starts to retry and once when it caught up.
+These records carry `agent_uid` and a closed `code`: `questions.sync.unreadable`
+or `questions.sync.close` with level/result `error`, then
+`questions.sync.recovered` with level `info` and result `success`. No raw error
+text, file path or question content is logged.
+
 ## Headless attention write recovery
 
 While owning a headless Claude or Codex provider, create, resume, and relaunch

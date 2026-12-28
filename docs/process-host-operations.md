@@ -513,6 +513,23 @@ ls "${XDG_STATE_HOME:-$HOME/.local/state}"/projmux/process-attention.json.damage
 rm "${XDG_STATE_HOME:-$HOME/.local/state}"/projmux/process-attention.json.damaged-*
 ```
 
+## Damaged question file
+
+Saved questions live in
+`${XDG_STATE_HOME:-$HOME/.local/state}/projmux/agent-questions/questions.json`,
+and Codex async ones in `.async/questions.json` beside it. A process Agent keeps
+running when its host cannot read one of these files. The questions in that file
+stay pending: the failed read decides nothing about them, and projmux does not
+write over the file. A deadline already set is not extended. Approvals and the questions of the other file work as before. The
+host reads the file again on its own, at least once a second, and continues once
+it is valid. `agent question list` fails while the file is damaged; an SDK
+source read names the file in `UnreadableDeliveries`. A failure to save a new
+question into a readable file still ends the Agent; a failure to close the
+record of an ended one does not, and is tried again.
+
+The owner journals why it retries and that it caught up; see
+[saved question retries](operational-diagnostics.md#saved-question-retries).
+
 ## Changing the launch configuration
 
 Use [`agent relaunch`](cli.md#projmux-agent-relaunch) from an external terminal

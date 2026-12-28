@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"reflect"
 	"time"
 
@@ -24,6 +23,8 @@ func codexAsyncQuestionID(b processhost.Binding, r processhost.Request) string {
 
 // Snapshot retention is independent of the output ring and blocking Pending.
 // Durable records capture the deadline once and terminal records never reopen.
+// A record that could not be closed is returned as a savedQuestionsRetryable
+// error after every other question is captured.
 func captureAsyncQuestions(b processhost.Binding, snap processhost.Snapshot, records *map[string]processhost.Request, store *agentquestion.Store, window time.Duration) error {
 	if store == nil || window <= 0 || snap.Binding != b {
 		return processhost.ErrStale
@@ -45,6 +46,7 @@ func captureAsyncQuestions(b processhost.Binding, snap processhost.Snapshot, rec
 	}
 	store = store.AsyncStore()
 	retained := map[string]bool{}
+	var unclosed error
 	for i := range snap.AsyncQuestions {
 		q := &snap.AsyncQuestions[i]
 		r := q.Request
@@ -74,7 +76,7 @@ func captureAsyncQuestions(b processhost.Binding, snap processhost.Snapshot, rec
 			}
 			existing, err = store.Create(agentquestion.Record{ID: id, Provider: aiModeCodex, Delivery: "async", AgentUID: b.Agent, PaneUID: b.Pane, SessionID: r.Session, Generation: b.Generation, RequestID: r.ID, ToolUseID: r.Turn, Questions: r.Input, CreatedAt: q.CreatedAt, Deadline: deadline})
 			if err != nil {
-				return err
+				return unreadableSaved(err)
 			}
 		} else if existing.Delivery != "async" || existing.AgentUID != b.Agent || existing.PaneUID != b.Pane || existing.SessionID != r.Session || existing.Generation != b.Generation || existing.RequestID != r.ID || existing.ToolUseID != r.Turn || !existing.CreatedAt.Equal(q.CreatedAt) || !reflect.DeepEqual(existing.Questions, r.Input) {
 			return processhost.ErrStale
@@ -92,11 +94,10 @@ func captureAsyncQuestions(b processhost.Binding, snap processhost.Snapshot, rec
 			if q.Closed && snap.State == "ready" && snap.Exit == nil && time.Now().Before(existing.Deadline) {
 				reason = "async-not-submitted"
 			}
-			if _, err = store.Close(id, reason); errors.Is(err, agentquestion.ErrNotFound) {
-				delete(*records, id)
-				continue
-			} else if err != nil {
+			if err = closeSavedQuestion(store, id, reason); savedQuestionsUnreadable(err) {
 				return err
+			} else if err != nil {
+				unclosed = err
 			}
 		}
 		q.Closed = q.Closed || observedTerminal
@@ -113,13 +114,16 @@ func captureAsyncQuestions(b processhost.Binding, snap processhost.Snapshot, rec
 			continue
 		}
 		if record.Delivery == "async" && (!retained[record.ID] || snap.State != "ready" || snap.Exit != nil) {
-			if _, err = store.Close(record.ID, agentquestion.CloseReason("process-stale")); err != nil {
+			if err = closeSavedQuestion(store, record.ID, "process-stale"); savedQuestionsUnreadable(err) {
 				return err
+			} else if err != nil {
+				unclosed = err
+				continue
 			}
 			delete(*records, record.ID)
 		}
 	}
-	return nil
+	return unclosed
 }
 
 func asyncQuestionView(id string, r processhost.Request, store *agentquestion.Store, snap *processhost.Snapshot) (ExactProcessQuestion, error) {
@@ -170,14 +174,15 @@ func asyncQuestionView(id string, r processhost.Request, store *agentquestion.St
 }
 
 func (c *codexProcessControl) captureAsyncSnapshot(snap processhost.Snapshot) error {
-	if err := captureAsyncQuestions(c.endpoint.binding, snap, &c.records, c.questions, c.questionWindow); err != nil {
-		return err
+	unclosed := captureAsyncQuestions(c.endpoint.binding, snap, &c.records, c.questions, c.questionWindow)
+	if unclosed != nil && (savedQuestionsUnreadable(unclosed) || !savedQuestionsRetryable(unclosed)) {
+		return unclosed
 	}
 	for _, q := range snap.AsyncQuestions {
 		id := codexAsyncQuestionID(c.endpoint.binding, q.Request)
 		record, found, err := c.questions.AsyncStore().Get(id)
 		if err != nil {
-			return err
+			return &processquestions.UnreadableSavedError{Cause: err}
 		}
 		if !found {
 			if q.Closed || (!q.Deadline.IsZero() && !time.Now().Before(q.Deadline)) {
@@ -198,5 +203,5 @@ func (c *codexProcessControl) captureAsyncSnapshot(snap processhost.Snapshot) er
 			return err
 		}
 	}
-	return nil
+	return unclosed
 }

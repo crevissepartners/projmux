@@ -12,6 +12,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentapproval"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"github.com/crevissepartners/projmux/internal/integrations/processquestions"
 )
 
 // claudeProcessControl projects stream tokens into the existing answer domains.
@@ -50,6 +51,10 @@ func (c *claudeProcessControl) sync(ctx context.Context) error {
 	return errors.Join(controlErr, attentionErr)
 }
 
+// syncControls returns a savedQuestionsRetryable error, after everything else is
+// synchronized, when the saved question file cannot be read or an ended question
+// could not be closed. A question in an unreadable file stays pending and
+// undecided for the next synchronization.
 func (c *claudeProcessControl) syncControls(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -66,13 +71,14 @@ func (c *claudeProcessControl) syncControls(ctx context.Context) error {
 	}
 	if err = c.handle.ValidateAuthority(ctx, authority); err != nil {
 		for id, request := range c.records {
-			c.closeRecord(id, request)
+			_ = c.closeRecord(id, request)
 			_ = c.handle.Expire(authority, request)
 			delete(c.records, id)
 			delete(c.nativeQuestions, id)
 		}
 		return err
 	}
+	var retry error
 	pending := make(map[string]bool, len(snap.Pending))
 	for _, request := range snap.Pending {
 		id := processControlID(c.binding, request)
@@ -92,6 +98,10 @@ func (c *claudeProcessControl) syncControls(ctx context.Context) error {
 				}
 				_, err = c.questions.Create(agentquestion.Record{ID: id, AgentUID: c.binding.Agent, PaneUID: c.binding.Pane, SessionID: request.Session,
 					Generation: c.binding.Generation, RequestID: request.ID, Questions: input.Questions, CreatedAt: created, Deadline: created.Add(c.questionWindow)})
+				if err = unreadableSaved(err); savedQuestionsUnreadable(err) {
+					retry = err
+					continue
+				}
 			} else {
 				_, err = c.approvals.Create(agentapproval.Record{ID: id, AgentUID: c.binding.Agent, PaneUID: c.binding.Pane, SessionID: request.Session,
 					ToolName: request.Tool, ToolInput: request.Input, CreatedAt: created, Deadline: created.Add(c.approvalWindow)})
@@ -112,7 +122,8 @@ func (c *claudeProcessControl) syncControls(ctx context.Context) error {
 		if request.Kind == "question" {
 			record, found, readErr := c.questions.Get(id)
 			if readErr != nil {
-				return readErr
+				retry = &processquestions.UnreadableSavedError{Cause: readErr}
+				continue
 			}
 			if !found {
 				return agentquestion.ErrNotFound
@@ -147,18 +158,22 @@ func (c *claudeProcessControl) syncControls(ctx context.Context) error {
 	}
 	for id, request := range c.records {
 		if !pending[id] || snap.State != "ready" {
-			c.closeRecord(id, request)
+			if err := c.closeRecord(id, request); err != nil && !c.nativeQuestions[id] {
+				retry = err
+				continue
+			}
 			delete(c.records, id)
 			delete(c.nativeQuestions, id)
 		}
 	}
-	return nil
+	return retry
 }
 
-func (c *claudeProcessControl) closeRecord(id string, request processhost.Request) {
+// closeRecord reports a question whose record was not closed.
+func (c *claudeProcessControl) closeRecord(id string, request processhost.Request) error {
 	if request.Kind == "question" {
-		_, _ = c.questions.Close(id, agentquestion.CloseReasonHookCanceled)
-	} else {
-		_, _ = c.approvals.Close(id, agentapproval.CloseReasonCanceled)
+		return closeSavedQuestion(c.questions, id, agentquestion.CloseReasonHookCanceled)
 	}
+	_, _ = c.approvals.Close(id, agentapproval.CloseReasonCanceled)
+	return nil
 }
