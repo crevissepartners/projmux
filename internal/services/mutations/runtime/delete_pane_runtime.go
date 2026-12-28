@@ -613,17 +613,18 @@ func (r *TmuxPaneDeleteRuntime) RegistryOnlyUIDSelectorHint(registry coremetadat
 	return ""
 }
 
-// deleteSocketFlagSpelling renders the delete route's own flag for the server
+// DeleteSocketFlagSpelling renders the delete route's own flag for the server
 // this invocation addressed, so a named retry reaches the same server from
-// inside or outside tmux.
+// inside or outside tmux. The value is quoted when a shell would split or
+// expand it, so the retry can be typed as it is printed.
 func DeleteSocketFlagSpelling(target TmuxTransport) string {
 	switch {
 	case !target.Present():
 		return ""
 	case target.Kind == TmuxSocketName:
-		return " --socket " + target.Value
+		return " --socket " + personaCommandWord(target.Value)
 	case target.Kind == TmuxSocketPath:
-		return " --socket-path " + target.Value
+		return " --socket-path " + personaCommandWord(target.Value)
 	default:
 		return ""
 	}
