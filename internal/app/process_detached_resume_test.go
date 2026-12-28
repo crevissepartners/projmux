@@ -87,7 +87,7 @@ func TestDetachedResumeOwnerProvesReadOnlyRefusals(t *testing.T) {
 			wire := processDetachedResumeRequest{Agent: previous.AgentUID, Previous: previous, WaitForPeer: tc.peer}
 			owner := coremetadata.ProcessIdentity{PID: os.Getpid(), OwnerUID: uint32(os.Getuid()), Start: "refusing-owner"}
 			var output bytes.Buffer
-			err := runProcessDetachedResumeOwner(nil, json.NewEncoder(&output), nil, processDetachedRequest{Resume: &wire}, owner, c)
+			err := runProcessDetachedResumeOwner(nil, json.NewEncoder(&output), nil, processDetachedRequest{Resume: &wire}, owner, c, func(func()) {})
 			var reply processDetachedReply
 			if decodeErr := json.Unmarshal(output.Bytes(), &reply); decodeErr != nil {
 				t.Fatal(decodeErr)
