@@ -62,6 +62,11 @@ func (s Store) SeedDefault(record string, now time.Time) (string, error) {
 	}
 	created := ""
 	if empty {
+		// Apart from the file itself: a directory that cannot be made, such as
+		// a dangling symlink, also reports "exists" and is a failure.
+		if err := state.EnsurePrivateDir(s.dir); err != nil {
+			return "", fmt.Errorf("create profile directory: %w", err)
+		}
 		path := filepath.Join(s.dir, SeedName+FileExt)
 		switch err := createExclusive(path, []byte(seedContent)); {
 		case err == nil:
@@ -70,21 +75,17 @@ func (s Store) SeedDefault(record string, now time.Time) (string, error) {
 			return "", fmt.Errorf("create profile %q: %w", SeedName, err)
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(record), state.PrivateDirMode); err != nil {
-		return created, fmt.Errorf("write seed record: %w", err)
-	}
-	if err := os.WriteFile(record, []byte(now.UTC().Format(time.RFC3339)+"\n"), state.PrivateFileMode); err != nil {
+	// Atomic, so a write that fails halfway leaves no record to skip on.
+	if err := writeAtomic(record, []byte(now.UTC().Format(time.RFC3339)+"\n")); err != nil {
 		return created, fmt.Errorf("write seed record: %w", err)
 	}
 	return created, nil
 }
 
 // createExclusive writes content to path only when nothing is there, so a
-// profile stored since the directory was read stays as it is.
+// profile stored since the directory was read stays as it is. The directory
+// must exist.
 func createExclusive(path string, content []byte) error {
-	if err := state.EnsurePrivateDir(filepath.Dir(path)); err != nil {
-		return err
-	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, state.PrivateFileMode)
 	if err != nil {
 		return err

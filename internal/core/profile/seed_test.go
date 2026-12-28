@@ -119,3 +119,28 @@ func TestSeedDefaultFailureLeavesNoRecord(t *testing.T) {
 		t.Fatal("retry created nothing")
 	}
 }
+
+// TestSeedDefaultDanglingDirectoryIsAFailure keeps a profiles symlink whose
+// target is missing from counting as an existing profile.
+func TestSeedDefaultDanglingDirectoryIsAFailure(t *testing.T) {
+	store, dir, record := seedFixture(t)
+	target := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, dir); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.SeedDefault(record, time.Unix(0, 0)); err == nil || got != "" {
+		t.Fatalf("SeedDefault() = %q, %v; want an error", got, err)
+	}
+	if _, err := os.Lstat(record); !os.IsNotExist(err) {
+		t.Fatalf("record after a failure: %v, want none", err)
+	}
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := seed(t, store, record); got == "" {
+		t.Fatal("retry after the target exists created nothing")
+	}
+}
