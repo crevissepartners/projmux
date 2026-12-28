@@ -145,7 +145,7 @@ func TestDetachedReplyKeepsOtherRegistryFailures(t *testing.T) {
 
 // The reservation refuses a Registry that reads but holds an invalid name. That
 // is a usage error too, and its text still names the file.
-func TestDetachedCreateHidesAnInvalidRegistryPath(t *testing.T) {
+func TestDetachedOwnerHidesAnInvalidRegistryPath(t *testing.T) {
 	binary := sdkCreateBinary(t)
 	caller, _, err := localipc.Process(os.Getpid())
 	if err != nil {
