@@ -41,6 +41,15 @@ type agyLifecycle interface {
 
 type AntigravityHandle struct{ agyLifecycle }
 
+// A rejected launch may leave no handle and therefore no rollback proof.
+func (h *AntigravityHandle) SupervisorNotStarted(b Binding) bool {
+	return h != nil && h.agyLifecycle != nil && h.agyLifecycle.SupervisorNotStarted(b)
+}
+
+func (h *AntigravityHandle) ProviderStartRejected(b Binding) bool {
+	return h != nil && h.agyLifecycle != nil && h.agyLifecycle.ProviderStartRejected(b)
+}
+
 func (h *Host) StartAntigravity(ctx context.Context, launch Launch, cfg AntigravityConfig) (*AntigravityHandle, error) {
 	if !filepath.IsAbs(launch.Command.Dir) || len(launch.Command.Args) != 1 || launch.Command.Args[0] != "acp" {
 		return nil, errors.New("expected agy acp with absolute working directory")
@@ -71,11 +80,13 @@ func (h *Host) ResumeAntigravity(ctx context.Context, launch Launch, cfg Antigra
 type agyAdapter struct {
 	p       *Handle
 	config  AntigravityConfig
+	stream  io.Closer
 	client  *antigravity.ACP
 	session antigravity.Session
 }
 
 func (a *agyAdapter) attach(stream io.ReadWriteCloser) {
+	a.stream = stream
 	a.client = antigravity.NewACP(stream, a.p.host.limits.FrameBytes)
 }
 
@@ -125,6 +136,7 @@ func (a *agyAdapter) initialize(ctx context.Context) error {
 
 func (a *agyAdapter) readOutput() {
 	p := a.p
+	defer a.stream.Close()
 	err := a.client.Run(func(e antigravity.ACPEvent) error {
 		// Load replay is not a live turn. No request can confer permission
 		// before the owner has an admitted turn and a typed response writer.

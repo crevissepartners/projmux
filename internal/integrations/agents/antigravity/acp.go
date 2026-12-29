@@ -49,7 +49,7 @@ func NewACP(stream io.ReadWriteCloser, limit int) *ACP {
 // Done closes on stream loss, including a failed write. It is not child exit evidence.
 func (c *ACP) Done() <-chan struct{} { return c.done }
 
-func (c *ACP) shutdown() {
+func (c *ACP) markDone() {
 	c.mu.Lock()
 	select {
 	case <-c.done:
@@ -59,7 +59,6 @@ func (c *ACP) shutdown() {
 		close(c.done)
 	}
 	c.mu.Unlock()
-	_ = c.stream.Close()
 }
 
 type ACPEvent struct {
@@ -67,8 +66,12 @@ type ACPEvent struct {
 	ID, Params json.RawMessage
 }
 
+// Run marks the connection done on return but leaves stream cleanup to
+// the owner. Closing an owned stream also stops the supervised child, so
+// the owner needs time to distinguish stdout EOF from actual process exit.
+// A failed write still closes immediately to unblock a stalled reader.
 func (c *ACP) Run(onEvent func(ACPEvent) error) error {
-	defer c.shutdown()
+	defer c.markDone()
 	scanner := bufio.NewScanner(c.stream)
 	scanner.Buffer(nil, c.limit)
 	for scanner.Scan() {
@@ -134,7 +137,8 @@ func (c *ACP) send(ctx context.Context, v any) error {
 		err = io.ErrShortWrite
 	}
 	if err != nil {
-		c.shutdown()
+		c.markDone()
+		_ = c.stream.Close()
 	}
 	return err
 }

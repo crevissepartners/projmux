@@ -31,12 +31,25 @@ func agyFixture() {
 		}
 		reply := map[string]any{"jsonrpc": "2.0", "id": f.ID}
 		switch f.Method {
+		case "fixture/dropOutput":
+			_ = os.Stdout.Close()
+			continue
 		case "initialize":
 			if mode == "stall" {
 				time.Sleep(time.Hour)
 			}
 			reply["result"] = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]bool{"loadSession": true}}
 		case "session/new":
+			if mode == "new" {
+				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "fixture/unknown", "id": 97})
+				var response struct {
+					ID    int
+					Error struct{ Code int }
+				}
+				if !in.Scan() || json.Unmarshal(in.Bytes(), &response) != nil || response.ID != 97 || response.Error.Code != -32601 {
+					os.Exit(26)
+				}
+			}
 			if (mode != "new" && mode != "disconnect") || f.Params.Cwd == "" {
 				os.Exit(22)
 			}
@@ -180,5 +193,36 @@ func TestAntigravityDisconnectDuringCommit(t *testing.T) {
 	s, err := p.Wait(ctx, launch.Binding)
 	if err != nil || s.Session != "" || s.Exit == nil {
 		t.Fatalf("disconnected: %+v %v", s, err)
+	}
+}
+
+func TestAntigravityLostOutput(t *testing.T) {
+	h := testHost(t, nil)
+	launch := agyLaunch(t, "new")
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	var child *Handle
+	launch.Spawned = &SpawnCallback{Publish: func(_ context.Context, p *Handle) error { child = p; return nil }}
+	p, err := h.StartAntigravity(ctx, launch, AntigravityConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Stop(launch.Binding)
+	if err := child.adapter.(*agyAdapter).client.Notify(ctx, "fixture/dropOutput", struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := p.Wait(ctx, launch.Binding)
+	if err != nil || s.Exit == nil || s.Failure != "agy ACP connection lost" || s.ownerStopped {
+		t.Fatalf("lost output: %+v %v", s, err)
+	}
+}
+
+func TestAntigravityNoRollbackProofWithoutHandle(t *testing.T) {
+	h := testHost(t, nil)
+	launch := agyLaunch(t, "new")
+	launch.Command.Args = append(launch.Command.Args, "--unexpected")
+	p, err := h.StartAntigravity(t.Context(), launch, AntigravityConfig{})
+	if err == nil || p != nil || p.SupervisorNotStarted(launch.Binding) || p.ProviderStartRejected(launch.Binding) {
+		t.Fatal("invalid launch established rollback authority")
 	}
 }
