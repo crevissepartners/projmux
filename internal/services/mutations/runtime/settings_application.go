@@ -31,7 +31,7 @@ type AgentApplicationSource struct {
 	Links          ProjectLinksLaunch
 	Workspace      coremetadata.AgentWorkspace
 	Annotations    map[string]string
-	Snapshot       bool // process ordinary resume consumes recorded guidance/rules.
+	Snapshot       bool // process ordinary resume keeps recorded guidance/rules it cannot read.
 }
 
 // Called only after launch preparation/commit succeeds, with the actual values
@@ -110,9 +110,9 @@ func PreparedAgentSettingsApplication(s AgentApplicationSource) *AgentSettingsAp
 		setting, reason     string
 		active, unavailable bool
 	}{
-		{"agent-guidance", "guidance-unavailable", s.Guidance.Active || s.Snapshot, s.Guidance.Unavailable != nil || s.Resumed.AgentGuidanceUnavailable != nil},
-		{"project-guidance", "project-guidance-unavailable", s.Links.Project.Active || s.Settings.ProjectGuidance.Active, s.Links.Project.Unavailable != nil || s.Settings.ProjectGuidance.Unavailable != nil},
-		{"link-rules", "link-rules-unavailable", s.Links.Active || s.Snapshot, s.Links.Unavailable != nil || s.Resumed.ProjectLinksUnavailable != nil},
+		{"agent-guidance", "guidance-unavailable", s.Guidance.Active || s.Settings.Guidance.Active, s.Guidance.Unavailable != nil || s.Resumed.AgentGuidanceUnavailable != nil},
+		{"project-guidance", "project-guidance-unavailable", s.Links.Project.Active || s.Settings.Links.Project.Active, s.Links.Project.Unavailable != nil || s.Settings.Links.Project.Unavailable != nil},
+		{"link-rules", "link-rules-unavailable", s.Links.Active || s.Settings.Links.Active, s.Links.Unavailable != nil || s.Resumed.ProjectLinksUnavailable != nil},
 	} {
 		switch {
 		case managed != nil:
@@ -121,10 +121,10 @@ func PreparedAgentSettingsApplication(s AgentApplicationSource) *AgentSettingsAp
 			add(part.setting, "preserved", "codex-instructions-immutable", nil)
 		case part.unavailable:
 			add(part.setting, "not-applied", part.reason, nil)
-		case s.Snapshot && part.setting != "project-guidance":
-			add(part.setting, "preserved", "recorded-snapshot", nil)
 		case part.active:
 			add(part.setting, "delivered", "launch-arguments", nil)
+		case s.Snapshot && part.setting != "project-guidance":
+			add(part.setting, "preserved", "recorded-snapshot", nil)
 		default:
 			add(part.setting, "unobserved", "application-unobserved", nil)
 		}

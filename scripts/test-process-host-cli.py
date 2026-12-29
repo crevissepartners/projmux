@@ -51,6 +51,7 @@ FILES = (
     "process_agent_session_cli_test.go",
     "create_agent_process_codex_cli_test.go",
     "process_agent_resume_cli_test.go",
+    "process_resume_guidance_test.go",
     "process_agent_wake_handoff_cli_test.go",
     "create_agent_process_cli_test.go",
     "sdk_create_operator_creator_cli_test.go",

@@ -1762,7 +1762,8 @@ under. A Codex Agent gets them in its base instructions instead (see
   Rules equal to the recorded digest change nothing.
 - A rule file that cannot be read does not stop a Claude Agent, in tmux or as a
   process: it starts without the rules, one `project-link-rules-unavailable` line on stderr says so, and
-  its recorded digest is left as it was.
+  its recorded digest is left as it was. An `agent resume` of a process Claude
+  Agent passes the recorded rules instead, without a line.
 
 ### Rules in a Codex Agent's base instructions
 
@@ -1898,7 +1899,8 @@ or update any app-owned fragment; apps manage their own fragments separately.
 - A guidance assembly that cannot be read or exceeds its limits does not stop
   a Claude Agent: it starts without the guidance, one
   `agent-guidance-unavailable` line on stderr says so, and nothing is
-  recorded.
+  recorded. An `agent resume` of a process Claude Agent passes the recorded
+  guidance instead, without a line.
 - A Codex Agent receives the guidance on every fresh create: the guidance, a
   short paragraph projmux writes for that Agent, the instructions, Project
   common instructions and the Project's label link rules are its base

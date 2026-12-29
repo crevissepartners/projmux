@@ -275,7 +275,7 @@ func TestProjectGuidanceProcessCreateAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPromptContent(t, fallback.Args, []byte("Persona\n"))
-	if !strings.Contains(unavailable.projectGuidance.notice(got.Metadata.Name), projectGuidanceReasonUnavailable) {
+	if !strings.Contains(unavailable.links.project.notice(got.Metadata.Name), projectGuidanceReasonUnavailable) {
 		t.Fatal("process read failure had no notice")
 	}
 	before := maps.Clone(got.Metadata.Annotations)
