@@ -22,6 +22,9 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "acp":
+			agyFixture()
+			os.Exit(0)
 		case "processhost-supervisor":
 			if err := ServeSupervisor(os.NewFile(3, "lifetime"), os.NewFile(4, "spec"), os.NewFile(5, "status")); err != nil {
 				fmt.Fprintln(os.Stderr, err)
