@@ -213,3 +213,17 @@ func TestDeletedProcessPaneRefusalNamesTheTmuxMove(t *testing.T) {
 		t.Fatalf("refusal = %v", err)
 	}
 }
+
+func TestProjectDeletedAntigravityPane(t *testing.T) {
+	path, reg, activation := deletedPaneFixture(t)
+	b := activation.Binding
+	const id = "01234567-89ab-4def-8123-456789abcdef"
+	agent, _ := reg.Agent(b.AgentUID)
+	agent.Spec.Provider = "antigravity"
+	agent.Status.SessionRef = &m.AgentSessionRef{Provider: "antigravity", ObservedAt: agent.Status.LastTermination.ObservedAt, Antigravity: &m.AntigravitySessionRef{ConversationID: id}}
+	projected, result := ProjectDeletedProcessPane(reg, path, b.AgentUID)
+	pane, found := projected.Pane(b.PaneUID)
+	if result != DeletedProcessPaneRestorable || !found || pane.Status.ProcessSession == nil || pane.Status.ProcessSession.SessionID != id || pane.Status.ProcessSession.Provider != "antigravity" || pane.Status.ProcessSession.ResumeState != m.ProcessResumable {
+		t.Fatal(result, pane)
+	}
+}

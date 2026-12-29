@@ -17,7 +17,7 @@ type relaunchRouteFixture struct {
 	// tmuxClaude and tmuxCodex have no Pane of the process kind.
 	tmuxClaude, tmuxCodex m.Agent
 	// procClaude and procCodex have exactly one process Pane.
-	procClaude, procCodex m.Agent
+	procClaude, procCodex, procAgy m.Agent
 	// procOther has exactly one process Pane and a provider that is neither
 	// Claude nor Codex.
 	procOther m.Agent
@@ -42,6 +42,7 @@ func newRelaunchRouteFixture() relaunchRouteFixture {
 	f.tmuxCodex = agent("tmux-codex", "codex", m.RuntimeTmux)
 	f.procClaude = agent("proc-claude", "claude", m.RuntimeProcess)
 	f.procCodex = agent("proc-codex", "codex", m.RuntimeProcess)
+	f.procAgy = agent("proc-agy", "antigravity", m.RuntimeProcess)
 	f.procOther = agent("proc-other", "other", m.RuntimeProcess)
 	f.ambiguous = agent("ambiguous", "claude", m.RuntimeProcess, m.RuntimeProcess)
 	f.mixed = agent("mixed", "claude", m.RuntimeTmux, m.RuntimeProcess)
@@ -50,7 +51,7 @@ func newRelaunchRouteFixture() relaunchRouteFixture {
 
 // TestJudgeRelaunchRouteTable pins the route and refusal of one relaunch for
 // each surface. The CLI and the SDK read the process source differently (the
-// CLI wants exactly one process Pane of a Claude or Codex Agent, the SDK any
+// CLI wants exactly one process Pane of a supported Agent, the SDK any
 // process Pane), and the table keeps both readings.
 func TestJudgeRelaunchRouteTable(t *testing.T) {
 	f := newRelaunchRouteFixture()
@@ -97,6 +98,7 @@ func TestJudgeRelaunchRouteTable(t *testing.T) {
 		{name: "cli-detach-refusal-before-journal", surface: RelaunchSurfaceCLI, agent: f.tmuxCodex, edit: func(r *RelaunchRouteRequest) { r.Detach = true }, pending: pending{on: true}, want: want{refusal: RelaunchRefusalDetachNeedsProcess}},
 		{name: "cli-journal-not-asked-for-claude", surface: RelaunchSurfaceCLI, agent: f.tmuxClaude, pending: pending{on: true}, want: want{route: RelaunchRouteTmux}, wantAdmitAsked: 1},
 		{name: "cli-process-claude", surface: RelaunchSurfaceCLI, agent: f.procClaude, want: want{route: RelaunchRouteProcess, processSource: true}},
+		{name: "cli-process-antigravity", surface: RelaunchSurfaceCLI, agent: f.procAgy, want: want{route: RelaunchRouteProcess, processSource: true}},
 		{name: "cli-process-codex", surface: RelaunchSurfaceCLI, agent: f.procCodex, want: want{route: RelaunchRouteProcess, processSource: true}, wantPendingAsked: 1},
 		{name: "cli-process-detach", surface: RelaunchSurfaceCLI, agent: f.procClaude, edit: func(r *RelaunchRouteRequest) { r.Detach = true }, want: want{route: RelaunchRouteProcess, processSource: true}},
 		{name: "cli-process-prompt-is-the-process-routes", surface: RelaunchSurfaceCLI, agent: f.procClaude, edit: func(r *RelaunchRouteRequest) { r.PromptGiven = true }, want: want{route: RelaunchRouteProcess, processSource: true}},

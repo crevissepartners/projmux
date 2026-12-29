@@ -82,7 +82,7 @@ func agentRow(t *testing.T, store *intmetadata.Store, agentUID string) registryv
 }
 
 func TestAgentMarkOfflineRetiresLostHostWithoutWait(t *testing.T) {
-	for _, provider := range []string{aiModeClaude, aiModeCodex} {
+	for _, provider := range []string{aiModeClaude, aiModeCodex, aiModeAntigravity} {
 		t.Run(provider, func(t *testing.T) {
 			store, b, activation := hostLostStore(t, provider)
 			before, _ := store.LoadReadOnly()

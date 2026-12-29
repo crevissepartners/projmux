@@ -142,7 +142,7 @@ func (m *ProcessAgentMarkOffline) admit(reg coremetadata.Registry, agentUID stri
 }
 
 func processConversationRecorded(record *coremetadata.ProcessSessionRecord) bool {
-	return (record.Provider == "claude" && record.SessionID != "") || (record.Provider == "codex" && record.ThreadID != "")
+	return ((record.Provider == "claude" || record.Provider == "antigravity") && record.SessionID != "") || (record.Provider == "codex" && record.ThreadID != "")
 }
 
 // MarkOfflineReceipt records that the Agent and Pane were preserved. The

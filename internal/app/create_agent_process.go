@@ -743,6 +743,9 @@ func (r *processAgentCreateResult) recordProcessSnapshot(snapshot processhost.Sn
 		return nil
 	}
 	record := coremetadata.ProcessSessionRecord{Provider: aiModeClaude, Binding: metadataProcessBinding(r.Binding), SessionID: snapshot.Session, ConnectionID: snapshot.Connection, TurnID: snapshot.Turn, ResumeState: coremetadata.ProcessResumeUnknown}
+	if r.Provider == aiModeAntigravity {
+		record.Provider = aiModeAntigravity
+	}
 	if r.Provider == aiModeCodex {
 		record.Provider, record.SessionID, record.ThreadID = aiModeCodex, "", snapshot.Session
 	}

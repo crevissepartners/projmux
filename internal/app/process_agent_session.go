@@ -67,6 +67,9 @@ func updateProcessAgentSession(path string, binding processhost.Binding, observa
 		previous := agent.Status.SessionRef.Clone()
 		// Resume of the same conversation retains its original observation and
 		// metadata. Only first binding may enrich a previously bare Codex ref.
+		if previous != nil && obs.Provider == aiModeAntigravity && previous.Antigravity != nil && previous.Antigravity.ConversationID == obs.SessionID {
+			return nil
+		}
 		if previous != nil && ((previous.Claude != nil && previous.Claude.SessionID == obs.SessionID) || (previous.Codex != nil && previous.Codex.ThreadID == obs.ThreadID && (previous.Codex.Endpoint != nil || obs.Endpoint == nil))) {
 			return nil
 		}

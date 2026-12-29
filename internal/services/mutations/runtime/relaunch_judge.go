@@ -14,7 +14,7 @@ type RelaunchSurface int
 
 const (
 	// RelaunchSurfaceCLI is `agent relaunch`: exactly one process Pane of a
-	// Claude or Codex Agent is a process source, and the process runtime may
+	// supported Agent is a process source, and the process runtime may
 	// admit the relaunch itself.
 	RelaunchSurfaceCLI RelaunchSurface = iota
 	// RelaunchSurfaceSDK is Client.RelaunchAgent: any Pane of the process kind
@@ -140,7 +140,7 @@ func judgeCLIRelaunchRoute(in RelaunchRouteRequest) (RelaunchRouteVerdict, error
 	if in.Host != "" && in.Host != current {
 		return RelaunchRouteVerdict{Route: RelaunchRouteHostChange}, nil
 	}
-	if pane, ambiguous := ProcessAgentPane(in.Registry, uid); pane != nil && !ambiguous && (in.Target.Spec.Provider == "claude" || in.Target.Spec.Provider == "codex") {
+	if pane, ambiguous := ProcessAgentPane(in.Registry, uid); pane != nil && !ambiguous && (in.Target.Spec.Provider == "claude" || in.Target.Spec.Provider == "codex" || in.Target.Spec.Provider == "antigravity") {
 		return RelaunchRouteVerdict{Route: RelaunchRouteProcess, ProcessSource: true}, nil
 	}
 	if in.Admit != nil {
