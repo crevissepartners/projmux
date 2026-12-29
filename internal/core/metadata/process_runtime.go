@@ -278,7 +278,7 @@ type ProcessResumeHistory struct {
 
 // ProcessSessionRecord is durable resume evidence, independent of host liveness.
 // Resumable means a recorded candidate, not proof the provider accepts resume.
-// Claude uses sessionID; Codex uses threadID, and the other member is absent.
+// Claude and Antigravity use sessionID; Codex uses threadID exclusively.
 type ProcessSessionRecord struct {
 	Provider     string             `json:"provider"`
 	Binding      ProcessBinding     `json:"binding"`

@@ -41,6 +41,12 @@ func TestAntigravityProcessRegistry(t *testing.T) {
 	if record.SessionID != agyConversation || record.ThreadID != "" || record.ConnectionID != b.OperationID {
 		t.Fatal(record)
 	}
+	foreign := reg.Clone()
+	foreignPane, _ := foreign.Pane(b.PaneUID)
+	foreignPane.Status.ProcessSession.ConnectionID = "other"
+	if err := foreign.Validate(); err == nil {
+		t.Fatal("registry accepted an ACP connection outside the recorded operation")
+	}
 	record.TurnID = "turn"
 	record.Pending = []ProcessRecordedControl{{ID: "approval", Kind: "permission", ConnectionID: b.OperationID, SessionID: agyConversation, TurnID: record.TurnID}}
 	if err := m.RecordProcessSession(&reg, act, *record); err != nil {
