@@ -64,17 +64,18 @@ func TestProcessRuntimeDefaultApplicationRefusals(t *testing.T) {
 		t.Fatal("refusal used transport or changed Registry")
 	}
 	agent, _ := reg.Agent(pane.Metadata.OwnerUID())
-	agent.Spec.Provider = "codex"
-	before = reg.Clone()
-	if err := app.agent.runRelaunch([]string{"uid:" + agent.Metadata.UID, "--yes"}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), relaunchReasonNoConversation) {
-		t.Fatalf("Codex relaunch without conversation: %v", err)
+	for _, provider := range []string{"codex", "antigravity"} {
+		agent.Spec.Provider = provider
+		before = reg.Clone()
+		if err := app.agent.runRelaunch([]string{"uid:" + agent.Metadata.UID, "--yes"}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), relaunchReasonNoConversation) {
+			t.Fatalf("%s relaunch without conversation: %v", provider, err)
+		}
+		if len(runner.calls) != 0 || !reflect.DeepEqual(reg, before) {
+			t.Fatalf("%s refusal used transport or changed Registry", provider)
+		}
 	}
-	if len(runner.calls) != 0 || !reflect.DeepEqual(reg, before) {
-		t.Fatal("Codex refusal used transport or changed Registry")
-	}
-	// Supporting Claude and Codex does not loosen the inventory's refusal
-	// contract for providers outside the same-location relaunch slice.
-	agent.Spec.Provider = "antigravity"
+	// A provider outside the supported set still hits the inventory refusal.
+	agent.Spec.Provider = "other"
 	before = reg.Clone()
 	if err := app.agent.runRelaunch([]string{"uid:" + agent.Metadata.UID, "--yes"}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "process-relaunch-unsupported") {
 		t.Fatalf("unsupported process provider: %v", err)

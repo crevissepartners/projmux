@@ -22,7 +22,9 @@ func sessionBindingFixture(t *testing.T, provider string) (*intmetadata.Store, p
 	pane, _ := reg.Pane(paneUID)
 	binding := processSchemaBinding(pane.Status.ProcessSession.Binding)
 	pane.Status.ProcessSession.ConnectionID = binding.Operation
-	if provider == aiModeClaude {
+	if provider == aiModeAntigravity {
+		pane.Status.ProcessSession.SessionID = "01234567-89ab-4def-8123-456789abcdef"
+	} else if provider == aiModeClaude {
 		pane.Status.ProcessSession.SessionID = "session"
 	} else {
 		pane.Status.ProcessSession.ThreadID = "thread"
@@ -419,5 +421,50 @@ func TestTmuxCreateSessionRefAndHistoryBytes(t *testing.T) {
 	wantHistory := "\n" + `{"agentUID":"agent-test-1","provider":"codex","sessionId":"thread-codex-persona","transcriptPath":"","observedAt":"2026-08-15T09:00:00Z","source":"observed","projectUID":"prj-alpha","windowUID":"win-alpha-main","agentName":"agent-test-1"}` + "\n"
 	if string(ref) != wantRef || string(history) != wantHistory {
 		t.Fatalf("tmux create bytes changed: %s %q", ref, history)
+	}
+}
+
+func TestAntigravityProcessSessionPointer(t *testing.T) {
+	for _, writer := range []string{"snapshot", "wait"} {
+		t.Run(writer, func(t *testing.T) {
+			store, b := sessionBindingFixture(t, aiModeAntigravity)
+			reg, err := store.LoadReadOnly()
+			if err != nil {
+				t.Fatal(err)
+			}
+			pane, _ := reg.Pane(b.Pane)
+			id := pane.Status.ProcessSession.SessionID
+			result := processAgentCreateResult{Binding: b, Provider: aiModeAntigravity, registryPath: store.Path()}
+			snap := processhost.Snapshot{Binding: b, Provider: aiModeAntigravity, State: "ready", Session: id, Connection: b.Operation}
+			if writer == "snapshot" {
+				err = result.recordProcessSnapshot(snap)
+			} else {
+				snap.State = "exited"
+				snap.Exit = &processhost.Exit{}
+				err = result.persistProcessWait(snap)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			read := func() *coremetadata.AgentSessionRef {
+				r, err := store.LoadReadOnly()
+				if err != nil {
+					t.Fatal(err)
+				}
+				agent, _ := r.Agent(b.Agent)
+				ref := agent.Status.SessionRef
+				if ref == nil || ref.Provider != aiModeAntigravity || ref.Antigravity == nil || ref.Antigravity.ConversationID != id {
+					t.Fatal(ref)
+				}
+				return ref
+			}
+			before := read()
+			if err := updateProcessAgentSession(store.Path(), b, nil, false, true, nil, func(*coremetadata.Registry) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, read()) {
+				t.Fatal("same conversation rewrote pointer")
+			}
+		})
 	}
 }

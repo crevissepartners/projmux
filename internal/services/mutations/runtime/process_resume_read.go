@@ -127,7 +127,7 @@ func HostLostResumeCandidate(reg coremetadata.Registry, uid string, read Process
 	p, _ := projected.Pane(pane.Metadata.UID)
 	agent, _ := projected.Agent(uid)
 	record := p.Status.ProcessSession
-	if record == nil || record.Binding != a.Binding || record.ConnectionID != a.Binding.OperationID || (record.Provider == processProviderClaude && record.SessionID == "") || (record.Provider == processProviderCodex && record.ThreadID == "") {
+	if record == nil || record.Binding != a.Binding || record.ConnectionID != a.Binding.OperationID || !processConversationRecorded(record) {
 		return ProcessResumeCandidate{}, false
 	}
 	p.Status.Activation = coremetadata.PaneActivation{}

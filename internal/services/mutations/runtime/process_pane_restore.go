@@ -35,7 +35,7 @@ const (
 // that journal owns its recovery, so no Pane is restored or refused for it.
 func ProjectDeletedProcessPane(reg m.Registry, registryPath, agentUID string) (m.Registry, DeletedProcessPane) {
 	agent, ok := reg.Agent(agentUID)
-	if !ok || (agent.Spec.Provider != processProviderClaude && agent.Spec.Provider != processProviderCodex) || len(reg.PanesOf(agentUID)) != 0 {
+	if !ok || (agent.Spec.Provider != processProviderClaude && agent.Spec.Provider != processProviderCodex && agent.Spec.Provider != "antigravity") || len(reg.PanesOf(agentUID)) != 0 {
 		return reg, DeletedProcessPaneNone
 	}
 	if agent.Spec.Provider == processProviderCodex && registryPath != "" {
