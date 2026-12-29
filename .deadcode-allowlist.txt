@@ -11,32 +11,20 @@
 # package-agnostic baseline records the symbol once and reports both raw and
 # unique finding counts.
 
-ACP.Call
-ACP.Initialize
-ACP.Notify
-ACP.Open
-ACP.RejectUnknown
-ACP.Reply
-ACP.Run
-ACP.configure
-ACP.send
-ACP.shutdown
+AntigravityCommand
 AuditGoStringLiterals
 Catalog.MissingLocaleKeys
 InteractiveListLines
 InteractiveRowLines
-NewACP
 PromptLine
 PromptLineWithCursorLabel
 PromptLineWithRenderedQuery
 PromptLineWithRenderedQueryLabel
 QueryWithCursor
-RPCError.Error
 RenderFullFrameUpdate
 RenderableListLine
 SelectedContent
 SelectedContentWithTheme
-Session.PromptText
 auditGoStringLiteralsInFile
 callName
 classifyStringLiteral
@@ -60,7 +48,6 @@ renderNativeInteractiveWithCursor
 renderThemeSource.tmuxAppConfig
 renderThemeSource.tmuxStandaloneConfig
 runtimeMutationEffectKey
-sessionResult.choice
 settingsCommand.rootEntriesForAxis
 shouldKeepStringAuditFinding
 sortStringAuditFindings
@@ -69,5 +56,4 @@ tmuxAppConfigWithKeymap
 tmuxAppConfigWithKeymapTheme
 tmuxStandaloneConfigWithKeymap
 tmuxStandaloneConfigWithKeymapTheme
-validRPCID
 writeSettingsNavNode

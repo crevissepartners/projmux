@@ -1,0 +1,184 @@
+package processhost
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"slices"
+	"testing"
+	"time"
+)
+
+const agyID = "c84550c9-db50-4a19-9f52-83fa90c61670"
+
+func agyFixture() {
+	mode := os.Getenv("PROCESSHOST_AGY")
+	in := bufio.NewScanner(os.Stdin)
+	out := json.NewEncoder(os.Stdout)
+	for in.Scan() {
+		var f struct {
+			ID     int
+			Method string
+			Params struct {
+				SessionID string
+				Cwd       string
+			}
+		}
+		if json.Unmarshal(in.Bytes(), &f) != nil {
+			os.Exit(21)
+		}
+		reply := map[string]any{"jsonrpc": "2.0", "id": f.ID}
+		switch f.Method {
+		case "initialize":
+			if mode == "stall" {
+				time.Sleep(time.Hour)
+			}
+			reply["result"] = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]bool{"loadSession": true}}
+		case "session/new":
+			if (mode != "new" && mode != "disconnect") || f.Params.Cwd == "" {
+				os.Exit(22)
+			}
+			reply["result"] = map[string]string{"sessionId": agyID}
+		case "session/load":
+			if f.Params.SessionID != agyID || mode == "new" {
+				os.Exit(23)
+			}
+			if mode == "refuse" {
+				reply["error"] = map[string]any{"code": -32002, "message": "not found"}
+			} else {
+				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": agyID, "update": map[string]string{"sessionUpdate": "user_message_chunk"}}})
+				reply["result"] = struct{}{}
+			}
+		default:
+			os.Exit(24)
+		}
+		if out.Encode(reply) != nil {
+			os.Exit(25)
+		}
+		if mode == "disconnect" && f.Method == "session/new" {
+			return
+		}
+	}
+}
+
+func agyLaunch(t *testing.T, mode string) Launch {
+	t.Helper()
+	dir := t.TempDir()
+	cmd := AntigravityCommand(os.Args[0], dir, []string{"HOME=" + dir, "TMUX_PANE=%9", "CODEX_THREAD_ID=foreign", "CLAUDECODE=1"})
+	if !slices.Equal(cmd.Env, []string{"HOME=" + dir}) || !slices.Equal(cmd.Args, []string{"acp"}) {
+		t.Fatal("unexpected command or inherited environment")
+	}
+	cmd.Env = append(cmd.Env, "PROCESSHOST_AGY="+mode, "GORACE=atexit_sleep_ms=0")
+	b := binding()
+	b.Generation, b.Operation = "gen-"+mode, "op-"+mode
+	return Launch{Command: cmd, Binding: b}
+}
+
+func TestAntigravityLifecycle(t *testing.T) {
+	h := testHost(t, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cfg := AntigravityConfig{}
+	var record SessionRecord
+	for _, mode := range []string{"new", "load", "restart"} {
+		launch := agyLaunch(t, mode)
+		b := launch.Binding
+		var p *AntigravityHandle
+		var err error
+		if mode == "new" {
+			p, err = h.StartAntigravity(ctx, launch, cfg)
+		} else {
+			p, err = h.ResumeAntigravity(ctx, launch, cfg, record)
+		}
+		if err != nil {
+			t.Fatal(mode, err)
+		}
+		defer p.Stop(b)
+		events, s, err := p.Events(b, 0)
+		if err != nil || s.State != "ready" || s.Session != agyID || s.Provider != "antigravity" || s.Turn != "" || s.PID <= 0 || len(events) != 1 || events[0].Kind != "ready" {
+			t.Fatalf("%s ready: %+v %v events=%v", mode, s, err, events)
+		}
+		if mode != "new" && (s.Resume == nil || s.Resume.Binding != record.Binding || s.Connection == record.Connection) {
+			t.Fatalf("bad resume: %+v", s)
+		}
+		record = RecordSession("antigravity", s)
+		if _, err := h.ResumeAntigravity(ctx, launch, cfg, record); !errors.Is(err, ErrResumeRefused) {
+			t.Fatal("accepted same generation", err)
+		}
+		if err := p.Stop(binding()); !errors.Is(err, ErrStale) {
+			t.Fatal(err)
+		}
+		if err := p.Stop(b); err != nil {
+			t.Fatal(err)
+		}
+		end, err := p.Wait(ctx, b)
+		if err != nil || end.State != "exited" || end.Exit == nil || end.Failure != "" || !end.ownerStopped {
+			t.Fatalf("stop: %+v %v", end, err)
+		}
+	}
+	launch := agyLaunch(t, "refuse")
+	p, err := h.ResumeAntigravity(ctx, launch, cfg, record)
+	if !errors.Is(err, ErrResumeRefused) || p == nil {
+		t.Fatal(err)
+	}
+	s, err := p.Wait(ctx, launch.Binding)
+	if err != nil || s.Session != "" || s.Exit == nil || s.Failure != "agy ACP error -32002" {
+		t.Fatalf("refused: %+v %v", s, err)
+	}
+}
+
+func TestAntigravityStartupFailure(t *testing.T) {
+	for _, mode := range []string{"stall", "new"} {
+		t.Run(mode, func(t *testing.T) {
+			h := testHost(t, func(tx *Transactions, l *Limits) {
+				if mode == "stall" {
+					l.Startup = time.Second
+				}
+				tx.Commit = func(context.Context, Binding, string) error { return ErrStale }
+			})
+			launch := agyLaunch(t, mode)
+			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+			defer cancel()
+			p, err := h.StartAntigravity(ctx, launch, AntigravityConfig{})
+			want := ErrStale
+			if mode == "stall" {
+				want = context.DeadlineExceeded
+			}
+			if !errors.Is(err, want) || p == nil {
+				t.Fatal(err)
+			}
+			s, err := p.Wait(ctx, launch.Binding)
+			if err != nil || s.Session != "" || s.Exit == nil || s.Failure == "" {
+				t.Fatalf("failed startup: %+v %v", s, err)
+			}
+		})
+	}
+}
+
+func TestAntigravityDisconnectDuringCommit(t *testing.T) {
+	var child *Handle
+	h := testHost(t, func(tx *Transactions, l *Limits) {
+		tx.Commit = func(ctx context.Context, b Binding, id string) error {
+			select {
+			case <-child.adapter.(*agyAdapter).client.Done():
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	})
+	launch := agyLaunch(t, "disconnect")
+	launch.Spawned = &SpawnCallback{Publish: func(_ context.Context, p *Handle) error { child = p; return nil }}
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	p, err := h.StartAntigravity(ctx, launch, AntigravityConfig{})
+	if !errors.Is(err, ErrClosed) || p == nil {
+		t.Fatalf("expected closed, got %v", err)
+	}
+	s, err := p.Wait(ctx, launch.Binding)
+	if err != nil || s.Session != "" || s.Exit == nil {
+		t.Fatalf("disconnected: %+v %v", s, err)
+	}
+}

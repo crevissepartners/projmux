@@ -46,6 +46,9 @@ func NewACP(stream io.ReadWriteCloser, limit int) *ACP {
 	return &ACP{stream: stream, limit: limit, pending: make(map[uint64]chan acpFrame), done: make(chan struct{})}
 }
 
+// Done closes on stream loss, including a failed write. It is not child exit evidence.
+func (c *ACP) Done() <-chan struct{} { return c.done }
+
 func (c *ACP) shutdown() {
 	c.mu.Lock()
 	select {
