@@ -3,6 +3,8 @@ package metadata
 import (
 	"maps"
 	"strings"
+
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 )
 
 // AnnotationAgentProcessPane records on an Agent the uid of the process Pane
@@ -52,7 +54,7 @@ func clearDeletedProcessPane(agent *Agent) {
 func (m Mutator) RestoreProcessPane(reg *Registry, binding ProcessBinding, name string) error {
 	const op = "restore process pane"
 	agent, ok := reg.Agent(binding.AgentUID)
-	if !ok || (agent.Spec.Provider != "claude" && agent.Spec.Provider != "codex") || agent.Status.PaneRef != "" ||
+	if !ok || !processProvider(agent.Spec.Provider) || agent.Status.PaneRef != "" ||
 		agent.Status.Phase == PhaseRunning || agent.Status.Phase == PhasePending || len(reg.PanesOf(binding.AgentUID)) != 0 {
 		return stateErr(op, ErrInvalidRegistry, "agent does not await its retired process Pane")
 	}
@@ -79,6 +81,9 @@ func (m Mutator) RestoreProcessPane(reg *Registry, binding ProcessBinding, name 
 	if ref := agent.Status.SessionRef; ref != nil && ref.Provider == agent.Spec.Provider {
 		if ref.Provider == "claude" && ref.Claude != nil {
 			record.SessionID = strings.TrimSpace(ref.Claude.SessionID)
+		}
+		if ref.Provider == "antigravity" && ref.Antigravity != nil && aiprovider.ValidAntigravityConversationID(ref.Antigravity.ConversationID) {
+			record.SessionID = ref.Antigravity.ConversationID
 		}
 		if ref.Provider == "codex" && ref.Codex != nil {
 			record.ThreadID = strings.TrimSpace(ref.Codex.ThreadID)

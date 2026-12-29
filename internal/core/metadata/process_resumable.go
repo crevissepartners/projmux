@@ -45,7 +45,7 @@ func (m Mutator) RecordProcessResumable(reg *Registry, b ProcessBinding, receipt
 }
 
 func processResumableConversation(s *ProcessSessionRecord) bool {
-	return (s.Provider == "claude" && processIdentityToken(s.SessionID)) || (s.Provider == "codex" && processIdentityToken(s.ThreadID))
+	return ((s.Provider == "claude" || s.Provider == "antigravity") && processIdentityToken(s.SessionID)) || (s.Provider == "codex" && processIdentityToken(s.ThreadID))
 }
 
 // A child that never established a conversation still has a valid Wait, but
