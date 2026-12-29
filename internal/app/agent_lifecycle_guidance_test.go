@@ -99,9 +99,10 @@ func TestAgentSettingsApplicationProjection(t *testing.T) {
 			}
 		}
 	})
-	t.Run("ordinary process preserves recorded guidance snapshots", func(t *testing.T) {
+	t.Run("ordinary process preserves the recorded copies it could not read again", func(t *testing.T) {
 		s := lifecycleSource(aiModeClaude, "process")
 		s.snapshot = true
+		s.guidance, s.links = agentGuidanceLaunch{}, projectLinksLaunch{project: s.links.project}
 		a := preparedAgentSettingsApplication(s)
 		for _, setting := range []string{"agent-guidance", "link-rules"} {
 			e := lifecycleEntry(t, a, setting)

@@ -53,10 +53,11 @@ type agentResumeLaunch struct {
 type agentSettingsLaunch struct {
 	managedBase *mutationruntime.ManagedCodexBase
 
-	// projectGuidance is recorded with an ordinary process resume reservation.
-	projectGuidance projectGuidanceLaunch
-	layered         bool
-	resolution      agentsettings.Resolution
+	// guidance and links are recorded with an ordinary process resume reservation.
+	guidance   agentGuidanceLaunch
+	links      projectLinksLaunch
+	layered    bool
+	resolution agentsettings.Resolution
 	// instructionsErr is why the instructions the layers ask for cannot be
 	// read now (resolution.InstructionsUnavailable names them).
 	instructionsErr error
@@ -110,10 +111,10 @@ func localAgentResumeLaunch(v mutationruntime.AgentResumeLaunch) agentResumeLaun
 }
 
 func (v agentSettingsLaunch) shared() mutationruntime.AgentSettingsLaunch {
-	return mutationruntime.AgentSettingsLaunch{ManagedBase: v.managedBase, ProjectGuidance: v.projectGuidance.shared(), Layered: v.layered, Resolution: v.resolution, InstructionsErr: v.instructionsErr, Snapshot: v.snapshot, SnapshotErr: v.snapshotErr}
+	return mutationruntime.AgentSettingsLaunch{ManagedBase: v.managedBase, Guidance: v.guidance.shared(), Links: v.links.shared(), Layered: v.layered, Resolution: v.resolution, InstructionsErr: v.instructionsErr, Snapshot: v.snapshot, SnapshotErr: v.snapshotErr}
 }
 func localAgentSettingsLaunch(v mutationruntime.AgentSettingsLaunch) agentSettingsLaunch {
-	return agentSettingsLaunch{managedBase: v.ManagedBase, projectGuidance: localProjectGuidanceLaunch(v.ProjectGuidance), layered: v.Layered, resolution: v.Resolution, instructionsErr: v.InstructionsErr, snapshot: v.Snapshot, snapshotErr: v.SnapshotErr}
+	return agentSettingsLaunch{managedBase: v.ManagedBase, guidance: localAgentGuidanceLaunch(v.Guidance), links: localProjectLinksLaunch(v.Links), layered: v.Layered, resolution: v.Resolution, instructionsErr: v.InstructionsErr, snapshot: v.Snapshot, snapshotErr: v.SnapshotErr}
 }
 
 func (v agentSettingsRequest) shared() mutationruntime.AgentSettingsRequest {

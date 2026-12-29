@@ -30,7 +30,7 @@ type agentApplicationSource struct {
 	links          projectLinksLaunch
 	workspace      coremetadata.AgentWorkspace
 	annotations    map[string]string
-	snapshot       bool // process ordinary resume consumes recorded guidance/rules.
+	snapshot       bool // process ordinary resume keeps recorded guidance/rules it cannot read.
 }
 
 func (s agentApplicationSource) shared() mutationruntime.AgentApplicationSource {

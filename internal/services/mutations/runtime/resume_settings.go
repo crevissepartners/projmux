@@ -20,10 +20,11 @@ import (
 type AgentSettingsLaunch struct {
 	ManagedBase *ManagedCodexBase
 
-	// projectGuidance is recorded with an ordinary process resume reservation.
-	ProjectGuidance ProjectGuidanceLaunch
-	Layered         bool
-	Resolution      agentsettings.Resolution
+	// guidance and links are recorded with an ordinary process resume reservation.
+	Guidance   AgentGuidanceLaunch
+	Links      ProjectLinksLaunch
+	Layered    bool
+	Resolution agentsettings.Resolution
 	// instructionsErr is why the instructions the layers ask for cannot be
 	// read now (resolution.InstructionsUnavailable names them).
 	InstructionsErr error
@@ -301,7 +302,10 @@ func AgentSettingsInstructionsWord(Name string) string {
 // (O-1). An item left with no layer at all (no profile, no override) keeps
 // neither value nor source.
 func (l AgentSettingsLaunch) Record(registry *coremetadata.Registry, mutator coremetadata.Mutator, AgentUID string) error {
-	if err := l.ProjectGuidance.Record(registry, mutator, AgentUID); err != nil {
+	if err := l.Guidance.Record(registry, mutator, AgentUID); err != nil {
+		return err
+	}
+	if err := l.Links.Record(registry, mutator, AgentUID); err != nil {
 		return err
 	}
 	if !l.Layered {

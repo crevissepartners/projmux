@@ -196,7 +196,7 @@ func (c *agentCommand) resumeProcessAgent(ctx context.Context, request processAg
 		result.previousAnnotations = maps.Clone(candidate.Agent.Metadata.Annotations)
 		result.reservedSettings = &settingsPlan
 	}
-	if notice := settingsPlan.projectGuidance.notice(candidate.Agent.Metadata.Name); notice != "" {
+	if notice := settingsPlan.links.project.notice(candidate.Agent.Metadata.Name); notice != "" {
 		result.owner.Notices = append(result.owner.Notices, notice)
 	}
 	result.owner.endedAttention = endedAttention
@@ -553,16 +553,23 @@ func (c *agentCommand) planProcessResume(candidate processResumeCandidate, opts 
 	if err != nil {
 		return processhost.Command{}, config, settingsPlan, err
 	}
-	var projectGuidance projectGuidanceLaunch
+	var guidance agentGuidanceLaunch
+	var links projectLinksLaunch
 	if provider == aiModeClaude && !opts.promptPartsPrepared {
-		projectGuidance = ai.loadProjectGuidance(*project, candidate.Agent.Metadata.Annotations)
+		guidance = ai.PlanProcessAgentGuidance()
+		guidance.recorded = candidate.Agent.Metadata.Annotations[coremetadata.AnnotationAgentGuidanceDigest]
+		links = ai.PlanProjectLinks(provider, *project, candidate.Agent.Metadata.Annotations)
+		// Guidance or rules that cannot be read now keep their recorded copy.
+		if guidance.unavailable != nil {
+			guidance = agentGuidanceLaunch{}
+		}
+		if links.unavailable != nil {
+			links = projectLinksLaunch{project: links.project}
+		}
 	}
-	request := agentSettingsRequest{managedCodexBase: provider == aiModeCodex, projectUID: project.Metadata.UID, model: opts.Model, effort: opts.Effort, source: "resume"}
-	if projectGuidance.active && projectGuidance.unavailable == nil {
-		request.projectGuidance = &projectGuidance.digest
-	}
+	request := agentSettingsRequest{managedCodexBase: provider == aiModeCodex, projectUID: project.Metadata.UID, model: opts.Model, effort: opts.Effort, source: "resume"}.withPromptParts(guidance, links)
 	settingsPlan, err = ai.ResolveAgentSettingsRequest(provider, candidate.Agent.Metadata.Annotations, request)
-	settingsPlan.projectGuidance = projectGuidance
+	settingsPlan.guidance, settingsPlan.links = guidance, links
 	if err != nil {
 		return processhost.Command{}, config, settingsPlan, err
 	}
@@ -573,7 +580,7 @@ func (c *agentCommand) planProcessResume(candidate processResumeCandidate, opts 
 	if provider != aiModeCodex && settingsPlan.snapshotErr != nil {
 		return processhost.Command{}, config, settingsPlan, settingsPlan.snapshotErr
 	}
-	annotations := projectGuidance.resumeLaunchAnnotations(settingsPlan.launchAnnotations(candidate.Agent.Metadata.Annotations))
+	annotations := guidance.resumeLaunchAnnotations(links.resumeLaunchAnnotations(settingsPlan.launchAnnotations(candidate.Agent.Metadata.Annotations)))
 	model := settingsPlan.resolution.New.Model.Value
 	effort := annotations[coremetadata.AnnotationAgentEffort]
 	if err := requireLaunchOptions("agent resume", provider, model, effort, "nothing was changed"); err != nil {
