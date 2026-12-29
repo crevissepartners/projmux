@@ -41,6 +41,8 @@ func agyFixture() {
 			text := prompt.Params.Prompt[0].Text
 			if text == "profile\n\nrefuse" {
 				reply["error"] = map[string]any{"code": -32000, "message": "private"}
+			} else if text == "profile\n\ndecline" {
+				reply["result"] = map[string]string{"stopReason": "refusal"}
 			} else {
 				reply["result"] = map[string]string{"stopReason": "end_turn", "echo": text}
 			}
@@ -251,7 +253,7 @@ func TestAntigravityGuidanceAfterRefusal(t *testing.T) {
 	}
 	defer func() { _ = h.Stop(b); _, _ = h.Wait(ctx, b) }()
 	a := Authority{Binding: b, Session: agyID, Connection: b.Operation}
-	for _, item := range []struct{ prompt, want string }{{"refuse", ""}, {"retry", "profile\n\nretry"}, {"next", "next"}} {
+	for _, item := range []struct{ prompt, want string }{{"refuse", ""}, {"decline", ""}, {"retry", "profile\n\nretry"}, {"next", "next"}} {
 		if err := h.Turn(ctx, a, item.prompt, item.prompt); err != nil {
 			t.Fatal(err)
 		}
@@ -267,13 +269,14 @@ func TestAntigravityGuidanceAfterRefusal(t *testing.T) {
 			if s.Turn == "" {
 				last := events[len(events)-1]
 				var result struct {
-					Echo  string
-					Error struct {
+					Echo       string
+					StopReason string
+					Error      struct {
 						Code    int
 						Message string
 					}
 				}
-				if last.Kind != "turn-result" || last.Turn != item.prompt || json.Unmarshal(last.Raw, &result) != nil || result.Echo != item.want || result.Error.Message != "" || (item.prompt == "refuse" && result.Error.Code != -32000) {
+				if last.Kind != "turn-result" || last.Turn != item.prompt || json.Unmarshal(last.Raw, &result) != nil || result.Echo != item.want || result.Error.Message != "" || (item.prompt == "decline" && result.StopReason != "refusal") || (item.prompt == "refuse" && result.Error.Code != -32000) {
 					t.Fatalf("%s: %s", item.prompt, last.Raw)
 				}
 				break

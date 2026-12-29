@@ -248,8 +248,10 @@ func (a *agyAdapter) finish(operation string, result json.RawMessage, rpcErr *an
 		if json.Unmarshal(result, &end) != nil || end.StopReason == "" {
 			return ErrStale
 		}
-		// An RPC rejection did not establish the launch instructions.
-		a.started = true
+		// ACP excludes a refused prompt from subsequent context.
+		if end.StopReason != "refusal" {
+			a.started = true
+		}
 	}
 	p.expireLocked()
 	p.emitLocked("turn-result", result, nil)
