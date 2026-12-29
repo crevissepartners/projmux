@@ -4,7 +4,13 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 )
+
+func processProvider(id string) bool {
+	return id == "claude" || id == "codex" || id == "antigravity"
+}
 
 // ReserveProcessBinding records an exact new foreground generation before
 // spawning. It does not claim a live child, conversation, or stream readiness.
@@ -15,7 +21,7 @@ func (m Mutator) ReserveProcessBinding(reg *Registry, binding ProcessBinding) er
 		return stateErr(op, ErrInvalidRegistry, "exact managed process ownership is unavailable")
 	}
 	agent, _ := reg.Agent(binding.AgentUID)
-	if agent.Status.PaneRef != binding.PaneUID || (agent.Spec.Provider != "claude" && agent.Spec.Provider != "codex") {
+	if agent.Status.PaneRef != binding.PaneUID || !processProvider(agent.Spec.Provider) {
 		return stateErr(op, ErrInvalidRegistry, "process provider or current Pane ownership is unavailable")
 	}
 	if pane.Status.ProcessSession != nil {
@@ -272,7 +278,7 @@ type ProcessResumeHistory struct {
 
 // ProcessSessionRecord is durable resume evidence, independent of host liveness.
 // Resumable means a recorded candidate, not proof the provider accepts resume.
-// Claude uses sessionID; Codex uses threadID, and the other member is absent.
+// Claude and Antigravity use sessionID; Codex uses threadID exclusively.
 type ProcessSessionRecord struct {
 	Provider     string             `json:"provider"`
 	Binding      ProcessBinding     `json:"binding"`
@@ -348,7 +354,7 @@ func (r Registry) currentProcessReservation(binding ProcessBinding) (*Pane, *Age
 }
 
 func currentProcessOwner(pane Pane, agent Agent, binding ProcessBinding) bool {
-	return pane.Metadata.OwnerRef.Kind == KindAgent && agent.Metadata.OwnerRef.Kind == KindWindow && agent.Status.PaneRef == binding.PaneUID && (agent.Spec.Provider == "claude" || agent.Spec.Provider == "codex")
+	return pane.Metadata.OwnerRef.Kind == KindAgent && agent.Metadata.OwnerRef.Kind == KindWindow && agent.Status.PaneRef == binding.PaneUID && processProvider(agent.Spec.Provider)
 }
 
 func currentProcessActivation(a PaneActivation, binding ProcessBinding) bool {
@@ -405,13 +411,16 @@ func (r Registry) validateProcessSession(pane Pane) error {
 	if s.Provider == "codex" {
 		session = s.ThreadID
 	}
-	if !ok || (s.Provider != "claude" && s.Provider != "codex") || agent.Spec.Provider != s.Provider {
+	if !ok || !processProvider(s.Provider) || agent.Spec.Provider != s.Provider {
 		return stateErr(op, ErrInvalidRegistry, "process-session-invalid: provider does not match the owning Agent")
 	}
 	if !r.validProcessBinding(pane, s.Binding) {
 		return stateErr(op, ErrInvalidRegistry, "process-session-invalid: durable binding has incomplete or foreign ownership evidence")
 	}
-	if (s.Provider == "codex" && s.SessionID != "") || (s.Provider == "claude" && s.ThreadID != "") || (session != "" && !processIdentityToken(session)) || (s.ConnectionID != "" && !processIdentityToken(s.ConnectionID)) || (s.TurnID != "" && !processIdentityToken(s.TurnID)) {
+	if s.Provider == "antigravity" && ((session != "" && !aiprovider.ValidAntigravityConversationID(session)) || (s.ConnectionID != "" && s.ConnectionID != s.Binding.OperationID)) {
+		return stateErr(op, ErrInvalidRegistry, "process-session-invalid: invalid ACP conversation or connection")
+	}
+	if (s.Provider == "codex" && s.SessionID != "") || (s.Provider != "codex" && s.ThreadID != "") || (session != "" && !processIdentityToken(session)) || (s.ConnectionID != "" && !processIdentityToken(s.ConnectionID)) || (s.TurnID != "" && !processIdentityToken(s.TurnID)) {
 		return stateErr(op, ErrInvalidRegistry, "process-session-invalid: conversation, connection or turn identity is invalid")
 	}
 	if (s.ResumeState != ProcessResumeUnknown && s.ResumeState != ProcessResumable) || (s.ResumeState == ProcessResumable && (session == "" || s.ConnectionID == "")) {
@@ -477,6 +486,10 @@ func (m Mutator) RecordProcessActivation(reg *Registry, activation ProcessActiva
 func processActivationSessionMatches(record *ProcessSessionRecord, binding ProcessBinding, provider, session string, allowReserved bool) bool {
 	if provider == "claude" {
 		return processClaudeSessionMatches(record, binding, session, allowReserved)
+	}
+	if provider == "antigravity" {
+		return record != nil && record.Provider == provider && record.Binding == binding && record.ThreadID == "" && aiprovider.ValidAntigravityConversationID(session) &&
+			(record.SessionID == session || (allowReserved && record.SessionID == "")) && (record.ConnectionID == binding.OperationID || (allowReserved && record.ConnectionID == ""))
 	}
 	if record == nil || provider != "codex" || record.Provider != provider || record.Binding != binding || record.SessionID != "" {
 		return false
