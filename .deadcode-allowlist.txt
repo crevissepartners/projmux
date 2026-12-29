@@ -11,15 +11,23 @@
 # package-agnostic baseline records the symbol once and reports both raw and
 # unique finding counts.
 
+ACP.Call
+ACP.Initialize
+ACP.Reply
+ACP.Run
+ACP.send
+ACP.shutdown
 AuditGoStringLiterals
 Catalog.MissingLocaleKeys
 InteractiveListLines
 InteractiveRowLines
+NewACP
 PromptLine
 PromptLineWithCursorLabel
 PromptLineWithRenderedQuery
 PromptLineWithRenderedQueryLabel
 QueryWithCursor
+RPCError.Error
 RenderFullFrameUpdate
 RenderableListLine
 SelectedContent
@@ -55,4 +63,5 @@ tmuxAppConfigWithKeymap
 tmuxAppConfigWithKeymapTheme
 tmuxStandaloneConfigWithKeymap
 tmuxStandaloneConfigWithKeymapTheme
+validRPCID
 writeSettingsNavNode
