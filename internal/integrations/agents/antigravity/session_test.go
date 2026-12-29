@@ -92,3 +92,45 @@ func TestACPOpenRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestACPRelativeDirectory(t *testing.T) {
+	c, _, _ := fakeACP(t)
+	if _, err := c.Open(t.Context(), SessionConfig{Directory: "."}); !errors.Is(err, errProtocol) {
+		t.Fatal(err)
+	}
+}
+
+func TestACPUnconfirmedOptions(t *testing.T) {
+	const before = `{"id":"model","type":"select","currentValue":"m1","options":[{"value":"m1"},{"value":"m2"}]}`
+	const after = `{"id":"model","type":"select","currentValue":"m2","options":[{"value":"m1"},{"value":"m2"}]}`
+	const low = `{"id":"thought_level","type":"select","currentValue":"low","options":[{"value":"low"},{"value":"high"}]}`
+	const high = `{"id":"thought_level","type":"select","currentValue":"high","options":[{"value":"low"},{"value":"high"}]}`
+	for _, tc := range []struct {
+		name, effort string
+		updates      []string
+	}{
+		{"ignored model", "", []string{before}},
+		{"missing effort", "high", []string{after}},
+		{"reverted model", "high", []string{after + "," + low, before + "," + high}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, s, read := fakeACP(t)
+			go c.Run(func(ACPEvent) error { return errProtocol })
+			cfg := SessionConfig{Directory: t.TempDir(), Model: "m2", Effort: tc.effort}
+			done := make(chan error, 1)
+			go func() { _, err := c.Open(t.Context(), cfg); done <- err }()
+			fmt.Fprintf(s, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}`+"\n", read().ID)
+			fmt.Fprintf(s, `{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"%s","configOptions":[%s]}}`+"\n", read().ID, testConversation, before)
+			for _, update := range tc.updates {
+				f := read()
+				if f.Method != "session/set_config_option" {
+					t.Fatal(f.Method)
+				}
+				fmt.Fprintf(s, `{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[%s]}}`+"\n", f.ID, update)
+			}
+			if err := <-done; !errors.Is(err, ErrOptionUnavailable) {
+				t.Fatal(err)
+			}
+		})
+	}
+}

@@ -15,6 +15,9 @@ func fakeACP(t *testing.T) (*ACP, net.Conn, func() acpFrame) {
 	t.Helper()
 	client, server := net.Pipe()
 	t.Cleanup(func() { server.Close(); client.Close() })
+	if err := client.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	if err := server.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
