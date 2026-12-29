@@ -2,9 +2,11 @@ package processhost
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -39,7 +41,10 @@ type agyLifecycle interface {
 	SupervisorNotStarted(Binding) bool
 }
 
-type AntigravityHandle struct{ agyLifecycle }
+type AntigravityHandle struct {
+	agyLifecycle
+	adapter *agyAdapter
+}
 
 // A rejected launch may leave no handle and therefore no rollback proof.
 func (h *AntigravityHandle) SupervisorNotStarted(b Binding) bool {
@@ -59,7 +64,7 @@ func (h *Host) StartAntigravity(ctx context.Context, launch Launch, cfg Antigrav
 	if p == nil {
 		return nil, err
 	}
-	return &AntigravityHandle{p}, err
+	return &AntigravityHandle{p, p.adapter.(*agyAdapter)}, err
 }
 
 func (h *Host) ResumeAntigravity(ctx context.Context, launch Launch, cfg AntigravityConfig, record SessionRecord) (*AntigravityHandle, error) {
@@ -83,6 +88,7 @@ type agyAdapter struct {
 	stream  io.Closer
 	client  *antigravity.ACP
 	session antigravity.Session
+	started bool
 }
 
 func (a *agyAdapter) attach(stream io.ReadWriteCloser) {
@@ -137,11 +143,16 @@ func (a *agyAdapter) initialize(ctx context.Context) error {
 func (a *agyAdapter) readOutput() {
 	p := a.p
 	defer a.stream.Close()
-	err := a.client.Run(func(e antigravity.ACPEvent) error {
-		// Load replay is not a live turn. No request can confer permission
-		// before the owner has an admitted turn and a typed response writer.
-		return a.client.RejectUnknown(context.Background(), e.ID)
-	})
+	err := a.client.Run(a.onEvent)
+	if errors.Is(err, os.ErrClosed) {
+		// A descendant can retain stdout past the owned child's Wait. The
+		// supervisor drain closes the reader then; that is not protocol loss.
+		select {
+		case <-p.statusDone:
+			return
+		default:
+		}
+	}
 	if errors.Is(err, io.EOF) {
 		timer := time.NewTimer(p.host.limits.Grace)
 		defer timer.Stop()
@@ -157,4 +168,95 @@ func (a *agyAdapter) readOutput() {
 	if active {
 		p.protocolFailure(errors.New("agy ACP connection lost"))
 	}
+}
+
+// Turn admits one initial or subsequent host input. The launch's current
+// guidance accompanies only the first successfully written request, never
+// a replayed message. The caller's context bounds admission, not the turn.
+func (h *AntigravityHandle) Turn(ctx context.Context, authority Authority, operation, prompt string) error {
+	a := h.adapter
+	p := a.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.admitLocked(ctx, authority); err != nil {
+		return err
+	}
+	if p.state != "ready" || p.session == "" {
+		return ErrClosed
+	}
+	if operation == "" || len(operation) > 256 || p.usedTurns[operation] {
+		return ErrStale
+	}
+	if p.turn != "" || p.activeCriticalLocked() >= p.host.limits.Events {
+		return ErrBusy
+	}
+	text := a.session.PromptText(prompt, !a.started)
+	if err := a.client.Prompt(ctx, p.session, text, func(result json.RawMessage, rpcErr *antigravity.RPCError) error {
+		return a.finish(operation, result, rpcErr)
+	}); err != nil {
+		return err
+	}
+	a.started = true
+	p.beginTurnLocked(operation, TurnOriginHost)
+	p.emitLocked("turn-started", nil, nil)
+	return nil
+}
+
+func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
+	if e.ID != nil {
+		return a.client.RejectUnknown(context.Background(), e.ID)
+	}
+	if e.Method != "session/update" {
+		return nil
+	}
+	var params struct {
+		SessionID string          `json:"sessionId"`
+		Update    json.RawMessage `json:"update"`
+	}
+	if json.Unmarshal(e.Params, &params) != nil || params.SessionID == "" || len(params.Update) == 0 {
+		return ErrStale
+	}
+	p := a.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// Never turn load replay or session-wide notices into a live turn.
+	if p.state != "ready" || p.turn == "" {
+		return nil
+	}
+	if params.SessionID != p.session {
+		return ErrStale
+	}
+	p.emitLocked("provider-event", params.Update, nil)
+	return nil
+}
+
+func (a *agyAdapter) finish(operation string, result json.RawMessage, rpcErr *antigravity.RPCError) error {
+	p := a.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.state != "ready" {
+		return nil
+	}
+	if operation != p.turn {
+		return ErrStale
+	}
+	if rpcErr != nil {
+		result, _ = json.Marshal(map[string]any{"error": rpcErr})
+	} else {
+		var end struct {
+			StopReason string `json:"stopReason"`
+		}
+		if json.Unmarshal(result, &end) != nil || end.StopReason == "" {
+			return ErrStale
+		}
+	}
+	p.expireLocked()
+	p.emitLocked("turn-result", result, nil)
+	p.endTurnLocked()
+	p.interrupt = ""
+	p.trimCriticalLocked()
+	if completed := p.launch.TurnCompleted; completed != nil && completed.Notify != nil {
+		go completed.Notify(p.launch.Binding)
+	}
+	return nil
 }

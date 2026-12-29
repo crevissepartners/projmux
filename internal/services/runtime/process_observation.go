@@ -215,6 +215,9 @@ func CodexHostSocket(registryPath, pane, generation string) string {
 
 // ProcessHostSocket names the owned control socket of one provider's host.
 func ProcessHostSocket(provider, registryPath, pane, generation string) string {
+	if provider == "antigravity" {
+		return claudeadapter.ActivationLeaseDir(registryPath, pane, generation) + "/agy-host.sock"
+	}
 	if provider == codexProvider {
 		return CodexHostSocket(registryPath, pane, generation)
 	}
