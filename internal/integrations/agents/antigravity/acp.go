@@ -183,19 +183,6 @@ func (c *ACP) Reply(ctx context.Context, id json.RawMessage, result any) error {
 	return c.send(ctx, acpFrame{Version: "2.0", ID: id, Result: data})
 }
 
-func (c *ACP) Initialize(ctx context.Context) error {
-	var result struct {
-		Version int `json:"protocolVersion"`
-	}
-	if err := c.Call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": struct{}{}}, &result); err != nil {
-		return err
-	}
-	if result.Version != 1 {
-		return errProtocol
-	}
-	return nil
-}
-
 // Notify writes a one-way message such as session/cancel. It neither
 // allocates a request ID nor waits for a server response.
 func (c *ACP) Notify(ctx context.Context, method string, params any) error {

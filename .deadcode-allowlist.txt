@@ -14,9 +14,11 @@
 ACP.Call
 ACP.Initialize
 ACP.Notify
+ACP.Open
 ACP.RejectUnknown
 ACP.Reply
 ACP.Run
+ACP.configure
 ACP.send
 ACP.shutdown
 AuditGoStringLiterals
@@ -34,6 +36,7 @@ RenderFullFrameUpdate
 RenderableListLine
 SelectedContent
 SelectedContentWithTheme
+Session.PromptText
 auditGoStringLiteralsInFile
 callName
 classifyStringLiteral
@@ -57,6 +60,7 @@ renderNativeInteractiveWithCursor
 renderThemeSource.tmuxAppConfig
 renderThemeSource.tmuxStandaloneConfig
 runtimeMutationEffectKey
+sessionResult.choice
 settingsCommand.rootEntriesForAxis
 shouldKeepStringAuditFinding
 sortStringAuditFindings
