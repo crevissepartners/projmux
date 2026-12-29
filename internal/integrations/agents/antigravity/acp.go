@@ -1,0 +1,223 @@
+package antigravity
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"sync"
+)
+
+// ACP runs over the process owner's deadline-bound, duplex stream. Run is
+// the sole reader; callbacks run in wire order and must not wait for a Call.
+// A pending permission can be answered later, without blocking turn updates.
+type ACP struct {
+	stream  io.ReadWriteCloser
+	limit   int
+	write   sync.Mutex
+	mu      sync.Mutex
+	next    uint64
+	pending map[uint64]chan acpFrame
+	done    chan struct{}
+}
+
+type acpFrame struct {
+	Version string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *RPCError       `json:"error,omitempty"`
+}
+
+// RPCError keeps the provider code but not potentially sensitive diagnostics.
+type RPCError struct {
+	Code int `json:"code"`
+}
+
+func (e *RPCError) Error() string { return fmt.Sprintf("agy ACP error %d", e.Code) }
+
+var errProtocol = errors.New("invalid agy ACP frame")
+
+func NewACP(stream io.ReadWriteCloser, limit int) *ACP {
+	return &ACP{stream: stream, limit: limit, pending: make(map[uint64]chan acpFrame), done: make(chan struct{})}
+}
+
+func (c *ACP) shutdown() {
+	c.mu.Lock()
+	select {
+	case <-c.done:
+		c.mu.Unlock()
+		return
+	default:
+		close(c.done)
+	}
+	c.mu.Unlock()
+	_ = c.stream.Close()
+}
+
+type ACPEvent struct {
+	Method     string
+	ID, Params json.RawMessage
+}
+
+func (c *ACP) Run(onEvent func(ACPEvent) error) error {
+	defer c.shutdown()
+	scanner := bufio.NewScanner(c.stream)
+	scanner.Buffer(nil, c.limit)
+	for scanner.Scan() {
+		var f acpFrame
+		if json.Unmarshal(scanner.Bytes(), &f) != nil || f.Version != "2.0" {
+			return errProtocol
+		}
+		if f.Method != "" {
+			if f.Error != nil || f.Result != nil || (f.ID != nil && !validRPCID(f.ID)) {
+				return errProtocol
+			}
+			if err := onEvent(ACPEvent{f.Method, f.ID, f.Params}); err != nil {
+				return err
+			}
+			continue
+		}
+		id, err := strconv.ParseUint(string(f.ID), 10, 64)
+		if err != nil || (f.Error == nil) == (f.Result == nil) {
+			return errProtocol
+		}
+		c.mu.Lock()
+		ch := c.pending[id]
+		delete(c.pending, id)
+		c.mu.Unlock()
+		if ch != nil {
+			ch <- f
+		} // A cancelled caller can leave a late reply.
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return io.EOF
+}
+
+func validRPCID(id json.RawMessage) bool {
+	if len(id) == 0 || !json.Valid(id) {
+		return false
+	}
+	if id[0] == '"' {
+		return true
+	}
+	_, err := strconv.ParseInt(string(id), 10, 64)
+	return err == nil
+}
+
+func (c *ACP) send(ctx context.Context, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil || len(data)+1 > c.limit {
+		return errProtocol
+	}
+	c.write.Lock()
+	defer c.write.Unlock()
+	select {
+	case <-c.done:
+		return io.ErrClosedPipe
+	default:
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	n, err := c.stream.Write(append(data, '\n'))
+	if err == nil && n != len(data)+1 {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		c.shutdown()
+	}
+	return err
+}
+
+func (c *ACP) Call(ctx context.Context, method string, params, out any) error {
+	payload, err := json.Marshal(params)
+	if err != nil {
+		return errProtocol
+	}
+	ch := make(chan acpFrame, 1)
+	c.mu.Lock()
+	c.next++
+	id := c.next
+	c.pending[id] = ch
+	c.mu.Unlock()
+	defer func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }()
+	if err := c.send(ctx, acpFrame{Version: "2.0", Method: method, ID: json.RawMessage(strconv.FormatUint(id, 10)), Params: payload}); err != nil {
+		return err
+	}
+	var f acpFrame
+	select {
+	case f = <-ch:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.done:
+		select {
+		case f = <-ch:
+		default:
+			return io.ErrClosedPipe
+		}
+	}
+	if f.Error != nil {
+		return f.Error
+	}
+	if out != nil && json.Unmarshal(f.Result, out) != nil {
+		return errProtocol
+	}
+	return nil
+}
+
+func (c *ACP) Reply(ctx context.Context, id json.RawMessage, result any) error {
+	if !validRPCID(id) {
+		return errProtocol
+	}
+	data, err := json.Marshal(result)
+	if err != nil {
+		return errProtocol
+	}
+	return c.send(ctx, acpFrame{Version: "2.0", ID: id, Result: data})
+}
+
+func (c *ACP) Initialize(ctx context.Context) error {
+	var result struct {
+		Version int `json:"protocolVersion"`
+	}
+	if err := c.Call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": struct{}{}}, &result); err != nil {
+		return err
+	}
+	if result.Version != 1 {
+		return errProtocol
+	}
+	return nil
+}
+
+// Notify writes a one-way message such as session/cancel. It neither
+// allocates a request ID nor waits for a server response.
+func (c *ACP) Notify(ctx context.Context, method string, params any) error {
+	payload, err := json.Marshal(params)
+	if err != nil || method == "" {
+		return errProtocol
+	}
+	return c.send(ctx, acpFrame{Version: "2.0", Method: method, Params: payload})
+}
+
+// RejectUnknown replies to unsupported requests without echoing provider
+// content. Unknown notifications have no ID and require no response.
+func (c *ACP) RejectUnknown(ctx context.Context, id json.RawMessage) error {
+	if id == nil {
+		return nil
+	}
+	if !validRPCID(id) {
+		return errProtocol
+	}
+	return c.send(ctx, struct {
+		Version string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Error   any             `json:"error"`
+	}{"2.0", id, map[string]any{"code": -32601, "message": "Method not found"}})
+}

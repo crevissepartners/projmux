@@ -1,4 +1,4 @@
-// Package antigravity contains Antigravity CLI session restore helpers.
+// Package antigravity contains Antigravity CLI session and ACP helpers.
 package antigravity
 
 import (
