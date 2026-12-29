@@ -108,3 +108,40 @@ func TestACPDisconnect(t *testing.T) {
 		cancel()
 	}
 }
+
+func TestACPCancelAndUnknown(t *testing.T) {
+	c, s, read := fakeACP(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() { finished <- c.Run(func(e ACPEvent) error { return c.RejectUnknown(ctx, e.ID) }) }()
+	fmt.Fprintln(s, `{"jsonrpc":"2.0","method":"unknown"}`)
+	fmt.Fprintln(s, `{"jsonrpc":"2.0","method":"unknown","id":"abc"}`)
+	var response struct {
+		Version string `json:"jsonrpc"`
+		ID      string
+		Error   struct {
+			Code    int
+			Message string
+		}
+		Result json.RawMessage
+	}
+	if err := json.NewDecoder(s).Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Version != "2.0" || response.ID != "abc" || response.Error.Code != -32601 || response.Error.Message != "Method not found" || response.Result != nil {
+		t.Fatal(response)
+	}
+	sent := make(chan error, 1)
+	go func() { sent <- c.Notify(ctx, "session/cancel", map[string]string{"sessionId": "s"}) }()
+	if f := read(); f.Method != "session/cancel" || f.ID != nil || string(f.Params) != `{"sessionId":"s"}` {
+		t.Fatal(f)
+	}
+	if err := <-sent; err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if err := <-finished; !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+}

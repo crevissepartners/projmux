@@ -195,3 +195,29 @@ func (c *ACP) Initialize(ctx context.Context) error {
 	}
 	return nil
 }
+
+// Notify writes a one-way message such as session/cancel. It neither
+// allocates a request ID nor waits for a server response.
+func (c *ACP) Notify(ctx context.Context, method string, params any) error {
+	payload, err := json.Marshal(params)
+	if err != nil || method == "" {
+		return errProtocol
+	}
+	return c.send(ctx, acpFrame{Version: "2.0", Method: method, Params: payload})
+}
+
+// RejectUnknown replies to unsupported requests without echoing provider
+// content. Unknown notifications have no ID and require no response.
+func (c *ACP) RejectUnknown(ctx context.Context, id json.RawMessage) error {
+	if id == nil {
+		return nil
+	}
+	if !validRPCID(id) {
+		return errProtocol
+	}
+	return c.send(ctx, struct {
+		Version string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Error   any             `json:"error"`
+	}{"2.0", id, map[string]any{"code": -32601, "message": "Method not found"}})
+}

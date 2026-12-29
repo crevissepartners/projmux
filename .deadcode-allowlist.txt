@@ -13,6 +13,8 @@
 
 ACP.Call
 ACP.Initialize
+ACP.Notify
+ACP.RejectUnknown
 ACP.Reply
 ACP.Run
 ACP.send
