@@ -54,6 +54,7 @@ func startProcessAntigravity(ctx context.Context, host *processhost.Host, launch
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*localipc.Deadline)
 		defer cancel()
 		if owner.handle != nil {
+			owner.recorder.record(processContextStopReason(ctx))
 			_ = owner.handle.Stop(b)
 			_, _ = owner.handle.Wait(cleanup, b)
 		}
@@ -74,17 +75,22 @@ func (o *agyOwner) bind() error {
 	if o.child, _, err = localipc.Process(snap.PID); err != nil {
 		return err
 	}
-	if _, ok := o.view(snap); !ok || snap.State != "ready" {
+	if _, ok := o.view(snap, false); !ok || snap.State != "ready" {
 		return processhost.ErrStale
 	}
 	return nil
 }
 
-func (o *agyOwner) view(snap processhost.Snapshot) (processHostObservation, bool) {
+func (o *agyOwner) view(snap processhost.Snapshot, readOnly bool) (processHostObservation, bool) {
 	view := newProcessHostObservation(o.binding, o.host, o.child, snap, agyForegroundActions)
 	view.OwnerMode = o.mode
 	view.Coordination = 0
-	reg, err := intmetadata.NewStore(o.path).LoadReadOnlyReused()
+	store := intmetadata.NewStore(o.path)
+	load := store.LoadReadOnlyReused
+	if readOnly {
+		load = store.LoadDegradedReadOnlyReused
+	}
+	reg, err := load()
 	if err != nil || snap.Provider != aiModeAntigravity || snap.PID != o.child.PID || !processObservationMatches(reg, o.binding, view) {
 		return view, false
 	}
@@ -131,7 +137,7 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 		if err != nil {
 			return stale
 		}
-		if view, ok := o.view(snap); ok {
+		if view, ok := o.view(snap, true); ok {
 			return processForegroundResult{Accepted: true, Observation: &view}
 		}
 	case req.Events != nil && req.Observe == nil && req.Foreground == nil:
@@ -139,7 +145,7 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 		if err != nil {
 			return stale
 		}
-		if view, ok := o.view(snap); ok {
+		if view, ok := o.view(snap, true); ok {
 			if batch, fits := fitProcessHostEvents(events, view, snap.Sequence, req.Events.After); fits {
 				return processForegroundResult{Accepted: true, Events: &batch}
 			}
@@ -151,7 +157,7 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 			if err != nil {
 				return err
 			}
-			if _, ok := o.view(snap); !ok {
+			if _, ok := o.view(snap, false); !ok {
 				return processhost.ErrStale
 			}
 			if r.Action == "stop" || r.Action == "delete-stop" {

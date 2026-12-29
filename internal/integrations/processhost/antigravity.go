@@ -171,7 +171,7 @@ func (a *agyAdapter) readOutput() {
 }
 
 // Turn admits one initial or subsequent host input. The launch's current
-// guidance accompanies only the first successfully written request, never
+// guidance accompanies only the first non-error prompt, never
 // a replayed message. The caller's context bounds admission, not the turn.
 func (h *AntigravityHandle) Turn(ctx context.Context, authority Authority, operation, prompt string) error {
 	a := h.adapter
@@ -196,7 +196,6 @@ func (h *AntigravityHandle) Turn(ctx context.Context, authority Authority, opera
 	}); err != nil {
 		return err
 	}
-	a.started = true
 	p.beginTurnLocked(operation, TurnOriginHost)
 	p.emitLocked("turn-started", nil, nil)
 	return nil
@@ -249,6 +248,8 @@ func (a *agyAdapter) finish(operation string, result json.RawMessage, rpcErr *an
 		if json.Unmarshal(result, &end) != nil || end.StopReason == "" {
 			return ErrStale
 		}
+		// An RPC rejection did not establish the launch instructions.
+		a.started = true
 	}
 	p.expireLocked()
 	p.emitLocked("turn-result", result, nil)
