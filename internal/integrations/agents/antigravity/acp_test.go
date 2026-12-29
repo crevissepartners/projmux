@@ -51,7 +51,7 @@ func TestACPInterleaved(t *testing.T) {
 		})
 	}()
 	first, second := make(chan error, 1), make(chan error, 1)
-	go func() { first <- c.Initialize(ctx) }()
+	go func() { _, err := c.Initialize(ctx, ClientCapabilities{}); first <- err }()
 	init := read()
 	var params struct {
 		Version int `json:"protocolVersion"`
@@ -93,7 +93,7 @@ func TestACPDisconnect(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- c.Run(func(ACPEvent) error { return errProtocol }) }()
 		pending := make(chan error, 1)
-		go func() { pending <- c.Initialize(ctx) }()
+		go func() { _, err := c.Initialize(ctx, ClientCapabilities{}); pending <- err }()
 		read()
 		if frame != "" {
 			fmt.Fprintln(s, frame)
