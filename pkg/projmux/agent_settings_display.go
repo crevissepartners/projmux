@@ -169,10 +169,6 @@ func (r displaySettingsReader) resolve(agent *core.Agent) core.AgentSettingsReso
 		out.Unavailable = agentSettingsUnavailableReason(err)
 		return out
 	}
-	if request.ProcessAntigravity && launch.ValidateACPSettings("agent relaunch", guidance, links) != nil {
-		out.Unavailable = string(CodeRelaunchNoConversation)
-		return out
-	}
 	out.Layered = launch.Layered
 	out.Current, out.New = publicAgentLaunchSettings(launch.Resolution.Current), publicAgentLaunchSettings(launch.Resolution.New)
 	out.Reasons = append([]string{}, launch.Resolution.Reasons...)

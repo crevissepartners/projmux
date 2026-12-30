@@ -607,8 +607,26 @@ func TestAntigravityRelaunchSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(client.ReadAgentDisplaySettingsFromSnapshot(ctx, snap, req))
+	store := persona.NewDefaultStore(paths)
+	if err := store.Delete("revised"); err != nil {
+		t.Fatal(err)
+	}
+	display, err := client.ReadAgentDisplaySettingsFromSnapshot(ctx, snap, req)
+	if err != nil || len(display.Agents) != 1 {
+		t.Fatalf("display: %v %+v", err, display)
+	}
+	if a := display.Agents[0]; !a.Layered || a.Unavailable != "" || a.Cacheable || a.Current != plan.Current || a.New.Model.Value != "new-model" {
+		t.Errorf("display with missing instructions: %+v", a)
+	}
+	strict, err := client.ReadAgentSettings(ctx, req)
+	if err != nil || len(strict.Agents) != 1 || strict.Agents[0].Unavailable != "relaunch-no-conversation" {
+		t.Errorf("strict with missing instructions: %v %+v", err, strict)
+	}
+	if _, err := store.Write("revised", []byte("updated instructions")); err != nil {
+		t.Fatal(err)
+	}
 	out, err = exec.CommandContext(ctx, f.binary, "agent", "relaunch", first.ref, "--yes", "--detach", "--model", "unsupported-model").CombinedOutput()
-	if err == nil || !bytes.Contains(out, []byte("recover with: projmux agent resume "+first.ref+" --detach")) || bytes.Contains(out, []byte("--model unsupported-model")) {
+	if err == nil || !bytes.Contains(out, []byte("recover with: projmux agent resume "+first.ref+" --detach")) || bytes.Contains(out, []byte("--model unsupported-model")) || bytes.Contains(out, []byte("retry the detached relaunch")) || bytes.Contains(out, []byte("foreground owner remains required")) {
 		t.Errorf("recovery: %v %s", err, out)
 	}
 	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach")

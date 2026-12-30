@@ -414,15 +414,18 @@ func (c *agentCommand) startProcessRelaunch(ctx context.Context, cancel context.
 		if prepared != nil {
 			cause = errors.Join(cause, c.restorePromptRelaunch(prepared))
 		}
-		ownerHint := "foreground owner remains required"
+		ownerHint := " (foreground owner remains required)"
 		if request.detach {
-			ownerHint = "retry the detached relaunch explicitly"
+			ownerHint = " (retry the detached relaunch explicitly)"
+		}
+		if candidate.Agent.Spec.Provider == aiModeAntigravity {
+			ownerHint = ""
 		}
 		recovery := processRelaunchRecovery(reg, candidate.Agent, request)
 		if candidate.HostLost != nil {
 			recovery = hostLostRelaunchRecovery(reg, candidate.Agent, request, recipe)
 		}
-		return fmt.Errorf("agent relaunch: failed to apply the launch configuration; recorded conversation retained; %s (%s): %w", c.processRelaunchFailureRecovery(reg, candidate.Agent, request, recovery), ownerHint, cause)
+		return fmt.Errorf("agent relaunch: failed to apply the launch configuration; recorded conversation retained; %s%s: %w", c.processRelaunchFailureRecovery(reg, candidate.Agent, request, recovery), ownerHint, cause)
 	}
 	var managedOwner managedCodexBaseOwner
 	if launch.applicationSettings.managedBase != nil {
