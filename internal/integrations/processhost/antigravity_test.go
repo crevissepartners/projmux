@@ -16,6 +16,7 @@ const agyID = "c84550c9-db50-4a19-9f52-83fa90c61670"
 func agyFixture() {
 	mode := os.Getenv("PROCESSHOST_AGY")
 	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(nil, 2<<20)
 	out := json.NewEncoder(os.Stdout)
 	for in.Scan() {
 		var f struct {
@@ -32,6 +33,25 @@ func agyFixture() {
 		reply := map[string]any{"jsonrpc": "2.0", "id": f.ID}
 		switch f.Method {
 		case "session/prompt":
+			if mode == "image" {
+				var body struct {
+					Params struct {
+						Prompt []struct {
+							Type, Text, MimeType string
+							Data                 []byte
+						}
+					}
+				}
+				if json.Unmarshal(in.Bytes(), &body) != nil {
+					os.Exit(51)
+				}
+				blocks := body.Params.Prompt
+				if len(blocks) != 2 || blocks[0].Text != "profile\n\nlook" || blocks[1].Type != "image" || blocks[1].MimeType != "image/gif" || len(blocks[1].Data) != 1<<20 {
+					os.Exit(52)
+				}
+				reply["result"] = map[string]string{"stopReason": "end_turn"}
+				break
+			}
 			var prompt struct {
 				Params struct{ Prompt []struct{ Text string } }
 			}
@@ -60,7 +80,7 @@ func agyFixture() {
 			if mode == "stall" {
 				time.Sleep(time.Hour)
 			}
-			reply["result"] = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]bool{"loadSession": true}}
+			reply["result"] = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true, "promptCapabilities": map[string]bool{"image": mode == "image"}}}
 		case "session/new":
 			if mode == "new" {
 				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "fixture/unknown", "id": 97})
@@ -72,7 +92,7 @@ func agyFixture() {
 					os.Exit(26)
 				}
 			}
-			if (mode != "new" && mode != "disconnect") || f.Params.Cwd == "" {
+			if (mode != "image" && mode != "new" && mode != "disconnect") || f.Params.Cwd == "" {
 				os.Exit(22)
 			}
 			reply["result"] = map[string]string{"sessionId": agyID}
@@ -348,6 +368,45 @@ func TestAntigravitySteerFences(t *testing.T) {
 	for _, id := range []string{"start", "op"} {
 		if _, err := h.Deliver(ctx, a, id, "start", "append", false); !errors.Is(err, ErrStale) {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestAntigravityLargeImage(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	launch := agyLaunch(t, "image")
+	b := launch.Binding
+	h, err := testHost(t, nil).StartAntigravity(ctx, launch, AntigravityConfig{Instructions: "profile"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = h.Stop(b); _, _ = h.Wait(ctx, b) }()
+	a := Authority{Binding: b, Session: agyID, Connection: b.Operation}
+	data := make([]byte, 1<<20)
+	copy(data, "GIF89a")
+	if _, err := h.submit(ctx, a, "start", "", "look", [][]byte{data}, UserTurnStart); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		changed, err := h.Changed(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events, s, err := h.Events(b, 0)
+		if err != nil || s.State != "ready" {
+			t.Fatal(s, err)
+		}
+		if s.Turn == "" {
+			if events[len(events)-1].Kind != "turn-result" {
+				t.Fatal(events)
+			}
+			return
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
 		}
 	}
 }

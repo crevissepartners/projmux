@@ -1143,6 +1143,7 @@ type ownedStream struct {
 	reader            *bufio.Reader
 	frame             []byte
 	limit             int
+	extraWrite        int
 	write             time.Duration
 	once              sync.Once
 }
@@ -1169,7 +1170,7 @@ func (s *ownedStream) Read(b []byte) (int, error) {
 	return n, nil
 }
 func (s *ownedStream) Write(b []byte) (int, error) {
-	if len(b) > s.limit {
+	if len(b) > s.limit+s.extraWrite {
 		return 0, errors.New("provider control frame exceeds host limit")
 	}
 	if err := s.in.SetWriteDeadline(time.Now().Add(s.write)); err != nil {
