@@ -920,6 +920,11 @@ func TestProcessAttentionProjectionLockTimeoutRetriesCursor(t *testing.T) {
 }
 
 func TestProcessAttentionAntigravity(t *testing.T) {
+	r := processAttentionRecord{Provider: aiModeAntigravity, Badge: aibadge.ResponseComplete, PendingEnded: true}
+	if _, err := r.applyEvent(processhost.Event{Kind: "turn-started"}); err != nil || r.PendingEnded || r.Badge != aibadge.InProgress {
+		t.Fatal(r, err)
+	}
+
 	b := processhost.Binding{Host: "h", Pane: "p", Agent: "a", Generation: "g", Operation: "o", Project: "project", Window: "window"}
 	s, q, p := newProcessAttentionFixture(t, t.TempDir(), b, aiModeAntigravity)
 	h := newProcessAttentionRingHost(b)
@@ -948,4 +953,8 @@ func TestProcessAttentionAntigravity(t *testing.T) {
 		h.emit(processhost.Event{Kind: "turn-result", Raw: []byte(raw)})
 		check(aibadge.ResponseComplete, want)
 	}
+	h.snap.Turn = "interrupted"
+	h.snap.Failure = "agy ACP connection lost"
+	h.emit(processhost.Event{Kind: "protocol-error"})
+	check(aibadge.ResponseComplete, "error")
 }

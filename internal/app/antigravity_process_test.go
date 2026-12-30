@@ -723,6 +723,11 @@ func TestAntigravityResumeSDK(t *testing.T) {
 		}
 		return state.Agents[strings.TrimPrefix(first.ref, "uid:")] == core.ProcessAttentionResponseComplete
 	})
+	records, err := newProcessAttentionStore(paths.StateDir).read()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("expected only the resumed run, got %d records: %v", len(records), err)
+	}
+
 }
 
 func antigravityRelaunchFixture(t *testing.T) processCreateCLI {

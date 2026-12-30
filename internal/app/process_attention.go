@@ -311,7 +311,8 @@ func (r *processAttentionRecord) reconcilePending(snap processhost.Snapshot, pus
 	// request or leave an obsolete required-action badge after an answer.
 	// A stream gap can hide the start of a new ACP turn. Its live
 	// snapshot still distinguishes a running prompt from a final result.
-	if snap.Turn != "" && (r.Badge != aibadge.ResponseComplete || (r.Provider == aiModeAntigravity && !r.Terminal)) {
+	runningACP := r.Provider == aiModeAntigravity && !r.Terminal && snap.State == "ready" && snap.Failure == ""
+	if snap.Turn != "" && (r.Badge != aibadge.ResponseComplete || runningACP) {
 		r.Badge = aibadge.InProgress
 	}
 	r.Sequence = snap.Sequence

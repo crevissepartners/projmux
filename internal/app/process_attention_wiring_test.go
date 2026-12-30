@@ -377,6 +377,19 @@ func TestProcessAttentionDefaultNoActivationKeepsDeclaration(t *testing.T) {
 	}
 }
 
+func TestProcessAttentionAntigravityNoActivationKeepsDeclaration(t *testing.T) {
+	reg, _, path := processAttentionWiringFixture(t)
+	pane, _ := reg.Pane("pane-02")
+	pane.Status.Activation = coremetadata.PaneActivation{}
+	agent, _ := reg.Agent(pane.Metadata.OwnerUID())
+	agent.Spec.Provider = aiModeAntigravity
+	writeProcessAttentionRegistry(t, path, reg)
+	rows, err := newDefaultLivePaneLister().ListLivePanes()
+	if err != nil || len(rows) != 1 || rows[0].Agent != aiModeAntigravity || rows[0].Pane != "pane-02" || rows[0].processNotice != nil {
+		t.Fatalf("missing declaration without activation: %+v %v", rows, err)
+	}
+}
+
 func TestProcessAttentionDefaultNotifyFocusDoesNotInvokeTmux(t *testing.T) {
 	_, store, _ := processAttentionWiringFixture(t)
 	records, err := store.read()
