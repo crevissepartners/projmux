@@ -73,7 +73,13 @@ func testAntigravityOwner(t *testing.T, images bool) {
 		t.Fatal(err)
 	}
 	exe := filepath.Join(root, "agy")
-	script := agyOwnerFixture
+	script := patchFixture(t, agyOwnerFixture, "  if text=='hold':continue", `  if text=='hold':continue
+  if text in ('allow','deny'):
+   options=[dict(optionId='forever',name='Allow',kind='allow_always'),dict(optionId='deny-now',name='Deny',kind='reject_once')]
+   if text=='allow': options.append(dict(optionId='allow-now',name='Once',kind='allow_once'))
+   emit(method='session/request_permission',id='same-id',params=dict(sessionId=sid,toolCall=dict(toolCallId='edit',title='Edit',rawInput=dict(path='demo')),options=options))
+   answer=json.loads(next(sys.stdin))
+   assert answer['id']=='same-id' and answer['result']==dict(outcome=dict(outcome='selected',optionId=text+'-now'))`)
 	if images {
 		script = patchFixture(t, script, "{'protocolVersion':1}", "{'protocolVersion':1,'agentCapabilities':{'promptCapabilities':{'image':True}}}")
 		script = patchFixture(t, script, "for line in sys.stdin:", `import os,time,base64
@@ -101,7 +107,7 @@ while True:
 		t.Fatal(err)
 	}
 	launch := processhost.Launch{Binding: b, Command: processhost.AntigravityCommand(exe, root, env)}
-	handle, err := startProcessAntigravity(ctx, host, launch, processhost.AntigravityConfig{Instructions: "profile"}, path, nil)
+	handle, err := startProcessAntigravity(ctx, host, launch, processhost.AntigravityConfig{Instructions: "profile", Permissions: !images}, path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,6 +268,66 @@ while True:
 	}
 	if len(updates) != 2 || results != 2 || !strings.Contains(updates[0], `profile\n\ntask`) || strings.Contains(updates[1], "profile") || !strings.Contains(updates[1], "next") {
 		t.Fatal(updates, results)
+	}
+	var previous processForegroundRequest
+	for _, decision := range []string{"allow", "deny"} {
+		if !call("turn", decision, decision, auth).Accepted {
+			t.Fatal("start", decision)
+		}
+		var pending processhost.Request
+		processCLIUntil(t, ctx, func() bool {
+			s, err := handle.Observe(b)
+			if err != nil || s.State != "ready" {
+				t.Fatal(s, err)
+			}
+			if len(s.Pending) != 1 {
+				return false
+			}
+			pending = s.Pending[0]
+			return true
+		})
+		answer := func(r processForegroundRequest) processForegroundResult {
+			t.Helper()
+			out, err := callProcessForeground(ctx, socket, inode, activation.HostProcess, processHostRequest(aiModeAntigravity, nil, &r))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		req := processForegroundRequest{Authority: auth, Action: "respond", Token: processForegroundToken{Request: pending, Input: pending.Input}, Response: processhost.Response{Allow: true}}
+		for _, change := range []func(*processForegroundRequest){
+			func(r *processForegroundRequest) { r.Authority.Binding.Generation = "stale" },
+			func(r *processForegroundRequest) { r.Authority.Connection = "other" },
+			func(r *processForegroundRequest) { r.Authority.Session = "other" },
+			func(r *processForegroundRequest) { r.Token.Turn = "other" },
+			func(r *processForegroundRequest) { r.Token.ID = "same-id" },
+			func(r *processForegroundRequest) { r.Token.Input = []byte("{}") },
+			func(r *processForegroundRequest) { r.Response.Deny = "conflict" },
+			func(r *processForegroundRequest) { r.Response.Allow = false },
+		} {
+			wrong := req
+			change(&wrong)
+			if !answer(wrong).Stale {
+				t.Fatal("accepted invalid answer")
+			}
+		}
+		if decision == "deny" {
+			if !answer(previous).Stale || !answer(req).Stale {
+				t.Fatal("accepted prior token or persistent grant")
+			}
+			req.Response = processhost.Response{Deny: "no"}
+		}
+		if !answer(req).Accepted || !answer(req).Stale {
+			t.Fatal("wrong answer admission", decision)
+		}
+		previous = req
+		processCLIUntil(t, ctx, func() bool {
+			s, err := handle.Observe(b)
+			if err != nil || s.State != "ready" {
+				t.Fatal(s, err)
+			}
+			return s.Turn == "" && len(s.Pending) == 0
+		})
 	}
 	if !call("turn", "second", "duplicate", auth).Stale || !call("turn", "third", "hold", auth).Accepted || !call("turn", "fourth", "busy", auth).Busy {
 		t.Fatal("wrong admission")
