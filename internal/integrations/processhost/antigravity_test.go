@@ -462,8 +462,12 @@ func TestAntigravityRejectsForeignUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.Stop(b)
-	if err := h.Turn(ctx, Authority{Binding: b, Session: agyID, Connection: b.Operation}, "turn", "foreign-update"); err != nil {
-		t.Fatal(err)
+	// The reader can reject the foreign update before the writer has
+	// reacquired the host lock to commit admission. Both paths must
+	// terminate the connection without exposing the foreign output.
+	delivery, err := h.Deliver(ctx, Authority{Binding: b, Session: agyID, Connection: b.Operation}, "turn", "", "foreign-update", false)
+	if !delivery.WriteAttempted || (err != nil && !errors.Is(err, ErrClosed)) {
+		t.Fatal(delivery, err)
 	}
 	end, err := h.Wait(ctx, b)
 	if err != nil || end.Failure != "agy ACP connection lost" {
