@@ -324,7 +324,7 @@ func TestAntigravityPermissionDiagnostics(t *testing.T) {
 		t.Fatal(delivery, err)
 	}
 	end, err := h.Wait(ctx, b)
-	if err != nil || end.Failure != "agy ACP duplicate permission request ID" {
+	if err != nil || end.Failure != "agy ACP duplicate control request ID" {
 		t.Fatal(end.Failure, err)
 	}
 	events, _, err := h.Events(b, 0)
@@ -332,7 +332,7 @@ func TestAntigravityPermissionDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, event := range events {
-		if event.Kind == "permission-rejected" && string(event.Raw) == `{"reason":"duplicate permission request ID"}` && event.Request == nil {
+		if event.Kind == "permission-rejected" && string(event.Raw) == `{"reason":"duplicate control request ID"}` && event.Request == nil {
 			return
 		}
 	}
@@ -457,7 +457,7 @@ func TestAntigravityPermissionPrewriteFailure(t *testing.T) {
 	if ok, err := a.testRetainPermissionLocked(event); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	if ok, err := a.testRetainPermissionLocked(event); ok || !errors.Is(err, errAgyDuplicatePermission) {
+	if ok, err := a.testRetainPermissionLocked(event); ok || !errors.Is(err, errAgyDuplicateControl) {
 		t.Fatal("duplicate", ok, err)
 	}
 	event.ID = json.RawMessage("92")
@@ -518,7 +518,7 @@ func TestAntigravityPermissionEarlyIDReuse(t *testing.T) {
 	if ok, err := a.testRetainPermissionLocked(event); !ok || err != nil {
 		t.Fatal("previous turn leaked into admission", ok, err)
 	}
-	if ok, err := a.testRetainPermissionLocked(event); ok || !errors.Is(err, errAgyDuplicatePermission) {
+	if ok, err := a.testRetainPermissionLocked(event); ok || !errors.Is(err, errAgyDuplicateControl) {
 		t.Fatal("accepted duplicate in same write", ok, err)
 	}
 }

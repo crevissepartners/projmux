@@ -107,6 +107,10 @@ type agyAdapter struct {
 	controls        map[string]agyControl
 	expiring        int
 	autoCancelling  map[string]bool
+	// Rejected controls have no token. Their IDs survive the reply and
+	// initial prompt admission, but never cross into a subsequent turn.
+	cancelledIDs   map[string]bool
+	cancelledBytes int
 }
 
 // ACP bounds its own lines, including a separate image budget only
@@ -243,8 +247,8 @@ func (a *agyAdapter) readOutput() {
 	active := p.state == "ready"
 	p.mu.Unlock()
 	if active {
-		if errors.Is(err, errAgyDuplicatePermission) {
-			p.protocolFailure(errAgyDuplicatePermission)
+		if errors.Is(err, errAgyDuplicateControl) {
+			p.protocolFailure(errAgyDuplicateControl)
 		} else if errors.Is(err, errAgyReplyOverflow) {
 			p.protocolFailure(errAgyReplyOverflow)
 		} else {
@@ -394,6 +398,9 @@ func (a *agyAdapter) promptLocked(ctx context.Context, text string, images [][]b
 			err = errors.Join(err, a.earlyControlFailureLocked(early))
 		}
 		a.clearEarlyLocked()
+		if a.p.turn == "" {
+			a.clearCancelledLocked()
+		}
 	}
 	return err
 }
@@ -437,7 +444,7 @@ func (a *agyAdapter) clearEarlyLocked() {
 	a.earlyGap = false
 }
 
-var errAgyDuplicatePermission = errors.New("agy ACP duplicate permission request ID")
+var errAgyDuplicateControl = errors.New("agy ACP duplicate control request ID")
 var errAgyReplyOverflow = errors.New("agy ACP reply queue full")
 
 type agyReply struct {
@@ -578,6 +585,7 @@ func (a *agyAdapter) drainLocked() {
 	a.primary = nil
 	a.steers = 0
 	p.endTurnLocked()
+	a.clearCancelledLocked()
 	p.interrupt = ""
 	p.trimCriticalLocked()
 	if completed := p.launch.TurnCompleted; completed != nil && completed.Notify != nil {

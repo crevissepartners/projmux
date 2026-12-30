@@ -7,6 +7,12 @@ import (
 
 func TestFormInput(t *testing.T) {
 	const good = `{"sessionId":"s","mode":"form","toolCallId":"tool","message":"Pick","requestedSchema":{"type":"object","properties":{"q1":{"type":"string","oneOf":[{"const":"r","title":"Red"}]},"q1_other":{"type":"string"}}}}`
+	if _, ok := FormInput([]byte(strings.Replace(good, `"tool"`, "null", 1)), "s"); !ok {
+		t.Fatal("null toolCallId")
+	}
+	if _, ok := FormInput([]byte(`{"sessionId":"s","mode":"form","message":"Pick","requestedSchema":{"type":"object","properties":{}}}`), "s"); ok {
+		t.Fatal("empty properties")
+	}
 	raw, ok := FormInput([]byte(good), "s")
 	if !ok || strings.Contains(string(raw), "toolCallId") || !strings.Contains(string(raw), "q1_other") {
 		t.Fatal(string(raw))

@@ -60,8 +60,20 @@ func (a *agyAdapter) receiveControlLocked(e antigravity.ACPEvent) error {
 			return err
 		}
 	}
-	// A rejected request has no token. Fence its ID while its automatic
-	// cancellation waits in the bounded writer queue.
+	// A prompt in flight is already a turn for ID reuse purposes.
+	// Keep a bounded history independent of the pending request limit.
+	// Never evict an ID and risk writing a second reply in this turn.
+	if a.p.turn != "" || a.writing != nil {
+		if len(a.cancelledIDs) >= 4096 || len(key) > (1<<20)-a.cancelledBytes {
+			return errors.New("agy ACP cancellation history full")
+		}
+		if a.cancelledIDs == nil {
+			a.cancelledIDs = make(map[string]bool)
+		}
+		a.cancelledIDs[key] = true
+		a.cancelledBytes += len(key)
+	}
+	// Also fence replies outside a turn and during failed admission.
 	if err := a.queueReply(agyReply{autoKey: key, cancellations: []agyCancellation{{id: e.ID, question: question}}}); err != nil {
 		return err
 	}
@@ -71,6 +83,11 @@ func (a *agyAdapter) receiveControlLocked(e antigravity.ACPEvent) error {
 	a.autoCancelling[key] = true
 	a.expiring++
 	return nil
+}
+
+func (a *agyAdapter) clearCancelledLocked() {
+	clear(a.cancelledIDs)
+	a.cancelledBytes = 0
 }
 
 func (a *agyAdapter) controlKeyLocked(raw json.RawMessage) (string, error) {
@@ -92,7 +109,7 @@ func (a *agyAdapter) controlKeyLocked(raw json.RawMessage) (string, error) {
 	if p.turn == "" {
 		used = nil
 	}
-	duplicate := used[key] || a.autoCancelling[key]
+	duplicate := used[key] || a.autoCancelling[key] || a.cancelledIDs[key]
 	for _, event := range a.early {
 		if event.pending != nil && event.pending.key == key {
 			duplicate = true
@@ -100,8 +117,8 @@ func (a *agyAdapter) controlKeyLocked(raw json.RawMessage) (string, error) {
 		}
 	}
 	if duplicate {
-		a.rejectionLocked("duplicate permission request ID")
-		return "", errAgyDuplicatePermission
+		a.rejectionLocked("duplicate control request ID")
+		return "", errAgyDuplicateControl
 	}
 	return key, nil
 }

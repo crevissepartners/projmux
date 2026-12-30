@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/crevissepartners/projmux/internal/integrations/agents/antigravity"
 )
@@ -30,7 +31,7 @@ func TestAntigravityQuestionDuplicate(t *testing.T) {
 	if err := a.onEvent(permission); err != nil || len(a.p.requests) != 1 {
 		t.Fatal(err)
 	}
-	if err := a.onEvent(q); !errors.Is(err, errAgyDuplicatePermission) || len(a.replies) != 0 {
+	if err := a.onEvent(q); !errors.Is(err, errAgyDuplicateControl) || len(a.replies) != 0 {
 		t.Fatal("duplicate would receive a second response", err)
 	}
 }
@@ -54,7 +55,7 @@ func TestAntigravityQuestionIDSpace(t *testing.T) {
 			if err := a.onEvent(q); err != nil {
 				t.Fatal(err)
 			}
-			if err := a.onEvent(permission); !errors.Is(err, errAgyDuplicatePermission) {
+			if err := a.onEvent(permission); !errors.Is(err, errAgyDuplicateControl) {
 				t.Fatal(err)
 			}
 		})
@@ -137,5 +138,97 @@ func TestAntigravityQuestionNotHeld(t *testing.T) {
 				t.Fatal(wire.String())
 			}
 		})
+	}
+}
+
+func TestAntigravityQuestionAfterAutoReply(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		a, wire, permission, q := agyQuestionFixture(t)
+		if early {
+			a.p.turn = ""
+			a.writing = make(chan struct{})
+		}
+		if err := a.onEvent(q); err != nil {
+			t.Fatal(err)
+		}
+		close(a.replies)
+		a.sendReplies()
+		if !bytes.Contains(wire.Bytes(), []byte(`"action":"cancel"`)) {
+			t.Fatal(wire.String())
+		}
+		if early {
+			a.writing = nil
+			a.p.usedTurns = map[string]bool{}
+			a.p.beginTurnLocked("admitted", TurnOriginHost)
+			a.clearEarlyLocked()
+		}
+		if err := a.onEvent(permission); !errors.Is(err, errAgyDuplicateControl) || len(a.p.requests) != 0 {
+			t.Errorf("early=%t: reused cancelled question ID: %v", early, err)
+		}
+	}
+}
+
+func TestAntigravityQuestionCancelledIDLifetime(t *testing.T) {
+	for _, failed := range []bool{true, false} {
+		a, _, permission, q := agyQuestionFixture(t)
+		if failed {
+			a.p.turn = ""
+			a.writing = make(chan struct{})
+		}
+		if err := a.onEvent(q); err != nil {
+			t.Fatal(err)
+		}
+		close(a.replies)
+		a.sendReplies()
+		if failed {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			a.p.mu.Lock()
+			err := a.promptLocked(ctx, "ask", nil, nil)
+			a.p.mu.Unlock()
+			if !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+		} else if err := a.finish("first", "", json.RawMessage(`{"stopReason":"end_turn"}`), nil); err != nil {
+			t.Fatal(err)
+		}
+		if a.p.turn != "" || len(a.cancelledIDs) != 0 || a.cancelledBytes != 0 {
+			t.Fatal("stale history")
+		}
+		a.p.turn = "second"
+		if err := a.onEvent(permission); err != nil || len(a.p.requests) != 1 {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAntigravityQuestionDuringFailedWrite(t *testing.T) {
+	a, _, permission, q := agyQuestionFixture(t)
+	a.config.Questions = true
+	a.p.turn = ""
+	a.writing = make(chan struct{})
+	if err := a.onEvent(q); err != nil {
+		t.Fatal(err)
+	}
+	g := &agyDecisionGate{entered: make(chan struct{}), release: make(chan struct{})}
+	a.client = antigravity.NewACP(g, 1<<20)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	done := make(chan error, 1)
+	go func() {
+		a.p.mu.Lock()
+		defer a.p.mu.Unlock()
+		done <- a.promptLocked(ctx, "ask", nil, nil)
+	}()
+	select {
+	case <-g.entered:
+	case <-time.After(3 * time.Second):
+		close(g.release)
+		t.Fatal("no cancellation")
+	}
+	err := a.onEvent(permission)
+	close(g.release)
+	if writeErr := <-done; !errors.Is(writeErr, context.Canceled) || !errors.Is(err, errAgyDuplicateControl) {
+		t.Fatal(writeErr, err)
 	}
 }

@@ -23,7 +23,7 @@ func FormInput(params json.RawMessage, session string) (json.RawMessage, bool) {
 		json.Unmarshal(req["message"], &message) != nil || strings.TrimSpace(message) == "" {
 		return nil, false
 	}
-	if id := req["toolCallId"]; id != nil && (json.Unmarshal(id, &tool) != nil || strings.TrimSpace(tool) == "") {
+	if id := req["toolCallId"]; id != nil && !bytes.Equal(id, []byte("null")) && (json.Unmarshal(id, &tool) != nil || strings.TrimSpace(tool) == "") {
 		return nil, false
 	}
 	var schema, fields map[string]json.RawMessage
