@@ -126,8 +126,8 @@ projmux agent mark-offline <agent-ref> [--project <ref> | -p <ref>] [--window <r
 projmux agent resume <ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--model <model>] [--effort <level>] [--wait-for-peer] [--detach] [-o <mode>] [--reason <text>] [-- <prompt>]
 projmux agent resume <ref> --dry-run [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]
 projmux agent relaunch <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [--profile <name>|none] [--instructions <name>|none] [--model <model>] [--effort <level>] [--reset <item>[,...]|all] [--host tmux|process] [--detach] [--yes] [--dry-run] [--socket <name> | --socket-path <absolute>] [-o json] [--reason <text>] [-- <prompt>]
-projmux agent turn start|steer <agent-ref> -- <text>
-projmux agent turn deliver <agent-ref> -- <text>
+projmux agent turn start|steer <agent-ref> [--image <path>]... -- <text>
+projmux agent turn deliver <agent-ref> [--image <path>]... -- <text>
 projmux agent turn interrupt <agent-ref> [--via <client>]
 projmux agent approval review <agent-ref> [--request <normalized-id>]
 projmux agent approval list <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]
@@ -653,8 +653,8 @@ Allowed effects:
 - `domain-effect=null`
 
 ```
-projmux agent turn start|steer <agent-ref> -- <text>
-projmux agent turn deliver <agent-ref> -- <text>
+projmux agent turn start|steer <agent-ref> [--image <path>]... -- <text>
+projmux agent turn deliver <agent-ref> [--image <path>]... -- <text>
 projmux agent turn interrupt <agent-ref> [--via <client>]
 ```
 
@@ -687,8 +687,10 @@ Allowed effects:
 - `domain-effect=null`
 
 ```
-projmux agent turn start <agent-ref> -- <text>
+projmux agent turn start <agent-ref> [--image <path>]... -- <text>
 ```
+
+Only an image-capable Antigravity process accepts --image. Repeat it before -- to send local PNG, JPEG, GIF or WebP files with the text (64 files, 20 MiB each, 30 MiB total).
 
 An idle Antigravity process Agent accepts text through its existing ACP session.
 
@@ -714,8 +716,10 @@ Allowed effects:
 - `domain-effect=null`
 
 ```
-projmux agent turn steer <agent-ref> -- <text>
+projmux agent turn steer <agent-ref> [--image <path>]... -- <text>
 ```
+
+Only an image-capable Antigravity process accepts --image. Repeat it before -- to send local PNG, JPEG, GIF or WebP files with the text (64 files, 20 MiB each, 30 MiB total).
 
 #### `projmux agent turn deliver`
 
@@ -735,8 +739,10 @@ Allowed effects:
 - `domain-effect=null`
 
 ```
-projmux agent turn deliver <agent-ref> -- <text>
+projmux agent turn deliver <agent-ref> [--image <path>]... -- <text>
 ```
+
+Only an image-capable Antigravity process accepts --image. Repeat it before -- to send local PNG, JPEG, GIF or WebP files with the text (64 files, 20 MiB each, 30 MiB total).
 
 The control epoch (tmux) or owned process host chooses start or steer from one lifecycle read. The receipt includes mode=start or mode=steer; steer confirms provider acceptance for Codex or a host write for Antigravity and keeps delivery=unconfirmed. Only an older tmux observer's invalid-operation refusal allows the legacy start-then-steer path. Other failures are never resent. Claude is unsupported. Quote the text as one argument after --; flag-shaped text stays input.
 

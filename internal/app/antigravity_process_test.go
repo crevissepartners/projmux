@@ -1041,7 +1041,21 @@ func TestAntigravitySteering(t *testing.T) {
 	if err != nil || !r.Accepted || r.Mode != "steer" || r.Acceptance != "host" || r.Delivery != "unconfirmed" || r.TurnID != initial.TurnID {
 		t.Fatal(r, err)
 	}
-	out := detachedResumeCLI(t, ctx, f, "agent", "turn", "deliver", first.ref, "--", "finish")
+	image := filepath.Join(f.root, "screen shot.gif")
+	if err := os.WriteFile(image, []byte("GIF89a"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(f.root, "other.jpg")
+	if err := os.WriteFile(other, []byte{255, 216, 255}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{f.root, filepath.Join(f.root, "missing"), filepath.Join(f.root, "agy")} {
+		cmd := exec.CommandContext(ctx, f.binary, "agent", "turn", "deliver", first.ref, "--image", image, "--image", path, "--", "never")
+		if _, err := cmd.CombinedOutput(); err == nil {
+			t.Fatal("accepted invalid image", path)
+		}
+	}
+	out := detachedResumeCLI(t, ctx, f, "agent", "turn", "deliver", first.ref, "--image", image, "--image", other, "--", "finish")
 	if !bytes.Contains(out, []byte("turn="+safeApprovalDetail(initial.TurnID)+" mode=steer acceptance=host delivery=unconfirmed")) {
 		t.Fatal(string(out))
 	}
@@ -1102,7 +1116,7 @@ func TestAntigravitySteering(t *testing.T) {
 	if err != nil || r.Mode != "start" || r.TurnID == initial.TurnID || r.TurnID != wait(true).TurnID {
 		t.Fatal(r, err)
 	}
-	out = detachedResumeCLI(t, ctx, f, "agent", "turn", "steer", first.ref, "--", "last")
+	out = detachedResumeCLI(t, ctx, f, "agent", "turn", "steer", first.ref, "--image", image, "--", "last")
 	if !bytes.Contains(out, []byte("turn="+safeApprovalDetail(r.TurnID)+" acceptance=host delivery=unconfirmed")) {
 		t.Fatal(string(out))
 	}
@@ -1120,9 +1134,22 @@ func TestAntigravitySteering(t *testing.T) {
 		t.Fatal(result, err)
 	}
 	wait(false)
+	cmd := exec.CommandContext(ctx, f.binary, "agent", "turn", "start", first.ref, "--image", filepath.Base(image), "--", "--image")
+	cmd.Dir = f.root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	wait(false)
 	first.shutdown(t)
 	raw, err := os.ReadFile(f.trace)
-	if err != nil || bytes.Count(raw, []byte("session/prompt")) != 6 || bytes.Count(raw, []byte("R0lGODlh")) != 3 {
+	for line := range bytes.Lines(raw) {
+		if bytes.Contains(line, []byte("/9j/")) {
+			if !bytes.Contains(line, []byte(`"text":"finish"`)) || !bytes.Contains(line, []byte("R0lGODlh")) || bytes.Index(line, []byte("R0lGODlh")) > bytes.Index(line, []byte("/9j/")) {
+				t.Fatal("deliver images out of order")
+			}
+		}
+	}
+	if err != nil || bytes.Count(raw, []byte("session/prompt")) != 7 || bytes.Count(raw, []byte("R0lGODlh")) != 6 || bytes.Count(raw, []byte("/9j/")) != 1 || !bytes.Contains(raw, []byte(`"text":"--image"`)) {
 		t.Fatal("unexpected prompt count", err)
 	}
 }
