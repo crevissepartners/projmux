@@ -4,10 +4,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/crevissepartners/projmux/internal/integrations/agents/antigravity"
 )
 
 // A provider may produce a burst of stdout before it reads stdin again.
@@ -150,6 +154,82 @@ func TestAntigravityDuplexWrites(t *testing.T) {
 					t.Fatal(ctx.Err())
 				case <-ch:
 				}
+			}
+		})
+	}
+}
+
+type agyDecisionGate struct {
+	permissionWire
+	entered, release chan struct{}
+}
+
+func (g *agyDecisionGate) Write(data []byte) (int, error) {
+	if g.Len() == 0 {
+		close(g.entered)
+		<-g.release
+	}
+	return g.permissionWire.Write(data)
+}
+
+// The final result cannot retire a turn while a decision is being written.
+func TestAntigravityFinalDuringControl(t *testing.T) {
+	for _, mode := range []string{"answer", "interrupt", "interrupt-idle"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			b := binding()
+			p := &Handle{host: testHost(t, nil), launch: Launch{Binding: b}, state: "ready", session: agyID, turn: "start", connection: b.Operation, requests: map[string]Request{}, usedRequests: map[string]bool{}, usedTurns: map[string]bool{}, statusDone: make(chan struct{})}
+			g := &agyDecisionGate{entered: make(chan struct{}), release: make(chan struct{})}
+			a := &agyAdapter{p: p, client: antigravity.NewACP(g, 1<<20), replies: make(chan agyReply, 2)}
+			h := &AntigravityHandle{p, a}
+			auth := Authority{Binding: b, Connection: b.Operation, Session: agyID}
+			want := "turn-result"
+			if mode != "interrupt-idle" {
+				for _, id := range []string{"1", "2"} {
+					a.publishPermissionLocked(agyPendingPermission{key: id, choices: agyPermission{id: json.RawMessage(id)}})
+				}
+				want = "control-pending control-pending control-expired control-expired turn-result"
+			}
+			done := make(chan error, 1)
+			if mode == "answer" {
+				token := p.snapshotLocked().Pending[0]
+				choice := a.permissions[token.ID]
+				choice.reject.Outcome.Outcome = "selected"
+				choice.reject.Outcome.OptionID = "deny"
+				a.permissions[token.ID] = choice
+				want = "control-pending control-pending control-answered control-expired turn-result"
+				go func() { done <- h.RespondPermission(ctx, auth, token, Response{Deny: "no"}) }()
+			} else {
+				go func() { done <- h.Interrupt(ctx, auth, "start") }()
+			}
+			release := sync.OnceFunc(func() { close(g.release) })
+			defer release()
+			defer context.AfterFunc(ctx, release)()
+			select {
+			case <-g.entered:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if _, err := h.Deliver(ctx, auth, "extra", "start", "next", true); !errors.Is(err, ErrBusy) {
+				t.Fatal("steer during control", err)
+			}
+			if err := a.finish("start", "", json.RawMessage(`{"stopReason":"end_turn"}`), nil); err != nil {
+				t.Fatal(err)
+			}
+			if s, _ := h.Observe(b); s.Turn != "start" || len(a.replies) != 0 {
+				t.Fatal("premature turn cleanup")
+			}
+			release()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			var kinds []string
+			for _, e := range p.critical {
+				kinds = append(kinds, e.Kind)
+			}
+			if strings.Join(kinds, " ") != want || p.turn != "" {
+				t.Fatal(kinds, p.turn)
 			}
 		})
 	}
