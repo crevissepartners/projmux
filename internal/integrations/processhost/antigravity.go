@@ -239,7 +239,9 @@ func (a *agyAdapter) readOutput() {
 	active := p.state == "ready"
 	p.mu.Unlock()
 	if active {
-		if errors.Is(err, errAgyReplyOverflow) {
+		if errors.Is(err, errAgyDuplicatePermission) {
+			p.protocolFailure(errAgyDuplicatePermission)
+		} else if errors.Is(err, errAgyReplyOverflow) {
 			p.protocolFailure(errAgyReplyOverflow)
 		} else {
 			p.protocolFailure(errors.New("agy ACP connection lost"))
@@ -416,6 +418,7 @@ func (a *agyAdapter) clearEarlyLocked() {
 	a.earlyGap = false
 }
 
+var errAgyDuplicatePermission = errors.New("agy ACP duplicate permission request ID")
 var errAgyReplyOverflow = errors.New("agy ACP reply queue full")
 
 type agyReply struct {
