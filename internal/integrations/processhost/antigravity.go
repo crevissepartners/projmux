@@ -93,6 +93,10 @@ type agyAdapter struct {
 	steers, pending int
 	primary         json.RawMessage
 	writing         chan struct{}
+	early           []json.RawMessage
+	earlyBytes      int
+	earlyGap        bool
+	rejects         chan json.RawMessage
 }
 
 // ACP bounds its own lines, including a separate image budget only
@@ -194,7 +198,12 @@ func (a *agyAdapter) initialize(ctx context.Context) error {
 func (a *agyAdapter) readOutput() {
 	p := a.p
 	defer a.stream.Close()
+	// Never make the sole output reader wait for the input writer.
+	// Bound both the queued IDs and the number of reply goroutines.
+	a.rejects = make(chan json.RawMessage, p.host.limits.Requests)
+	go a.rejectRequests()
 	err := a.client.Run(a.onEvent)
+	close(a.rejects)
 	if errors.Is(err, os.ErrClosed) {
 		// A descendant can retain stdout past the owned child's Wait. The
 		// supervisor drain closes the reader then; that is not protocol loss.
@@ -297,6 +306,13 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 	}
 	p.beginTurnLocked(operation, TurnOriginHost)
 	p.emitLocked("turn-started", nil, nil)
+	for _, update := range a.early {
+		p.emitLocked("provider-event", update, nil)
+	}
+	if a.earlyGap {
+		p.emitLocked("stream-gap", nil, nil)
+	}
+	a.clearEarlyLocked()
 	return d, nil
 }
 
@@ -318,7 +334,10 @@ func (a *agyAdapter) promptLocked(ctx context.Context, text string, images [][]b
 	a.writing = nil
 	close(sent)
 	if err == nil && a.p.state != "ready" {
-		return ErrClosed
+		err = ErrClosed
+	}
+	if err != nil {
+		a.clearEarlyLocked()
 	}
 	return err
 }
@@ -333,8 +352,11 @@ func (h *AntigravityHandle) Interrupt(ctx context.Context, authority Authority, 
 	if err := p.admitLocked(ctx, authority); err != nil {
 		return err
 	}
-	if a.writing != nil || p.state != "ready" || turn == "" || turn != p.turn || p.interrupt != "" {
+	if p.state != "ready" || turn == "" || turn != p.turn || p.interrupt != "" {
 		return ErrStale
+	}
+	if a.writing != nil {
+		return ErrBusy
 	}
 	if err := a.client.Notify(ctx, "session/cancel", map[string]string{"sessionId": p.session}); err != nil {
 		return err
@@ -343,9 +365,33 @@ func (h *AntigravityHandle) Interrupt(ctx context.Context, authority Authority, 
 	return nil
 }
 
+func (a *agyAdapter) clearEarlyLocked() {
+	a.early = nil
+	a.earlyBytes = 0
+	a.earlyGap = false
+}
+
+func (a *agyAdapter) rejectRequests() {
+	for id := range a.rejects {
+		if err := a.client.RejectUnknown(context.Background(), id); err != nil {
+			select {
+			case <-a.client.Done():
+			default:
+				_ = a.stream.Close()
+			}
+			return
+		}
+	}
+}
+
 func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
 	if e.ID != nil {
-		return a.client.RejectUnknown(context.Background(), e.ID)
+		select {
+		case a.rejects <- e.ID:
+			return nil
+		default:
+			return ErrBusy
+		}
 	}
 	if e.Method != "session/update" {
 		return nil
@@ -360,19 +406,23 @@ func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
 	p := a.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	// On initial input wait for turn-started publication. On a steer the
-	// original turn is already open and updates must drain immediately.
-	if sent := a.writing; sent != nil && p.turn == "" {
-		p.mu.Unlock()
-		<-sent
-		p.mu.Lock()
-	}
-	// Never turn load replay or session-wide notices into a live turn.
-	if p.state != "ready" || p.turn == "" {
+	// Load replay and session-wide notices must not open a turn.
+	if p.state != "ready" || (p.turn == "" && a.writing == nil) {
 		return nil
 	}
 	if params.SessionID != p.session {
 		return ErrStale
+	}
+	if p.turn == "" {
+		// Initial output can race the returning write. Keep draining the
+		// pipe, but publish only after successful admission, in wire order.
+		if a.earlyGap || len(a.early) >= p.host.limits.Events || len(params.Update) > p.host.limits.FrameBytes-a.earlyBytes {
+			a.earlyGap = true
+		} else {
+			a.early = append(a.early, params.Update)
+			a.earlyBytes += len(params.Update)
+		}
+		return nil
 	}
 	p.emitLocked("provider-event", params.Update, nil)
 	return nil
