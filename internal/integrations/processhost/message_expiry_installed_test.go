@@ -48,7 +48,8 @@ func TestInstalledClaudeMessageReservationExpiry(t *testing.T) {
 	if err := p.Interrupt(context.Background(), a, "native-uncertain"); err != nil {
 		t.Fatal(err)
 	}
-	s = observeUntil(t, p, func(s Snapshot) bool { return s.MessageReservation == "expired" && hasEvent(p, "interrupt-ack") })
+	observeUntil(t, p, func(s Snapshot) bool { return s.MessageReservation == "expired" })
+	s = observeAfter(t, p, func() bool { return hasEvent(p, "interrupt-ack") })
 	if s.Exit != nil || s.Turn != "native-uncertain" || hasEvent(p, "process-exited") {
 		t.Fatal("expiry invented result/exit", s)
 	}
