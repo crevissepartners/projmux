@@ -146,6 +146,9 @@ func (o *agyOwner) exchange(conn *net.UnixConn) {
 		if !o.media.TryLock() {
 			// Do not queue an input for an unrelated later turn. Drain the
 			// bounded sender before returning its explicit busy refusal.
+			// Stalled losers must not occupy all observation slots for
+			// the full control deadline.
+			_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 			if _, err := io.Copy(io.Discard, io.LimitReader(input, antigravity.MaxTotalImageBytes+2*localipc.MaxFrameBytes)); err == nil {
 				_ = localipc.WriteJSON(conn, processForegroundResult{Busy: true})
 			}

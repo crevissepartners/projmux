@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,6 +119,31 @@ while True:
 		t.Fatal(snap, err)
 	}
 	if images {
+		socket := processHostSocket(aiModeAntigravity, path, b.Pane, b.Generation)
+		var stalled []*net.UnixConn
+		for range 4 {
+			conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: socket, Net: "unix"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stalled = append(stalled, conn)
+			defer conn.Close()
+			if _, err := conn.Write([]byte{0}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		start := time.Now()
+		if _, err := observer.Observe(b); err != nil || time.Since(start) > 2*time.Second {
+			t.Fatal("observation blocked by incomplete image requests", err)
+		}
+		for _, conn := range stalled {
+			_ = conn.CloseWrite()
+			_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+			var reply processForegroundResult
+			if err := localipc.ReadJSON(conn, &reply); err == nil && !reply.Busy {
+				t.Fatal("truncated request accepted")
+			}
+		}
 		active, _ := current.Agent(b.Agent)
 		call := func(data [][]byte) (mutationruntime.TurnResult, error) {
 			return mutationruntime.CallProcessTurn(ctx, path, store.LoadReadOnly, current, *active, mutationruntime.TurnRequest{Action: "start", Text: "look", Images: data})
@@ -982,6 +1008,7 @@ func TestAntigravitySteering(t *testing.T) {
    result=dict(stopReason='end_turn')
   elif text=='last':
    emit(id=active,result=dict(stopReason='end_turn'))`, gate))
+	script = patchFixture(t, script, "{'protocolVersion':1}", "{'protocolVersion':1,'agentCapabilities':{'promptCapabilities':{'image':True}}}")
 	script = patchFixture(t, script, " n=json.loads(line)", " open("+fmt.Sprintf("%q", f.trace)+",'a').write(line)\n n=json.loads(line)")
 	if err := os.WriteFile(filepath.Join(f.root, "agy"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -1001,6 +1028,15 @@ func TestAntigravitySteering(t *testing.T) {
 	}
 	initial := wait(true)
 	req := core.TurnRequest{Ref: first.ref, Generation: initial.Binding.Generation, Text: "reject"}
+	req.Images = &core.TurnImages{[]byte("GIF89a")}
+	bad := req
+	bad.Generation = "stale"
+	if result, err := client.SteerTurn(ctx, bad); err == nil || result.Accepted || result.OutcomeUnknown {
+		t.Fatal(result, err)
+	}
+	if result, err := client.InterruptTurn(ctx, core.TurnRequest{Ref: first.ref, Images: req.Images}); err == nil || result.Accepted || result.OutcomeUnknown {
+		t.Fatal(result, err)
+	}
 	r, err := client.SteerTurn(ctx, req)
 	if err != nil || !r.Accepted || r.Mode != "steer" || r.Acceptance != "host" || r.Delivery != "unconfirmed" || r.TurnID != initial.TurnID {
 		t.Fatal(r, err)
@@ -1071,9 +1107,22 @@ func TestAntigravitySteering(t *testing.T) {
 		t.Fatal(string(out))
 	}
 	wait(false)
+	req.Text = "check"
+	bad = req
+	for _, images := range []*core.TurnImages{{}, {[]byte("invalid")}} {
+		bad.Images = images
+		var refusal *projmux.Refusal
+		if result, err := client.StartTurn(ctx, bad); !errors.As(err, &refusal) || refusal.Code != projmux.CodeTurnInvalidInput || result.Accepted || result.OutcomeUnknown {
+			t.Fatal(result, err)
+		}
+	}
+	if result, err := client.StartTurn(ctx, req); err != nil || !result.Accepted {
+		t.Fatal(result, err)
+	}
+	wait(false)
 	first.shutdown(t)
 	raw, err := os.ReadFile(f.trace)
-	if err != nil || bytes.Count(raw, []byte("session/prompt")) != 5 {
+	if err != nil || bytes.Count(raw, []byte("session/prompt")) != 6 || bytes.Count(raw, []byte("R0lGODlh")) != 3 {
 		t.Fatal("unexpected prompt count", err)
 	}
 }
