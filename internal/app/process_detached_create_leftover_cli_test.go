@@ -290,7 +290,12 @@ func TestDetachedCreateCancelledInItsHookNamesWhatRemainsCLI(t *testing.T) {
 			out, err := heldProviderStart{f, f.binary, marker}.during(t, ctx, args, func(caller *os.Process, _ int) {
 				agent = mustRegistry(t, f.processCreateCLI).Agents[0]
 				if broken {
-					if err := os.WriteFile(f.store.Path(), []byte("{"), 0600); err != nil {
+					// The provider registers its session while the hook runs. Without
+					// the lock, that write could replace the broken file with a
+					// whole Registry, and the owner would leave nothing to name.
+					if err := f.store.WithAdmissionBarrier(func(coremetadata.Registry) error {
+						return os.WriteFile(f.store.Path(), []byte("{"), 0600)
+					}); err != nil {
 						t.Error(err)
 					}
 				}
@@ -301,6 +306,9 @@ func TestDetachedCreateCancelledInItsHookNamesWhatRemainsCLI(t *testing.T) {
 			})
 			took := time.Since(ended)
 			t.Logf("%s: %v\n%s", took, err, out)
+			if raw, readErr := os.ReadFile(f.store.Path()); broken && (readErr != nil || string(raw) != "{") {
+				t.Errorf("the Registry did not stay unreadable: %v", readErr)
+			}
 			for _, want := range []string{"process-detached-cleanup-unconfirmed: remaining agent uid:" + agent.Metadata.UID + " pane uid:" + agent.Status.PaneRef, "it said: ", "remaining window uid:"} {
 				if err == nil || !strings.Contains(out, want) {
 					t.Errorf("err = %v, output does not contain %q", err, want)
