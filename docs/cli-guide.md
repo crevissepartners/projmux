@@ -596,6 +596,11 @@ current Registry-backed `available`, and
 `completionPrecision` are separate fields. Use `-o json` for the stable machine
 projection.
 
+For Antigravity, `stop`, `mark-offline`, `relaunch` and `turn.start` are process-only.
+A new turn needs an idle ACP session on the current generation.
+`mark-offline` checks that both owner and child are absent at execution,
+not during the capability read.
+
 `projmux agent models [--provider claude] [-o json]` lists, in order, the
 Claude model names projmux suggests for `create --model` and a Profile `model`:
 one name per line, or `{"provider","models","acceptsUnlisted":true}` with

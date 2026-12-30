@@ -1775,9 +1775,13 @@ commit, not provider activation, a model response or terminal rendering.
 `turn.steer`, `turn.deliver`, `turn.interrupt`, `approval.review`) from the
 current owned process activation and matching durable thread, without requiring
 tmux broker epochs. Stale, retired or mismatched process identities are not
-eligible. Provider support and tmux authority checks are unchanged. This remains
+eligible. Tmux authority checks are unchanged. This remains
 Registry evidence, not a live execution guarantee: `LiveVerified` stays false,
 and mutations revalidate the actual provider authority at execution time.
+
+For Antigravity, `stop`, `mark-offline`, `relaunch` and `turn.start` require a
+process Pane. Turn identity is the operation tracked by the ACP host, not a
+Codex thread. Availability does not probe session loading or process liveness.
 
 `CurrentModel` and `CurrentEffort` are the model and effort the Agent records,
 the CLI's `currentModel` and `currentEffort`; they can differ from

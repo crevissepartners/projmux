@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -631,4 +632,46 @@ func TestAntigravityRelaunchSettings(t *testing.T) {
 	}
 	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach")
 	detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
+}
+
+func TestAntigravityCapabilitiesCLI(t *testing.T) {
+	f := antigravityRelaunchFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	paths, err := config.DefaultPathsFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: paths.ConfigDir, StateDir: paths.StateDir, ProjmuxExecutable: f.binary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeAntigravity, "--profile", "none"))
+	check := func(running bool) {
+		t.Helper()
+		raw := detachedResumeCLI(t, ctx, f, "agent", "capabilities", first.ref, "-o", "json")
+		var cli core.Capabilities
+		if err := json.Unmarshal(raw, &cli); err != nil {
+			t.Fatal(err)
+		}
+		sdk, err := client.Capabilities(ctx, projmux.CapabilitiesRequest{Agent: first.ref})
+		if err != nil || !reflect.DeepEqual(cli, sdk) || cli.Runtime == nil || cli.Runtime.LiveVerified {
+			t.Fatalf("CLI/SDK mismatch: %v %s", err, raw)
+		}
+		want := map[string]bool{"stop": true, "relaunch": true, "turn.start": running, "mark-offline": running}
+		for _, e := range cli.Capabilities {
+			if v, ok := want[e.Action]; ok {
+				if e.Available == nil || *e.Available != v || e.Mode == "unsupported" {
+					t.Errorf("running=%t %+v", running, e)
+				}
+				delete(want, e.Action)
+			}
+		}
+		if len(want) > 0 {
+			t.Fatal(want)
+		}
+	}
+	check(true)
+	first.shutdown(t)
+	check(false)
 }
