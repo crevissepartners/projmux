@@ -603,6 +603,7 @@ Use `agent turn steer <agent-ref> -- <text>` during a running turn or
 A steer receipt (`acceptance=host delivery=unconfirmed`) confirms only a
 write to the ACP session. The provider can finish while the input is in
 flight. Do not resend automatically.
+
 On an image-capable Antigravity process session, add one `--image <path>`
 per file after the Agent reference, before the text delimiter:
 

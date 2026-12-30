@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -11,6 +12,9 @@ import (
 )
 
 func TestTurnImageArguments(t *testing.T) {
+	if _, _, err := splitAgentTurnText([]string{"start", "ref", "--image", "test"}); err == nil || !strings.Contains(err.Error(), "--image") {
+		t.Fatal(err)
+	}
 	for _, args := range [][]string{
 		{"start", "ref", "--image", "--", "text"},
 		{"steer", "ref", "--image", "", "--", "text"},
@@ -42,6 +46,13 @@ func TestTurnImageFiles(t *testing.T) {
 	}
 	path := filepath.Join(root, "test")
 	if err := os.WriteFile(path, []byte("GIF89a"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(root, "bad")
+	if err := os.WriteFile(bad, []byte("bad"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readTurnImages(aiModeAntigravity, []string{path, bad}); err == nil || !strings.Contains(err.Error(), "--image 2:") {
 		t.Fatal(err)
 	}
 	if _, err := readTurnImages(aiModeClaude, []string{path}); err == nil {

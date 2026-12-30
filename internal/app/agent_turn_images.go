@@ -15,6 +15,9 @@ import (
 func splitAgentTurnText(args []string) ([]string, string, error) {
 	sep := slices.Index(args, "--")
 	if sep < 2 || len(args) != sep+2 || strings.TrimSpace(args[1]) == "" || strings.TrimSpace(args[sep+1]) == "" {
+		if slices.Contains(args, "--image") {
+			return nil, "", usageError("expected <agent-ref> [--image <path>]... -- <text>; quote text as one argument")
+		}
 		if len(args) > 0 && args[0] == "deliver" {
 			return nil, "", usageError("agent turn deliver requires <agent-ref> -- <text>; quote text as one argument")
 		}
@@ -47,11 +50,11 @@ func readTurnImages(provider string, paths []string) ([][]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("--image %d: %w", i+1, err)
 		}
+		if err := antigravity.ValidateImages([][]byte{data}); err != nil {
+			return nil, usageError(fmt.Sprintf("--image %d: %v", i+1, err))
+		}
 		remaining -= len(data)
 		images = append(images, data)
-	}
-	if err := antigravity.ValidateImages(images); err != nil {
-		return nil, usageError(err.Error())
 	}
 	return images, nil
 }
