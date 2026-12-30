@@ -13,13 +13,22 @@ import (
 
 const agyID = "c84550c9-db50-4a19-9f52-83fa90c61670"
 
-// Read steadily, but take longer than the normal one-second control
-// deadline to consume a base64-encoded MiB.
-type slowImageReader struct{}
+// Take longer than the normal one-second deadline, either by reading
+// steadily or by pausing after the first chunk.
+type slowImageReader struct {
+	read  int
+	pause bool
+}
 
-func (slowImageReader) Read(buf []byte) (int, error) {
+func (r *slowImageReader) Read(buf []byte) (int, error) {
 	n, err := os.Stdin.Read(buf[:min(len(buf), 8192)])
-	if n > 0 {
+	if r.pause {
+		r.read += n
+		if r.read >= 64<<10 && r.read-n < 64<<10 {
+			// The first chunk may have been accepted by the pipe alone.
+			time.Sleep(1500 * time.Millisecond)
+		}
+	} else if n > 0 {
 		time.Sleep(time.Duration(n) * time.Microsecond)
 	}
 	return n, err
@@ -29,7 +38,7 @@ func agyFixture() {
 	mode := os.Getenv("PROCESSHOST_AGY")
 	in := bufio.NewScanner(os.Stdin)
 	if mode == "image" {
-		in = bufio.NewScanner(slowImageReader{})
+		in = bufio.NewScanner(&slowImageReader{pause: os.Getenv("AGY_IMAGE_PAUSE") == "1"})
 	}
 	in.Buffer(nil, 2<<20)
 	out := json.NewEncoder(os.Stdout)
@@ -388,9 +397,17 @@ func TestAntigravitySteerFences(t *testing.T) {
 }
 
 func TestAntigravityLargeImage(t *testing.T) {
+	t.Run("steady", func(t *testing.T) { testLargeImage(t, false) })
+	t.Run("paused", func(t *testing.T) { testLargeImage(t, true) })
+}
+
+func testLargeImage(t *testing.T, pause bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	launch := agyLaunch(t, "image")
+	if pause {
+		launch.Command.Env = append(launch.Command.Env, "AGY_IMAGE_PAUSE=1")
+	}
 	b := launch.Binding
 	h, err := testHost(t, func(_ *Transactions, l *Limits) { l.Write = DefaultLimits().Write }).StartAntigravity(ctx, launch, AntigravityConfig{Instructions: "profile"})
 	if err != nil {

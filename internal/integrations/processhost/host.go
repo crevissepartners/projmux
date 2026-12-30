@@ -1187,12 +1187,15 @@ func (s *ownedStream) Write(b []byte) (int, error) {
 // Keep the entire write below the five-second local control deadline.
 // The adapter serializes whole frames, including all these chunks.
 func (s *ownedStream) writeLargeFrame(b []byte) (int, error) {
-	end := time.Now().Add(4 * time.Second)
+	start := time.Now()
+	// A successful first chunk may only mean the pipe had spare capacity.
+	initial := start.Add(2 * s.write)
+	end := start.Add(4 * time.Second)
 	written := 0
 	for len(b) > 0 {
 		deadline := time.Now().Add(s.write)
-		if written == 0 {
-			deadline = deadline.Add(s.write)
+		if deadline.Before(initial) {
+			deadline = initial
 		}
 		if deadline.After(end) {
 			deadline = end
