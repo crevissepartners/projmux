@@ -305,6 +305,7 @@ func (c *AgentSettings) ResolveCreateProfile(spelling, provider string, flags *A
 			spelling, Option, Name, Spec.Provider, provider, profileReasonProviderMismatch, Spec.Provider))
 	}
 	claude := provider == "claude"
+	supportsOptions := claude || provider == "codex" || (provider == "antigravity" && flags.Host == "process")
 	codexNative := NativeCodexFreshCreateRequired(provider, flags.InteractiveOnly, flags.Payload, flags.Host, flags.ResumeConversation)
 	switch {
 	case claude, provider == "codex", !Spec.Permissions.HasPermissions():
@@ -347,7 +348,7 @@ func (c *AgentSettings) ResolveCreateProfile(spelling, provider string, flags *A
 	} {
 		switch {
 		case overlap.value == "":
-		case !claude && provider != "codex":
+		case !supportsOptions:
 			launch.Skip(overlap.item, provider, profile.NotAppliedProviderOptionUnsupported)
 		case *overlap.flag != "":
 			launch.Skip(overlap.item, provider, profileReasonOverriddenByFlag)

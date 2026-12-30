@@ -37,7 +37,10 @@ func (c *createCommand) prepareAntigravityLaunch(plan *processAgentCreatePlan) e
 	// Reuse the in-memory project layers, not Claude's composite file.
 	plan.flags.projectLinks = planner.PlanCodexProjectLinks(plan.project)
 	plan.flags.agentGuidance = planner.PlanProcessAgentGuidance()
-	return errors.Join(plan.flags.agentGuidance.unavailable, plan.flags.projectLinks.unavailable, plan.flags.projectLinks.project.unavailable)
+	if err := errors.Join(plan.flags.agentGuidance.unavailable, plan.flags.projectLinks.unavailable, plan.flags.projectLinks.project.unavailable); err != nil {
+		return fmt.Errorf("%s: cannot load Antigravity guidance: %w; nothing was created", canonicalCreateAgent, err)
+	}
+	return nil
 }
 
 // Identity depends on the reservation, not the caller or the ACP session.
