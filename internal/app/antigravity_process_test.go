@@ -1405,3 +1405,79 @@ func testAgySavedApprovals(t *testing.T, ctx context.Context, path string, h *pr
 		}
 	}
 }
+
+func TestAntigravityApprovalsCLIAndSDK(t *testing.T) {
+	f := newProcessCreateCLI(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	script := patchFixture(t, agyOwnerFixture, "  if text=='hold':continue", fmt.Sprintf(`  for i in [0,1]:
+   options=[dict(optionId='permanent',kind='allow_always',name='Allow'),dict(optionId='no',kind='reject_once',name='Reject')]
+   if i==0:options.append(dict(optionId='yes',kind='allow_once',name='Once'))
+   emit(method='session/request_permission',id=i+10,params=dict(sessionId=sid,toolCall=dict(toolCallId='tool',title='Edit '+str(i)),options=options))
+   answer=json.loads(next(sys.stdin))
+   assert answer['id']==i+10 and answer['result']==dict(outcome=dict(outcome='selected',optionId=['yes','no'][i]))
+  open(%q,'w').close()`, f.trace))
+	if err := os.WriteFile(filepath.Join(f.root, "agy"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := config.DefaultPathsFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: paths.ConfigDir, StateDir: paths.StateDir, ProjmuxExecutable: f.binary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeAntigravity, "--profile", "none", "--", "do task"))
+	run := func(args ...string) (string, error) {
+		out, err := exec.CommandContext(ctx, f.binary, append([]string{"agent", "approval"}, args...)...).CombinedOutput()
+		return string(out), err
+	}
+	for i := range 2 {
+		var item core.ApprovalRequest
+		processCLIUntil(t, ctx, func() bool {
+			list, err := client.ListApprovals(ctx, first.ref)
+			if err != nil || list.Provider != aiModeAntigravity || list.Answering != "projmux" {
+				t.Fatal(list, err)
+			}
+			if len(list.Requests) == 0 {
+				return false
+			}
+			item = list.Requests[0]
+			return item.ToolName == fmt.Sprintf("Edit %d", i)
+		})
+		out, err := run("list", first.ref, "-o", "json")
+		var list core.ApprovalList
+		if err != nil || json.Unmarshal([]byte(out), &list) != nil || len(list.Requests) != 1 || list.Requests[0].ID != item.ID || item.Answerable == nil || !*item.Answerable || item.DenyDecision != "reject_once" {
+			t.Fatal(out, err)
+		}
+		out, err = run("list", first.ref)
+		if err != nil || !strings.Contains(out, "deny: reject_once") || strings.Contains(out, "Claude") || strings.Contains(out, "approval review") {
+			t.Fatal(out, err)
+		}
+		req := projmux.AnswerApprovalRequest{Agent: first.ref, RequestID: item.ID}
+		if i == 0 {
+			if !slices.Equal(item.Answers, []string{"allow", "deny"}) {
+				t.Fatal(item)
+			}
+			if out, err := run("answer", first.ref, item.ID, "--allow"); err != nil || !strings.Contains(out, "allowed") {
+				t.Fatal(out, err)
+			}
+			if _, err := client.AnswerApproval(ctx, req); err == nil {
+				t.Fatal("accepted duplicate")
+			}
+		} else {
+			if !slices.Equal(item.Answers, []string{"deny"}) {
+				t.Fatal(item)
+			}
+			if out, err := run("answer", first.ref, item.ID, "--allow"); err == nil || !strings.Contains(out, "permission-decision-unavailable") {
+				t.Fatal(out, err)
+			}
+			if receipt, err := client.AnswerApproval(ctx, req); err != nil || receipt.State != "denied" {
+				t.Fatal(receipt, err)
+			}
+		}
+	}
+	processCLIUntil(t, ctx, func() bool { _, err := os.Stat(f.trace); return err == nil })
+	first.shutdown(t)
+}

@@ -52,7 +52,7 @@ func (e *AnswerDeliveryUncertain) Unwrap() error { return errors.Unwrap(e.error)
 
 type List struct {
 	ReadMode string `json:"readMode,omitempty"`
-	// Provider is claude or codex; it tells which fields a record carries.
+	// Provider is claude, codex or antigravity; it tells which fields a record carries.
 	Provider  string   `json:"provider"`
 	AgentUID  string   `json:"agentUID"`
 	AgentName string   `json:"agentName"`
@@ -68,14 +68,15 @@ type Record struct {
 	ToolInput json.RawMessage     `json:"toolInput"`
 	CreatedAt time.Time           `json:"createdAt,omitzero"`
 	Deadline  time.Time           `json:"deadline,omitzero"`
-	// Answers are the `agent approval answer` flags that can settle a Codex
+	// Answers are the `agent approval answer` flags that can settle a Codex or process Antigravity
 	// request: allow, deny, both, or none.
 	Answers []string `json:"answers,omitempty"`
-	// DenyDecision is the Codex decision --deny would send: decline (deny,
+	// DenyDecision is reject_once for an offered Antigravity denial, or the Codex decision --deny would send: decline (deny,
 	// the turn continues) or cancel (deny and interrupt the turn). It is
 	// empty when --deny cannot answer the request.
 	DenyDecision string `json:"denyDecision,omitempty"`
-	// Answerable is set on every Codex record: false when its id is
+	// Answerable reports whether Antigravity offers a one-time decision.
+	// For native Codex it is false when its id is
 	// ambiguous across raw request ids or no answer flag applies, and
 	// `agent approval review` must answer it instead.
 	Answerable *bool `json:"answerable,omitempty"`
@@ -201,8 +202,20 @@ func (e *Failure) MetadataUsageError() bool { return true }
 func Refuse(spelling string, agent coremetadata.Agent, reason, detail string) error {
 	return &Failure{Code: reason, Message: fmt.Sprintf("%s: agent/%s %s (%s); nothing was changed", spelling, agent.Metadata.Name, detail, reason)}
 }
-func ValidateProvider(spelling string, agent coremetadata.Agent) error {
+
+// Process reports whether the Agent owns the process Pane that handles approvals.
+func Process(reg coremetadata.Registry, agent coremetadata.Agent) bool {
+	pane, ok := reg.Pane(agent.Status.PaneRef)
+	return (agent.Spec.Provider == "claude" || agent.Spec.Provider == "codex" || agent.Spec.Provider == "antigravity") && ok && pane.Metadata.OwnerUID() == agent.Metadata.UID && pane.Spec.Runtime.EffectiveKind() == coremetadata.RuntimeProcess
+}
+
+func ValidateProvider(spelling string, reg coremetadata.Registry, agent coremetadata.Agent) error {
 	switch coremetadata.NormalizeProvider(agent.Spec.Provider) {
+	case "antigravity":
+		if !Process(reg, agent) {
+			return Refuse(spelling, agent, ReasonProviderUnsupported, "requires an owned process Pane for Antigravity approvals")
+		}
+		return nil
 	case "claude", "codex":
 		return nil
 	}
@@ -303,6 +316,9 @@ func (c Service) listStore(agent coremetadata.Agent, store *agentapproval.Store)
 		return List{}, fmt.Errorf("agent approval list: %w", err)
 	}
 	out := List{Provider: coremetadata.NormalizeProvider(agent.Spec.Provider), AgentUID: agent.Metadata.UID, AgentName: agent.Metadata.Name, Answering: string(c.Answering()), Requests: []Record{}}
+	if out.Provider == "antigravity" {
+		out.Answering = string(config.AgentApprovalAnsweringProjmux)
+	}
 	for _, v := range records {
 		if v.State == agentapproval.StateWaiting {
 			item := Record{ID: v.ID, State: v.State, ToolName: v.ToolName, AgentType: v.AgentType, ToolInput: v.ToolInput, CreatedAt: v.CreatedAt, Deadline: v.Deadline}
@@ -374,6 +390,14 @@ func (c Service) AnswerStore(ctx context.Context, r Request, agent coremetadata.
 	}
 	if err != nil {
 		if reason, detail := c.storeRefusal(err); reason != "" {
+			if coremetadata.NormalizeProvider(agent.Spec.Provider) == "antigravity" {
+				switch {
+				case errors.Is(err, agentapproval.ErrExpired):
+					detail = "expired; no option can be selected"
+				case errors.Is(err, agentapproval.ErrClosed):
+					detail = "was closed and can no longer be answered"
+				}
+			}
 			return AnswerResult{}, Refuse(r.Spelling, agent, reason, fmt.Sprintf("permission request %q %s", r.RequestID, detail))
 		}
 		return AnswerResult{}, c.answerError(r, err)
