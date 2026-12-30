@@ -51,7 +51,13 @@ func (a *agyAdapter) retainPermissionLocked(e antigravity.ACPEvent) (bool, error
 	} else if key == "-0" {
 		key = "0"
 	}
-	duplicate := p.usedRequests[key]
+	// Before admission the handle still carries the previous turn's
+	// history. Only requests staged for this prompt count against it.
+	used := p.usedRequests
+	if p.turn == "" {
+		used = nil
+	}
+	duplicate := used[key]
 	for _, event := range a.early {
 		if event.permission != nil && event.permission.key == key {
 			duplicate = true
@@ -69,13 +75,13 @@ func (a *agyAdapter) retainPermissionLocked(e antigravity.ACPEvent) (bool, error
 		return false, nil
 	}
 	// Reserve both pending and expiry events, and the start event
-	// that has not yet been published during a first image write.
+	// that has not yet been published during a first prompt write.
 	reserved := p.activeCriticalLocked() + len(p.requests) + 2*a.earlyPermissions
 	if p.turn == "" {
 		reserved++
 	}
 	if len(e.ID) > 256 || len(p.requests)+a.earlyPermissions >= p.host.limits.Requests ||
-		len(p.usedRequests)+a.earlyPermissions >= p.host.limits.Events ||
+		len(used)+a.earlyPermissions >= p.host.limits.Events ||
 		reserved+2 >= p.host.limits.Events {
 		return false, nil
 	}

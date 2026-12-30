@@ -318,8 +318,10 @@ func TestAntigravityPermissionDiagnostics(t *testing.T) {
 		case <-ch:
 		}
 	}
-	if err := h.Turn(ctx, auth, "turn2", "duplicate"); err != nil {
-		t.Fatal(err)
+	// The duplicate can terminate the connection before admission returns.
+	delivery, err := h.Deliver(ctx, auth, "turn2", "", "duplicate", false)
+	if !delivery.WriteAttempted || (err != nil && !errors.Is(err, ErrClosed)) {
+		t.Fatal(delivery, err)
 	}
 	end, err := h.Wait(ctx, b)
 	if err != nil || end.Failure != "agy ACP duplicate permission request ID" {
@@ -498,5 +500,25 @@ func TestAntigravityPermissionAutomaticFence(t *testing.T) {
 	a.sendReplies()
 	if p.turn != "" || strings.Count(wire.String(), "cancelled") != 3 {
 		t.Fatal("automatic cancellation failed")
+	}
+}
+
+// The previous turn's ID history is not cleared until beginTurnLocked.
+// A new prompt can already receive a request while its write returns.
+func TestAntigravityPermissionEarlyIDReuse(t *testing.T) {
+	p := &Handle{state: "ready", session: agyID, host: testHost(t, func(_ *Transactions, l *Limits) { l.Events = 4 }), usedRequests: map[string]bool{"91": true, "92": true, "93": true, "94": true}}
+	a := &agyAdapter{p: p, writing: make(chan struct{})}
+	var input bytes.Buffer
+	emitTestPermission(json.NewEncoder(&input), 91)
+	var frame struct{ ID, Params json.RawMessage }
+	if err := json.Unmarshal(input.Bytes(), &frame); err != nil {
+		t.Fatal(err)
+	}
+	event := antigravity.ACPEvent{ID: frame.ID, Params: frame.Params}
+	if ok, err := a.retainPermissionLocked(event); !ok || err != nil {
+		t.Fatal("previous turn leaked into admission", ok, err)
+	}
+	if ok, err := a.retainPermissionLocked(event); ok || !errors.Is(err, errAgyDuplicatePermission) {
+		t.Fatal("accepted duplicate in same write", ok, err)
 	}
 }
