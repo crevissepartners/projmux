@@ -522,3 +522,44 @@ func TestAntigravityPermissionEarlyIDReuse(t *testing.T) {
 		t.Fatal("accepted duplicate in same write", ok, err)
 	}
 }
+
+func TestAntigravityUnownedQuestionFence(t *testing.T) {
+	wire := new(permissionWire)
+	p := &Handle{state: "ready", session: agyID, turn: "first", host: testHost(t, nil)}
+	a := &agyAdapter{p: p, client: antigravity.NewACP(wire, 1<<20), replies: make(chan agyReply, 3)}
+	for _, event := range []antigravity.ACPEvent{
+		{Method: "elicitation/create"},
+		{Method: "session/request_permission", ID: json.RawMessage("7")},
+		{Method: "elicitation/create", ID: json.RawMessage(`"7"`), Params: json.RawMessage(`{"mode":"url","message":"private"}`)},
+		{Method: "elicitation/create", ID: json.RawMessage("8"), Params: json.RawMessage(`{"mode":"form"}`)},
+	} {
+		if err := a.onEvent(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.finish("first", "", json.RawMessage(`{"stopReason":"end_turn"}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	if a.expiring != 3 || p.turn != "first" {
+		t.Fatal("missing cancellation fence")
+	}
+	close(a.replies)
+	a.sendReplies()
+	if p.turn != "" || a.expiring != 0 {
+		t.Fatal("turn remained fenced")
+	}
+	d := json.NewDecoder(bytes.NewReader(wire.Bytes()))
+	for i, id := range []string{"7", `"7"`, "8"} {
+		var reply struct{ ID, Result json.RawMessage }
+		want := `{"action":"cancel"}`
+		if i == 0 {
+			want = `{"outcome":{"outcome":"cancelled"}}`
+		}
+		if d.Decode(&reply) != nil || string(reply.ID) != id || string(reply.Result) != want {
+			t.Fatal(wire.String())
+		}
+	}
+	if d.More() {
+		t.Fatal("unexpected reply")
+	}
+}

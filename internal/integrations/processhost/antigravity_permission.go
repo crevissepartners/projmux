@@ -18,6 +18,18 @@ type agyPermission struct {
 	allow, reject antigravity.PermissionResult
 }
 
+type agyCancellation struct {
+	id       json.RawMessage
+	question bool
+}
+
+func (a *agyAdapter) cancelRequest(c agyCancellation) error {
+	if c.question {
+		return a.client.Reply(context.Background(), c.id, map[string]string{"action": "cancel"})
+	}
+	return a.client.Reply(context.Background(), c.id, antigravity.CancelPermission())
+}
+
 // Only the ACP reader may enqueue; it also closes the queue.
 func (a *agyAdapter) queueReply(reply agyReply) error {
 	select {
@@ -161,10 +173,10 @@ func (a *agyAdapter) cancelPermissionsLocked(reader bool) error {
 	if len(a.permissions) == 0 {
 		return nil
 	}
-	var ids []json.RawMessage
+	var ids []agyCancellation
 	for _, id := range p.requestIDsLocked() {
 		if perm, ok := a.permissions[id]; ok {
-			ids = append(ids, perm.id)
+			ids = append(ids, agyCancellation{id: perm.id})
 		}
 	}
 	clear(a.permissions)
@@ -178,16 +190,16 @@ func (a *agyAdapter) cancelPermissionsLocked(reader bool) error {
 	a.expiring++
 	p.mu.Unlock()
 	defer func() { p.mu.Lock(); a.expiring-- }()
-	for _, id := range ids {
-		if err := a.client.Reply(context.Background(), id, antigravity.CancelPermission()); err != nil {
+	for _, cancellation := range ids {
+		if err := a.cancelRequest(cancellation); err != nil {
 			return fmt.Errorf("cancel permission: %w", err)
 		}
 	}
 	return nil
 }
 
-func (a *agyAdapter) queueCancellationsLocked(ids []json.RawMessage) error {
-	if err := a.queueReply(agyReply{cancelIDs: ids}); err != nil {
+func (a *agyAdapter) queueCancellationsLocked(ids []agyCancellation) error {
+	if err := a.queueReply(agyReply{cancellations: ids}); err != nil {
 		return err
 	}
 	a.expiring++
@@ -203,7 +215,7 @@ func (a *agyAdapter) earlyPermissionFailureLocked(early []agyEarlyEvent) error {
 	defer func() { a.p.mu.Lock(); a.expiring--; a.drainLocked() }()
 	for _, event := range early {
 		if event.permission != nil {
-			if err := a.client.Reply(context.Background(), event.permission.choices.id, antigravity.CancelPermission()); err != nil {
+			if err := a.cancelRequest(agyCancellation{id: event.permission.choices.id}); err != nil {
 				return err
 			}
 		}
