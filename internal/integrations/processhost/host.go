@@ -944,7 +944,9 @@ func (p *Handle) nextEventLocked(kind string, raw []byte, request *Request, turn
 
 func (p *Handle) publishLocked(event Event) {
 	p.changedLocked()
-	if event.Kind != "output" && event.Kind != "provider-event" {
+	// Rejections do not create live requests. Keep repeated diagnostics
+	// bounded even when the current turn never ends.
+	if event.Kind != "output" && event.Kind != "provider-event" && event.Kind != "permission-rejected" {
 		p.critical = append(p.critical, event)
 		p.trimCriticalLocked()
 		return

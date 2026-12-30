@@ -94,15 +94,16 @@ type agyAdapter struct {
 	started       bool
 	replyOverflow atomic.Bool
 	// Protected by p.mu. A prompt response can race every other response.
-	steers, pending int
-	primary         json.RawMessage
-	writing         chan struct{}
-	early           []json.RawMessage
-	earlyBytes      int
-	earlyGap        bool
-	replies         chan agyReply
-	permissions     map[string]agyPermission
-	expiring        int
+	steers, pending  int
+	primary          json.RawMessage
+	writing          chan struct{}
+	early            []agyEarlyEvent
+	earlyPermissions int
+	earlyBytes       int
+	earlyGap         bool
+	replies          chan agyReply
+	permissions      map[string]agyPermission
+	expiring         int
 }
 
 // ACP bounds its own lines, including a separate image budget only
@@ -239,7 +240,9 @@ func (a *agyAdapter) readOutput() {
 	active := p.state == "ready"
 	p.mu.Unlock()
 	if active {
-		if errors.Is(err, errAgyReplyOverflow) {
+		if errors.Is(err, errAgyDuplicatePermission) {
+			p.protocolFailure(errAgyDuplicatePermission)
+		} else if errors.Is(err, errAgyReplyOverflow) {
 			p.protocolFailure(errAgyReplyOverflow)
 		} else {
 			p.protocolFailure(errors.New("agy ACP connection lost"))
@@ -300,7 +303,7 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 	if len(images) > 0 && !a.session.Server.Capabilities.Prompt.Image {
 		return d, antigravity.ErrImagesUnsupported
 	}
-	if a.writing != nil || len(p.requests) != 0 {
+	if a.writing != nil || len(p.requests) != 0 || a.expiring != 0 {
 		return d, ErrBusy
 	}
 	if operation == "" || len(operation) > 256 || p.usedTurns[operation] {
@@ -351,8 +354,12 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 	}
 	p.beginTurnLocked(operation, TurnOriginHost)
 	p.emitLocked("turn-started", nil, nil)
-	for _, update := range a.early {
-		p.emitLocked("provider-event", update, nil)
+	for _, event := range a.early {
+		if event.permission != nil {
+			a.publishPermissionLocked(*event.permission)
+		} else {
+			p.emitLocked("provider-event", event.update, nil)
+		}
 	}
 	if a.earlyGap {
 		p.emitLocked("stream-gap", nil, nil)
@@ -382,7 +389,11 @@ func (a *agyAdapter) promptLocked(ctx context.Context, text string, images [][]b
 		err = ErrClosed
 	}
 	if err != nil {
+		count, early := a.earlyPermissions, a.early
 		a.clearEarlyLocked()
+		if count > 0 {
+			err = errors.Join(err, a.earlyPermissionFailureLocked(early))
+		}
 	}
 	return err
 }
@@ -410,27 +421,38 @@ func (h *AntigravityHandle) Interrupt(ctx context.Context, authority Authority, 
 	return a.cancelPermissionsLocked(false)
 }
 
+type agyEarlyEvent struct {
+	update     json.RawMessage
+	permission *agyPendingPermission
+}
+
 func (a *agyAdapter) clearEarlyLocked() {
+	a.earlyPermissions = 0
 	a.early = nil
 	a.earlyBytes = 0
 	a.earlyGap = false
 }
 
+var errAgyDuplicatePermission = errors.New("agy ACP duplicate permission request ID")
 var errAgyReplyOverflow = errors.New("agy ACP reply queue full")
 
 type agyReply struct {
-	id      json.RawMessage
-	result  any // nil means method not found
-	expires bool
+	id        json.RawMessage
+	cancelIDs []json.RawMessage
 }
 
 func (a *agyAdapter) sendReplies() {
 	for reply := range a.replies {
 		var err error
-		if reply.result == nil {
-			err = a.client.RejectUnknown(context.Background(), reply.id)
+		if len(reply.cancelIDs) > 0 {
+			for _, id := range reply.cancelIDs {
+				err = a.client.Reply(context.Background(), id, antigravity.CancelPermission())
+				if err != nil {
+					break
+				}
+			}
 		} else {
-			err = a.client.Reply(context.Background(), reply.id, reply.result)
+			err = a.client.RejectUnknown(context.Background(), reply.id)
 		}
 		if err != nil {
 			select {
@@ -440,7 +462,7 @@ func (a *agyAdapter) sendReplies() {
 			}
 			return
 		}
-		if reply.expires {
+		if len(reply.cancelIDs) > 0 {
 			a.p.mu.Lock()
 			a.expiring--
 			a.drainLocked()
@@ -451,17 +473,18 @@ func (a *agyAdapter) sendReplies() {
 
 func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
 	if e.ID != nil {
-		reply := agyReply{id: e.ID}
-		if e.Method == "session/request_permission" {
-			if a.config.Permissions {
-				if retained, err := a.retainPermission(e); retained || err != nil {
-					return err
-				}
-			}
-			// Never select an option without a bound user decision.
-			reply.result = antigravity.CancelPermission()
+		if e.Method != "session/request_permission" {
+			return a.queueReply(agyReply{id: e.ID})
 		}
-		return a.queueReply(reply)
+		a.p.mu.Lock()
+		defer a.p.mu.Unlock()
+		if a.config.Permissions {
+			if retained, err := a.retainPermissionLocked(e); retained || err != nil {
+				return err
+			}
+		}
+		// Automatic cancellations fence the next prompt just like expiry.
+		return a.queueCancellationsLocked([]json.RawMessage{e.ID})
 	}
 	if e.Method != "session/update" {
 		return nil
@@ -489,7 +512,7 @@ func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
 		if a.earlyGap || len(a.early) >= p.host.limits.Events || len(params.Update) > p.host.limits.FrameBytes-a.earlyBytes {
 			a.earlyGap = true
 		} else {
-			a.early = append(a.early, params.Update)
+			a.early = append(a.early, agyEarlyEvent{update: params.Update})
 			a.earlyBytes += len(params.Update)
 		}
 		return nil
