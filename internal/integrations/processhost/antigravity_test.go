@@ -128,6 +128,13 @@ func agyFixture() {
 				reply["error"] = map[string]any{"code": -32002, "message": "not found"}
 			} else {
 				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": agyID, "update": map[string]string{"sessionUpdate": "user_message_chunk"}}})
+				if mode == "load" {
+					image := make([]byte, 1<<20)
+					copy(image, "GIF89a")
+					content := map[string]any{"type": "image", "mimeType": "image/gif", "data": image}
+					update := map[string]any{"sessionUpdate": "user_message_chunk", "content": content}
+					_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": agyID, "update": update}})
+				}
 				reply["result"] = struct{}{}
 			}
 		default:
