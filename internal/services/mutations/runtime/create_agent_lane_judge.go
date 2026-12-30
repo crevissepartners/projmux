@@ -60,10 +60,16 @@ type CreateAgentLanes struct {
 func JudgeCreateAgentLanes(in CreateAgentLanes) (CreateAgentLaneStage, error) {
 	settings := in.Settings
 	fields := in.Fields
+	validate := func() error {
+		if in.Provider == "antigravity" && settings.Host == "process" {
+			return fields.RequireLaunchValues(in.Spelling, settings.Model, settings.Effort, "nothing was created")
+		}
+		return fields.RequireLaunchOptions(in.Spelling, in.Provider, settings.Model, settings.Effort, "nothing was created")
+	}
 	if err := fields.RequireInteractiveOnlyProvider(in.Spelling, in.Provider, settings.InteractiveOnly); err != nil {
 		return CreateAgentLaneInteractiveOnly, err
 	}
-	if err := fields.RequireLaunchOptions(in.Spelling, in.Provider, settings.Model, settings.Effort, "nothing was created"); err != nil {
+	if err := validate(); err != nil {
 		return CreateAgentLaneLaunchOptions, err
 	}
 	if err := fields.RequirePersonaLane(in.Spelling, in.Provider, *settings); err != nil {
@@ -78,7 +84,7 @@ func JudgeCreateAgentLanes(in CreateAgentLanes) (CreateAgentLaneStage, error) {
 		}
 	}
 	if settings.ProfileLaunch.Active() {
-		if err := fields.RequireLaunchOptions(in.Spelling, in.Provider, settings.Model, settings.Effort, "nothing was created"); err != nil {
+		if err := validate(); err != nil {
 			return CreateAgentLaneRecheckLaunch, err
 		}
 		if err := fields.RequirePersonaLane(in.Spelling, in.Provider, *settings); err != nil {

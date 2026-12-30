@@ -786,9 +786,9 @@ func TestDefaultHostProcessRefusalsBeforeEffectsCLI(t *testing.T) {
 		flags  []string
 		prompt bool
 	}{
-		{"unsupported-shortcut", []string{"antigravity"}, nil, true},
-		{"unsupported-agent", []string{"agent", "--provider", "antigravity"}, nil, true},
-		{"unsupported-window", []string{"window", "--provider", "antigravity"}, nil, true},
+		{"additional-root-shortcut", []string{"antigravity"}, []string{"--add-dir", "/extra"}, true},
+		{"additional-root-agent", []string{"agent", "--provider", "antigravity"}, []string{"--add-dir", "/extra"}, true},
+		{"additional-root-window", []string{"window", "--provider", "antigravity"}, []string{"--add-dir", "/extra"}, true},
 		{"pane-anchor", []string{"claude"}, []string{"--pane", "uid:pane-anchor"}, true},
 		{"placement", []string{"claude"}, []string{"--placement", "right"}, true},
 		{"fanout", []string{"claude"}, []string{"--all-windows"}, true},

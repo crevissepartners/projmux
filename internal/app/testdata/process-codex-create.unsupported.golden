@@ -1,1 +1,1 @@
-process-provider-unsupported: this process creator requires Claude or Codex
+AI agent antigravity is disabled; enable it with: projmux config providers --enable antigravity

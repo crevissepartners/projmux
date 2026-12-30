@@ -1224,7 +1224,7 @@ func TestProcessOwnerStopExit143RemainsResumableActualCLI(t *testing.T) {
 }
 
 func TestProcessVirtualWindowActualCLI(t *testing.T) {
-	for _, provider := range []string{"claude", "codex"} {
+	for _, provider := range []string{"claude", "codex", "antigravity"} {
 		for _, route := range []string{"agent", "window"} {
 			t.Run(provider+"/"+route, func(t *testing.T) {
 				var f processCreateCLI
@@ -1240,6 +1240,11 @@ func TestProcessVirtualWindowActualCLI(t *testing.T) {
 
 				} else {
 					f = newProcessCreateCLI(t)
+					if provider == "antigravity" {
+						if err := os.WriteFile(filepath.Join(f.root, "agy"), []byte(agyOwnerFixture), 0700); err != nil {
+							t.Fatal(err)
+						}
+					}
 				}
 				// A tmux sentinel records any accidental call; no tmux server is started.
 				trace := filepath.Join(f.root, "tmux-calls")

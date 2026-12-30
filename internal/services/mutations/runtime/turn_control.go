@@ -69,7 +69,10 @@ func (s TurnService) Execute(ctx context.Context, reg metadata.Registry, a metad
 		declared = declared || s.ProcessDeclared(reg, a)
 	}
 	if declared {
-		if (a.Spec.Provider != "codex" && a.Spec.Provider != "claude") || (a.Spec.Provider == "claude" && req.Action != "start" && req.Action != "interrupt") {
+		supported := a.Spec.Provider == "codex" ||
+			(a.Spec.Provider == "claude" && (req.Action == "start" || req.Action == "interrupt")) ||
+			(a.Spec.Provider == "antigravity" && req.Action == "start")
+		if !supported {
 			return out, turnFailure("turn-provider-unsupported", agentcontrol.RequireCapability("agent turn "+req.Action, a))
 		}
 		out.Process = true

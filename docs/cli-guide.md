@@ -2380,7 +2380,16 @@ Codex does not get `allow` or `deny` (`codex-command-rules-unsupported`),
 which remain visible as skipped items. Codex applies Profile `model` and
 `effort`. Any other provider refuses a profile with permissions
 (`profile-permissions-unsupported-provider`) and skips `model` and `effort`
-(`provider-option-unsupported`).
+(`provider-option-unsupported`) except for Antigravity on the process host.
+
+Antigravity process creation uses `agy acp` in the selected working directory.
+It applies model and effort via the session options, not command-line flags.
+The first user prompt includes enabled Agent guidance and identity, profile
+instructions, Project guidance and link rules as user text. This is not a
+system prompt. Additional writable roots and permission profiles are refused.
+Only text turns are supported; requests for permission are rejected. Upgrade
+all readers and writers of a shared Registry before creating an Antigravity
+process Agent. Older clients may refuse writes after encountering this record.
 
 The Agent records `projmux.io/profile` and `projmux.io/profile-digest`. The
 result names the profile and each item that was not applied, with its reason:

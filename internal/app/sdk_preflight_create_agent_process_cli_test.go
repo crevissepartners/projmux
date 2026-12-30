@@ -12,8 +12,8 @@ import (
 )
 
 // TestPreflightCreateAgentProcessMatchesDetachedCreate requires the
-// preflight refusal of a process request whose profile chooses a provider
-// the process creator cannot host to be the refusal the detached process
+// preflight refusal of a process request whose profile sets permissions
+// its provider cannot apply to be the refusal the detached process
 // creator gives the same request, Code and message, and that refusal to
 // leave no Agent.
 func TestPreflightCreateAgentProcessMatchesDetachedCreate(t *testing.T) {
@@ -25,7 +25,7 @@ func TestPreflightCreateAgentProcessMatchesDetachedCreate(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if _, err = c.WriteProfile(ctx, "other", []byte("provider = \"antigravity\"\n")); err != nil {
+	if _, err = c.WriteProfile(ctx, "other", []byte("provider = \"antigravity\"\n[permissions]\ndeny = [\"Edit\"]\n")); err != nil {
 		t.Fatal(err)
 	}
 	req := core.CreateAgentRequest{Project: "uid:" + f.project, Window: "uid:" + f.window, Profile: "other", Host: "process", Detach: true, Name: "refused", Payload: []string{"initial"}}

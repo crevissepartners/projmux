@@ -208,7 +208,7 @@ func processCreateSupervisorDomain(args []string, lookup func(string) (string, b
 		return "", true, errors.New("process-supervisor-binding-mismatch")
 	}
 	agent, ok := reg.Agent(binding.AgentUID)
-	if !ok || agent.Status.PaneRef != paneUID || agent.Metadata.OwnerRef == nil || agent.Metadata.OwnerRef.Kind != coremetadata.KindWindow || agent.Metadata.OwnerRef.UID != binding.WindowUID || (agent.Status.Phase != coremetadata.PhasePending && agent.Status.Phase != coremetadata.PhaseRunning) || pane.Status.ProcessSession.Provider != agent.Spec.Provider || (agent.Spec.Provider != "claude" && agent.Spec.Provider != "codex") {
+	if !ok || agent.Status.PaneRef != paneUID || agent.Metadata.OwnerRef == nil || agent.Metadata.OwnerRef.Kind != coremetadata.KindWindow || agent.Metadata.OwnerRef.UID != binding.WindowUID || (agent.Status.Phase != coremetadata.PhasePending && agent.Status.Phase != coremetadata.PhaseRunning) || pane.Status.ProcessSession.Provider != agent.Spec.Provider || mutationruntime.RequireProcessProvider(agent.Spec.Provider) != nil {
 		return "", true, errors.New("process-supervisor-agent-mismatch")
 	}
 	window, ok := reg.Window(binding.WindowUID)

@@ -1703,7 +1703,7 @@ retried. Cancellation retains `errors.Is` context identity. See
 
 ### Detached process Agent creation
 
-`CreateAgentRequest{Host: "process", Detach: true}` starts one Claude or Codex
+`CreateAgentRequest{Host: "process", Detach: true}` starts one Claude, Codex or Antigravity
 Agent in the explicitly named Project and Window. Omitted `Host` continues to
 mean tmux; the SDK does not infer the configured default host. Foreground process
 ownership, tmux split placement, Pane anchors, and alternative launch lanes are

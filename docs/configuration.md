@@ -844,7 +844,7 @@ process-hosted Agent with detached startup, even when the saved default is
 does not change the host. An explicit `--host tmux` wins, and a tmux Agent or a
 person in a terminal follows the saved default.
 
-Process creation requires Claude or Codex and an exact Project or Window.
+Process creation requires Claude, Codex or Antigravity and an exact Project or Window.
 Promptless Claude keeps the existing explicit process/detached behavior.
 Unsupported providers, fan-out, Pane anchors, placement, interactive modes, and `-o pane-id` fail before creation, with no tmux
 fallback. Use `--host tmux` for tmux topology. Saving the preference does not

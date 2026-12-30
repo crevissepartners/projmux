@@ -740,7 +740,7 @@ func (c *createCommand) runResourceWindow(args []string, stdout, stderr io.Write
 	}
 	if flags.host == "process" {
 		if flags.provider == "" {
-			return usageError("process-window-provider-required: create window --host process requires --provider claude or codex; nothing was created")
+			return usageError("process-window-provider-required: create window --host process requires --provider claude, codex or antigravity; nothing was created")
 		}
 		// Keep the shell-specific process refusal, but normalize Agent argv
 		// before checking process support and constructing the typed request.
@@ -750,8 +750,8 @@ func (c *createCommand) runResourceWindow(args []string, stdout, stderr io.Write
 				return err
 			}
 		}
-		if flags.provider != aiModeClaude && flags.provider != aiModeCodex {
-			return usageError("process-window-provider-unsupported: create window --host process requires Claude or Codex; nothing was created")
+		if flags.provider != aiModeClaude && flags.provider != aiModeCodex && flags.provider != aiModeAntigravity {
+			return usageError("process-window-provider-unsupported: create window --host process requires Claude, Codex or Antigravity; nothing was created")
 		}
 		flags.processWindow = true
 		return c.runProcessAgentCLI(flags, stdout, stderr)

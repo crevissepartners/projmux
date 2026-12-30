@@ -1,15 +1,22 @@
 package app
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/config"
+	"github.com/crevissepartners/projmux/internal/core/agentguidance"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/core/projectlinks"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
@@ -165,5 +172,151 @@ func TestAntigravityOwner(t *testing.T) {
 	}
 	if _, err := os.Stat(socket); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("lease remains", err)
+	}
+}
+
+func TestAntigravityCreateCLI(t *testing.T) {
+	for _, mode := range []string{"foreground", "detach", "inferred"} {
+		t.Run(mode, func(t *testing.T) {
+			detach := mode != "foreground"
+			f := newProcessCreateCLI(t)
+			fixture := patchFixture(t, agyOwnerFixture, " n=json.loads(line)", " open("+fmt.Sprintf("%q", f.trace)+",'a').write(line)\n n=json.loads(line)")
+			if err := os.WriteFile(filepath.Join(f.root, "agy"), []byte(fixture), 0700); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+			defer cancel()
+			args := []string{"create", "agent", "--provider", "antigravity", "--host", "process", "--project", "uid:" + f.project, "--window", "uid:" + f.window}
+			if mode == "inferred" {
+				path := filepath.Join(f.root, "config", "projmux", "agent-default-host")
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("process"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				args = []string{"create", "antigravity", "-p", "uid:" + f.project, "-w", "uid:" + f.window, "--", "initial task"}
+			} else if detach {
+				args = append(args, "--detach", "--", "initial task")
+			}
+			cmd := exec.CommandContext(ctx, f.binary, args...)
+			in, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			if err = cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			waited := false
+			defer func() {
+				_ = in.Close()
+				if !waited {
+					_ = cmd.Wait()
+				}
+			}()
+			line, err := bufio.NewReader(out).ReadString('\n')
+			if err != nil {
+				_ = in.Close()
+				_ = cmd.Wait()
+				waited = true
+				t.Fatalf("startup: %v %s", err, stderr.String())
+			}
+			ref := strings.Fields(line)[1]
+			stop := func() error {
+				output, err := exec.CommandContext(ctx, f.binary, "agent", "stop", ref).CombinedOutput()
+				if err != nil {
+					return fmt.Errorf("%w: %s", err, output)
+				}
+				return nil
+			}
+			stopped := false
+			defer func() {
+				if !stopped {
+					_ = stop()
+				}
+			}()
+			if detach {
+				err = cmd.Wait()
+				waited = true
+				if err != nil || !strings.Contains(line, "foreground=detached") {
+					t.Fatalf("detach: %v %s %s", err, line, stderr.String())
+				}
+			} else {
+				output, err := exec.CommandContext(ctx, f.binary, "agent", "turn", "start", ref, "--", "initial task").CombinedOutput()
+				if err != nil {
+					t.Fatalf("turn: %v %s", err, output)
+				}
+			}
+			for {
+				raw, _ := os.ReadFile(f.trace)
+				if bytes.Contains(raw, []byte("initial task")) && bytes.Contains(raw, []byte(ref)) {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatalf("missing prompt or identity: %s", raw)
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			stopped = true
+			if !waited {
+				_ = cmd.Wait()
+				waited = true
+			}
+			reg, err := f.store.LoadReadOnly()
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent, ok := reg.Agent(strings.TrimPrefix(ref, "uid:"))
+			if !ok || agent.Status.Phase != coremetadata.PhaseOffline || agent.Status.LastTermination == nil || agent.Status.SessionRef == nil || agent.Status.SessionRef.Antigravity == nil || agent.Status.SessionRef.Antigravity.ConversationID != "01234567-89ab-4def-8123-456789abcdef" {
+				t.Fatalf("retirement: %+v", agent)
+			}
+		})
+	}
+}
+
+func TestAntigravityUnreadableProjectCLI(t *testing.T) {
+	for _, kind := range []string{"links", "guidance"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newProcessCreateCLI(t)
+			if err := os.WriteFile(filepath.Join(f.root, "agy"), []byte(agyOwnerFixture), 0700); err != nil {
+				t.Fatal(err)
+			}
+			paths, err := config.DefaultPathsFromEnv()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var path string
+			if kind == "links" {
+				path, err = projectlinks.NewDefaultStore(paths).Path(f.project)
+			} else {
+				path, err = agentguidance.NewDefaultProjectStore(paths).Path(f.project)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.MkdirAll(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, f.binary, "create", "antigravity", "--host", "process", "--project", "uid:"+f.project, "--window", "uid:"+f.window).CombinedOutput()
+			if err == nil || !bytes.Contains(out, []byte("cannot load Antigravity guidance")) {
+				t.Fatalf("%v: %s", err, out)
+			}
+			reg, err := f.store.LoadReadOnly()
+			if err != nil || len(reg.Agents) != 0 {
+				t.Fatal("unexpected registry change", err)
+			}
+		})
 	}
 }

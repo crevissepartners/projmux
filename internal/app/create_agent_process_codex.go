@@ -87,6 +87,11 @@ type processCreateControl struct {
 }
 
 func (c *createCommand) newProcessCreateControl(result processAgentCreateResult) (processCreateControl, error) {
+	if result.Provider == aiModeAntigravity {
+		// ACP currently rejects reverse requests and has no pending controls.
+		noop := func(context.Context) error { return nil }
+		return processCreateControl{sync: noop, syncControls: noop}, nil
+	}
 	if result.Provider != aiModeCodex {
 		control, err := c.newProcessClaudeControl(result)
 		if err != nil {

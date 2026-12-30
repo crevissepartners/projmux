@@ -70,7 +70,7 @@ func (c AgentInputFields) RequirePersonaLane(spelling, provider string, flags Ag
 		option = "instructions"
 	}
 	switch {
-	case provider == "claude":
+	case provider == "claude", provider == "antigravity" && flags.Host == "process":
 		return nil
 	case provider == "codex" && flags.ResumeConversation != "":
 		return createUsage(fmt.Sprintf("%s %s cannot change a Codex conversation's instructions: Codex fixes them when the thread starts and resume replays the original developer message (%s); create a new Codex Agent with -- <prompt>; nothing was created",

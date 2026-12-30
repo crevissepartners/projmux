@@ -51,6 +51,8 @@ func CallProcessTurn(ctx context.Context, registryPath string, load func() (meta
 	name := "/host.sock"
 	if provider == "codex" {
 		name = "/codex-host.sock"
+	} else if provider == "antigravity" {
+		name = "/agy-host.sock"
 	}
 	socket := claude.ActivationLeaseDir(registryPath, pane.Metadata.UID, b.Generation) + name
 	identity, err := localipc.InspectOwnedSocket(socket)
