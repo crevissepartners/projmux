@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/integrations/agents/antigravity"
@@ -83,12 +84,13 @@ func (h *Host) ResumeAntigravity(ctx context.Context, launch Launch, cfg Antigra
 }
 
 type agyAdapter struct {
-	p       *Handle
-	config  AntigravityConfig
-	stream  io.Closer
-	client  *antigravity.ACP
-	session antigravity.Session
-	started bool
+	p             *Handle
+	config        AntigravityConfig
+	stream        io.Closer
+	client        *antigravity.ACP
+	session       antigravity.Session
+	started       bool
+	replyOverflow atomic.Bool
 	// Protected by p.mu. A prompt response can race every other response.
 	steers, pending int
 	primary         json.RawMessage
@@ -151,7 +153,14 @@ func (a *agyAdapter) attach(stream io.ReadWriteCloser) {
 	a.client = antigravity.NewACP(stream, a.p.host.limits.FrameBytes)
 }
 
-func (a *agyAdapter) initialize(ctx context.Context) error {
+func (a *agyAdapter) initialize(ctx context.Context) (err error) {
+	// Run wakes Open before readOutput can report a failed handshake.
+	// Preserve the reason even when the disconnect races the binding commit.
+	defer func() {
+		if (errors.Is(err, io.ErrClosedPipe) || errors.Is(err, ErrClosed)) && a.replyOverflow.Load() {
+			err = errAgyReplyOverflow
+		}
+	}()
 	p := a.p
 	ctx, cancel := context.WithTimeout(ctx, p.host.limits.Startup)
 	defer cancel()
@@ -435,6 +444,7 @@ func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
 		case a.replies <- reply:
 			return nil
 		default:
+			a.replyOverflow.Store(true)
 			return errAgyReplyOverflow
 		}
 	}

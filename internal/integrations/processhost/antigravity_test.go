@@ -85,6 +85,9 @@ func agyFixture() {
 			os.Exit(21)
 		}
 		reply := map[string]any{"jsonrpc": "2.0", "id": f.ID}
+		if mode == "overflow" && (f.Method == "session/new" || f.Method == "session/load") {
+			f.Method = "fixture/overflow"
+		}
 		switch f.Method {
 		case "session/prompt":
 			if mode == "image" {
@@ -661,5 +664,20 @@ func TestAntigravityReplyOverflow(t *testing.T) {
 	s, err := p.Wait(ctx, launch.Binding)
 	if err != nil || s.Exit == nil || s.Failure != "agy ACP reply queue full" {
 		t.Fatalf("overflow: %q %v", s.Failure, err)
+	}
+}
+
+func TestAntigravityStartupReplyOverflow(t *testing.T) {
+	h := testHost(t, func(_ *Transactions, l *Limits) { l.Requests = 2; l.Write = 3 * time.Second })
+	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
+	defer cancel()
+	launch := agyLaunch(t, "overflow")
+	p, err := h.StartAntigravity(ctx, launch, AntigravityConfig{})
+	if err == nil || p == nil {
+		t.Fatal("expected startup refusal", err)
+	}
+	s, err := p.Wait(ctx, launch.Binding)
+	if err != nil || s.Session != "" || s.Exit == nil || s.Failure != "agy ACP reply queue full" {
+		t.Fatalf("startup overflow: %q %v", s.Failure, err)
 	}
 }
