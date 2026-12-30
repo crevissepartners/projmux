@@ -72,7 +72,7 @@ func TestClaudeProviderTurnSurvivesAndWakesRelease(t *testing.T) {
 	a := bound(t, p)
 	awaitCompleted(t, completed)
 	fixtureFrame(t, p, map[string]any{"type": "fixture-provider-turn"})
-	s := observeUntil(t, p, func(Snapshot) bool { return len(eventsOf(p, "provider-turn-ended")) == 1 })
+	s := observeAfter(t, p, func() bool { return len(eventsOf(p, "provider-turn-ended")) == 1 })
 	if s.Exit != nil || s.Failure != "" || s.State != "ready" || s.Turn != "" || s.Session != a.Session {
 		t.Fatalf("provider turn did not close cleanly: %+v", s)
 	}
@@ -168,7 +168,7 @@ func TestClaudeProviderTurnFirstControlReusingPreviousRequestID(t *testing.T) {
 	}
 	observeUntil(t, p, func(s Snapshot) bool { return s.Turn == "" && len(eventsOf(p, "provider-turn-ended")) == 1 })
 	fixtureFrame(t, p, map[string]any{"type": "fixture-provider-control"})
-	second := observeUntil(t, p, func(s Snapshot) bool { return len(eventsOf(p, "provider-turn-started")) == 2 })
+	second := observeAfter(t, p, func() bool { return len(eventsOf(p, "provider-turn-started")) == 2 })
 	if len(second.Pending) != 1 || second.Pending[0].ID != first.Pending[0].ID || second.Turn == first.Turn || second.Pending[0].Turn != second.Turn {
 		t.Fatalf("reused request ID dropped from the next provider turn: first=%+v second=%+v", first, second)
 	}
