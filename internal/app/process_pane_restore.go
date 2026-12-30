@@ -52,7 +52,10 @@ func refuseResumeBeforeRestore(flags resourceQueryFlags, projected coremetadata.
 	if !waitForPeer && agent.Spec.Provider == aiModeClaude && strings.TrimSpace(strings.Join(prompt, " ")) == "" {
 		return usageError("agent resume: process Claude requires -- <prompt>; stream-json emits init only after the first user frame")
 	}
-	return requireLaunchOptions("agent resume", agent.Spec.Provider, model, effort, "nothing was changed")
+	if agent.Spec.Provider == aiModeAntigravity && waitForPeer {
+		return usageError("agent resume: Antigravity does not support --wait-for-peer")
+	}
+	return (mutationruntime.AgentInputFields{}).RequireLaunchValues("agent resume", model, effort, "nothing was changed")
 }
 
 // previewingDeletedProcessPane returns a per-call copy whose registry reads

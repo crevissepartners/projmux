@@ -16,12 +16,16 @@ import (
 	"github.com/crevissepartners/projmux/internal/config"
 	"github.com/crevissepartners/projmux/internal/core/agentguidance"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/core/persona"
+	"github.com/crevissepartners/projmux/internal/core/profile"
 	"github.com/crevissepartners/projmux/internal/core/projectlinks"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	runtimeservice "github.com/crevissepartners/projmux/internal/services/runtime"
+	"github.com/crevissepartners/projmux/pkg/projmux"
+	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
 const agyOwnerFixture = `#!/usr/bin/env python3
@@ -318,5 +322,137 @@ func TestAntigravityUnreadableProjectCLI(t *testing.T) {
 				t.Fatal("unexpected registry change", err)
 			}
 		})
+	}
+}
+
+func TestAntigravityResumeCLI(t *testing.T) {
+	f := newProcessCreateCLI(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	fixture := patchFixture(t, agyOwnerFixture, " n=json.loads(line)", " open("+fmt.Sprintf("%q", f.trace)+",'a').write(line)\n n=json.loads(line)")
+	install := func(script string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(f.root, "agy"), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install(fixture)
+	first := startResumeCLIInvocation(t, ctx, f, []string{"create", "antigravity", "--host", "process", "-p", "uid:" + f.project, "-w", "uid:" + f.window})
+	first.shutdown(t)
+	old := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
+	resume := []string{"agent", "resume", first.ref}
+	if out, err := exec.CommandContext(ctx, f.binary, resume...).CombinedOutput(); err == nil || ctx.Err() != nil {
+		t.Fatalf("load not advertised: %v %s", err, out)
+	}
+	fixture = patchFixture(t, fixture, "result={'protocolVersion':1}", `result={'protocolVersion':1,'agentCapabilities':{'loadSession':True}}
+ elif method=='session/load':
+  assert n['params']['sessionId']==sid
+  opt=dict(id='model',type='select',currentValue='base',options=[dict(value='gemini-3',name='Gemini')])
+  result={'configOptions':[opt]}
+ elif method=='session/set_config_option':
+  assert n['params']['value']=='gemini-3'
+  opt['currentValue']='gemini-3'
+  result={'configOptions':[opt]}`)
+	install(fixture)
+	next := startResumeCLIInvocation(t, ctx, f, append(resume, "--model", "gemini-3", "--", "resume task"))
+	if next.ref != first.ref {
+		t.Fatal("changed Agent")
+	}
+	current := awaitProcessResumeRecord(t, ctx, f, next.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" && r.TurnID == "" })
+	if current.Binding.Generation == old.Binding.Generation || current.Binding.PaneUID != old.Binding.PaneUID || current.SessionID != old.SessionID || current.History == nil {
+		t.Fatalf("wrong resume: %+v", current)
+	}
+	next.shutdown(t)
+	if out, err := exec.CommandContext(ctx, f.binary, append(resume, "--detach")...).CombinedOutput(); err != nil {
+		t.Fatalf("detach: %v %s", err, out)
+	}
+	defer func() {
+		if out, err := exec.CommandContext(ctx, f.binary, "agent", "stop", first.ref).CombinedOutput(); err != nil {
+			t.Errorf("stop: %v %s", err, out)
+		}
+	}()
+	if out, err := exec.CommandContext(ctx, f.binary, "agent", "turn", "start", first.ref, "--", "later task").CombinedOutput(); err != nil {
+		t.Fatalf("start: %v %s", err, out)
+	}
+	for {
+		raw, _ := os.ReadFile(f.trace)
+		if bytes.Contains(raw, []byte("later task")) {
+			if bytes.Count(raw, []byte("session/new")) != 1 || bytes.Count(raw, []byte("session/load")) != 2 || bytes.Count(raw, []byte("session/set_config_option")) != 2 || bytes.Count(raw, []byte("session/prompt")) != 2 || !bytes.Contains(raw, []byte("resume task")) || bytes.Count(raw, []byte(first.ref)) < 4 {
+				t.Fatalf("wrong wire: %s", raw)
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("missing prompt")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func TestAntigravityResumeSDK(t *testing.T) {
+	f := newProcessCreateCLI(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	fixture := patchFixture(t, agyOwnerFixture, "result={'protocolVersion':1}", `result={'protocolVersion':1,'agentCapabilities':{'loadSession':True}}
+ elif method=='session/load':
+  assert n['params']['sessionId']==sid
+  result={}`)
+	fixture = patchFixture(t, fixture, " n=json.loads(line)", " open("+fmt.Sprintf("%q", f.trace)+",'a').write(line)\n n=json.loads(line)")
+	if err := os.WriteFile(filepath.Join(f.root, "agy"), []byte(fixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := config.DefaultPathsFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: paths.ConfigDir, StateDir: paths.StateDir, ProjmuxExecutable: f.binary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(body string) {
+		t.Helper()
+		if _, err := profile.NewDefaultStore(paths).Write("review", []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := persona.NewDefaultStore(paths).Write("initial", []byte("previous instructions")); err != nil {
+		t.Fatal(err)
+	}
+	write("provider = \"antigravity\"\ninstructions = \"initial\"\n")
+	first := startResumeCLIInvocation(t, ctx, f, []string{"create", "agent", "--profile", "review", "--host", "process", "-p", "uid:" + f.project, "-w", "uid:" + f.window})
+	first.shutdown(t)
+	req := core.ResumeAgentRequest{Ref: first.ref, Detach: true, Prompt: "check again"}
+	for _, body := range []string{"provider = \"claude\"\n", "[permissions]\ndeny = [\"Edit\"]\n"} {
+		write(body)
+		if _, err := client.ResumeAgent(ctx, req); err == nil {
+			t.Fatal("unsafe profile accepted")
+		}
+	}
+	if _, err := persona.NewDefaultStore(paths).Write("edited", []byte("updated instructions")); err != nil {
+		t.Fatal(err)
+	}
+	write("instructions = \"edited\"\n")
+	if _, err := client.ResumeAgent(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if out, err := exec.CommandContext(ctx, f.binary, "agent", "stop", first.ref).CombinedOutput(); err != nil {
+			t.Errorf("stop: %v %s", err, out)
+		}
+	}()
+	for {
+		raw, _ := os.ReadFile(f.trace)
+		if bytes.Contains(raw, []byte("check again")) {
+			if bytes.Count(raw, []byte("session/load")) != 1 || !bytes.Contains(raw, []byte("updated instructions")) {
+				t.Fatalf("loads=%d updated=%t", bytes.Count(raw, []byte("session/load")), bytes.Contains(raw, []byte("updated instructions")))
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("missing prompt")
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }

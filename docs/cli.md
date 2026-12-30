@@ -542,7 +542,7 @@ Process resume keeps the Agent UID and Pane UID, starts a fresh owned host gener
 
 When delete pane removed an Agent's process Pane row, a direct resume or relaunch restores that row under the same Pane UID from the Agent's retirement evidence and stays on the process host; --dry-run previews it and writes nothing. When the deletion is recorded but no evidence pairs with the last termination, it refuses with process-resume-not-resumable instead of starting in tmux; agent relaunch --host tmux still moves it.
 
-Without --wait-for-peer, process Claude requires -- <prompt>: stream-json emits init only after the first user frame. Codex can reattach without a prompt. This is a new user turn; interrupted turns are not resent.
+Without --wait-for-peer, process Claude requires -- <prompt>: stream-json emits init only after the first user frame. Codex and Antigravity can reattach without a prompt. Antigravity requires ACP session loading and does not support --wait-for-peer. Its instructions accompany the first user turn. This is a new user turn; interrupted turns are not resent.
 
 Process stdout starts with agent uid:<agent> pane uid:<pane> runtime=process foreground=owned. Other -o projections keep their format with ownership on stderr, none suppresses displays, and pane-id is refused. Foreground exit is actual provider Wait, including 128+signal; stdin EOF, INT and TERM stop only this owned provider. The receipt operation is agent.resume: identity reused, address/topology/desired-state unchanged, runtime materialized, and focus unchanged; tmux resume keeps its existing result without a receipt.
 

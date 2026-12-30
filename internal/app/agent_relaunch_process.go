@@ -38,7 +38,7 @@ type processRelaunchLaunch struct {
 	settings            agentSettingsLaunch
 	applicationSettings agentSettingsLaunch
 	command             processhost.Command
-	config              processhost.CodexConfig
+	config              processResumeConfig
 	prompt              string
 }
 
