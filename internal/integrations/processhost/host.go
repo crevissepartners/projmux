@@ -21,9 +21,11 @@ import (
 )
 
 var (
-	ErrStale  = errors.New("stale process binding or request")
-	ErrBusy   = errors.New("process admission capacity exhausted")
-	ErrClosed = errors.New("process control closed")
+	// ErrInvalidAnswer leaves the current question open for correction.
+	ErrInvalidAnswer = errors.New("invalid process question answer")
+	ErrStale         = errors.New("stale process binding or request")
+	ErrBusy          = errors.New("process admission capacity exhausted")
+	ErrClosed        = errors.New("process control closed")
 	// ErrNotJudged is a refusal by a check that could not be made: nothing is
 	// proved stale and nothing was written, so the same request may come again.
 	// It reads as ErrStale to a caller that does not ask why.

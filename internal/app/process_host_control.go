@@ -207,6 +207,9 @@ func controlProcessForeground(ctx context.Context, peer coremetadata.ProcessIden
 	if errors.As(err, &failure) && failure.Code == mutations.CodeAgentProtected {
 		return processForegroundResult{DeleteRefusal: err.Error()}
 	}
+	if errors.Is(err, processhost.ErrInvalidAnswer) {
+		return processForegroundResult{InvalidAnswer: true}
+	}
 	return processForegroundResult{Accepted: err == nil, Unjudged: errors.Is(err, processhost.ErrNotJudged), Stale: errors.Is(err, processhost.ErrStale), Busy: errors.Is(err, processhost.ErrBusy), Closed: errors.Is(err, processhost.ErrClosed), Unsupported: errors.Is(err, errProcessHostUnsupportedAction)}
 }
 

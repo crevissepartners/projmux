@@ -352,6 +352,9 @@ func (h *AntigravityHandle) writeControl(ctx context.Context, auth Authority, to
 	}
 	selected, valid := choice.result(pending, response, expire)
 	if !valid {
+		if choice.question {
+			return ErrInvalidAnswer
+		}
 		return ErrStale
 	}
 	if err := ctx.Err(); err != nil {
