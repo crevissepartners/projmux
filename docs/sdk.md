@@ -2259,13 +2259,13 @@ What each command records is specified in the
 `Client.ResumeAgent(ctx, core.ResumeAgentRequest{Ref: "uid:agent-…",
 Detach: true, Prompt: "continue"})` resumes an existing process Agent through
 the same internal detached execution service as CLI `agent resume --detach`.
-Claude requires a nonempty Prompt; Codex permits promptless resume. Agent UID,
+Claude requires a nonempty Prompt; Codex and Antigravity permit promptless resume. Agent UID,
 Pane UID and provider conversation remain the same, with a fresh owner generation.
 The process result has no tmux PaneID. `Binding` identifies the exact generation;
 provide the last observed Binding in the request to refuse a changed generation.
 Project and Window optionally scope the explicit Ref.
 
-`WaitForPeer: true` requires an empty Prompt. Success sets `ClaimWaiting` and
+For Claude or Codex, `WaitForPeer: true` requires an empty Prompt. Success sets `ClaimWaiting` and
 acknowledges an exact child-free owner claim with the previous Binding. The first
 peer input starts the preserved conversation under a new generation. Stopping
 that claim before birth releases it without inventing a provider Wait record.

@@ -54,8 +54,11 @@ func (c *Client) resumeProcessAgent(ctx context.Context, req core.ResumeAgentReq
 	if ambiguous || pane == nil || pane.Status.ProcessSession == nil || pane.Metadata.OwnerUID() != agent.Metadata.UID || (agent.Status.PaneRef != "" && agent.Status.PaneRef != pane.Metadata.UID) {
 		return result, &Refusal{Code: CodeResumePlanInvalid, AgentUID: agent.Metadata.UID, message: "process resume requires an exact reciprocal Agent/Pane binding"}
 	}
-	if agent.Spec.Provider != "claude" && agent.Spec.Provider != "codex" {
-		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "process resume requires Claude or Codex"}
+	if agent.Spec.Provider == "antigravity" && req.WaitForPeer {
+		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "agent resume: Antigravity does not support --wait-for-peer"}
+	}
+	if mutationruntime.RequireProcessProvider(agent.Spec.Provider) != nil {
+		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "process resume requires Claude, Codex or Antigravity"}
 	}
 	if agent.Spec.Provider == "claude" && !req.WaitForPeer && strings.TrimSpace(req.Prompt) == "" {
 		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "agent resume: process Claude requires -- <prompt>; stream-json emits init only after the first user frame"}
@@ -81,7 +84,7 @@ func (c *Client) resumeProcessAgent(ctx context.Context, req core.ResumeAgentReq
 			return result, resourceRefusal(err)
 		}
 		if len(disk.PanesOf(agent.Metadata.UID)) == 0 {
-			if err := (mutationruntime.AgentInputFields{}).RequireLaunchOptions("agent resume", agent.Spec.Provider, req.Model, req.Effort, "nothing was changed"); err != nil {
+			if err := (mutationruntime.AgentInputFields{}).RequireLaunchValues("agent resume", req.Model, req.Effort, "nothing was changed"); err != nil {
 				return result, &Refusal{Code: CodeResumeRequestInvalid, AgentUID: agent.Metadata.UID, message: err.Error(), cause: err}
 			}
 		}

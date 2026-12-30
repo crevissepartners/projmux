@@ -37,6 +37,10 @@ type processAgentResumeOptions struct {
 	requireHostLost     bool // Only a detached SDK resume with HostLost=require sets this.
 	claim               *deferredProcessClaim
 }
+type processResumeConfig struct {
+	processhost.CodexConfig
+	acp processhost.AntigravityConfig
+}
 type processAgentResumeRequest struct{ options processAgentResumeOptions }
 type processAgentResumeResult struct {
 	settingsApplication     *agentSettingsApplication
@@ -162,7 +166,7 @@ func (c *agentCommand) resumeProcessAgent(ctx context.Context, request processAg
 		return result, err
 	}
 	var plan processhost.Command
-	var config processhost.CodexConfig
+	var config processResumeConfig
 	var settingsPlan agentSettingsLaunch
 	if deferredLaunch != nil {
 		plan, err = c.frozenDeferredCommand(candidate, deferredLaunch)
@@ -234,6 +238,9 @@ func (c *agentCommand) resumeProcessAgent(ctx context.Context, request processAg
 		}
 	}
 	result.settingsApplication = processResumeSettingsApplication(candidate, settingsPlan, plan, deferredLaunch)
+	if candidate.Record.Provider == aiModeAntigravity {
+		projectACPSettings(result.settingsApplication, config.acp, result.inputHandedOff)
+	}
 	return result, nil
 }
 
@@ -322,7 +329,7 @@ func (c *agentCommand) processResumeResult(candidate processResumeCandidate, bin
 	return processAgentResumeResult{Binding: binding, Previous: candidate.Previous, previousActivation: candidate.HostLost, owner: owner, previousRecord: candidate.Record.Clone()}
 }
 
-func (r *processAgentResumeResult) startProcessResume(ctx context.Context, creator *createCommand, plan processhost.Command, config processhost.CodexConfig, frame processResumeFirstFrame) error {
+func (r *processAgentResumeResult) startProcessResume(ctx context.Context, creator *createCommand, plan processhost.Command, config processResumeConfig, frame processResumeFirstFrame) error {
 	ctx, r.owner.stopRecorder = newProcessOwnerStop(ctx, r.owner.registryPath, r.Binding)
 	// Codex was checked before its reservation. Claude starts beside a run nobody
 	// can prove ended, so it only learns which records it may drop.
@@ -345,8 +352,10 @@ func (r *processAgentResumeResult) startProcessResume(ctx context.Context, creat
 	old := processResumeSessionRecord(*r.previousRecord)
 	if r.owner.Provider == aiModeClaude {
 		err = r.startClaudeResume(ctx, host, launch, old, frame)
+	} else if r.owner.Provider == aiModeAntigravity {
+		err = r.startAntigravityResume(ctx, host, launch, config.acp, old, frame)
 	} else {
-		err = r.startCodexResume(ctx, host, launch, config, old, frame)
+		err = r.startCodexResume(ctx, host, launch, config.CodexConfig, old, frame)
 	}
 	r.owner.Handle = r.Handle
 	return err
@@ -522,8 +531,8 @@ func processPlanCurrent(reg coremetadata.Registry, uid string, planned processRe
 	return record, recipe
 }
 
-func (c *agentCommand) planProcessResume(candidate processResumeCandidate, opts processAgentResumeOptions) (processhost.Command, processhost.CodexConfig, agentSettingsLaunch, error) {
-	var config processhost.CodexConfig
+func (c *agentCommand) planProcessResume(candidate processResumeCandidate, opts processAgentResumeOptions) (processhost.Command, processResumeConfig, agentSettingsLaunch, error) {
+	var config processResumeConfig
 	var settingsPlan agentSettingsLaunch
 	ai, ok := c.ai.(*aiCommand)
 	if !ok {
@@ -552,6 +561,9 @@ func (c *agentCommand) planProcessResume(candidate processResumeCandidate, opts 
 	workspace, err = resolver("agent resume", registry, *project, provider, workspace.CWD, workspace.AdditionalWritableRoots)
 	if err != nil {
 		return processhost.Command{}, config, settingsPlan, err
+	}
+	if provider == aiModeAntigravity {
+		return ai.planAntigravityResume(candidate, opts, *project, workspace)
 	}
 	var guidance agentGuidanceLaunch
 	var links projectLinksLaunch
@@ -632,7 +644,7 @@ func (c *agentCommand) planProcessResume(candidate processResumeCandidate, opts 
 		return processhost.Command{}, config, settingsPlan, baseErr
 	}
 	settingsPlan.managedBase = managed
-	config = processhost.CodexConfig{Version: version.String(), Roots: slices.Clone(workspace.AdditionalWritableRoots), Settings: codexappserver.ThreadSettings{ManagedInstructions: managed.Instructions, Model: model, Effort: effort, Policy: policy}}
+	config.CodexConfig = processhost.CodexConfig{Version: version.String(), Roots: slices.Clone(workspace.AdditionalWritableRoots), Settings: codexappserver.ThreadSettings{ManagedInstructions: managed.Instructions, Model: model, Effort: effort, Policy: policy}}
 	return command, config, settingsPlan, err
 }
 

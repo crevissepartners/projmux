@@ -424,6 +424,11 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) (retur
 	life.request()
 	notices := c.lifecycleNotices(fs, prompt)
 	notices.started = life.started
+	if *waitForPeer && agent.Spec.Provider == aiModeAntigravity {
+		if pane, _ := processResumePane(registry, agent.Metadata.UID); pane != nil {
+			return usageError("agent resume: Antigravity does not support --wait-for-peer")
+		}
+	}
 	if *detach {
 		err := c.runDetachedProcessResume(*agent, flags, *model, *effort, *waitForPeer, prompt, stdout, stderr)
 		if err == nil && flags.output != "none" {

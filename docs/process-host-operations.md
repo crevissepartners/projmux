@@ -31,8 +31,9 @@ and owner retirement, and preserves the Agent, Pane, and conversation. An
 already stopped target with exact Wait evidence is a no-op. An unknown owner
 or stale generation is refused; inspect it with `describe agent` before retrying.
 Use `agent resume <agent-ref> --detach -- <prompt>` to continue the same
-conversation under a new independent owner. Claude needs a prompt; Codex can
-resume without one. Add `--wait-for-peer --detach` to return with a child-free
+conversation under a new independent owner. Claude needs a prompt; Codex and Antigravity can
+resume without one. Antigravity requires ACP `session/load`; the first user
+turn includes the current instructions. For Claude or Codex, add `--wait-for-peer --detach` to return with a child-free
 claim: the first coordination message starts the same conversation and remaining
 messages follow in acceptance order. `agent stop` releases this claim by exact
 claimant identity without writing provider Wait; after child birth it waits for
@@ -82,7 +83,7 @@ These rules are public CLI contract for process-hosted Agents.
 - A create that is refused, or that is cancelled or reaches its deadline while its provider starts, removes the Agent, Pane and Window it reserved. A detached create whose owner could not do that fails with `process-detached-cleanup-unconfirmed` as soon as the owner has ended: it names the remaining Agent and Pane and a cleanup command. When the owner ended without saying what it reserved, it names the Agents reserved since that create began that never started as possibly remaining, because another create may have reserved them.
 - Its provider remains controllable after caller exit; later provider exit is observed through termination records.
 - `agent stop <exact-ref>` supports process Agents only, waits for actual provider Wait and owner retirement, and preserves Agent, Pane, and conversation.
-- `agent resume --detach` preserves Agent, Pane, and conversation with a fresh independent owner generation; Claude requires a prompt and Codex can reattach promptlessly.
+- `agent resume --detach` preserves Agent, Pane, and conversation with a fresh independent owner generation; Claude requires a prompt and Codex and Antigravity can reattach promptlessly.
 - `--wait-for-peer --detach` returns after an exact child-free claim handshake; first peer input starts the preserved conversation, and `agent stop` releases the claim without fake Wait before birth or waits for actual Wait after birth.
 - A waiting claim gives Claude up to 60 seconds, and no longer than the message deadline, to start when it wakes; an ordinary resume and a create keep 10 seconds. `agent stop` ends the wait at once. When a failed wake's provider sent its init at any point before it ended, or the input's write had started and the provider's output or end was not fully observed, the message is recorded as `provider-handoff-outcome-unknown` rather than refused, because the provider may have the input. Otherwise it is refused. A message deadline that passes during the wake is recorded as `deadline-expired` even so, unless its handoff was already recorded: nothing sends an expired message again.
 - Reboot, logout, and whole service/cgroup or PID namespace termination survival are outside this contract.
