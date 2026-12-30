@@ -54,6 +54,12 @@ func TestFormQuestions(t *testing.T) {
 		t.Fatal(last)
 	}
 	for _, change := range [][2]string{
+		{`"Choose colors"`, `"a\ud800"`},
+		{`,"oneOf":[{"const":"r","title":"Red"}]`, ""},
+		{`"title":"Other"`, `"title":"Other","oneOf":[{"const":"x","title":"X"}]`},
+		{`"title":"Accent"`, `"title":"Accent","oneOf":[]`},
+		{`"anyOf":`, `"unknown":true,"anyOf":`},
+		{`"const":"r"`, `"const":"r","unknown":true`},
 		{"q1_other", "q2_other_missing"}, {"q1_other", "q3_other"}, {"q2", "q02"}, {"q2", "q4"},
 		{`"v2"`, `"v1"`}, {`"Blue"`, `" Red "`}, {`"Blue"`, `""`}, {`"v2"`, `null`},
 		{`"const":"r"`, `"const":false`}, {`"const":"r"`, `"const":"\ud800"`},

@@ -22,7 +22,7 @@ func FormInput(params json.RawMessage, session string) (json.RawMessage, bool) {
 	if json.Unmarshal(params, &req) != nil || req["requestId"] != nil || req["url"] != nil || req["elicitationId"] != nil ||
 		json.Unmarshal(req["sessionId"], &sid) != nil || sid != session ||
 		json.Unmarshal(req["mode"], &mode) != nil || mode != "form" ||
-		json.Unmarshal(req["message"], &message) != nil || strings.TrimSpace(message) == "" {
+		json.Unmarshal(req["message"], &message) != nil || strings.TrimSpace(message) == "" || strings.ContainsRune(message, utf8.RuneError) {
 		return nil, false
 	}
 	if id := req["toolCallId"]; id != nil && !bytes.Equal(id, []byte("null")) && (json.Unmarshal(id, &tool) != nil || strings.TrimSpace(tool) == "") {

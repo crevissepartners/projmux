@@ -287,3 +287,36 @@ func TestAntigravityQuestionHistoryFence(t *testing.T) {
 		})
 	}
 }
+
+func TestAntigravityQuestionHistoryFailure(t *testing.T) {
+	for _, mode := range []string{"count", "bytes"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			launch := agyLaunch(t, "new")
+			b := launch.Binding
+			h, err := testHost(t, nil).StartAntigravity(ctx, launch, AntigravityConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := h.adapter
+			// Pre-fill the budget so a single automatic cancellation hits the limit.
+			a.p.mu.Lock()
+			if mode == "bytes" {
+				a.cancelledBytes = 1 << 20
+			} else {
+				a.cancelledIDs = map[string]bool{}
+				for i := range 4096 {
+					a.cancelledIDs["s:"+strconv.Itoa(i)] = true
+				}
+			}
+			a.p.mu.Unlock()
+			// The provider can close the stream before Turn returns.
+			_ = h.Turn(ctx, Authority{Binding: b, Connection: b.Operation, Session: agyID}, "turn1", "permission")
+			end, err := h.Wait(ctx, b)
+			if err != nil || end.Failure != "agy ACP cancellation history full" {
+				t.Fatalf("failure=%q err=%v", end.Failure, err)
+			}
+		})
+	}
+}
