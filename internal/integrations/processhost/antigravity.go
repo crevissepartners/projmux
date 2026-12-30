@@ -94,9 +94,16 @@ type agyAdapter struct {
 	primary         json.RawMessage
 }
 
+// ACP bounds its own lines, including a separate image budget only
+// during history replay. Do not buffer the same frame twice.
+type agyStream struct{ *ownedStream }
+
+func (s agyStream) Read(buf []byte) (int, error) { return s.reader.Read(buf) }
+
 func (a *agyAdapter) attach(stream io.ReadWriteCloser) {
 	if owned, ok := stream.(*ownedStream); ok {
 		owned.extraWrite = antigravity.ImageFrameAllowance
+		stream = agyStream{owned}
 	}
 	a.stream = stream
 	a.client = antigravity.NewACP(stream, a.p.host.limits.FrameBytes)

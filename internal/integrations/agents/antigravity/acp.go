@@ -15,13 +15,15 @@ import (
 // the sole reader; callbacks run in wire order and must not wait for a Call.
 // A pending permission can be answered later, without blocking turn updates.
 type ACP struct {
-	stream  io.ReadWriteCloser
-	limit   int
-	write   sync.Mutex
-	mu      sync.Mutex
-	next    uint64
-	pending map[uint64]func(acpFrame) error
-	done    chan struct{}
+	stream      io.ReadWriteCloser
+	limit       int
+	write       sync.Mutex
+	mu          sync.Mutex
+	next        uint64
+	loadRequest uint64
+	loadSession string
+	pending     map[uint64]func(acpFrame) error
+	done        chan struct{}
 }
 
 type acpFrame struct {
@@ -72,11 +74,21 @@ type ACPEvent struct {
 // A failed write still closes immediately to unblock a stalled reader.
 func (c *ACP) Run(onEvent func(ACPEvent) error) error {
 	defer c.markDone()
-	scanner := bufio.NewScanner(c.stream)
-	scanner.Buffer(nil, c.limit)
-	for scanner.Scan() {
+	reader := bufio.NewReaderSize(c.stream, min(4096, c.limit))
+	for {
+		line, err := c.readLine(reader)
+		if err != nil {
+			return err
+		}
+		if len(line) > c.limit {
+			// Large inline history belongs only to the load, never a live event.
+			if !isReplayImage(line, c.replaying(), c.limit) {
+				return errProtocol
+			}
+			continue
+		}
 		var f acpFrame
-		if json.Unmarshal(scanner.Bytes(), &f) != nil || f.Version != "2.0" {
+		if json.Unmarshal(line, &f) != nil || f.Version != "2.0" {
 			return errProtocol
 		}
 		if f.Method != "" {
@@ -94,7 +106,7 @@ func (c *ACP) Run(onEvent func(ACPEvent) error) error {
 		}
 		c.mu.Lock()
 		complete := c.pending[id]
-		delete(c.pending, id)
+		c.forgetLocked(id)
 		c.mu.Unlock()
 		if complete != nil {
 			if err := complete(f); err != nil {
@@ -102,10 +114,13 @@ func (c *ACP) Run(onEvent func(ACPEvent) error) error {
 			}
 		} // A cancelled caller can leave a late reply.
 	}
-	if err := scanner.Err(); err != nil {
-		return err
+}
+
+func (c *ACP) forgetLocked(id uint64) {
+	delete(c.pending, id)
+	if id == c.loadRequest {
+		c.loadRequest, c.loadSession = 0, ""
 	}
-	return io.EOF
 }
 
 func validRPCID(id json.RawMessage) bool {
@@ -158,9 +173,18 @@ func (c *ACP) begin(ctx context.Context, method string, params any, allowance in
 	c.mu.Lock()
 	c.next++
 	id := c.next
+	if method == "session/load" {
+		m, _ := params.(map[string]any)
+		session, _ := m["sessionId"].(string)
+		if c.loadSession != "" || session == "" {
+			c.mu.Unlock()
+			return nil, errProtocol
+		}
+		c.loadRequest, c.loadSession = id, session
+	}
 	c.pending[id] = complete
 	c.mu.Unlock()
-	forget := func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }
+	forget := func() { c.mu.Lock(); c.forgetLocked(id); c.mu.Unlock() }
 	// Encode in a single pass: a large image must not be marshaled once
 	// for the payload and again as raw JSON for the envelope.
 	frame := struct {
