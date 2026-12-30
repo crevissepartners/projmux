@@ -648,8 +648,29 @@ func testLargeImage(t *testing.T, mode string) {
 			continue
 		}
 		if s.Turn == "" {
-			if mode == "initial" && (len(events) != 13 || events[1].Kind != "turn-started" || events[2].Kind != "provider-event" || events[3].Kind != "control-pending" || events[3].Turn != "start" || events[10].Kind != "provider-event" || events[11].Kind != "control-answered") {
-				t.Fatalf("wrong initial event sequence: %d", len(events))
+			if mode == "initial" {
+				// The owner can answer as soon as the request is published.
+				// Later stdout updates may still be in flight at that point.
+				kinds := make([]string, len(events))
+				for i, event := range events {
+					kinds[i] = event.Kind
+				}
+				if len(events) != 13 || !slices.Equal(kinds[:4], []string{"ready", "turn-started", "provider-event", "control-pending"}) || events[3].Turn != "start" {
+					t.Fatalf("wrong initial event sequence: %v", kinds)
+				}
+				answered := 0
+				for _, kind := range kinds[4:12] {
+					switch kind {
+					case "provider-event":
+					case "control-answered":
+						answered++
+					default:
+						t.Fatalf("unexpected event: %v", kinds)
+					}
+				}
+				if answered != 1 {
+					t.Fatalf("expected one answer: %v", kinds)
+				}
 			}
 			if mode == "duplex" && (len(events) != 12 || events[10].Kind != "steer-result" || events[9].Kind != "provider-event") {
 				t.Fatalf("wrong duplex event sequence: %d", len(events))
