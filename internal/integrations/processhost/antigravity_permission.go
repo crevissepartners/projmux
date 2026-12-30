@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/crevissepartners/projmux/internal/integrations/agents/antigravity"
 )
@@ -104,7 +105,7 @@ func (a *agyAdapter) retainPermissionLocked(e antigravity.ACPEvent) (bool, error
 		return false, nil
 	}
 	tool := parsed.Title
-	if tool == "" {
+	if strings.TrimSpace(tool) == "" {
 		tool = parsed.ToolCallID
 	}
 	// The 64 KiB control frame also carries the complete toolCall in
@@ -213,6 +214,19 @@ func (a *agyAdapter) earlyPermissionFailureLocked(early []agyEarlyEvent) error {
 // RespondPermission submits exactly one offered, non-persistent decision.
 // A successful write is not proof that the provider performed the operation.
 func (h *AntigravityHandle) RespondPermission(ctx context.Context, auth Authority, token Request, response Response) error {
+	return h.writePermission(ctx, auth, token, response, false)
+}
+
+// ExpirePermission cancels a pending prompt without selecting an option.
+func (h *AntigravityHandle) ExpirePermission(ctx context.Context, auth Authority, token Request) error {
+	return h.writePermission(ctx, auth, token, Response{}, true)
+}
+
+func (h *AntigravityHandle) PermissionsEnabled() bool {
+	return h != nil && h.adapter != nil && h.adapter.config.Permissions
+}
+
+func (h *AntigravityHandle) writePermission(ctx context.Context, auth Authority, token Request, response Response, expire bool) error {
 	a := h.adapter
 	p := a.p
 	p.mu.Lock()
@@ -228,15 +242,18 @@ func (h *AntigravityHandle) RespondPermission(ctx context.Context, auth Authorit
 	if a.control || a.writing != nil || a.promptsDoneLocked() {
 		return ErrBusy
 	}
-	if response.Answers != nil || response.Allow == (response.Deny != "") {
-		return ErrStale
-	}
-	selected := choice.reject
-	if response.Allow {
-		selected = choice.allow
-	}
-	if selected.Outcome.Outcome != "selected" || selected.Outcome.OptionID == "" {
-		return ErrStale
+	selected := antigravity.CancelPermission()
+	if !expire {
+		if response.Answers != nil || response.Allow == (response.Deny != "") {
+			return ErrStale
+		}
+		selected = choice.reject
+		if response.Allow {
+			selected = choice.allow
+		}
+		if selected.Outcome.Outcome != "selected" || selected.Outcome.OptionID == "" {
+			return ErrStale
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -258,6 +275,10 @@ func (h *AntigravityHandle) RespondPermission(ctx context.Context, auth Authorit
 		p.emitLocked("control-expired", nil, &pending)
 		return a.finishControlLocked(responseLost(err))
 	}
-	p.emitLocked("control-answered", nil, &pending)
+	if expire {
+		p.emitLocked("control-expired", nil, &pending)
+	} else {
+		p.emitLocked("control-answered", nil, &pending)
+	}
 	return a.finishControlLocked(nil)
 }
