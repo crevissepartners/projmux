@@ -97,6 +97,9 @@ func agyFixture() {
 			} else {
 				reply["result"] = map[string]string{"stopReason": "end_turn", "echo": text}
 			}
+		case "fixture/partialExit":
+			_, _ = os.Stdout.WriteString(`{"jsonrpc":`)
+			os.Exit(7)
 		case "fixture/dropOutput":
 			_ = os.Stdout.Close()
 			continue
@@ -447,5 +450,25 @@ func testLargeImage(t *testing.T, pause bool) {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
+	}
+}
+func TestAntigravityPartialExit(t *testing.T) {
+	h := testHost(t, nil)
+	launch := agyLaunch(t, "new")
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	var child *Handle
+	launch.Spawned = &SpawnCallback{Publish: func(_ context.Context, p *Handle) error { child = p; return nil }}
+	p, err := h.StartAntigravity(ctx, launch, AntigravityConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Stop(launch.Binding)
+	if err := child.adapter.(*agyAdapter).client.Notify(ctx, "fixture/partialExit", struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := p.Wait(ctx, launch.Binding)
+	if err != nil || s.Exit == nil || s.Exit.Code != 7 || s.Failure != "" || s.ownerStopped {
+		t.Fatalf("partial exit: %+v %v", s, err)
 	}
 }

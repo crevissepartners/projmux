@@ -37,9 +37,8 @@ func (c *ACP) readLine(reader *bufio.Reader) ([]byte, error) {
 			return part, nil
 		}
 		if err != nil && err != bufio.ErrBufferFull {
-			if err == io.EOF && len(line)+len(part) > 0 {
-				return nil, io.ErrUnexpectedEOF
-			}
+			// Discard an unfinished line. Preserve EOF so the owner can
+			// distinguish child exit from loss of the output pipe.
 			return nil, err
 		}
 		line = append(line, part...)

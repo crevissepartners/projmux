@@ -10,7 +10,7 @@ import (
 )
 
 func TestACPReplayBudget(t *testing.T) {
-	for _, mode := range []string{"foreign", "text", "overhead", "request", "after", "cancelled", "invalid"} {
+	for _, mode := range []string{"foreign", "agent", "method", "text", "overhead", "request", "after", "cancelled", "invalid"} {
 		t.Run(mode, func(t *testing.T) {
 			c, s, read := fakeACP(t)
 			ctx, cancel := context.WithCancel(t.Context())
@@ -29,6 +29,10 @@ func TestACPReplayBudget(t *testing.T) {
 			switch mode {
 			case "foreign":
 				params["sessionId"] = "b"
+			case "agent":
+				params["update"].(map[string]any)["sessionUpdate"] = "agent_message_chunk"
+			case "method":
+				frame["method"] = "other"
 			case "text":
 				content["type"] = "text"
 			case "overhead":
