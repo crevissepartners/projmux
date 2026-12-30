@@ -1021,6 +1021,8 @@ can be ahead of the returned events; do not use its sequence as the cursor.
   in subsequent `tool_call_update` objects for that ID. A partial update can
   change status without repeating the title. Handle missing earlier data
   after a gap or an omitted payload; a later update can still arrive.
+- `steer-result` reports an additional prompt response by `operation`. It does
+  not end the turn. Wait for `turn-result` even if the extra prompt failed.
 - `turn-result` carries the prompt result (including `stopReason`) or an
   error with its numeric code. A connection loss can end the generation
   without a prompt result.
@@ -1276,7 +1278,9 @@ acknowledge consumption. Completion may race the write. Each additional
 response emits a `steer-result` process event with the input's `operation`,
 `stopReason` and `error` (null or an RPC code object). The host publishes
 the original `turn-result` only after all replies, in either arrival order.
-If a reply never comes, stop the owner rather than replaying the input.
+The default host fences up to 255 additional prompts per turn. Further
+inputs are refused as stale before writing. If a reply never comes, stop
+the owner rather than replaying the input.
 
 `InterruptTurn`
 requires a recorded active turn and sends one ACP `session/cancel` notification
@@ -1828,7 +1832,7 @@ eligible. Tmux authority checks are unchanged. This remains
 Registry evidence, not a live execution guarantee: `LiveVerified` stays false,
 and mutations revalidate the actual provider authority at execution time.
 
-For Antigravity, `stop`, `mark-offline`, `relaunch`, `turn.start` and `turn.interrupt` require a
+For Antigravity, `stop`, `mark-offline`, `relaunch` and all four turn actions require a
 process Pane. Turn identity is the operation tracked by the ACP host, not a
 Codex thread. Availability does not probe session loading or process liveness.
 
