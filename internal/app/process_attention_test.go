@@ -66,7 +66,7 @@ func TestProcessAttentionWriterCrashReleasesPersistentLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = execfile.Write(copyPath, raw, 0700); err != nil {
+	if err = execfile.WriteProgram(copyPath, raw, 0700); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(copyPath, "-test.run=^TestProcessAttentionWriterCrashHelper$")

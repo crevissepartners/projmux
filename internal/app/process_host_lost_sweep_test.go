@@ -329,7 +329,7 @@ func nestedPIDTest(t *testing.T, shared string) *exec.Cmd {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(shared, "nested.test")
-	if err = execfile.Write(binary, raw, 0o700); err != nil {
+	if err = execfile.WriteProgram(binary, raw, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	sandbox := []string{"--ro-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", shared, shared, "--chdir", shared, "--"}

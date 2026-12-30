@@ -146,7 +146,7 @@ func newProcessCodexFixtureInDomain(t *testing.T, command func(string, string, [
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = execfile.Write(binary, raw, 0700); err != nil {
+	if err = execfile.WriteProgram(binary, raw, 0700); err != nil {
 		t.Fatal(err)
 	}
 	h := newSessionRefHarness(t, "codex")

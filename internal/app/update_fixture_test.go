@@ -149,7 +149,7 @@ func main(){if len(os.Args)>2 && os.Args[1]=="version" {fmt.Print("{\"version\":
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := execfile.Write(target, raw, 0o700); err != nil {
+			if err := execfile.WriteProgram(target, raw, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			before := updateFixtureTreeHashes(t, home)

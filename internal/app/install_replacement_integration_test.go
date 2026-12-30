@@ -94,7 +94,7 @@ func (f *installReplacementFleet) publish(t *testing.T, source string) {
 		t.Fatalf("read %s: %v", source, err)
 	}
 	temp := f.binary + ".publishing"
-	if err := execfile.Write(temp, body, 0o700); err != nil {
+	if err := execfile.WriteProgram(temp, body, 0o700); err != nil {
 		t.Fatalf("write %s: %v", temp, err)
 	}
 	if err := os.Rename(temp, f.binary); err != nil {

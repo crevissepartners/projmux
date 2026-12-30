@@ -169,7 +169,7 @@ func newProcessCreateCLI(t *testing.T) processCreateCLI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = execfile.Write(binary, raw, 0700); err != nil {
+	if err = execfile.WriteProgram(binary, raw, 0700); err != nil {
 		t.Fatal(err)
 	}
 	script := filepath.Join(root, "provider.py")

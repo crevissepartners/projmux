@@ -124,7 +124,7 @@ func TestNativeObserverExplicitPathsActualChildren(t *testing.T) {
 			t.Fatal(err)
 		}
 		executable = filepath.Join(root, "projmux-fixture")
-		if err := execfile.Write(executable, raw, 0700); err != nil {
+		if err := execfile.WriteProgram(executable, raw, 0700); err != nil {
 			t.Fatalf("copy fixture executable: %v", err)
 		}
 		// Only this copied app.test and its recovery children own the init routes.

@@ -136,7 +136,7 @@ func TestProcessesRunningFromFindsAChildStartedUnderRoot(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(copied), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := execfile.Write(copied, data, 0o755); err != nil {
+	if err := execfile.WriteProgram(copied, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
 

@@ -13,11 +13,11 @@ import (
 	"syscall"
 )
 
-// Write is os.WriteFile for a program this process will run. No child is forked
-// while the file is open for writing, so none can inherit that descriptor.
-// Holding syscall.ForkLock for reading is how the syscall package lets a caller
-// exclude os/exec and os.StartProcess.
-func Write(path string, data []byte, perm os.FileMode) error {
+// WriteProgram is os.WriteFile for a program this process will run. No child is
+// forked while the file is open for writing, so none can inherit that
+// descriptor. Holding syscall.ForkLock for reading is how the syscall package
+// lets a caller exclude os/exec and os.StartProcess.
+func WriteProgram(path string, data []byte, perm os.FileMode) error {
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
 	return os.WriteFile(path, data, perm)

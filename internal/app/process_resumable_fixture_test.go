@@ -173,7 +173,7 @@ func TestProcessSupportedResumableOwnerKillRemainsUnknownFixture(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := execfile.Write(binary, raw, 0700); err != nil {
+			if err := execfile.WriteProgram(binary, raw, 0700); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
