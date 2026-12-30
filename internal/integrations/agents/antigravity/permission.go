@@ -31,7 +31,7 @@ func ParsePermission(params json.RawMessage, session string) (Permission, bool) 
 		ID    string `json:"toolCallId"`
 		Title string `json:"title"`
 	}
-	if session == "" || !utf8.Valid(params) || !uniquePermissionKeys(json.NewDecoder(bytes.NewReader(params)), 0) ||
+	if session == "" || !utf8.Valid(params) || !uniquePermissionKeys(json.NewDecoder(bytes.NewReader(params)), 0, "params") ||
 		json.Unmarshal(params, &req) != nil || req.Session != session || json.Unmarshal(req.Tool, &tool) != nil || strings.TrimSpace(tool.ID) == "" {
 		return Permission{}, false
 	}
@@ -63,7 +63,7 @@ func ParsePermission(params json.RawMessage, session string) (Permission, bool) 
 
 // encoding/json accepts duplicate members and case aliases in structs.
 // Refuse ambiguous instructions before decoding even nested tool inputs.
-func uniquePermissionKeys(d *json.Decoder, depth int) bool {
+func uniquePermissionKeys(d *json.Decoder, depth int, scope string) bool {
 	if depth > 64 {
 		return false
 	}
@@ -77,19 +77,40 @@ func uniquePermissionKeys(d *json.Decoder, depth int) bool {
 	}
 	seen := make(map[string]bool)
 	for d.More() {
+		childScope := ""
+		if scope == "options" && t == json.Delim('[') {
+			childScope = "option"
+		}
 		if t == json.Delim('{') {
 			key, err := d.Token()
 			name, ok := key.(string)
 			if err != nil || !ok {
 				return false
 			}
-			name = strings.ToUpper(name)
+			// Only typed fields have encoding/json's case folding.
+			// Nested tool arguments are opaque, case-sensitive data.
+			var fields []string
+			switch scope {
+			case "params":
+				fields = []string{"sessionId", "toolCall", "options"}
+			case "toolCall":
+				fields = []string{"toolCallId", "title"}
+			case "option":
+				fields = []string{"optionId", "name", "kind"}
+			}
+			for _, field := range fields {
+				if strings.EqualFold(name, field) {
+					name = field
+					childScope = field
+					break
+				}
+			}
 			if seen[name] {
 				return false
 			}
 			seen[name] = true
 		}
-		if !uniquePermissionKeys(d, depth+1) {
+		if !uniquePermissionKeys(d, depth+1, childScope) {
 			return false
 		}
 	}

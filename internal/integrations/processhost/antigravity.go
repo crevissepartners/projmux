@@ -326,6 +326,11 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 		}); err != nil {
 			// A primary response received during a failed write no longer
 			// has to wait for this supplemental prompt.
+			if a.promptsDoneLocked() {
+				// The failed steer did not add a pending reply. This is
+				// not the reader goroutine, so do not enqueue on replies.
+				err = errors.Join(err, a.cancelPermissionsLocked(false))
+			}
 			a.drainLocked()
 			return d, err
 		}
@@ -523,18 +528,26 @@ func (a *agyAdapter) finish(operation, steer string, result json.RawMessage, rpc
 		raw, _ := json.Marshal(map[string]any{"operation": steer, "stopReason": end.StopReason, "error": rpcErr})
 		p.emitLocked("steer-result", raw, nil)
 	} else {
+		a.primary = result
+	}
+	if a.promptsDoneLocked() {
 		if err := a.cancelPermissionsLocked(true); err != nil {
 			return err
 		}
-		a.primary = result
 	}
 	a.drainLocked()
 	return nil
 }
 
+// A primary result alone does not finish a turn: an admitted steer
+// can still issue permission requests until its own response arrives.
+func (a *agyAdapter) promptsDoneLocked() bool {
+	return a.primary != nil && a.pending == 0 && a.writing == nil
+}
+
 func (a *agyAdapter) drainLocked() {
 	p := a.p
-	if p.state != "ready" || a.writing != nil || a.primary == nil || a.pending != 0 || a.expiring != 0 {
+	if p.state != "ready" || !a.promptsDoneLocked() || a.expiring != 0 {
 		return
 	}
 	p.expireLocked()

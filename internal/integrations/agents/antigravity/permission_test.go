@@ -53,6 +53,7 @@ func TestPermissionRefusesAmbiguity(t *testing.T) {
 		{`"optionId":"no"`, `"optionId":"permanent"`},
 		{`"optionId":"no"`, `"optionId":"x","optionId":"no"`},
 		{`"kind":"allow_once"`, `"Kind":"allow_always","kind":"allow_once"`},
+		{`"kind":"allow_once"`, `"Kind":"allow_always","kind":"allow_once"`},
 		{"allow_always", "allow_once"}, {"reject_always", "reject_once"},
 		{`"rawInput":`, `"rawInput":{},"rawInput":`},
 		{`"options":`, `"options":[],"other":`},
@@ -60,5 +61,12 @@ func TestPermissionRefusesAmbiguity(t *testing.T) {
 		if _, ok := ParsePermission([]byte(strings.Replace(permissionExample, pair[0], pair[1], 1)), "s"); ok {
 			t.Fatal(pair)
 		}
+	}
+}
+
+func TestPermissionCaseSensitiveToolInput(t *testing.T) {
+	raw := strings.Replace(permissionExample, `"command":"echo ok"`, `"http_proxy":"one","HTTP_PROXY":"two"`, 1)
+	if _, ok := ParsePermission([]byte(raw), "s"); !ok {
+		t.Fatal("distinct tool input keys rejected")
 	}
 }

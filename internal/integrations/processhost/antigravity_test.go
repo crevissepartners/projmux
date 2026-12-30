@@ -136,6 +136,10 @@ func agyFixture() {
 			if text == "profile\n\nhold" || text == "append" {
 				continue
 			}
+			if text == "primary-first" || text == "steer-first" {
+				steerPermissionFixture(in, out, text, f.ID)
+				continue
+			}
 			if text == "permission" || text == "abandon" {
 				permissionFixture(in, out, text, f.ID)
 				continue

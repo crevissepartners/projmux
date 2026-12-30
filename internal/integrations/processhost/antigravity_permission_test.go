@@ -121,3 +121,86 @@ func TestAntigravityPermissionLifetime(t *testing.T) {
 		t.Fatal(ids)
 	}
 }
+
+func steerPermissionFixture(in *bufio.Scanner, out *json.Encoder, order string, primary int) {
+	var steer struct {
+		ID     int
+		Method string
+	}
+	if !in.Scan() || json.Unmarshal(in.Bytes(), &steer) != nil || steer.Method != "session/prompt" {
+		os.Exit(63)
+	}
+	first, last := primary, steer.ID
+	if order == "steer-first" {
+		first, last = last, first
+	}
+	for i, id := range []int{first, last} {
+		params := map[string]any{"sessionId": agyID, "toolCall": map[string]string{"toolCallId": "call"}, "options": []any{map[string]string{"kind": "allow_once", "name": "Allow", "optionId": "once"}}}
+		_ = out.Encode(map[string]any{"jsonrpc": "2.0", "id": 100 + i, "method": "session/request_permission", "params": params})
+		_ = out.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]string{"stopReason": "end_turn"}})
+	}
+	seen := map[int]bool{}
+	for range 2 {
+		var reply struct {
+			ID     int
+			Result struct{ Outcome struct{ Outcome string } }
+		}
+		if !in.Scan() || json.Unmarshal(in.Bytes(), &reply) != nil || reply.Result.Outcome.Outcome != "cancelled" {
+			os.Exit(64)
+		}
+		seen[reply.ID] = true
+	}
+	if !seen[100] || !seen[101] {
+		os.Exit(65)
+	}
+}
+
+func TestAntigravitySteeredPermissionLifetime(t *testing.T) {
+	for _, order := range []string{"primary-first", "steer-first"} {
+		t.Run(order, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+			defer cancel()
+			launch := agyLaunch(t, "new")
+			b := launch.Binding
+			h, err := testHost(t, nil).StartAntigravity(ctx, launch, AntigravityConfig{Permissions: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = h.Stop(b); _, _ = h.Wait(ctx, b) }()
+			auth := Authority{Binding: b, Connection: b.Operation, Session: agyID}
+			if err := h.Turn(ctx, auth, "initial", order); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.Deliver(ctx, auth, "extra", "initial", "append", true); err != nil {
+				t.Fatal(err)
+			}
+			for {
+				ch, err := h.Changed(b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				events, s, err := h.Events(b, 0)
+				if err != nil || s.State != "ready" {
+					t.Fatal(s, err)
+				}
+				if s.Turn == "" {
+					var kinds []string
+					for _, e := range events {
+						if e.Request != nil {
+							kinds = append(kinds, e.Kind)
+						}
+					}
+					if strings.Join(kinds, ",") != "control-pending,control-pending,control-expired,control-expired" {
+						t.Fatal(kinds)
+					}
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-ch:
+				}
+			}
+		})
+	}
+}

@@ -30,7 +30,7 @@ func (a *agyAdapter) retainPermission(e antigravity.ACPEvent) (bool, error) {
 	p := a.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.state != "ready" || p.turn == "" || p.interrupt != "" || a.primary != nil {
+	if p.state != "ready" || p.turn == "" || p.interrupt != "" || a.promptsDoneLocked() {
 		return false, nil
 	}
 	// Normalize escaped string IDs, keeping the JSON type distinct.
