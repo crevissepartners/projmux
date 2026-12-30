@@ -61,6 +61,9 @@ func TestAntigravityStoredChoices(t *testing.T) {
 		{"neither", `{"toolCall":{},"allowOnce":false,"rejectOnce":false}`, nil},
 		{"missing", `{"toolCall":{},"allowOnce":true}`, nil},
 		{"duplicate", `{"toolCall":{},"allowOnce":false,"allowOnce":true,"rejectOnce":true}`, nil},
+		{"duplicate reject", `{"toolCall":{},"allowOnce":true,"rejectOnce":false,"rejectOnce":true}`, nil},
+		{"unknown", `{"toolCall":{},"allowOnce":true,"rejectOnce":true,"extra":false}`, nil},
+		{"missing tool", `{"allowOnce":true,"rejectOnce":true}`, nil},
 		{"alias", `{"toolCall":{},"AllowOnce":true,"rejectOnce":false}`, nil},
 		{"invalid", `{"toolCall":{},"allowOnce":"yes","rejectOnce":true}`, nil},
 	} {
