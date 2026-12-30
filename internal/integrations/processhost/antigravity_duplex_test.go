@@ -224,6 +224,10 @@ func TestAntigravityFinalDuringControl(t *testing.T) {
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
+			wantCancelled := map[string]int{"answer": 1, "interrupt": 2, "interrupt-idle": 0}[mode]
+			if got := strings.Count(g.String(), `"outcome":"cancelled"`); got != wantCancelled {
+				t.Fatalf("sent %d cancellations, want %d", got, wantCancelled)
+			}
 			var kinds []string
 			for _, e := range p.critical {
 				kinds = append(kinds, e.Kind)
