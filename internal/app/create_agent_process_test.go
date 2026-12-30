@@ -287,6 +287,11 @@ func TestProcessAntigravityLaunch(t *testing.T) {
 	if prepare() == nil {
 		t.Fatal("invalid effort accepted")
 	}
+	plan.flags.effort = "high"
+	ai.processCreateContext.Paths.ConfigDir = binary
+	if err := prepare(); err == nil || !strings.Contains(err.Error(), "create agent") || !strings.Contains(err.Error(), "nothing was created") {
+		t.Fatalf("unreadable guidance: %v", err)
+	}
 }
 
 func TestProcessAntigravityInstructions(t *testing.T) {
@@ -303,5 +308,59 @@ func TestProcessAntigravityInstructions(t *testing.T) {
 			t.Fatalf("missing or out of order: %s", part)
 		}
 		rest = suffix
+	}
+}
+
+func TestProcessAntigravityProfile(t *testing.T) {
+	f := newProfileFixture(t)
+	if _, err := f.personas.Write("review", []byte("review now\n")); err != nil {
+		t.Fatal(err)
+	}
+	f.writeProfile(t, "acp", `provider = "antigravity"
+instructions = "review"
+model = "gemini-3"
+effort = "high"
+`)
+	resolve := func(flags *resourceCreateFlags) error {
+		return f.create.resolveCreateProfile(canonicalCreateAgent, aiModeAntigravity, flags)
+	}
+	t.Run("process", func(t *testing.T) {
+		flags := processCreateFlags(processAgentCreateOptions{Provider: aiModeAntigravity, Profile: "acp"})
+		if err := resolve(&flags); err != nil {
+			t.Fatal(err)
+		}
+		if flags.model != "gemini-3" || flags.effort != "high" || flags.persona != "review" || flags.personaOption != "profile" || !flags.profileLaunch.filledModel || !flags.profileLaunch.filledEffort || len(flags.profileLaunch.notApplied) != 0 {
+			t.Fatalf("model=%q effort=%q skipped=%v", flags.model, flags.effort, flags.profileLaunch.notApplied)
+		}
+	})
+	t.Run("flags", func(t *testing.T) {
+		flags := processCreateFlags(processAgentCreateOptions{Provider: aiModeAntigravity, Profile: "acp", Model: "other", Effort: "low", Instructions: "mine"})
+		if err := resolve(&flags); err != nil {
+			t.Fatal(err)
+		}
+		if flags.model != "other" || flags.effort != "low" || flags.persona != "mine" || flags.profileLaunch.filledModel || flags.profileLaunch.filledEffort || len(flags.profileLaunch.notApplied) != 3 {
+			t.Fatal("explicit options lost")
+		}
+		for _, skip := range flags.profileLaunch.notApplied {
+			if skip.Reason != "overridden-by-flag" {
+				t.Fatal(skip)
+			}
+		}
+	})
+	for _, host := range []string{"tmux", ""} {
+		flags := resourceCreateFlags{host: host, profile: "acp"}
+		if err := resolve(&flags); err != nil {
+			t.Fatal(err)
+		}
+		if flags.model != "" || flags.effort != "" || len(flags.profileLaunch.notApplied) != 2 {
+			t.Fatalf("unexpected options for host %q", host)
+		}
+	}
+	f.writeProfile(t, "guarded", `[permissions]
+deny = ["Edit"]
+`)
+	flags := resourceCreateFlags{host: "process", profile: "guarded"}
+	if err := resolve(&flags); err == nil || !strings.Contains(err.Error(), "profile-permissions-unsupported-provider") {
+		t.Fatalf("permissions: %v", err)
 	}
 }
