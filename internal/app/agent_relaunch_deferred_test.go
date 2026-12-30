@@ -1718,12 +1718,19 @@ func deferredPauseClaim(t *testing.T, ctx context.Context, f processCreateCLI, r
 		t.Fatal("claimant pause authority", before, err)
 	}
 	release := pauseOutsideLocks(t, ctx, before.Process, deferredPauseLocks(t, f, path)...)
-	defer release()
+	// Until the caller has the claimant, any failure below continues it.
+	proven := false
+	defer func() {
+		release()
+		if !proven {
+			continuePaused(before.Process)
+		}
+	}()
 	record, err := readDeferredClaim(path)
 	if err != nil || record.Process != before.Process || !own(record) || !deferredClaimLive(record) || !deferredClaimMatches(record, mustRegistry(t, f), uid) {
-		_ = syscall.Kill(before.Process.PID, syscall.SIGCONT)
 		t.Fatal("claimant pause authority", record, err)
 	}
+	proven = true
 	return record
 }
 

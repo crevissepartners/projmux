@@ -52,7 +52,7 @@ func pauseOutsideLocks(t *testing.T, ctx context.Context, process coremetadata.P
 	defer func() {
 		if stopped {
 			release()
-			_ = syscall.Kill(process.PID, syscall.SIGCONT)
+			continuePaused(process)
 		}
 	}()
 	for {
@@ -86,6 +86,14 @@ func pauseOutsideLocks(t *testing.T, ctx context.Context, process coremetadata.P
 			t.Fatal("the process was never outside its locks")
 		case <-time.After(5 * time.Millisecond):
 		}
+	}
+}
+
+// continuePaused continues a process on a path that already fails. It signals
+// only the process it is given, never another one that took over its PID.
+func continuePaused(process coremetadata.ProcessIdentity) {
+	if identity, _, err := localipc.Process(process.PID); err == nil && process.PID > 0 && identity == process {
+		_ = syscall.Kill(process.PID, syscall.SIGCONT)
 	}
 }
 
