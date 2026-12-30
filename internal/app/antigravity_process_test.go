@@ -74,6 +74,11 @@ func testAntigravityOwner(t *testing.T, images bool) {
 	}
 	exe := filepath.Join(root, "agy")
 	script := patchFixture(t, agyOwnerFixture, "  if text=='hold':continue", `  if text=='hold':continue
+  if text in ('oversize','escaped'):
+   title='A'*40000 if text=='oversize' else '<'*6000
+   emit(method='session/request_permission',id='private-id',params=dict(sessionId=sid,toolCall=dict(toolCallId='private-tool',title=title),options=[dict(optionId='deny',name='Deny',kind='reject_once')]))
+   answer=json.loads(next(sys.stdin))
+   assert answer['id']=='private-id' and answer['result']==dict(outcome=dict(outcome='cancelled'))
   if text in ('allow','deny'):
    options=[dict(optionId='forever',name='Allow',kind='allow_always'),dict(optionId='deny-now',name='Deny',kind='reject_once')]
    if text=='allow': options.append(dict(optionId='allow-now',name='Once',kind='allow_once'))
@@ -347,6 +352,37 @@ while True:
 				t.Fatal(s, err)
 			}
 			return s.Turn == "" && len(s.Pending) == 0
+		})
+	}
+	for _, tc := range []struct{ text, reason string }{
+		{"oversize", "permission request exceeds 32 KiB"},
+		{"escaped", "permission request exceeds 32 KiB after encoding"},
+	} {
+		before, err := handle.Observe(b)
+		if err != nil || !call("turn", tc.text, tc.text, auth).Accepted {
+			t.Fatal(tc.text, err)
+		}
+		processCLIUntil(t, ctx, func() bool {
+			batch, err := observer.ReadProcessHostEvents(before.Sequence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, e := range batch.Events {
+				if e.Request != nil {
+					t.Fatal("oversized permission retained")
+				}
+				if e.Kind == "permission-rejected" {
+					found = string(e.Raw) == `{"reason":"`+tc.reason+`"}`
+				}
+				if e.Kind == "turn-result" {
+					if !found {
+						t.Fatal("missing or unsafe rejection reason", tc.text)
+					}
+					return true
+				}
+			}
+			return false
 		})
 	}
 	if !call("turn", "second", "duplicate", auth).Stale || !call("turn", "third", "hold", auth).Accepted || !call("turn", "fourth", "busy", auth).Busy {

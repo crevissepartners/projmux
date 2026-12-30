@@ -27,6 +27,13 @@ func (a *agyAdapter) queueReply(reply agyReply) error {
 	}
 }
 
+// Reasons are fixed host text, never provider data or RPC identifiers.
+func (a *agyAdapter) rejectionLocked(reason string) {
+	raw, _ := json.Marshal(map[string]string{"reason": reason})
+	a.p.emitLocked("permission-rejected", raw, nil)
+	a.p.appendDiagnosticLocked([]byte("agy ACP " + reason + "\n"))
+}
+
 func (a *agyAdapter) retainPermission(e antigravity.ACPEvent) (bool, error) {
 	p := a.p
 	p.mu.Lock()
@@ -46,12 +53,13 @@ func (a *agyAdapter) retainPermission(e antigravity.ACPEvent) (bool, error) {
 		key = "0"
 	}
 	if p.usedRequests[key] {
+		a.rejectionLocked("duplicate permission request ID")
 		return false, errAgyDuplicatePermission
 	}
 	const maxInput = 32 << 10
-	const oversized = "agy ACP permission request exceeds 32 KiB\n"
+	const oversized = "permission request exceeds 32 KiB"
 	if len(e.Params) > maxInput {
-		p.appendDiagnosticLocked([]byte(oversized))
+		a.rejectionLocked(oversized)
 		return false, nil
 	}
 	if len(e.ID) > 256 || len(p.requests) >= p.host.limits.Requests || len(p.usedRequests) >= p.host.limits.Events || p.activeCriticalLocked()+len(p.requests)+2 >= p.host.limits.Events {
@@ -72,7 +80,7 @@ func (a *agyAdapter) retainPermission(e antigravity.ACPEvent) (bool, error) {
 		return false, nil
 	}
 	if len(input) > maxInput {
-		p.appendDiagnosticLocked([]byte(oversized))
+		a.rejectionLocked(oversized + " after encoding")
 		return false, nil
 	}
 	tool := parsed.Title

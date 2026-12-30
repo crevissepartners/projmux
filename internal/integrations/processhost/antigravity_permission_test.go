@@ -322,4 +322,14 @@ func TestAntigravityPermissionDiagnostics(t *testing.T) {
 	if err != nil || end.Failure != "agy ACP duplicate permission request ID" {
 		t.Fatal(end.Failure, err)
 	}
+	events, _, err := h.Events(b, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if event.Kind == "permission-rejected" && string(event.Raw) == `{"reason":"duplicate permission request ID"}` && event.Request == nil {
+			return
+		}
+	}
+	t.Fatal("missing duplicate ID diagnostic event")
 }
