@@ -38,7 +38,7 @@ type RelaunchSettingsTarget struct {
 // settings read share:
 //
 //   - a process launch passes the process agent guidance, and the Claude
-//     label link rules or the Codex ones;
+//     label link rules or the ones shared by Codex and Antigravity;
 //   - a tmux Codex launch passes the Codex guidance and link rules;
 //   - a tmux Claude launch passes the Claude guidance and link rules.
 //
@@ -49,9 +49,10 @@ func RelaunchSettingsRequest(q AgentSettingsRequest, target RelaunchSettingsTarg
 	var links ProjectLinksLaunch
 	switch {
 	case target.Host == "process":
+		q.ProcessAntigravity = target.Provider == aiModeAntigravity
 		guidance = planner.PlanProcessAgentGuidance()
 		guidance.Recorded = target.Annotations[coremetadata.AnnotationAgentGuidanceDigest]
-		if target.Provider == aiModeCodex {
+		if target.Provider == aiModeCodex || q.ProcessAntigravity {
 			links = planner.PlanCodexProjectLinks(target.Project)
 		} else {
 			links = planner.PlanProjectLinks(target.Provider, target.Project, target.Annotations)

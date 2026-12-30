@@ -298,8 +298,8 @@ type resumeFlags struct {
 // guard can read their kind.
 func registerResumeFlags(fs *flag.FlagSet) resumeFlags {
 	var r resumeFlags
-	r.model = fs.String("model", "", "claude or codex: model name this resume runs; recorded on the Agent")
-	r.effort = fs.String("effort", "", "claude or codex: effort level, recorded on the Agent: "+strings.Join(claudeEffortLevels, "|"))
+	r.model = fs.String("model", "", "claude, codex or process antigravity: model name this resume runs; recorded on the Agent")
+	r.effort = fs.String("effort", "", "claude, codex or process antigravity: effort level, recorded on the Agent: "+strings.Join(claudeEffortLevels, "|"))
 	r.waitForPeer = fs.Bool("wait-for-peer", false, "process only: claim and wait for a peer first frame")
 	r.detach = fs.Bool("detach", false, "process only: resume under an independent owner")
 	r.dryRun = fs.Bool("dry-run", false, "process only: report whether this resume would be admitted, without changing anything")

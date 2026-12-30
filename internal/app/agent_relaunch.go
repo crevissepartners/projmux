@@ -483,7 +483,7 @@ func parseAgentRelaunchArgs(args []string, stderr io.Writer) (agentRelaunchReque
 		request.profile = &name
 		return err
 	})
-	fs.Func("instructions", "named instructions the Agent runs with from now on, or none (claude)", func(value string) error {
+	fs.Func("instructions", "named instructions the Agent runs with from now on, or none (claude or process antigravity)", func(value string) error {
 		name, err := relaunchNameFlag("--instructions", value, persona.ValidateName)
 		request.instructions = &name
 		return err
@@ -696,7 +696,7 @@ func writeAgentRelaunchResult(stdout io.Writer, request agentRelaunchRequest, re
 		return err
 	default:
 		_, err := fmt.Fprintf(stdout, "agent/%s relaunched from %s to %s; %s on the same conversation%s\n",
-			result.AgentName, current, describeRelaunchTarget(result), result.Outcome, agentSettingsPendingSuffix(result.SettingsApplication))
+			result.AgentName, current, describeRelaunchTarget(result), result.Outcome, agentSettingsPendingSuffix(result.Provider, result.SettingsApplication))
 		if err == nil {
 			writeAgentSettingsNotice(stdout, result.SettingsApplication)
 		}

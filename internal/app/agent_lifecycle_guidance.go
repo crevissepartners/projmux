@@ -219,10 +219,13 @@ func writeAgentFirstInputNotice(w io.Writer, defaultOutput bool) {
 		fmt.Fprintln(w, lifecycleText("claim-waiting"))
 	}
 }
-func agentSettingsPendingSuffix(a *agentSettingsApplication) string {
+func agentSettingsPendingSuffix(provider string, a *agentSettingsApplication) string {
 	if a != nil {
 		for _, e := range a.Entries {
 			if e.Status == "pending" {
+				if provider == aiModeAntigravity {
+					return "; " + lifecycleText("instructions-pending")
+				}
 				return "; " + lifecycleText("pending")
 			}
 		}

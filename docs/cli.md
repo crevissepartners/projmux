@@ -171,7 +171,7 @@ Subcommands:
 | [`projmux agent stop`](#projmux-agent-stop) | Stop one exact process Agent after its provider Wait; preserve the Agent, Pane, and conversation |
 | [`projmux agent mark-offline`](#projmux-agent-mark-offline) | Mark one process Agent whose host died Offline without starting its provider; preserve the Agent, Pane, and conversation |
 | [`projmux agent resume`](#projmux-agent-resume) | Resume one retired process Agent with optional detached ownership, or rebind an Offline or Failed tmux Agent |
-| [`projmux agent relaunch`](#projmux-agent-relaunch) | Restart one exact Claude or Codex Agent on the same conversation with another profile, instructions, model, or effort |
+| [`projmux agent relaunch`](#projmux-agent-relaunch) | Restart one exact Claude, Codex or process Antigravity Agent on the same conversation with another profile, instructions, model, or effort |
 | [`projmux agent turn`](#projmux-agent-turn) | Send or steer one exact native Codex turn, or interrupt an exact Codex or Claude turn |
 | [`projmux agent approval`](#projmux-agent-approval) | Review one exact pending native Codex approval, or list and answer Claude and Codex permission requests |
 | [`projmux agent review`](#projmux-agent-review) | Start a native review on an exact-bound Codex Agent |
@@ -586,7 +586,7 @@ Output modes (`-o`): `uid`, `name`, `ref`, `metadata`, `json`, `pane-id`, `none`
 
 ### `projmux agent relaunch`
 
-Restart one exact Claude or Codex Agent on the same conversation with another profile, instructions, model, or effort
+Restart one exact Claude, Codex or process Antigravity Agent on the same conversation with another profile, instructions, model, or effort
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
