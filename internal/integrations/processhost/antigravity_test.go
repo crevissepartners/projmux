@@ -39,6 +39,10 @@ func agyFixture() {
 				os.Exit(27)
 			}
 			text := prompt.Params.Prompt[0].Text
+			if text == "foreign-update" {
+				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "01234567-89ab-4def-8123-456789abcdef", "update": map[string]string{"sessionUpdate": "agent_message_chunk"}}})
+				continue
+			}
 			if text == "profile\n\nrefuse" {
 				reply["error"] = map[string]any{"code": -32000, "message": "private"}
 			} else if text == "profile\n\ndecline" {
@@ -286,6 +290,34 @@ func TestAntigravityGuidanceAfterRefusal(t *testing.T) {
 				t.Fatal(ctx.Err())
 			case <-changed:
 			}
+		}
+	}
+}
+
+func TestAntigravityRejectsForeignUpdate(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	launch := agyLaunch(t, "new")
+	b := launch.Binding
+	h, err := testHost(t, nil).StartAntigravity(ctx, launch, AntigravityConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stop(b)
+	if err := h.Turn(ctx, Authority{Binding: b, Session: agyID, Connection: b.Operation}, "turn", "foreign-update"); err != nil {
+		t.Fatal(err)
+	}
+	end, err := h.Wait(ctx, b)
+	if err != nil || end.Failure != "agy ACP connection lost" {
+		t.Fatal(end, err)
+	}
+	events, _, err := h.Events(b, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if e.Kind == "provider-event" {
+			t.Fatal("foreign event reached reader")
 		}
 	}
 }

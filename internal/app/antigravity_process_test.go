@@ -675,3 +675,118 @@ func TestAntigravityCapabilitiesCLI(t *testing.T) {
 	first.shutdown(t)
 	check(false)
 }
+
+// Exercise the public reader while a tool is still running. The fixture
+// cannot finish the turn until the SDK has seen the first updates.
+func TestAntigravityLiveEventsSDK(t *testing.T) {
+	f := newProcessCreateCLI(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	gate := filepath.Join(f.root, "continue-tool")
+	script := patchFixture(t, agyOwnerFixture, "  text=n['params']['prompt'][0]['text']", fmt.Sprintf(`  import os,time
+  def update(variant,**kw):
+   emit(method='session/update',params=dict(sessionId=sid,update=dict(sessionUpdate=variant,**kw)))
+  update('agent_thought_chunk',content=dict(type='text',text='plan'))
+  update('agent_message_chunk',content=dict(type='text',text='시작 <&>'))
+  update('tool_call',toolCallId='t1',title='read',kind='read',status='in_progress')
+  while not os.path.exists(%q):time.sleep(.01)
+  update('tool_call_update',toolCallId='t1',rawOutput='x'*70000)
+  update('tool_call_update',toolCallId='t1',status='completed',content=[dict(type='content',content=dict(type='text',text='ok'))])
+  text='done'`, gate))
+	if err := os.WriteFile(filepath.Join(f.root, "agy"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := config.DefaultPathsFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: paths.ConfigDir, StateDir: paths.StateDir, ProjmuxExecutable: f.binary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeAntigravity, "--profile", "none", "--", "do task"))
+	snap, err := client.ReadAgentProcess(ctx, core.AgentProcessRequest{Agent: first.ref})
+	if err != nil || !snap.Running || snap.Provider != aiModeAntigravity {
+		t.Fatal(snap, err)
+	}
+	req := core.AgentProcessEventsRequest{Agent: first.ref, Binding: snap.Binding, Wait: time.Second}
+	wrong := req
+	wrong.Binding.Generation = "other"
+	if _, err := client.ReadAgentProcessEvents(ctx, wrong); !errors.Is(err, projmux.ErrProcessStale) {
+		t.Fatalf("foreign binding: %v", err)
+	}
+	var got []string
+	for !slices.Contains(got, "end_turn") {
+		batch, err := client.ReadAgentProcessEvents(ctx, req)
+		if err != nil || batch.Gap || batch.Terminal || batch.Binding != snap.Binding {
+			t.Fatal(batch, err)
+		}
+		for _, e := range batch.Events {
+			if e.Sequence <= req.After {
+				t.Fatal("cursor repeated", e.Sequence)
+			}
+			req.After = e.Sequence
+			if slices.Contains(batch.Omitted, e.Sequence) {
+				if len(e.Payload) != 0 || e.Kind != "provider-event" {
+					t.Fatal("bad omission")
+				}
+				got = append(got, "omitted")
+				continue
+			}
+			switch e.Kind {
+			case "ready", "turn-started":
+				got = append(got, e.Kind)
+			case "provider-event":
+				var u struct {
+					SessionUpdate, ToolCallID, Status, Title string
+					Content                                  json.RawMessage
+				}
+				if err := json.Unmarshal(e.Payload, &u); err != nil {
+					t.Fatal(err)
+				}
+				switch u.SessionUpdate {
+				case "agent_message_chunk", "agent_thought_chunk":
+					var block struct{ Type, Text string }
+					if err := json.Unmarshal(u.Content, &block); err != nil || block.Type != "text" {
+						t.Fatal(err)
+					}
+					got = append(got, u.SessionUpdate+":"+block.Text)
+				case "tool_call":
+					if !batch.Snapshot.Running || u.Title != "read" {
+						t.Fatal("not live", u)
+					}
+					got = append(got, u.ToolCallID+":"+u.Status)
+					if err := os.WriteFile(gate, nil, 0600); err != nil {
+						t.Fatal(err)
+					}
+				case "tool_call_update":
+					if !bytes.Contains(u.Content, []byte(`"ok"`)) {
+						t.Fatal("missing tool result")
+					}
+					got = append(got, u.ToolCallID+":"+u.Status)
+				default:
+					t.Fatal(u.SessionUpdate)
+				}
+			case "turn-result":
+				var end struct{ StopReason string }
+				if err := json.Unmarshal(e.Payload, &end); err != nil || batch.Snapshot.Running {
+					t.Fatal(err)
+				}
+				got = append(got, end.StopReason)
+			default:
+				t.Fatal(e.Kind)
+			}
+		}
+		if req.After != batch.Next {
+			t.Fatal("cursor", batch.Next, req.After)
+		}
+	}
+	if !slices.Equal(got, []string{"ready", "turn-started", "agent_thought_chunk:plan", "agent_message_chunk:시작 <&>", "t1:in_progress", "omitted", "t1:completed", "agent_message_chunk:done", "end_turn"}) {
+		t.Fatal(got)
+	}
+	first.shutdown(t)
+	batch, err := client.ReadAgentProcessEvents(ctx, req)
+	if err != nil || !batch.Terminal || batch.Snapshot.Exit == nil {
+		t.Fatal(batch, err)
+	}
+}

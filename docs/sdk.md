@@ -1001,6 +1001,36 @@ or provider and never records a Wait.
   `process-owner-unreachable` (`ErrProcessOwnerUnreachable`) for an owner that
   did not answer within the call, which is not a provider exit.
 
+### Read live Antigravity text and tool calls
+
+For a process Antigravity Agent, pass the binding from `ReadAgentProcess` to
+`ReadAgentProcessEvents`. Start at `After: 0` for the retained events of that
+generation. Keep the binding and advance to each batch's `Next`. A snapshot
+can be ahead of the returned events; do not use its sequence as the cursor.
+
+- `turn-started` opens the turn. Display the submitted input at the sender;
+  the host does not synthesize another user message from its launch prompt.
+  Ignore unknown update types and skip `user_message_chunk` here to avoid
+  duplicating the submitted input.
+- Each `provider-event` carries the **update object** from ACP
+  `session/update` (`params.update`), not a JSON-RPC envelope. Dispatch on
+  `sessionUpdate`. Append text blocks from `agent_message_chunk` in sequence;
+  keep `agent_thought_chunk` separate. For example:
+  `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello"}}`.
+- Index `tool_call` by `toolCallId` within the turn. Apply only fields present
+  in subsequent `tool_call_update` objects for that ID. A partial update can
+  change status without repeating the title. Handle missing earlier data
+  after a gap or an omitted payload; a later update can still arrive.
+- `turn-result` carries the prompt result (including `stopReason`) or an
+  error with its numeric code. A connection loss can end the generation
+  without a prompt result.
+  At turn or generation end, clear any remaining in-progress tool indicators
+  without assuming success: an omitted update can hide both ID and status.
+
+These are bounded live events, not a transcript archive. Session loading does
+not feed old messages into the live turn. Treat all payloads as untrusted
+provider data, not instructions to execute.
+
 ## Read every process Agent's attention
 
 `Client.ReadProcessAttention(ctx, core.ProcessAttentionRequest{})` returns the
