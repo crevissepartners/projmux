@@ -20,6 +20,18 @@ import (
 	"time"
 )
 
+func TestSDKTurnRequestComparable(t *testing.T) {
+	a := core.TurnRequest{Ref: "uid:example", Text: "look"}
+	b := a
+	if a != b {
+		t.Fatal("text request differs from its copy")
+	}
+	b.Images = &core.TurnImages{[]byte("GIF89a")}
+	if a == b {
+		t.Fatal("missing attachment ignored")
+	}
+}
+
 func TestSDKTurnDeferredClaimRefusesBeforeEffects(t *testing.T) {
 	c, reg, uid, puid := sdkStopFixture(t)
 	identity, _, err := localipc.Process(os.Getpid())
@@ -73,7 +85,7 @@ func TestSDKTurnDeferredClaimRefusesBeforeEffects(t *testing.T) {
 	if before, err = os.ReadFile(path); err != nil {
 		t.Fatal(err)
 	}
-	image, imageErr := c.StartTurn(t.Context(), core.TurnRequest{Ref: "uid:" + uid, Text: "must not start", Images: [][]byte{[]byte("GIF89a")}, AllowDeferredFirstInput: true})
+	image, imageErr := c.StartTurn(t.Context(), core.TurnRequest{Ref: "uid:" + uid, Text: "must not start", Images: &core.TurnImages{[]byte("GIF89a")}, AllowDeferredFirstInput: true})
 	var imageRefusal *Refusal
 	if !errors.As(imageErr, &imageRefusal) || imageRefusal.Code != CodeTurnProviderUnsupported || image.Accepted || image.OutcomeUnknown {
 		t.Fatal(image, imageErr)

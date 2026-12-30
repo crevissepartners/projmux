@@ -86,8 +86,15 @@ func (c *Client) turn(ctx context.Context, req core.TurnRequest, action string) 
 		return out, turnRefusal(processhost.ErrStale, out)
 	}
 	out.AgentUID, out.PaneUID = a.Metadata.UID, a.Status.PaneRef
-	if len(req.Images) > 0 && (a.Spec.Provider != "antigravity" || action == "interrupt") {
-		return out, &Refusal{Code: CodeTurnProviderUnsupported, AgentUID: out.AgentUID, message: "image input requires an Antigravity process turn"}
+	var images [][]byte
+	if req.Images != nil {
+		images = *req.Images
+		if len(images) == 0 {
+			return out, &Refusal{Code: CodeTurnInvalidInput, AgentUID: out.AgentUID, message: "TurnRequest.Images must contain at least one image"}
+		}
+		if a.Spec.Provider != "antigravity" || action == "interrupt" {
+			return out, &Refusal{Code: CodeTurnProviderUnsupported, AgentUID: out.AgentUID, message: "image input requires an Antigravity process turn"}
+		}
 	}
 	storage := store.NewStore(store.PathFor(c.paths.StateDir))
 	// A Claude or Codex start for a resumable Agent with a live claim is the command's
@@ -170,7 +177,7 @@ func (c *Client) turn(ctx context.Context, req core.TurnRequest, action string) 
 			return c.claudeTurnInterrupt(ctx, runtime.ClaudeTurnInterrupter{StateDir: c.paths.StateDir, Load: storage.LoadReadOnly}, reg, a, via)
 		},
 	}
-	result, err := service.Execute(ctx, reg, *a, runtime.TurnRequest{Action: action, Text: req.Text, Via: req.Via, Images: req.Images})
+	result, err := service.Execute(ctx, reg, *a, runtime.TurnRequest{Action: action, Text: req.Text, Via: req.Via, Images: images})
 	out = core.TurnResult{AgentUID: result.AgentUID, PaneUID: result.PaneUID, Generation: result.Generation, ThreadID: result.ThreadID, TurnID: result.TurnID, Operation: result.Operation, Mode: result.Mode, Acceptance: result.Acceptance, Delivery: result.Delivery, RunningTurn: result.RunningTurn, Origin: result.Origin, Process: result.Process, Accepted: result.Accepted, OutcomeUnknown: result.OutcomeUnknown}
 	return out, turnRefusal(err, out)
 }

@@ -1028,7 +1028,7 @@ func TestAntigravitySteering(t *testing.T) {
 	}
 	initial := wait(true)
 	req := core.TurnRequest{Ref: first.ref, Generation: initial.Binding.Generation, Text: "reject"}
-	req.Images = [][]byte{[]byte("GIF89a")}
+	req.Images = &core.TurnImages{[]byte("GIF89a")}
 	bad := req
 	bad.Generation = "stale"
 	if result, err := client.SteerTurn(ctx, bad); err == nil || result.Accepted || result.OutcomeUnknown {
@@ -1109,10 +1109,12 @@ func TestAntigravitySteering(t *testing.T) {
 	wait(false)
 	req.Text = "check"
 	bad = req
-	bad.Images = [][]byte{[]byte("invalid")}
-	var refusal *projmux.Refusal
-	if result, err := client.StartTurn(ctx, bad); !errors.As(err, &refusal) || refusal.Code != projmux.CodeTurnInvalidInput || result.Accepted || result.OutcomeUnknown {
-		t.Fatal(result, err)
+	for _, images := range []*core.TurnImages{{}, {[]byte("invalid")}} {
+		bad.Images = images
+		var refusal *projmux.Refusal
+		if result, err := client.StartTurn(ctx, bad); !errors.As(err, &refusal) || refusal.Code != projmux.CodeTurnInvalidInput || result.Accepted || result.OutcomeUnknown {
+			t.Fatal(result, err)
+		}
 	}
 	if result, err := client.StartTurn(ctx, req); err != nil || !result.Accepted {
 		t.Fatal(result, err)

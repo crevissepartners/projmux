@@ -1270,7 +1270,11 @@ inherited `TMUX` is never read.
 
 For Antigravity process owners advertising `image-input-v1` in `Actions`,
 `StartTurn`, `SteerTurn` and `DeliverTurn` accept `TurnRequest.Images`
-(`[][]byte`) alongside nonblank `Text`. Supply raw bytes, not paths or base64.
+(`*core.TurnImages`) alongside nonblank `Text`. For example, set
+`Images: &core.TurnImages{png, jpg}` with raw bytes, not paths or base64.
+Leave the pointer nil for text alone; a non-nil empty batch is invalid.
+Requests remain comparable with `==`, which compares image pointers,
+not contents. Use `reflect.DeepEqual` to compare contents.
 The owner sends one prompt with text first and images in slice order. Keep
 the bytes unchanged until the call returns. The SDK checks PNG, JPEG, GIF
 or WebP signatures, not full decodability. Limits are 64 images, 20 MiB
