@@ -24,6 +24,7 @@ type AntigravityConfig struct {
 	Model, Effort, Instructions string
 	// Enable only when an owner can present and answer requests.
 	Permissions bool
+	Questions   bool // Internal only; not yet advertised to the child.
 }
 
 func (cfg AntigravityConfig) clone() adapterConfig { return cfg }
@@ -94,17 +95,18 @@ type agyAdapter struct {
 	started       bool
 	replyOverflow atomic.Bool
 	// Protected by p.mu. A prompt response can race every other response.
-	steers, pending  int
-	primary          json.RawMessage
-	writing          chan struct{}
-	control          bool // a direct decision or interrupt owns admission, not stdout
-	early            []agyEarlyEvent
-	earlyPermissions int
-	earlyBytes       int
-	earlyGap         bool
-	replies          chan agyReply
-	permissions      map[string]agyPermission
-	expiring         int
+	steers, pending int
+	primary         json.RawMessage
+	writing         chan struct{}
+	control         bool // a direct decision or interrupt owns admission, not stdout
+	early           []agyEarlyEvent
+	earlyControls   int
+	earlyBytes      int
+	earlyGap        bool
+	replies         chan agyReply
+	controls        map[string]agyControl
+	expiring        int
+	autoCancelling  map[string]bool
 }
 
 // ACP bounds its own lines, including a separate image budget only
@@ -333,7 +335,7 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 			if a.promptsDoneLocked() {
 				// The failed steer did not add a pending reply. This is
 				// not the reader goroutine, so do not enqueue on replies.
-				err = errors.Join(err, a.cancelPermissionsLocked(false))
+				err = errors.Join(err, a.cancelControlsLocked(false))
 			}
 			a.drainLocked()
 			return d, err
@@ -356,8 +358,8 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 	p.beginTurnLocked(operation, TurnOriginHost)
 	p.emitLocked("turn-started", nil, nil)
 	for _, event := range a.early {
-		if event.permission != nil {
-			a.publishPermissionLocked(*event.permission)
+		if event.pending != nil {
+			a.publishControlLocked(*event.pending)
 		} else {
 			p.emitLocked("provider-event", event.update, nil)
 		}
@@ -387,11 +389,11 @@ func (a *agyAdapter) promptLocked(ctx context.Context, text string, images [][]b
 		err = ErrClosed
 	}
 	if err != nil {
-		count, early := a.earlyPermissions, a.early
-		a.clearEarlyLocked()
+		count, early := a.earlyControls, a.early
 		if count > 0 {
-			err = errors.Join(err, a.earlyPermissionFailureLocked(early))
+			err = errors.Join(err, a.earlyControlFailureLocked(early))
 		}
+		a.clearEarlyLocked()
 	}
 	return err
 }
@@ -424,12 +426,12 @@ func (h *AntigravityHandle) Interrupt(ctx context.Context, authority Authority, 
 }
 
 type agyEarlyEvent struct {
-	update     json.RawMessage
-	permission *agyPendingPermission
+	update  json.RawMessage
+	pending *agyPendingControl
 }
 
 func (a *agyAdapter) clearEarlyLocked() {
-	a.earlyPermissions = 0
+	a.earlyControls = 0
 	a.early = nil
 	a.earlyBytes = 0
 	a.earlyGap = false
@@ -440,6 +442,7 @@ var errAgyReplyOverflow = errors.New("agy ACP reply queue full")
 
 type agyReply struct {
 	id            json.RawMessage
+	autoKey       string
 	cancellations []agyCancellation
 }
 
@@ -466,6 +469,7 @@ func (a *agyAdapter) sendReplies() {
 		}
 		if len(reply.cancellations) > 0 {
 			a.p.mu.Lock()
+			delete(a.autoCancelling, reply.autoKey)
 			a.expiring--
 			a.drainLocked()
 			a.p.mu.Unlock()
@@ -480,16 +484,7 @@ func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
 		}
 		a.p.mu.Lock()
 		defer a.p.mu.Unlock()
-		if e.Method == "elicitation/create" {
-			return a.queueCancellationsLocked([]agyCancellation{{id: e.ID, question: true}})
-		}
-		if a.config.Permissions {
-			if retained, err := a.retainPermissionLocked(e); retained || err != nil {
-				return err
-			}
-		}
-		// Automatic cancellations fence the next prompt just like expiry.
-		return a.queueCancellationsLocked([]agyCancellation{{id: e.ID}})
+		return a.receiveControlLocked(e)
 	}
 	if e.Method != "session/update" {
 		return nil
@@ -559,7 +554,7 @@ func (a *agyAdapter) finish(operation, steer string, result json.RawMessage, rpc
 		a.primary = result
 	}
 	if !a.control && a.promptsDoneLocked() {
-		if err := a.cancelPermissionsLocked(true); err != nil {
+		if err := a.cancelControlsLocked(true); err != nil {
 			return err
 		}
 	}

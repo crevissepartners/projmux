@@ -13,8 +13,9 @@ import (
 )
 
 // Provider IDs and selectable option IDs never become control tokens.
-type agyPermission struct {
+type agyControl struct {
 	id            json.RawMessage
+	question      bool
 	allow, reject antigravity.PermissionResult
 }
 
@@ -48,17 +49,38 @@ func (a *agyAdapter) rejectionLocked(reason string) {
 	a.p.appendDiagnosticLocked([]byte("agy ACP " + reason + "\n"))
 }
 
-func (a *agyAdapter) retainPermissionLocked(e antigravity.ACPEvent) (bool, error) {
-	p := a.p
-	if p.state != "ready" || (p.turn == "" && a.writing == nil) || p.interrupt != "" || a.promptsDoneLocked() {
-		return false, nil
+func (a *agyAdapter) receiveControlLocked(e antigravity.ACPEvent) error {
+	key, err := a.controlKeyLocked(e.ID)
+	if err != nil {
+		return err
 	}
+	question := e.Method == "elicitation/create"
+	if (question && a.config.Questions) || (!question && a.config.Permissions) {
+		if retained, err := a.retainControlLocked(e, key, question); retained || err != nil {
+			return err
+		}
+	}
+	// A rejected request has no token. Fence its ID while its automatic
+	// cancellation waits in the bounded writer queue.
+	if err := a.queueReply(agyReply{autoKey: key, cancellations: []agyCancellation{{id: e.ID, question: question}}}); err != nil {
+		return err
+	}
+	if a.autoCancelling == nil {
+		a.autoCancelling = make(map[string]bool)
+	}
+	a.autoCancelling[key] = true
+	a.expiring++
+	return nil
+}
+
+func (a *agyAdapter) controlKeyLocked(raw json.RawMessage) (string, error) {
+	p := a.p
 	// Normalize escaped string IDs, keeping the JSON type distinct.
-	key := string(e.ID)
-	if e.ID[0] == '"' {
+	key := string(raw)
+	if raw[0] == '"' {
 		var id string
-		if json.Unmarshal(e.ID, &id) != nil {
-			return false, ErrStale
+		if json.Unmarshal(raw, &id) != nil {
+			return "", ErrStale
 		}
 		key = "s:" + id
 	} else if key == "-0" {
@@ -70,37 +92,70 @@ func (a *agyAdapter) retainPermissionLocked(e antigravity.ACPEvent) (bool, error
 	if p.turn == "" {
 		used = nil
 	}
-	duplicate := used[key]
+	duplicate := used[key] || a.autoCancelling[key]
 	for _, event := range a.early {
-		if event.permission != nil && event.permission.key == key {
+		if event.pending != nil && event.pending.key == key {
 			duplicate = true
 			break
 		}
 	}
 	if duplicate {
 		a.rejectionLocked("duplicate permission request ID")
-		return false, errAgyDuplicatePermission
+		return "", errAgyDuplicatePermission
+	}
+	return key, nil
+}
+
+func (a *agyAdapter) retainControlLocked(e antigravity.ACPEvent, key string, question bool) (bool, error) {
+	p := a.p
+	if p.state != "ready" || (p.turn == "" && a.writing == nil) || p.interrupt != "" || a.promptsDoneLocked() {
+		return false, nil
+	}
+	used := p.usedRequests
+	if p.turn == "" {
+		used = nil
+	}
+	// Reserve both pending and expiry events, and the start event
+	// that has not yet been published during a first prompt write.
+	reserved := p.activeCriticalLocked() + len(p.requests) + 2*a.earlyControls
+	if p.turn == "" {
+		reserved++
+	}
+	if len(e.ID) > 256 || len(p.requests)+a.earlyControls >= p.host.limits.Requests ||
+		len(used)+a.earlyControls >= p.host.limits.Events ||
+		reserved+2 >= p.host.limits.Events {
+		return false, nil
+	}
+	pending, ok := a.parseControlLocked(e, key, question)
+	if !ok {
+		return false, nil
+	}
+	if p.turn == "" {
+		// A first prompt write releases p.mu. Stage only validated, bounded
+		// requests in wire order; never issue a token before admission.
+		a.early = append(a.early, agyEarlyEvent{pending: &pending})
+		a.earlyControls++
+	} else {
+		a.publishControlLocked(pending)
+	}
+	return true, nil
+}
+
+func (a *agyAdapter) parseControlLocked(e antigravity.ACPEvent, key string, question bool) (agyPendingControl, bool) {
+	p := a.p
+	if question {
+		input, ok := antigravity.FormInput(e.Params, p.session)
+		return agyPendingControl{key: key, tool: "elicitation/create", input: input, choices: agyControl{id: e.ID, question: true}}, ok
 	}
 	const maxInput = 32 << 10
 	const oversized = "permission request exceeds 32 KiB"
 	if len(e.Params) > maxInput {
 		a.rejectionLocked(oversized)
-		return false, nil
-	}
-	// Reserve both pending and expiry events, and the start event
-	// that has not yet been published during a first prompt write.
-	reserved := p.activeCriticalLocked() + len(p.requests) + 2*a.earlyPermissions
-	if p.turn == "" {
-		reserved++
-	}
-	if len(e.ID) > 256 || len(p.requests)+a.earlyPermissions >= p.host.limits.Requests ||
-		len(used)+a.earlyPermissions >= p.host.limits.Events ||
-		reserved+2 >= p.host.limits.Events {
-		return false, nil
+		return agyPendingControl{}, false
 	}
 	parsed, ok := antigravity.ParsePermission(e.Params, p.session)
 	if !ok {
-		return false, nil
+		return agyPendingControl{}, false
 	}
 	allow, canAllow := parsed.SelectOnce(true)
 	reject, canReject := parsed.SelectOnce(false)
@@ -110,11 +165,11 @@ func (a *agyAdapter) retainPermissionLocked(e antigravity.ACPEvent) (bool, error
 		Reject   bool            `json:"rejectOnce"`
 	}{parsed.ToolCall, canAllow, canReject})
 	if err != nil {
-		return false, nil
+		return agyPendingControl{}, false
 	}
 	if len(input) > maxInput {
 		a.rejectionLocked(oversized + " after encoding")
-		return false, nil
+		return agyPendingControl{}, false
 	}
 	tool := parsed.Title
 	if strings.TrimSpace(tool) == "" {
@@ -125,31 +180,26 @@ func (a *agyAdapter) retainPermissionLocked(e antigravity.ACPEvent) (bool, error
 	if label, _ := json.Marshal(tool); len(label) > 1024 {
 		tool = "Antigravity tool"
 	}
-	pending := agyPendingPermission{key: key, tool: tool, input: input, choices: agyPermission{e.ID, allow, reject}}
-	if p.turn == "" {
-		// A first prompt write releases p.mu. Stage only validated, bounded
-		// requests in wire order; never issue a token before admission.
-		a.early = append(a.early, agyEarlyEvent{permission: &pending})
-		a.earlyPermissions++
-	} else {
-		a.publishPermissionLocked(pending)
-	}
-	return true, nil
+	return agyPendingControl{key: key, tool: tool, input: input, choices: agyControl{id: e.ID, allow: allow, reject: reject}}, true
+
 }
 
-type agyPendingPermission struct {
+type agyPendingControl struct {
 	key, tool string
 	input     json.RawMessage
-	choices   agyPermission
+	choices   agyControl
 }
 
-func (a *agyAdapter) publishPermissionLocked(pending agyPendingPermission) {
+func (a *agyAdapter) publishControlLocked(pending agyPendingControl) {
 	p := a.p
 	req := Request{ID: "agy-" + strconv.FormatUint(p.seq+1, 10), Connection: p.connection, Session: p.session, Turn: p.turn, Kind: "permission", Tool: pending.tool, Input: pending.input}
-	if a.permissions == nil {
-		a.permissions = make(map[string]agyPermission)
+	if pending.choices.question {
+		req.Kind = "question"
 	}
-	a.permissions[req.ID] = pending.choices
+	if a.controls == nil {
+		a.controls = make(map[string]agyControl)
+	}
+	a.controls[req.ID] = pending.choices
 	p.requests[req.ID] = req
 	p.usedRequests[pending.key] = true
 	p.emitLocked("control-pending", nil, &req)
@@ -159,7 +209,7 @@ func (a *agyAdapter) publishPermissionLocked(pending agyPendingPermission) {
 // Publish the decision first, then cancel remaining requests before idle.
 func (a *agyAdapter) finishControlLocked(err error) error {
 	if a.p.state == "ready" && (a.p.interrupt != "" || a.promptsDoneLocked()) {
-		err = errors.Join(err, a.cancelPermissionsLocked(false))
+		err = errors.Join(err, a.cancelControlsLocked(false))
 	}
 	a.control = false
 	a.drainLocked()
@@ -168,18 +218,18 @@ func (a *agyAdapter) finishControlLocked(err error) error {
 
 // Only the reader may enqueue. A foreground caller owns admission or
 // a finished prompt, and can write directly outside the host lock.
-func (a *agyAdapter) cancelPermissionsLocked(reader bool) error {
+func (a *agyAdapter) cancelControlsLocked(reader bool) error {
 	p := a.p
-	if len(a.permissions) == 0 {
+	if len(a.controls) == 0 {
 		return nil
 	}
 	var ids []agyCancellation
 	for _, id := range p.requestIDsLocked() {
-		if perm, ok := a.permissions[id]; ok {
-			ids = append(ids, agyCancellation{id: perm.id})
+		if perm, ok := a.controls[id]; ok {
+			ids = append(ids, agyCancellation{id: perm.id, question: perm.question})
 		}
 	}
-	clear(a.permissions)
+	clear(a.controls)
 	p.expireLocked()
 	if len(ids) == 0 {
 		return nil
@@ -192,7 +242,7 @@ func (a *agyAdapter) cancelPermissionsLocked(reader bool) error {
 	defer func() { p.mu.Lock(); a.expiring-- }()
 	for _, cancellation := range ids {
 		if err := a.cancelRequest(cancellation); err != nil {
-			return fmt.Errorf("cancel permission: %w", err)
+			return fmt.Errorf("cancel control: %w", err)
 		}
 	}
 	return nil
@@ -209,13 +259,13 @@ func (a *agyAdapter) queueCancellationsLocked(ids []agyCancellation) error {
 // A local refusal can leave the connection open. The submitting goroutine
 // cannot enqueue on the reader-owned channel. Fence admission but release
 // the host lock so incoming events can drain while we write cancellations.
-func (a *agyAdapter) earlyPermissionFailureLocked(early []agyEarlyEvent) error {
+func (a *agyAdapter) earlyControlFailureLocked(early []agyEarlyEvent) error {
 	a.expiring++
 	a.p.mu.Unlock()
 	defer func() { a.p.mu.Lock(); a.expiring--; a.drainLocked() }()
 	for _, event := range early {
-		if event.permission != nil {
-			if err := a.cancelRequest(agyCancellation{id: event.permission.choices.id}); err != nil {
+		if event.pending != nil {
+			if err := a.cancelRequest(agyCancellation{id: event.pending.choices.id, question: event.pending.choices.question}); err != nil {
 				return err
 			}
 		}
@@ -247,7 +297,7 @@ func (h *AntigravityHandle) writePermission(ctx context.Context, auth Authority,
 		return err
 	}
 	pending, ok := p.requests[token.ID]
-	choice, held := a.permissions[token.ID]
+	choice, held := a.controls[token.ID]
 	if !ok || !held || p.state != "ready" || p.interrupt != "" || p.turn != pending.Turn || token.Turn != pending.Turn || token.Session != pending.Session || token.Connection != pending.Connection || token.Kind != "permission" || pending.Kind != token.Kind || token.Tool != pending.Tool || !bytes.Equal(token.Input, pending.Input) {
 		return ErrStale
 	}
@@ -273,7 +323,7 @@ func (h *AntigravityHandle) writePermission(ctx context.Context, auth Authority,
 	// Commit before the deadline-bound write: cancellation by the caller
 	// cannot strand a consumed token, and an uncertain write cannot replay.
 	a.control = true
-	delete(a.permissions, token.ID)
+	delete(a.controls, token.ID)
 	// Leave request evidence until the write returns so an intervening
 	// process exit can still expire it before publishing the terminal event.
 	p.mu.Unlock()
