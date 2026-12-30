@@ -540,7 +540,7 @@ func TestProcessResumeMissingFrameAndAmbiguousPaneActualCLI(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	run := startResumeCLIInvocation(t, ctx, f, f.args("--", "first task"))
-	awaitProcessResumeRecord(t, ctx, f, run.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.SessionID != "" })
+	awaitProcessConversationConfirmed(t, ctx, f, run.ref)
 	run.shutdown(t)
 	before, err := f.store.LoadReadOnly()
 	if err != nil {
