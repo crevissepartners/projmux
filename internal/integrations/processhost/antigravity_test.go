@@ -563,7 +563,7 @@ func testLargeImage(t *testing.T, mode string) {
 			t.Fatal("accepted broken write")
 		}
 		h.adapter.p.mu.Lock()
-		staged := len(h.adapter.early) + h.adapter.earlyPermissions
+		staged := len(h.adapter.early) + h.adapter.earlyControls
 		h.adapter.p.mu.Unlock()
 		events, s, err := h.Events(b, 0)
 		if err != nil || staged != 0 || s.Turn != "" || len(s.Pending) != 0 {

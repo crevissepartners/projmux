@@ -90,7 +90,7 @@ func TestAntigravityPermissionLifetime(t *testing.T) {
 	}
 	token := wait(true).Pending[0]
 	h.adapter.p.mu.Lock()
-	choices := h.adapter.permissions[token.ID]
+	choices := h.adapter.controls[token.ID]
 	h.adapter.p.mu.Unlock()
 	if choices.allow.Outcome.Outcome != "cancelled" || choices.reject.Outcome.OptionID != "temporary" {
 		t.Fatal("owner retained the wrong choices")
@@ -324,7 +324,7 @@ func TestAntigravityPermissionDiagnostics(t *testing.T) {
 		t.Fatal(delivery, err)
 	}
 	end, err := h.Wait(ctx, b)
-	if err != nil || end.Failure != "agy ACP duplicate permission request ID" {
+	if err != nil || end.Failure != "agy ACP duplicate control request ID" {
 		t.Fatal(end.Failure, err)
 	}
 	events, _, err := h.Events(b, 0)
@@ -332,7 +332,7 @@ func TestAntigravityPermissionDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, event := range events {
-		if event.Kind == "permission-rejected" && string(event.Raw) == `{"reason":"duplicate permission request ID"}` && event.Request == nil {
+		if event.Kind == "permission-rejected" && string(event.Raw) == `{"reason":"duplicate control request ID"}` && event.Request == nil {
 			return
 		}
 	}
@@ -454,14 +454,14 @@ func TestAntigravityPermissionPrewriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	event := antigravity.ACPEvent{ID: frame.ID, Params: frame.Params}
-	if ok, err := a.retainPermissionLocked(event); !ok || err != nil {
+	if ok, err := a.testRetainPermissionLocked(event); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	if ok, err := a.retainPermissionLocked(event); ok || !errors.Is(err, errAgyDuplicatePermission) {
+	if ok, err := a.testRetainPermissionLocked(event); ok || !errors.Is(err, errAgyDuplicateControl) {
 		t.Fatal("duplicate", ok, err)
 	}
 	event.ID = json.RawMessage("92")
-	if ok, err := a.retainPermissionLocked(event); ok || err != nil {
+	if ok, err := a.testRetainPermissionLocked(event); ok || err != nil {
 		t.Fatal("capacity", ok, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -515,10 +515,10 @@ func TestAntigravityPermissionEarlyIDReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	event := antigravity.ACPEvent{ID: frame.ID, Params: frame.Params}
-	if ok, err := a.retainPermissionLocked(event); !ok || err != nil {
+	if ok, err := a.testRetainPermissionLocked(event); !ok || err != nil {
 		t.Fatal("previous turn leaked into admission", ok, err)
 	}
-	if ok, err := a.retainPermissionLocked(event); ok || !errors.Is(err, errAgyDuplicatePermission) {
+	if ok, err := a.testRetainPermissionLocked(event); ok || !errors.Is(err, errAgyDuplicateControl) {
 		t.Fatal("accepted duplicate in same write", ok, err)
 	}
 }
@@ -562,4 +562,12 @@ func TestAntigravityUnownedQuestionFence(t *testing.T) {
 	if d.More() {
 		t.Fatal("unexpected reply")
 	}
+}
+
+func (a *agyAdapter) testRetainPermissionLocked(e antigravity.ACPEvent) (bool, error) {
+	key, err := a.controlKeyLocked(e.ID)
+	if err != nil {
+		return false, err
+	}
+	return a.retainControlLocked(e, key, false)
 }

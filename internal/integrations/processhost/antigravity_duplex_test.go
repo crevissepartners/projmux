@@ -187,17 +187,17 @@ func TestAntigravityFinalDuringControl(t *testing.T) {
 			want := "turn-result"
 			if mode != "interrupt-idle" {
 				for _, id := range []string{"1", "2"} {
-					a.publishPermissionLocked(agyPendingPermission{key: id, choices: agyPermission{id: json.RawMessage(id)}})
+					a.publishControlLocked(agyPendingControl{key: id, choices: agyControl{id: json.RawMessage(id)}})
 				}
 				want = "control-pending control-pending control-expired control-expired turn-result"
 			}
 			done := make(chan error, 1)
 			if mode == "answer" {
 				token := p.snapshotLocked().Pending[0]
-				choice := a.permissions[token.ID]
+				choice := a.controls[token.ID]
 				choice.reject.Outcome.Outcome = "selected"
 				choice.reject.Outcome.OptionID = "deny"
-				a.permissions[token.ID] = choice
+				a.controls[token.ID] = choice
 				want = "control-pending control-pending control-answered control-expired turn-result"
 				go func() { done <- h.RespondPermission(ctx, auth, token, Response{Deny: "no"}) }()
 			} else {
