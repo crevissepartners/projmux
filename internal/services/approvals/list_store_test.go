@@ -116,3 +116,31 @@ func TestAntigravityStoredChoices(t *testing.T) {
 		})
 	}
 }
+
+func TestAntigravityTerminalRefusals(t *testing.T) {
+	now := time.Now().UTC()
+	store := agentapproval.NewStore(t.TempDir()).WithClock(func() time.Time { return now })
+	agent := coremetadata.Agent{Metadata: coremetadata.ObjectMeta{UID: "agent", Name: "fixture"}, Spec: coremetadata.AgentSpec{Provider: "antigravity"}}
+	service := Service{OpenStore: func() (*agentapproval.Store, error) { return store, nil }}
+	for _, tc := range []struct{ id, word, code string }{
+		{"permission-0000000000000001", "closed", ReasonNotPending},
+		{"permission-0000000000000002", "expired", ReasonExpired},
+	} {
+		_, err := store.Create(agentapproval.Record{ID: tc.id, AgentUID: "agent", ToolName: "shell", ToolInput: json.RawMessage(`{"toolCall":{},"allowOnce":true,"rejectOnce":false}`), Deadline: now.Add(time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.word == "closed" {
+			if _, err := store.Close(tc.id, agentapproval.CloseReasonCanceled); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			now = now.Add(time.Minute)
+		}
+		_, err = service.AnswerStore(t.Context(), Request{RequestID: tc.id, Via: agentapproval.ViaCLI, Allow: true}, agent)
+		var f *Failure
+		if !errors.As(err, &f) || f.Code != tc.code || !strings.Contains(f.Message, tc.word) || strings.Contains(f.Message, "Claude") {
+			t.Fatal(err)
+		}
+	}
+}

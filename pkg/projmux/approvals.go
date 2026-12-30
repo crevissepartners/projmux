@@ -84,11 +84,7 @@ func (c *Client) approvalAgent(ctx context.Context, ref, spelling, field string)
 		}
 		return reg, agent, nil
 	}
-	return reg, agent, approvalRefusal(approvals.ValidateProvider(spelling, agent))
-}
-func processApproval(reg metadata.Registry, agent metadata.Agent) bool {
-	pane, ok := reg.Pane(agent.Status.PaneRef)
-	return (agent.Spec.Provider == "claude" || agent.Spec.Provider == "codex") && ok && pane.Metadata.OwnerUID() == agent.Metadata.UID && pane.Spec.Runtime.EffectiveKind() == metadata.RuntimeProcess
+	return reg, agent, approvalRefusal(approvals.ValidateProvider(spelling, reg, agent))
 }
 
 // ListApprovals reads one explicit Agent's waiting requests. It never starts a provider.
@@ -99,7 +95,7 @@ func (c *Client) ListApprovals(ctx context.Context, agentRef string) (core.Appro
 	}
 	service := c.approvalService()
 	var result approvals.List
-	if metadata.NormalizeProvider(agent.Spec.Provider) == "codex" && !processApproval(reg, agent) {
+	if metadata.NormalizeProvider(agent.Spec.Provider) == "codex" && !approvals.Process(reg, agent) {
 		_, pending, callErr := service.Pending(ctx, reg, agent)
 		err = callErr
 		if err != nil {
@@ -170,17 +166,17 @@ func (c *Client) AnswerApproval(ctx context.Context, input AnswerApprovalRequest
 		return core.ApprovalReceipt{}, err
 	}
 	r := approvals.Request{Spelling: "agent approval answer", RequestID: strings.TrimSpace(input.RequestID), Allow: input.Allow, Via: via}
-	// A Claude request id is minted by projmux, so a malformed one names nothing.
+	// Claude and process Antigravity use projmux-minted request IDs.
 	// Refuse it before the answering policy, the store lock and the audit log.
-	if metadata.NormalizeProvider(agent.Spec.Provider) == "claude" && !agentapproval.ValidID(r.RequestID) {
+	if (metadata.NormalizeProvider(agent.Spec.Provider) == "claude" || agent.Spec.Provider == "antigravity") && !agentapproval.ValidID(r.RequestID) {
 		return core.ApprovalReceipt{}, approvalRefusal(approvals.Refuse(r.Spelling, agent, approvals.ReasonNotFound, fmt.Sprintf("permission request %q does not exist", r.RequestID)))
 	}
 	service := c.approvalService()
 	var result approvals.AnswerResult
-	if metadata.NormalizeProvider(agent.Spec.Provider) == "codex" && !processApproval(reg, agent) {
+	if metadata.NormalizeProvider(agent.Spec.Provider) == "codex" && !approvals.Process(reg, agent) {
 		result, err = service.AnswerCodex(ctx, r, reg, agent)
 	} else {
-		if !processApproval(reg, agent) && service.Answering() != config.AgentApprovalAnsweringProjmux {
+		if !approvals.Process(reg, agent) && service.Answering() != config.AgentApprovalAnsweringProjmux {
 			return core.ApprovalReceipt{}, approvalRefusal(approvals.Refuse(r.Spelling, agent, approvals.ReasonAnsweringOff, "has no captured permission requests while agent-approval-answering is claude; run `projmux config agent-approvals --answering projmux` first"))
 		}
 		result, err = service.AnswerStore(ctx, r, agent)

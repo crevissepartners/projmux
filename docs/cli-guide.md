@@ -760,6 +760,17 @@ provider or finds the request gone. Before sending, `answer` appends an
 [hooks.md](hooks.md#answering-claude-permission-requests-in-projmux)); if that
 line cannot be written nothing is sent.
 
+For a **process Antigravity** Agent, use the same `agent approval list`
+and `agent approval answer` commands, not `review`. The owner saves ACP
+requests for the configured approval window regardless of Claude's answering
+setting. Inspect the complete tool call in `toolInput.toolCall` and use only
+the listed one-time answers. `--allow` selects `allow_once`; `--deny` selects
+`reject_once`. Neither flag grants permanent access. If the choice is absent,
+`permission-decision-unavailable` leaves the request waiting. The first saved
+answer wins. A successful answer means recorded, not that the tool ran.
+An expired or closed request cannot be answered. Interrupting the turn also
+cancels pending requests. Antigravity in tmux does not support these commands.
+
 `agent topic get|set|clear` and `agent status get|set` resolve exactly one
 Agent, either from an explicit Agent reference or from the Agent-owned active
 managed Pane. Topic is a non-identifying Registry annotation. Interaction is a

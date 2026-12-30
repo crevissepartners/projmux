@@ -1067,16 +1067,17 @@ var routes = []Route{
 				Effects:    unchangedEffects(CardinalityUnchanged),
 				Name:       "approval",
 				Invocation: InvocationExplicit,
-				Summary:    "Review one exact pending native Codex approval, or list and answer Claude and Codex permission requests",
+				Summary:    "Review one exact pending native Codex approval, or list and answer Claude, Codex and process Antigravity permission requests",
 				Usage:      []string{"projmux agent approval review <agent-ref> [--request <normalized-id>]", "projmux agent approval list <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]", "projmux agent approval answer <agent-ref> <request-id> (--allow | --deny) [--via <popup|cli|client>] [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]..."},
 				Canonical:  []string{"agent approval review", "agent approval list", "agent approval answer"},
 				Children: []Route{
 					{Effects: unchangedEffects(CardinalityUnchanged), Name: "review", Invocation: InvocationExplicit, Summary: "Review one exact pending native Codex approval", Usage: []string{"projmux agent approval review <agent-ref> [--request <normalized-id>]"}, Canonical: []string{"agent approval review"}},
 					{
 						Effects: unchangedEffects(CardinalityExactOne), Name: "list", Invocation: InvocationExplicit,
-						Summary: "List one exact Claude or Codex Agent's waiting permission requests with their full tool input",
+						Summary: "List one exact Agent's waiting permission requests with their full tool input",
 						Usage:   []string{"projmux agent approval list <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]"},
 						Notes: []string{
+							"Process Antigravity lists saved ACP requests with only the offered one-time answers. There is no tmux or review fallback.",
 							"A Claude Agent lists the permission requests captured while `config agent-approvals --answering projmux` is set.",
 							"A Codex Agent lists the pending approvals of its exact native control binding in either answering way: toolName is the approval kind, toolInput its details, answers the flags `agent approval answer` can send, and denyDecision what --deny sends (decline: the turn continues; cancel: the turn stops). An ambiguous request id, or one offering neither allow nor deny, is marked for `agent approval review`.",
 							"A listed request may already have been answered in Claude Code's own prompt, the Codex TUI, or `agent approval review`, which stay usable; the first answer wins.",
@@ -1086,9 +1087,10 @@ var routes = []Route{
 					},
 					{
 						Effects: unchangedEffects(CardinalityExactOne), Name: "answer", Invocation: InvocationExplicit,
-						Summary: "Allow or deny one waiting Claude or Codex permission request once; the first answer wins",
+						Summary: "Allow or deny one waiting permission request once; the first answer wins",
 						Usage:   []string{"projmux agent approval answer <agent-ref> <request-id> (--allow | --deny) [--via <popup|cli|client>] [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]..."},
 						Notes: []string{
+							"For process Antigravity, --allow records allow_once and --deny records reject_once only when offered. The owner delivers the saved decision; it never selects a persistent grant.",
 							"--allow runs that one tool call as requested; it never changes a permission rule or the tool input. --deny blocks it. Exactly one of them is required.",
 							"--via (default cli) is recorded in the audit log as the caller reports it; it is not verified. It takes popup, cli, or an operator client name under the same rule as `agent turn interrupt --via`; another name is refused as operator-client-invalid.",
 							"A second or late answer, or one on a request already answered in Claude Code's own prompt, is refused as permission-not-pending.",

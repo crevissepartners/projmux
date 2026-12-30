@@ -668,7 +668,7 @@ Pinned against the CLI by `TestUsageDisplaySDKCLIParity`.
 `projmux.IsClaudeApprovalRequestID(id)` reports whether `id` has the shape of a
 permission request id projmux mints for a Claude Agent: `permission-` followed
 by 16 lowercase hexadecimal digits, with nothing before or after; `id` is not
-trimmed. `AnswerApproval` trims a Claude Agent's `RequestID` and refuses it with
+trimmed. `AnswerApproval` trims `RequestID` for Claude and process Antigravity Agents and refuses it with
 `CodePermissionNotFound` before it is answered when this is false. A true result
 does not mean the request exists or is pending. It is the rule behind that
 refusal, not a second copy (`TestIsClaudeApprovalRequestIDEqualsInternal`).
@@ -1021,6 +1021,10 @@ can be ahead of the returned events; do not use its sequence as the cursor.
   in subsequent `tool_call_update` objects for that ID. A partial update can
   change status without repeating the title. Handle missing earlier data
   after a gap or an omitted payload; a later update can still arrive.
+- `control-pending`, `control-answered` and `control-expired` mark permission
+  transitions. Use `ListApprovals` for saved request IDs, not event tokens.
+  `permission-rejected` carries a fixed `reason` for oversized requests and
+  duplicate RPC IDs, without the original request data.
 - `steer-result` reports an additional prompt response by `operation`. It does
   not end the turn. Wait for `turn-result` even if the extra prompt failed.
 - `turn-result` carries the prompt result (including `stopReason`) or an
@@ -1420,6 +1424,24 @@ recovery rather than automatically resubmitting. `*projmux.Refusal` exposes
 provider/control/transport reason codes; context errors remain ordinary errors.
 These methods invoke shared execution directly, without a CLI subprocess,
 provider creation, Stop, resume or daemon changes.
+
+## Process Antigravity approvals
+
+Use `ListApprovals` for an exact process Agent. A pending ACP request appears
+after the owner saves it. Inspect `ToolInput` (the original `toolCall` and
+`allowOnce` / `rejectOnce` flags), `Answers` and `Answerable`. When denial is
+offered, `DenyDecision` is `reject_once`. Pass the saved ID to `AnswerApproval`
+with `Allow: true` for `allow_once` or false for `reject_once`. No persistent
+choice, native review or tmux fallback is available. An unavailable decision
+returns `CodePermissionDecisionUnavailable` without settling the request.
+
+The receipt confirms an audited store decision, not tool execution. A killed
+owner may leave a waiting record until its deadline; a decision saved after
+that owner died cannot reach the provider. If the
+host is busy before writing, the owner retries only a still-pending token.
+Do not resubmit a saved answer. A closed or answered request returns
+`CodePermissionNotPending`; expiration returns `CodePermissionExpired`.
+The owner cancels unanswered expired requests without selecting an option.
 
 ## File-only approval reads
 

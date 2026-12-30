@@ -173,7 +173,7 @@ Subcommands:
 | [`projmux agent resume`](#projmux-agent-resume) | Resume one retired process Agent with optional detached ownership, or rebind an Offline or Failed tmux Agent |
 | [`projmux agent relaunch`](#projmux-agent-relaunch) | Restart one exact Claude, Codex or process Antigravity Agent on the same conversation with another profile, instructions, model, or effort |
 | [`projmux agent turn`](#projmux-agent-turn) | Send, steer, deliver or interrupt a turn on one exact Agent |
-| [`projmux agent approval`](#projmux-agent-approval) | Review one exact pending native Codex approval, or list and answer Claude and Codex permission requests |
+| [`projmux agent approval`](#projmux-agent-approval) | Review one exact pending native Codex approval, or list and answer Claude, Codex and process Antigravity permission requests |
 | [`projmux agent review`](#projmux-agent-review) | Start a native review on an exact-bound Codex Agent |
 | [`projmux agent integrate`](#projmux-agent-integrate) | Install, remove, or preview provider hooks and tmux-bell integration |
 | [`projmux agent usage`](#projmux-agent-usage) | Read provider account usage quota snapshots |
@@ -773,7 +773,7 @@ Claude requires explicit --via <client>: cli, popup, or an operator client name 
 
 ### `projmux agent approval`
 
-Review one exact pending native Codex approval, or list and answer Claude and Codex permission requests
+Review one exact pending native Codex approval, or list and answer Claude, Codex and process Antigravity permission requests
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -799,8 +799,8 @@ Subcommands:
 | Route | Summary |
 | --- | --- |
 | [`projmux agent approval review`](#projmux-agent-approval-review) | Review one exact pending native Codex approval |
-| [`projmux agent approval list`](#projmux-agent-approval-list) | List one exact Claude or Codex Agent's waiting permission requests with their full tool input |
-| [`projmux agent approval answer`](#projmux-agent-approval-answer) | Allow or deny one waiting Claude or Codex permission request once; the first answer wins |
+| [`projmux agent approval list`](#projmux-agent-approval-list) | List one exact Agent's waiting permission requests with their full tool input |
+| [`projmux agent approval answer`](#projmux-agent-approval-answer) | Allow or deny one waiting permission request once; the first answer wins |
 
 Canonical spelling: `projmux agent approval review`, `projmux agent approval list`, `projmux agent approval answer`
 
@@ -827,7 +827,7 @@ projmux agent approval review <agent-ref> [--request <normalized-id>]
 
 #### `projmux agent approval list`
 
-List one exact Claude or Codex Agent's waiting permission requests with their full tool input
+List one exact Agent's waiting permission requests with their full tool input
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -846,6 +846,8 @@ Allowed effects:
 projmux agent approval list <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]
 ```
 
+Process Antigravity lists saved ACP requests with only the offered one-time answers. There is no tmux or review fallback.
+
 A Claude Agent lists the permission requests captured while `config agent-approvals --answering projmux` is set.
 
 A Codex Agent lists the pending approvals of its exact native control binding in either answering way: toolName is the approval kind, toolInput its details, answers the flags `agent approval answer` can send, and denyDecision what --deny sends (decline: the turn continues; cancel: the turn stops). An ambiguous request id, or one offering neither allow nor deny, is marked for `agent approval review`.
@@ -856,7 +858,7 @@ Output modes (`-o`): `json`
 
 #### `projmux agent approval answer`
 
-Allow or deny one waiting Claude or Codex permission request once; the first answer wins
+Allow or deny one waiting permission request once; the first answer wins
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -874,6 +876,8 @@ Allowed effects:
 ```
 projmux agent approval answer <agent-ref> <request-id> (--allow | --deny) [--via <popup|cli|client>] [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]...
 ```
+
+For process Antigravity, --allow records allow_once and --deny records reject_once only when offered. The owner delivers the saved decision; it never selects a persistent grant.
 
 --allow runs that one tool call as requested; it never changes a permission rule or the tool input. --deny blocks it. Exactly one of them is required.
 
