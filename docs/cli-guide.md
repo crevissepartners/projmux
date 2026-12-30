@@ -596,8 +596,12 @@ current Registry-backed `available`, and
 `completionPrecision` are separate fields. Use `-o json` for the stable machine
 projection.
 
-For Antigravity, `stop`, `mark-offline`, `relaunch` and `turn.start` are process-only.
+For Antigravity, `stop`, `mark-offline`, `relaunch`, `turn.start` and `turn.interrupt` are process-only.
 A new turn needs an idle ACP session on the current generation.
+Use `projmux agent turn interrupt <agent-ref>` to request cancellation of the
+current process turn without stopping the Agent. Success means the host wrote
+the request, not that cancellation won the race with completion. Wait for the
+turn to finish before sending another input.
 `mark-offline` checks that both owner and child are absent at execution,
 not during the capability read.
 

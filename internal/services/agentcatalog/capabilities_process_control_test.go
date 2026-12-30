@@ -234,6 +234,7 @@ func TestAntigravityProcessCapabilities(t *testing.T) {
 				p.Metadata.OwnerRef.UID = "other"
 			}
 			check(r, a, "turn.start", false)
+			check(r, a, "turn.interrupt", state == "busy")
 			if state == "tmux" || state == "owner" {
 				for _, action := range []string{"stop", "mark-offline", "relaunch"} {
 					check(r, a, action, false)
