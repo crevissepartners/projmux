@@ -151,6 +151,10 @@ func agyFixture() {
 			if text == "profile\n\nhold" || text == "append" {
 				continue
 			}
+			if text == "duplex-text" || text == "duplex-interrupt" || text == "duplex-answer" {
+				duplexFixture(in, out, text, f.ID)
+				continue
+			}
 			if text == "burst" {
 				permissionBurstFixture(in, out, f.ID)
 				continue

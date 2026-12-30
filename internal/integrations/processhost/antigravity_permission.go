@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -107,7 +108,7 @@ func (a *agyAdapter) retainPermissionLocked(e antigravity.ACPEvent) (bool, error
 	}
 	pending := agyPendingPermission{key: key, tool: tool, input: input, choices: agyPermission{e.ID, allow, reject}}
 	if p.turn == "" {
-		// A first image write releases p.mu. Stage only validated, bounded
+		// A first prompt write releases p.mu. Stage only validated, bounded
 		// requests in wire order; never issue a token before admission.
 		a.early = append(a.early, agyEarlyEvent{permission: &pending})
 		a.earlyPermissions++
@@ -135,31 +136,45 @@ func (a *agyAdapter) publishPermissionLocked(pending agyPendingPermission) {
 	p.emitLocked("control-pending", nil, &req)
 }
 
-// A turn ends all its requests. The reader cannot block on a competing
-// prompt write. Interrupt already serialized its write under the host lock.
+// A final prompt result may arrive while a control write is blocked.
+// Publish the decision first, then cancel remaining requests before idle.
+func (a *agyAdapter) finishControlLocked(err error) error {
+	if a.p.state == "ready" && (a.p.interrupt != "" || a.promptsDoneLocked()) {
+		err = errors.Join(err, a.cancelPermissionsLocked(false))
+	}
+	a.control = false
+	a.drainLocked()
+	return err
+}
+
+// Only the reader may enqueue. A foreground caller owns admission or
+// a finished prompt, and can write directly outside the host lock.
 func (a *agyAdapter) cancelPermissionsLocked(reader bool) error {
 	p := a.p
 	if len(a.permissions) == 0 {
 		return nil
 	}
-	defer clear(a.permissions)
-	defer p.expireLocked()
 	var ids []json.RawMessage
 	for _, id := range p.requestIDsLocked() {
-		perm, ok := a.permissions[id]
-		if !ok {
-			continue
-		}
-		if reader {
+		if perm, ok := a.permissions[id]; ok {
 			ids = append(ids, perm.id)
-		} else if err := a.client.Reply(context.Background(), perm.id, antigravity.CancelPermission()); err != nil {
-			return fmt.Errorf("cancel permission: %w", err)
 		}
 	}
-	if len(ids) > 0 {
-		// Reserve one queue entry for the whole bounded set. Keep the
-		// current turn fenced until the writer finishes the last reply.
+	clear(a.permissions)
+	p.expireLocked()
+	if len(ids) == 0 {
+		return nil
+	}
+	if reader {
 		return a.queueCancellationsLocked(ids)
+	}
+	a.expiring++
+	p.mu.Unlock()
+	defer func() { p.mu.Lock(); a.expiring-- }()
+	for _, id := range ids {
+		if err := a.client.Reply(context.Background(), id, antigravity.CancelPermission()); err != nil {
+			return fmt.Errorf("cancel permission: %w", err)
+		}
 	}
 	return nil
 }
@@ -204,7 +219,7 @@ func (h *AntigravityHandle) RespondPermission(ctx context.Context, auth Authorit
 	if !ok || !held || p.state != "ready" || p.interrupt != "" || p.turn != pending.Turn || token.Turn != pending.Turn || token.Session != pending.Session || token.Connection != pending.Connection || token.Kind != "permission" || pending.Kind != token.Kind || token.Tool != pending.Tool || !bytes.Equal(token.Input, pending.Input) {
 		return ErrStale
 	}
-	if a.writing != nil {
+	if a.control || a.writing != nil || a.promptsDoneLocked() {
 		return ErrBusy
 	}
 	if response.Answers != nil || response.Allow == (response.Deny != "") {
@@ -222,12 +237,21 @@ func (h *AntigravityHandle) RespondPermission(ctx context.Context, auth Authorit
 	}
 	// Commit before the deadline-bound write: cancellation by the caller
 	// cannot strand a consumed token, and an uncertain write cannot replay.
-	delete(p.requests, token.ID)
+	a.control = true
 	delete(a.permissions, token.ID)
-	if err := a.client.Reply(context.WithoutCancel(ctx), choice.id, selected); err != nil {
+	// Leave request evidence until the write returns so an intervening
+	// process exit can still expire it before publishing the terminal event.
+	p.mu.Unlock()
+	err := a.client.Reply(context.WithoutCancel(ctx), choice.id, selected)
+	p.mu.Lock()
+	if _, live := p.requests[token.ID]; !live {
+		return a.finishControlLocked(ErrClosed)
+	}
+	delete(p.requests, token.ID)
+	if err != nil {
 		p.emitLocked("control-expired", nil, &pending)
-		return responseLost(err)
+		return a.finishControlLocked(responseLost(err))
 	}
 	p.emitLocked("control-answered", nil, &pending)
-	return nil
+	return a.finishControlLocked(nil)
 }
