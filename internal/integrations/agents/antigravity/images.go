@@ -56,3 +56,9 @@ func imageBlocks(images [][]byte) ([]imageBlock, int, error) {
 	}
 	return blocks, wire, nil
 }
+
+// ValidateImages checks the whole batch before opening an owner connection.
+func ValidateImages(images [][]byte) error {
+	_, _, err := imageBlocks(images)
+	return err
+}

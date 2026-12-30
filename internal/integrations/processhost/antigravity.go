@@ -248,6 +248,26 @@ func (h *AntigravityHandle) Deliver(ctx context.Context, authority Authority, op
 	return h.submit(ctx, authority, operation, expected, prompt, nil, mode)
 }
 
+// SupportsImages reports the capability negotiated by this generation.
+func (h *AntigravityHandle) SupportsImages() bool {
+	a := h.adapter
+	a.p.mu.Lock()
+	defer a.p.mu.Unlock()
+	return a.session.Server.Capabilities.Prompt.Image
+}
+
+// ImageTurn uses the same admission fence as Turn and Deliver. An empty
+// mode is automatic delivery; a missing attachment is never text fallback.
+func (h *AntigravityHandle) ImageTurn(ctx context.Context, authority Authority, operation, expected, prompt string, images [][]byte, mode UserTurnMode) (UserTurnDelivery, error) {
+	if len(images) == 0 || (mode != "" && mode != UserTurnStart && mode != UserTurnSteer) {
+		return UserTurnDelivery{}, ErrStale
+	}
+	if err := antigravity.ValidateImages(images); err != nil {
+		return UserTurnDelivery{}, err
+	}
+	return h.submit(ctx, authority, operation, expected, prompt, images, mode)
+}
+
 func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, operation, expected, prompt string, images [][]byte, mode UserTurnMode) (UserTurnDelivery, error) {
 	var d UserTurnDelivery
 	a := h.adapter
@@ -259,6 +279,9 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 	}
 	if p.state != "ready" || p.session == "" {
 		return d, ErrClosed
+	}
+	if len(images) > 0 && !a.session.Server.Capabilities.Prompt.Image {
+		return d, antigravity.ErrImagesUnsupported
 	}
 	if a.writing != nil {
 		return d, ErrBusy

@@ -12,6 +12,7 @@ import (
 	claude "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"io"
 	"strings"
 	"time"
 )
@@ -65,6 +66,19 @@ func CallProcessTurn(ctx context.Context, registryPath string, load func() (meta
 	}
 	out.Operation = processTurnOperationPrefix + hex.EncodeToString(nonce[:])
 	request := newProcessTurnEnvelope(b, processTurnSession(provider, session), session.TurnID, processTurnAction(req.Action), out.Operation, req.Text)
+	var media io.Reader
+	if len(req.Images) > 0 {
+		if provider != "antigravity" || !ImageTurnAction(request.Foreground.Action) {
+			return out, turnFailure("turn-provider-unsupported", errImageRoute)
+		}
+		media, err = imageRequest(request, req.Images)
+		if err != nil {
+			return out, err
+		}
+		if err = checkImageOwner(ctx, socket, identity, activation.HostProcess, request.Foreground.Authority.Binding); err != nil {
+			return out, err
+		}
+	}
 	latest, err := load()
 	if err != nil {
 		return out, err
@@ -76,7 +90,11 @@ func CallProcessTurn(ctx context.Context, registryPath string, load func() (meta
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var response ProcessTurnResponse
-	err = localipc.ExchangeOwnedJSON(ctx, socket, identity, activation.HostProcess, request, &response)
+	if media != nil {
+		err = localipc.ExchangeOwnedStream(ctx, socket, identity, activation.HostProcess, media, &response)
+	} else {
+		err = localipc.ExchangeOwnedJSON(ctx, socket, identity, activation.HostProcess, request, &response)
+	}
 	if errors.Is(err, localipc.ErrSocketReplaced) {
 		if ctx.Err() != nil {
 			return out, ctx.Err()

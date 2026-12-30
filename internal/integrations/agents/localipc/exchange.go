@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"io"
 	"net"
 	"time"
 )
@@ -39,6 +40,16 @@ func ReadOwnedJSON(ctx context.Context, socket string, socketIdentity SocketIden
 }
 
 func exchangeOwnedJSON(ctx context.Context, socket string, socketIdentity SocketIdentity, host coremetadata.ProcessIdentity, request, result any, wake bool) error {
+	return exchangeOwned(ctx, socket, socketIdentity, host, func(w io.Writer) error { return WriteJSON(w, request) }, result, wake)
+}
+
+// ExchangeOwnedStream uses the same identity checks and bounded receipt
+// as ExchangeOwnedJSON for a caller-framed binary request.
+func ExchangeOwnedStream(ctx context.Context, socket string, socketIdentity SocketIdentity, host coremetadata.ProcessIdentity, request io.Reader, result any) error {
+	return exchangeOwned(ctx, socket, socketIdentity, host, func(w io.Writer) error { _, err := io.Copy(w, request); return err }, result, false)
+}
+
+func exchangeOwned(ctx context.Context, socket string, socketIdentity SocketIdentity, host coremetadata.ProcessIdentity, write func(io.Writer) error, result any, wake bool) error {
 	identity, err := InspectOwnedSocket(socket)
 	if err != nil || identity != socketIdentity {
 		return ErrSocketReplaced
@@ -69,7 +80,7 @@ func exchangeOwnedJSON(ctx context.Context, socket string, socketIdentity Socket
 	if peer != host {
 		return ErrSocketReplaced
 	}
-	if err = WriteJSON(conn, request); err != nil {
+	if err = write(conn); err != nil {
 		return err
 	}
 	if err = conn.CloseWrite(); err != nil {
