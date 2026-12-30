@@ -20,7 +20,7 @@ type ReadAgentSettingsResult struct {
 // newSettings and relaunchReasons.
 //
 // Provider is the provider the relaunch resolves for and Host the host it
-// launches on ("tmux" or "process"). Only Claude and Codex Agents are layered;
+// launches on ("tmux" or "process"). Only Claude, Codex and process Antigravity Agents are layered;
 // any other Agent has Layered false and no settings.
 //
 // Unavailable is set when the settings cannot be resolved now and that

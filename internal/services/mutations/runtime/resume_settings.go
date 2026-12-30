@@ -406,3 +406,13 @@ func checkACPProfile(name string, spec profile.Spec) error {
 	}
 	return nil
 }
+
+// ValidateACPSettings checks the prompt layers and local launch constraints
+// without probing the live provider's model and effort lists.
+func (l AgentSettingsLaunch) ValidateACPSettings(spelling string, guidance AgentGuidanceLaunch, links ProjectLinksLaunch) error {
+	if err := errors.Join(guidance.Unavailable, links.Unavailable, links.Project.Unavailable, l.InstructionsErr); err != nil {
+		return err
+	}
+	next := l.Resolution.New
+	return (AgentInputFields{}).RequireLaunchValues(spelling, next.Model.Value, next.Effort.Value, "nothing was changed")
+}

@@ -532,6 +532,10 @@ func (c *agentCommand) processRelaunchFailureRecovery(reg coremetadata.Registry,
 	if len(recovery) > 0 {
 		command = recovery[0]
 	}
+	// A rejected ACP configuration must not be replayed in recovery.
+	if target.Spec.Provider == aiModeAntigravity {
+		command = "projmux agent resume uid:" + target.Metadata.UID + " --detach"
+	}
 	latest, err := c.loadRegistry()
 	if err == nil {
 		current, found := latest.Agent(target.Metadata.UID)

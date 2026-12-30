@@ -102,7 +102,7 @@ func (r agentSettingsReader) resolve(uid string) core.AgentSettingsResolution {
 	// in memory.
 	registry, deleted := runtime.ProjectDeletedProcessPane(r.registry, r.registryPath, uid)
 	out := core.AgentSettingsResolution{AgentUID: uid, Provider: runtime.RelaunchAgentProvider(*agent), Host: runtime.RelaunchCurrentHost(registry, uid)}
-	if out.Provider != "claude" && out.Provider != "codex" {
+	if out.Provider != "claude" && out.Provider != "codex" && !(out.Provider == "antigravity" && out.Host == "process") {
 		return out
 	}
 	unavailable := func(reason string) core.AgentSettingsResolution {
@@ -121,10 +121,13 @@ func (r agentSettingsReader) resolve(uid string) core.AgentSettingsResolution {
 		return unavailable(string(CodeRelaunchNoConversation))
 	}
 	target := runtime.RelaunchSettingsTarget{Provider: out.Provider, Host: out.Host, Project: *project, Annotations: agent.Metadata.Annotations}
-	request, _, _ := runtime.RelaunchSettingsRequest(runtime.AgentSettingsRequest{Source: metadata.SettingSourceRelaunch}, target, r.planner)
+	request, guidance, links := runtime.RelaunchSettingsRequest(runtime.AgentSettingsRequest{Source: metadata.SettingSourceRelaunch}, target, r.planner)
 	launch, err := runtime.ResolveAgentSettingsWithPaths(r.paths, out.Provider, agent.Metadata.Annotations, request)
 	if err != nil {
 		return unavailable(agentSettingsUnavailableReason(err))
+	}
+	if request.ProcessAntigravity && launch.ValidateACPSettings("agent relaunch", guidance, links) != nil {
+		return unavailable(string(CodeRelaunchNoConversation))
 	}
 	// A process Claude relaunch refuses instructions it cannot read now.
 	if out.Host == "process" && out.Provider != "codex" && launch.InstructionsErr != nil {

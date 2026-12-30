@@ -1737,7 +1737,7 @@ message.
 ### Relaunch an Agent
 
 `Client.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: "uid:..."})` uses the
-CLI's shared restart plan and stop/rebind sequence for an exact Claude or Codex
+CLI's shared restart plan and stop/rebind sequence for an exact Claude, Codex or process Antigravity
 Agent. Project and Window optionally scope the explicit reference; no current
 Pane or caller Agent is inferred. `SocketName` is a tmux socket name as the CLI's
 `--socket`, and `SocketPath` an absolute path as `--socket-path`. Setting both is
@@ -3210,7 +3210,7 @@ SDK builds the request with the code the CLI relaunch uses for that host,
 including the agent guidance and the Project's label link rules, and resolves it with
 the same resolution. `core.AgentLaunchSettings` JSON is the CLI's
 `currentSettings` JSON byte for byte, so `json.Marshal(resolution.Current)` can
-stand in for it. Only Claude and Codex Agents are layered; others have
+stand in for it. Only Claude, Codex and process Antigravity Agents are layered; others have
 `Layered` false and no settings. When the settings cannot be resolved now and
 the relaunch would be refused for it, `Unavailable` holds that refusal token
 (`relaunch-no-conversation`, or the profile's own token) and the settings are

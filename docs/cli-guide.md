@@ -2055,8 +2055,8 @@ refused before anything changes (`nothing was changed`).
 <name>|none] [--model <model>] [--effort <level>] [--reset <item>[,...]|all]
 [--project <ref>] [--window <ref>] [--host tmux|process] [--detach] [--yes]
 [--dry-run] [--socket <name> | --socket-path <absolute>] [-o json]` restarts one
-existing Claude or Codex Agent on the same UID and the same provider conversation
-with other settings, all in one restart. Same-host process Claude and Codex keep
+existing Claude, Codex or process Antigravity Agent on the same UID and the same provider conversation
+with other settings, all in one restart. Same-host process Agents keep
 their Pane UID as well and use a fresh generation. Its lifetime follows
 `config agent-host` when neither `--detach` nor `--host` is given: with `tmux`
 (or unset) it is foreground-owned, and with `process` it detaches as `--detach`
@@ -2074,7 +2074,11 @@ recipe and waits without a child. Foreground mode waits for first input;
 that frozen recipe on the same conversation. `agent stop` releases the exact
 claim without fake Wait before birth, or waits for actual provider Wait after
 birth. A Claude host transfer to process requires a nonempty prompt, including
-dry-run. Codex can reattach without a prompt and sends no synthetic turn.
+dry-run. Codex and Antigravity can reattach without a prompt and send no synthetic turn.
+Antigravity loads the recorded ACP session and applies the model and effort.
+Instructions accompany the first input. The provider can still reject settings
+after the old process stops; correct any incompatible profile and use
+`agent resume <agent-ref> --detach` rather than replaying rejected options.
 Same-host `--dry-run` needs no prompt. Giving a prompt explicitly restarts a
 Running process Agent even when its launch settings are unchanged; use
 `agent turn start` to send a turn while keeping the current provider.

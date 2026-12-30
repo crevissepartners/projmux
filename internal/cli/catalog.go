@@ -980,7 +980,7 @@ var routes = []Route{
 				Effects:    relaunchAgentEffects(),
 				Name:       "relaunch",
 				Invocation: InvocationExplicit,
-				Summary:    "Restart one exact Claude or Codex Agent on the same conversation with another profile, instructions, model, or effort",
+				Summary:    "Restart one exact Claude, Codex or process Antigravity Agent on the same conversation with another profile, instructions, model, or effort",
 				Notes: []string{
 					agentLifecycleHelp("help.relaunch"), agentLifecycleHelp("help.application"), agentLifecycleHelp("help.mapping"), agentLifecycleHelp("help.lifetime"),
 					agentLifecycleHelp("help.model"),

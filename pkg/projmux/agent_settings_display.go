@@ -143,7 +143,7 @@ func (r displaySettingsReader) resolve(agent *core.Agent) core.AgentSettingsReso
 	if i, ok := r.snapshot.panes[agent.Status.PaneRef]; ok && agent.Status.PaneRef != "" && r.snapshot.snapshot.Panes[i].Spec.Runtime.EffectiveKind() == core.RuntimeProcess {
 		out.Host = "process"
 	}
-	if out.Provider != "claude" && out.Provider != "codex" {
+	if out.Provider != "claude" && out.Provider != "codex" && !(out.Provider == "antigravity" && out.Host == "process") {
 		out.Cacheable = true
 		return out
 	}
@@ -167,6 +167,10 @@ func (r displaySettingsReader) resolve(agent *core.Agent) core.AgentSettingsReso
 	launch, err := runtime.ResolveAgentSettingsWithPaths(r.paths, out.Provider, annotations, request)
 	if err != nil {
 		out.Unavailable = agentSettingsUnavailableReason(err)
+		return out
+	}
+	if request.ProcessAntigravity && launch.ValidateACPSettings("agent relaunch", guidance, links) != nil {
+		out.Unavailable = string(CodeRelaunchNoConversation)
 		return out
 	}
 	out.Layered = launch.Layered

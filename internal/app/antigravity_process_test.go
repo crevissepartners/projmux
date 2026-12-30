@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -555,4 +557,60 @@ func TestAntigravityRelaunch(t *testing.T) {
 			detachedResumeCLI(t, ctx, f, "agent", "stop", ref)
 		})
 	}
+}
+
+func TestAntigravityRelaunchSettings(t *testing.T) {
+	f := antigravityRelaunchFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeAntigravity, "--profile", "none", "--model", "stub-model"))
+	first.shutdown(t)
+	cleanupDetachedResume(t, f, first.ref)
+	paths, err := config.DefaultPathsFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: paths.ConfigDir, StateDir: paths.StateDir, ProjmuxExecutable: f.binary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := persona.NewDefaultStore(paths).Write("revised", []byte("updated instructions")); err != nil {
+		t.Fatal(err)
+	}
+	out := detachedResumeCLI(t, ctx, f, "agent", "relaunch", first.ref, "--detach", "--model", "new-model", "--instructions", "revised")
+	if !bytes.Contains(out, []byte("instructions await first input")) || bytes.Contains(out, []byte("settings are recorded and not yet applied")) {
+		t.Errorf("notice: %s", out)
+	}
+	preview := detachedResumeCLI(t, ctx, f, "agent", "relaunch", first.ref, "--dry-run", "-o", "json")
+	var plan struct {
+		Current core.AgentLaunchSettings `json:"currentSettings"`
+		New     core.AgentLaunchSettings `json:"newSettings"`
+		Reasons []string                 `json:"relaunchReasons"`
+	}
+	if err := json.Unmarshal(preview, &plan); err != nil {
+		t.Fatalf("%v: %s", err, preview)
+	}
+	check := func(result core.ReadAgentSettingsResult, err error) {
+		t.Helper()
+		if err != nil || len(result.Agents) != 1 {
+			t.Fatalf("read settings: %v %+v", err, result)
+		}
+		a := result.Agents[0]
+		if !a.Layered || a.New.Model.Value != "new-model" || a.New.Instructions.Value != "revised" || a.Current != plan.Current || a.New != plan.New || !slices.Equal(a.Reasons, plan.Reasons) {
+			t.Errorf("settings differ: %+v vs %+v", a, plan)
+		}
+	}
+	req := core.ReadAgentSettingsRequest{AgentUIDs: []string{strings.TrimPrefix(first.ref, "uid:")}}
+	check(client.ReadAgentSettings(ctx, req))
+	snap, err := client.ReadRegistrySnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(client.ReadAgentDisplaySettingsFromSnapshot(ctx, snap, req))
+	out, err = exec.CommandContext(ctx, f.binary, "agent", "relaunch", first.ref, "--yes", "--detach", "--model", "unsupported-model").CombinedOutput()
+	if err == nil || !bytes.Contains(out, []byte("recover with: projmux agent resume "+first.ref+" --detach")) || bytes.Contains(out, []byte("--model unsupported-model")) {
+		t.Errorf("recovery: %v %s", err, out)
+	}
+	detachedResumeCLI(t, ctx, f, "agent", "resume", first.ref, "--detach")
+	detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
 }
