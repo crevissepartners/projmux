@@ -183,7 +183,7 @@ func (r Record) Effective(now time.Time) Record {
 
 // ParsedQuestions decodes the stored question set.
 func (r Record) ParsedQuestions() ([]Question, error) {
-	if r.Provider == "codex" {
+	if r.Provider == "codex" || r.Provider == "antigravity" {
 		return ParseCodexQuestions(r.Questions)
 	}
 	return ParseQuestions(r.Questions)
@@ -220,6 +220,7 @@ type Store struct {
 	path           string
 	now            func() time.Time
 	asyncNamespace bool
+	formNamespace  bool
 	// removeTemp, when set by an in-package test, replaces os.Remove for the
 	// temp files a dead write left.
 	removeTemp func(path string) error
@@ -235,6 +236,14 @@ type Store struct {
 // call.
 func NewStore(stateDir string) *Store {
 	return NewStoreAt(filepath.Join(stateDir, storeDirName, storeFileName))
+}
+
+// NewAntigravityStore keeps direct-only forms out of files read by older
+// owners. The display uses question IDs, not provider option values.
+func NewAntigravityStore(stateDir string) *Store {
+	s := NewStoreAt(filepath.Join(stateDir, storeDirName, ".antigravity", storeFileName))
+	s.formNamespace = true
+	return s
 }
 
 // NewStoreAt opens the store at an exact file path.
@@ -256,7 +265,7 @@ func (s *Store) AsyncStore() *Store {
 }
 
 func (s *Store) acceptsNamespace(record Record) bool {
-	return s != nil && (record.Delivery == "async") == s.asyncNamespace
+	return s != nil && (record.Provider == "antigravity") == s.formNamespace && (record.Delivery == "async") == s.asyncNamespace
 }
 
 // WithClock returns the same store reading time from now.
@@ -441,6 +450,9 @@ func (s *Store) settleDirect(receipt Record, state State, disposition string) er
 // judged under the lock with the store clock, so an answer racing the hook's
 // own expiry lands on exactly one side. A refusal changes nothing.
 func (s *Store) Answer(id, agentUID string, answers map[string]string) (Record, error) {
+	if s.formNamespace {
+		return Record{}, ErrNotPending
+	}
 	var out Record
 	err := s.withLock(patientLockWait, func() error {
 		state, err := s.loadLocked()
@@ -691,7 +703,11 @@ func validRecord(record Record) bool {
 		record.Deadline.IsZero() || record.UpdatedAt.IsZero() {
 		return false
 	}
-	if record.Provider != "" && record.Provider != "codex" {
+	if record.Provider == "antigravity" {
+		if record.State == StateAnswered || record.SessionID == "" || record.Generation == "" || record.PaneUID == "" || record.RequestID == "" {
+			return false
+		}
+	} else if record.Provider != "" && record.Provider != "codex" {
 		return false
 	}
 	if !validDisposition(record) {

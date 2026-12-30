@@ -25,6 +25,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/profile"
 	"github.com/crevissepartners/projmux/internal/core/projectlinks"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentapproval"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
@@ -386,6 +387,10 @@ while True:
 			return s.Turn == "" && len(s.Pending) == 0
 		})
 	}
+	formNow := time.Now().UTC()
+	formClock := func() time.Time { return formNow }
+	formStore := agentquestion.NewAntigravityStore(root).WithClock(formClock)
+	forms := &agyProcessControl{handle: handle, binding: b, questions: formStore, questionWindow: time.Minute, now: formClock}
 	for _, op := range []string{"accept-form", "other-form", "decline-form", "expire-form"} {
 		if !call("turn", op, op, auth).Accepted {
 			t.Fatal(op)
@@ -404,6 +409,31 @@ while True:
 		})
 		if token.Kind != "question" || token.Turn != op {
 			t.Fatal(token)
+		}
+		if err := forms.syncControls(ctx); err != nil {
+			t.Fatal(err)
+		}
+		id := processControlID(b, token)
+		saved, found, err := formStore.Get(id)
+		if err != nil || !found || saved.Provider != aiModeAntigravity || saved.State != agentquestion.StateWaiting || saved.RequestID != token.ID || !saved.Deadline.Equal(formNow.Add(time.Minute)) {
+			t.Fatal("missing saved form", saved, err)
+		}
+		prompts, err := saved.ParsedQuestions()
+		if err != nil || len(prompts) != 2 || !prompts[0].IsOther || prompts[0].Question != "Colors?" || !prompts[1].MultiSelect || len(prompts[1].Options) != 2 || prompts[1].Options[0].Label != "Blue" || bytes.Contains(saved.Questions, []byte(`"b"`)) {
+			t.Fatal(prompts, err)
+		}
+		if op == "accept-form" {
+			receipt, err := formStore.BeginDirect(saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			formNow = formNow.Add(time.Second)
+			if err := formStore.ReopenDirect(receipt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := forms.syncControls(ctx); err != nil {
+			t.Fatal(err)
 		}
 		req := processForegroundRequest{Authority: auth, Action: "respond", Token: processForegroundToken{Request: token, Input: token.Input}, Response: processhost.Response{Answers: map[string]string{"q1": `["Red"]`, "q2": `["Blue","Red"]`}}}
 		answer := func(r processForegroundRequest) processForegroundResult {
@@ -447,7 +477,28 @@ while True:
 			req.Response = processhost.Response{Deny: "decline"}
 		}
 		if op == "expire-form" {
-			if err := handle.ExpireControl(ctx, auth, token); err != nil {
+			formNow = formNow.Add(30 * time.Second)
+			if err := os.Rename(formStore.Path(), formStore.Path()+".old"); err != nil {
+				t.Fatal(err)
+			}
+			if err := forms.syncControls(ctx); err != nil {
+				t.Fatal(err)
+			}
+			again, found, err := formStore.Get(id)
+			if err != nil || !found || !reflect.DeepEqual(again, saved) {
+				t.Fatal("deadline reset", again, err)
+			}
+			if err := os.WriteFile(formStore.Path(), []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := forms.syncControls(ctx); !savedQuestionsUnreadable(err) {
+				t.Fatal("missing store failure", err)
+			}
+			formNow = saved.Deadline
+			if err := forms.syncControls(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(formStore.Path()+".old", formStore.Path()); err != nil {
 				t.Fatal(err)
 			}
 		} else if !answer(req).Accepted {
@@ -463,6 +514,13 @@ while True:
 			}
 			return snap.Turn == "" && len(snap.Pending) == 0
 		})
+		if err := forms.syncControls(ctx); err != nil {
+			t.Fatal(err)
+		}
+		closed, found, err := formStore.Get(id)
+		if err != nil || (op != "expire-form" && (!found || closed.State != agentquestion.StateClosed || closed.Disposition != string(agentquestion.CloseReasonTurnEnded))) || len(forms.forms) != 0 {
+			t.Fatal("unclosed form", closed, err)
+		}
 	}
 	for _, tc := range []struct{ text, reason string }{
 		{"oversize", "permission request exceeds 32 KiB"},

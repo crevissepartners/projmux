@@ -330,6 +330,10 @@ func (h *AntigravityHandle) ExpireControl(ctx context.Context, auth Authority, t
 	return h.writeControl(ctx, auth, token, Response{}, true)
 }
 
+func (h *AntigravityHandle) QuestionsEnabled() bool {
+	return h != nil && h.adapter != nil && h.adapter.config.Questions
+}
+
 func (h *AntigravityHandle) PermissionsEnabled() bool {
 	return h != nil && h.adapter != nil && h.adapter.config.Permissions
 }

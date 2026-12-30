@@ -697,3 +697,46 @@ func TestDirectReceiptCleanupAndPruning(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAntigravityQuestionNamespace(t *testing.T) {
+	dir := t.TempDir()
+	legacy := NewStore(dir)
+	forms := NewAntigravityStore(dir)
+	id, err := NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := Record{ID: id, Provider: "antigravity", AgentUID: "agent", PaneUID: "pane", Generation: "gen", SessionID: "session", RequestID: "request", Questions: json.RawMessage(`[{"id":"q1","question":"Color?"}]`), Deadline: time.Now().Add(time.Minute)}
+	saved, err := forms.Create(form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []*Store{legacy, legacy.AsyncStore()} {
+		if _, err := other.Create(form); !errors.Is(err, ErrInvalidRecord) {
+			t.Fatal(err)
+		}
+		if _, found, err := other.Get(id); found || err != nil {
+			t.Fatal(found, err)
+		}
+	}
+	if _, _, err := NewStoreAt(forms.Path()).Get(id); !errors.Is(err, ErrMalformedStore) {
+		t.Fatal("legacy reader accepted form", err)
+	}
+	if _, err := forms.Answer(id, "agent", map[string]string{"q1": `["Red"]`}); !errors.Is(err, ErrNotPending) {
+		t.Fatal(err)
+	}
+	receipt, err := forms.BeginDirect(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := forms.FinishDirect(receipt, true); err != nil {
+		t.Fatal(err)
+	}
+	if r, found, err := forms.Get(id); err != nil || !found || r.State != StateClosed || len(r.Answers) != 0 {
+		t.Fatal(r, err)
+	}
+	form.Provider = "codex"
+	if _, err := NewAntigravityStore(t.TempDir()).Create(form); !errors.Is(err, ErrInvalidRecord) {
+		t.Fatal(err)
+	}
+}
