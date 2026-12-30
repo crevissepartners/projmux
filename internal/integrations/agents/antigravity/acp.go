@@ -20,7 +20,7 @@ type ACP struct {
 	write   sync.Mutex
 	mu      sync.Mutex
 	next    uint64
-	pending map[uint64]chan acpFrame
+	pending map[uint64]func(acpFrame) error
 	done    chan struct{}
 }
 
@@ -43,7 +43,7 @@ func (e *RPCError) Error() string { return fmt.Sprintf("agy ACP error %d", e.Cod
 var errProtocol = errors.New("invalid agy ACP frame")
 
 func NewACP(stream io.ReadWriteCloser, limit int) *ACP {
-	return &ACP{stream: stream, limit: limit, pending: make(map[uint64]chan acpFrame), done: make(chan struct{})}
+	return &ACP{stream: stream, limit: limit, pending: make(map[uint64]func(acpFrame) error), done: make(chan struct{})}
 }
 
 // Done closes on stream loss, including a failed write. It is not child exit evidence.
@@ -93,11 +93,13 @@ func (c *ACP) Run(onEvent func(ACPEvent) error) error {
 			return errProtocol
 		}
 		c.mu.Lock()
-		ch := c.pending[id]
+		complete := c.pending[id]
 		delete(c.pending, id)
 		c.mu.Unlock()
-		if ch != nil {
-			ch <- f
+		if complete != nil {
+			if err := complete(f); err != nil {
+				return err
+			}
 		} // A cancelled caller can leave a late reply.
 	}
 	if err := scanner.Err(); err != nil {
@@ -143,21 +145,41 @@ func (c *ACP) send(ctx context.Context, v any) error {
 	return err
 }
 
-func (c *ACP) Call(ctx context.Context, method string, params, out any) error {
+// begin registers the reply before the bounded write. Run calls complete
+// synchronously in wire order, outside the client lock.
+func (c *ACP) begin(ctx context.Context, method string, params any, complete func(acpFrame) error) (func(), error) {
 	payload, err := json.Marshal(params)
 	if err != nil {
-		return errProtocol
+		return nil, errProtocol
 	}
-	ch := make(chan acpFrame, 1)
 	c.mu.Lock()
 	c.next++
 	id := c.next
-	c.pending[id] = ch
+	c.pending[id] = complete
 	c.mu.Unlock()
-	defer func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }()
+	forget := func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }
 	if err := c.send(ctx, acpFrame{Version: "2.0", Method: method, ID: json.RawMessage(strconv.FormatUint(id, 10)), Params: payload}); err != nil {
+		forget()
+		return nil, err
+	}
+	return forget, nil
+}
+
+// Prompt acknowledges only the write. The result follows the last update
+// on the reader goroutine. On transport loss Done replaces outstanding replies.
+func (c *ACP) Prompt(ctx context.Context, session, text string, complete func(json.RawMessage, *RPCError) error) error {
+	params := map[string]any{"sessionId": session, "prompt": []map[string]string{{"type": "text", "text": text}}}
+	_, err := c.begin(ctx, "session/prompt", params, func(f acpFrame) error { return complete(f.Result, f.Error) })
+	return err
+}
+
+func (c *ACP) Call(ctx context.Context, method string, params, out any) error {
+	ch := make(chan acpFrame, 1)
+	forget, err := c.begin(ctx, method, params, func(f acpFrame) error { ch <- f; return nil })
+	if err != nil {
 		return err
 	}
+	defer forget()
 	var f acpFrame
 	select {
 	case f = <-ch:

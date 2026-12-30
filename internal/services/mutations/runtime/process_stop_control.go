@@ -57,6 +57,9 @@ func callProcessAgentStopAction(ctx context.Context, registryPath string, reg co
 		return processhost.ErrStale
 	}
 	name := "/host.sock"
+	if provider == "antigravity" {
+		name = "/agy-host.sock"
+	}
 	if provider == "codex" {
 		name = "/codex-host.sock"
 	}

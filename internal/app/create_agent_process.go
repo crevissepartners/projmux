@@ -163,7 +163,15 @@ func (c *createCommand) startProcessAgent(ctx context.Context, request processAg
 		return result, err
 	}
 	launch := processhost.Launch{Binding: result.Binding, Command: plan.command}
-	if result.Provider == aiModeCodex {
+	if result.Provider == aiModeAntigravity {
+		flags := plan.flags
+		cfg := processhost.AntigravityConfig{Model: flags.model, Effort: flags.effort, Instructions: flags.agentGuidance.shared().DeveloperInstructions(flags.projectLinks.developerInstructions(flags.personaLaunch.content))}
+		var handle *processhost.AntigravityHandle
+		handle, err = startProcessAntigravity(ctx, host, launch, cfg, path, nil)
+		if handle != nil {
+			result.Handle = handle
+		}
+	} else if result.Provider == aiModeCodex {
 		launch.Spawned = processCodexCreateSpawn(path, result.Binding)
 		cfg := processCodexCreateConfig(plan, result.Binding.Agent)
 		paths, pathsErr := c.processCreatePaths()
@@ -783,6 +791,8 @@ func (r *processAgentCreateResult) recordProcessSnapshot(snapshot processhost.Sn
 func (c *createCommand) rollbackProcessAgent(result *processAgentCreateResult) error {
 	unstarted := result.Handle == nil
 	switch handle := result.Handle.(type) {
+	case *processhost.AntigravityHandle:
+		unstarted = handle.ProviderStartRejected(result.Binding) || handle.SupervisorNotStarted(result.Binding)
 	case *processhost.Handle:
 		unstarted = handle != nil && (handle.ProviderStartRejected(result.Binding) || handle.SupervisorNotStarted(result.Binding))
 	case *processhost.CodexHandle:
