@@ -51,6 +51,7 @@ func TestSameNameProfileDigestOrdinaryResumeFailureActualCLI(t *testing.T) {
 				awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *m.ProcessSessionRecord) bool {
 					return r.ConnectionID != "" && processRelaunchConversation(r) != ""
 				})
+				awaitProcessConversationConfirmed(t, ctx, f, first.ref)
 				first.shutdown(t)
 				old := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *m.ProcessSessionRecord) bool { return r.ResumeState == m.ProcessResumable })
 				before := mustRegistry(t, f)

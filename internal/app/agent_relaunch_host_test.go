@@ -260,6 +260,7 @@ func TestVirtualWindowClaudeHostMoveActualCLI(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 	defer cancel()
 	owner := startResumeCLIInvocation(t, ctx, f, []string{"create", "agent", "--host", "process", "--provider", "claude", "--profile", "none", "--project", "uid:" + f.project, "--create-window", "--window", "virtual-host", "--name", "virtual-host-agent", "--", "first task"})
+	awaitDetachedRelaunchInitialConversation(t, ctx, f, owner.ref)
 	old := awaitProcessResumeRecord(t, ctx, f, owner.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.SessionID != "" && r.TurnID == "" })
 	owner.shutdown(t)
 	before, err := f.store.LoadReadOnly()

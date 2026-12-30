@@ -229,6 +229,7 @@ func TestProcessClaudeRelaunchFailedStartRestoresRecipeActualCLI(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	first := startResumeCLIInvocation(t, ctx, f, f.args("--profile", "none", "--model", "stub-model", "--effort", "low", "--", "initial"))
+	awaitDetachedRelaunchInitialConversation(t, ctx, f, first.ref)
 	old := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.SessionID != "" && r.TurnID == "" })
 	first.shutdown(t)
 	reg, err := f.store.LoadReadOnly()
