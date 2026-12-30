@@ -1268,6 +1268,18 @@ refused with `claude turn interrupt unavailable: resolve exact tmux socket: ...`
 An explicit `SocketPath` names the exact server and skips that proof. The
 inherited `TMUX` is never read.
 
+For Antigravity process owners advertising `image-input-v1` in `Actions`,
+`StartTurn`, `SteerTurn` and `DeliverTurn` accept `TurnRequest.Images`
+(`[][]byte`) alongside nonblank `Text`. Supply raw bytes, not paths or base64.
+The owner sends one prompt with text first and images in slice order. Keep
+the bytes unchanged until the call returns. The SDK checks PNG, JPEG, GIF
+or WebP signatures, not full decodability. Limits are 64 images, 20 MiB
+per image and 30 MiB total, separate from the control envelope limit.
+Invalid image data or sizes return `CodeTurnInvalidInput` before submission.
+Other providers, tmux, interrupt and older owners without the capability
+refuse image input; there is no fallback to text alone. As with text,
+inspect an unknown outcome before retrying.
+
 Antigravity process owners support all four actions. `SteerTurn` writes an
 additional ACP prompt to the running session. `DeliverTurn` starts if idle
 and steers otherwise. A change of turn during admission is refused, not

@@ -73,6 +73,11 @@ func TestSDKTurnDeferredClaimRefusesBeforeEffects(t *testing.T) {
 	if before, err = os.ReadFile(path); err != nil {
 		t.Fatal(err)
 	}
+	image, imageErr := c.StartTurn(t.Context(), core.TurnRequest{Ref: "uid:" + uid, Text: "must not start", Images: [][]byte{[]byte("GIF89a")}, AllowDeferredFirstInput: true})
+	var imageRefusal *Refusal
+	if !errors.As(imageErr, &imageRefusal) || imageRefusal.Code != CodeTurnProviderUnsupported || image.Accepted || image.OutcomeUnknown {
+		t.Fatal(image, imageErr)
+	}
 	codex, err := c.StartTurn(context.Background(), core.TurnRequest{Ref: "uid:" + uid, Text: "must not start claim"})
 	var unsupported *Refusal
 	if !errors.As(err, &unsupported) || unsupported.Code != CodeTurnDeferredUnsupported || codex.Accepted || codex.OutcomeUnknown {

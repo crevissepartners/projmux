@@ -15,6 +15,11 @@ type TurnRequest struct {
 	Generation           string
 
 	AllowDeferredFirstInput bool
+
+	// Images adds ordered PNG, JPEG, GIF or WebP bytes to nonempty Text
+	// on process Antigravity start, steer and deliver only. Keep the slices
+	// unchanged until the call returns. No text-only fallback is attempted.
+	Images [][]byte
 }
 
 // TurnResult preserves receipts on post-effect failures. Accepted records an
