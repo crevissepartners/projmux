@@ -46,9 +46,15 @@ func (a *agyAdapter) retainPermission(e antigravity.ACPEvent) (bool, error) {
 		key = "0"
 	}
 	if p.usedRequests[key] {
-		return false, ErrStale
+		return false, errAgyDuplicatePermission
 	}
-	if len(e.ID) > 256 || len(e.Params) > 32<<10 || len(p.requests) >= p.host.limits.Requests || len(p.usedRequests) >= p.host.limits.Events || p.activeCriticalLocked()+len(p.requests)+2 >= p.host.limits.Events {
+	const maxInput = 32 << 10
+	const oversized = "agy ACP permission request exceeds 32 KiB\n"
+	if len(e.Params) > maxInput {
+		p.appendDiagnosticLocked([]byte(oversized))
+		return false, nil
+	}
+	if len(e.ID) > 256 || len(p.requests) >= p.host.limits.Requests || len(p.usedRequests) >= p.host.limits.Events || p.activeCriticalLocked()+len(p.requests)+2 >= p.host.limits.Events {
 		return false, nil
 	}
 	parsed, ok := antigravity.ParsePermission(e.Params, p.session)
@@ -62,12 +68,21 @@ func (a *agyAdapter) retainPermission(e antigravity.ACPEvent) (bool, error) {
 		Allow    bool            `json:"allowOnce"`
 		Reject   bool            `json:"rejectOnce"`
 	}{parsed.ToolCall, canAllow, canReject})
-	if err != nil || len(input) > 32<<10 {
+	if err != nil {
+		return false, nil
+	}
+	if len(input) > maxInput {
+		p.appendDiagnosticLocked([]byte(oversized))
 		return false, nil
 	}
 	tool := parsed.Title
 	if tool == "" {
 		tool = parsed.ToolCallID
+	}
+	// The 64 KiB control frame also carries the complete toolCall in
+	// base64-encoded Input. Bound only the redundant JSON display label.
+	if label, _ := json.Marshal(tool); len(label) > 1024 {
+		tool = "Antigravity tool"
 	}
 	req := Request{ID: "agy-" + strconv.FormatUint(p.seq+1, 10), Connection: p.connection, Session: p.session, Turn: p.turn, Kind: "permission", Tool: tool, Input: input}
 	if a.permissions == nil {

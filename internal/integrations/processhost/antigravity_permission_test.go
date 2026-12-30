@@ -16,13 +16,21 @@ func permissionFixture(in *bufio.Scanner, out *json.Encoder, text string, id int
 		map[string]string{"kind": "allow_always", "name": "Allow", "optionId": "permanent"},
 		map[string]string{"kind": "reject_once", "name": "Reject", "optionId": "temporary"},
 	}}
-	_ = out.Encode(map[string]any{"jsonrpc": "2.0", "id": "rpc-id", "method": "session/request_permission", "params": params})
+	if text == "oversize" {
+		params["private"] = strings.Repeat("secret", 6000)
+	}
+	request := map[string]any{"jsonrpc": "2.0", "id": "rpc-id", "method": "session/request_permission", "params": params}
+	_ = out.Encode(request)
+	if text == "duplicate" {
+		_ = out.Encode(request)
+		time.Sleep(time.Hour)
+	}
 	if text == "broken-input" {
 		time.Sleep(time.Hour)
 	}
 	if text == "abandon" {
 		_ = out.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]string{"stopReason": "end_turn"}})
-	} else {
+	} else if text != "oversize" {
 		var notification struct{ Method string }
 		if !in.Scan() || json.Unmarshal(in.Bytes(), &notification) != nil || notification.Method != "session/cancel" {
 			os.Exit(61)
@@ -269,5 +277,49 @@ func TestAntigravityPermissionWriteLoss(t *testing.T) {
 	}
 	if expired != 1 {
 		t.Fatal(expired)
+	}
+}
+
+func TestAntigravityPermissionDiagnostics(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	launch := agyLaunch(t, "new")
+	b := launch.Binding
+	h, err := testHost(t, nil).StartAntigravity(ctx, launch, AntigravityConfig{Permissions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = h.Stop(b); _, _ = h.Wait(ctx, b) }()
+	auth := Authority{Binding: b, Connection: b.Operation, Session: agyID}
+	if err := h.Turn(ctx, auth, "turn1", "oversize"); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		ch, err := h.Changed(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := h.Observe(b)
+		if err != nil || s.State != "ready" || len(s.Pending) > 0 {
+			t.Fatal("unexpected permission state", s.State, err)
+		}
+		if s.Turn == "" {
+			if !strings.Contains(s.Diagnostic, "exceeds 32 KiB") || strings.Contains(s.Diagnostic, "secret") || strings.Contains(s.Diagnostic, "rpc-id") {
+				t.Fatal("missing or unsafe size diagnostic")
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-ch:
+		}
+	}
+	if err := h.Turn(ctx, auth, "turn2", "duplicate"); err != nil {
+		t.Fatal(err)
+	}
+	end, err := h.Wait(ctx, b)
+	if err != nil || end.Failure != "agy ACP duplicate permission request ID" {
+		t.Fatal(end.Failure, err)
 	}
 }

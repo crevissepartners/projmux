@@ -77,7 +77,7 @@ func testAntigravityOwner(t *testing.T, images bool) {
   if text in ('allow','deny'):
    options=[dict(optionId='forever',name='Allow',kind='allow_always'),dict(optionId='deny-now',name='Deny',kind='reject_once')]
    if text=='allow': options.append(dict(optionId='allow-now',name='Once',kind='allow_once'))
-   emit(method='session/request_permission',id='same-id',params=dict(sessionId=sid,toolCall=dict(toolCallId='edit',title='Edit',rawInput=dict(path='demo')),options=options))
+   emit(method='session/request_permission',id='same-id',params=dict(sessionId=sid,toolCall=dict(toolCallId='edit',title='A'*28000 if text=='allow' else '<'*5000,rawInput=dict(path='demo')),options=options))
    answer=json.loads(next(sys.stdin))
    assert answer['id']=='same-id' and answer['result']==dict(outcome=dict(outcome='selected',optionId=text+'-now'))`)
 	if images {
@@ -121,11 +121,19 @@ while True:
 		t.Fatal("missing activation")
 	}
 	observer := runtimeservice.ProcessObserver{Ctx: ctx, Binding: b, Registry: current, RegistryPath: path}
-	if snap, err := observer.Observe(b); err != nil || snap.State != "ready" {
+	if snap, err := observer.ObserveHostView(b, activation, aiModeAntigravity); err != nil || snap.State != "ready" || slices.Contains(snap.Actions, "respond") == images {
 		t.Fatal(snap, err)
 	}
 	if images {
 		socket := processHostSocket(aiModeAntigravity, path, b.Pane, b.Generation)
+		inode, err := localipc.InspectOwnedSocket(socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		denied, err := callProcessForeground(ctx, socket, inode, activation.HostProcess, processHostRequest(aiModeAntigravity, nil, &processForegroundRequest{Authority: processhost.Authority{Binding: b, Session: "01234567-89ab-4def-8123-456789abcdef", Connection: b.Operation}, Action: "respond"}))
+		if err != nil || !denied.Unsupported {
+			t.Fatal(denied, err)
+		}
 		var stalled []*net.UnixConn
 		for range 4 {
 			conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: socket, Net: "unix"})
@@ -284,8 +292,20 @@ while True:
 				return false
 			}
 			pending = s.Pending[0]
+			events, err := observer.ReadProcessHostEvents(s.Sequence - 1)
+			if err != nil || len(events.Events) != 1 || !reflect.DeepEqual(events.Events[0].Request, &pending) {
+				t.Fatal("permission event missing or truncated", err)
+			}
 			return true
 		})
+		title := strings.Repeat("A", 28000)
+		if decision == "deny" {
+			title = strings.Repeat("<", 5000)
+		}
+		var content struct{ ToolCall struct{ Title string } }
+		if json.Unmarshal(pending.Input, &content) != nil || content.ToolCall.Title != title {
+			t.Fatal("missing full tool title")
+		}
 		answer := func(r processForegroundRequest) processForegroundResult {
 			t.Helper()
 			out, err := callProcessForeground(ctx, socket, inode, activation.HostProcess, processHostRequest(aiModeAntigravity, nil, &r))

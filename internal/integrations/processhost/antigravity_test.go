@@ -140,7 +140,7 @@ func agyFixture() {
 				steerPermissionFixture(in, out, text, f.ID)
 				continue
 			}
-			if text == "permission" || text == "abandon" || text == "broken-input" {
+			if text == "permission" || text == "oversize" || text == "duplicate" || text == "abandon" || text == "broken-input" {
 				permissionFixture(in, out, text, f.ID)
 				continue
 			}
