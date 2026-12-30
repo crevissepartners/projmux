@@ -43,7 +43,7 @@ func recordedLostHostCLI(t *testing.T, ctx context.Context, f processCreateCLI, 
 
 func TestHostLostExplicitRelaunchActualCLI(t *testing.T) {
 	copiedCLI(t, "PMX_TEST_CLI")
-	for _, provider := range []string{aiModeClaude, aiModeCodex} {
+	for _, provider := range []string{aiModeClaude, aiModeCodex, aiModeAntigravity} {
 		for _, mode := range []string{"foreground", "detach"} {
 			t.Run(provider+"/"+mode, func(t *testing.T) {
 				f := hostLostCLIProviderFixture(t, provider)
@@ -212,6 +212,9 @@ sys.exit(99)
 
 func hostLostCLIProviderFixture(t *testing.T, provider string) processCreateCLI {
 	t.Helper()
+	if provider == aiModeAntigravity {
+		return antigravityRelaunchFixture(t)
+	}
 	if provider == aiModeCodex {
 		return processCodexRelaunchFixture(t)
 	}
