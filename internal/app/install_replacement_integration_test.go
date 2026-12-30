@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crevissepartners/projmux/internal/testutil/execfile"
 )
 
 // The isolated-fleet integration for the `L2` replacement guarantee.
@@ -92,7 +94,7 @@ func (f *installReplacementFleet) publish(t *testing.T, source string) {
 		t.Fatalf("read %s: %v", source, err)
 	}
 	temp := f.binary + ".publishing"
-	if err := os.WriteFile(temp, body, 0o700); err != nil { // #nosec G302 -- an executable this test runs.
+	if err := execfile.Write(temp, body, 0o700); err != nil {
 		t.Fatalf("write %s: %v", temp, err)
 	}
 	if err := os.Rename(temp, f.binary); err != nil {

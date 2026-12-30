@@ -27,6 +27,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"github.com/crevissepartners/projmux/internal/testutil/execfile"
 )
 
 // This dispatch is test-only. Public foreground and supervisor routes remain
@@ -196,7 +197,7 @@ func newProcessClaudeFixtureWithOwnerContext(t *testing.T, command func(string, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(binary, raw, 0700); err != nil {
+	if err = execfile.Write(binary, raw, 0700); err != nil {
 		t.Fatal(err)
 	}
 	h := newSessionRefHarness(t, "claude")

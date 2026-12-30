@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crevissepartners/projmux/internal/testutil/execfile"
 )
 
 // fakeProviderBinaries puts recording `codex` and `claude` stand-ins at the
@@ -134,7 +136,7 @@ func TestProcessesRunningFromFindsAChildStartedUnderRoot(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(copied), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(copied, data, 0o755); err != nil {
+	if err := execfile.Write(copied, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
 

@@ -13,6 +13,7 @@ import (
 	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"github.com/crevissepartners/projmux/internal/testutil/execfile"
 	"github.com/crevissepartners/projmux/pkg/projmux"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 	"net"
@@ -168,7 +169,7 @@ func newProcessCreateCLI(t *testing.T) processCreateCLI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(binary, raw, 0700); err != nil {
+	if err = execfile.Write(binary, raw, 0700); err != nil {
 		t.Fatal(err)
 	}
 	script := filepath.Join(root, "provider.py")

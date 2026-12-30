@@ -21,6 +21,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/notify"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	localstate "github.com/crevissepartners/projmux/internal/state"
+	"github.com/crevissepartners/projmux/internal/testutil/execfile"
 )
 
 func newProcessAttentionFixture(t *testing.T, root string, b processhost.Binding, provider string) (*processAttentionStore, *notify.Store, *processAttentionProjection) {
@@ -65,7 +66,7 @@ func TestProcessAttentionWriterCrashReleasesPersistentLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(copyPath, raw, 0700); err != nil {
+	if err = execfile.Write(copyPath, raw, 0700); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(copyPath, "-test.run=^TestProcessAttentionWriterCrashHelper$")

@@ -21,6 +21,7 @@ import (
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
+	"github.com/crevissepartners/projmux/internal/testutil/execfile"
 )
 
 const (
@@ -45,7 +46,7 @@ func installClaudeIdleHelperFixture(t *testing.T, root string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, claudeIdleHelperProgram), raw, 0o700); err != nil {
+	if err := execfile.Write(filepath.Join(root, claudeIdleHelperProgram), raw, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	paths, err := config.Homes{HomeDir: root, ConfigHome: filepath.Join(root, ".config")}.Paths()

@@ -19,6 +19,7 @@ import (
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
+	"github.com/crevissepartners/projmux/internal/testutil/execfile"
 )
 
 func requireAllProcessesVisible(t *testing.T) {
@@ -328,7 +329,7 @@ func nestedPIDTest(t *testing.T, shared string) *exec.Cmd {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(shared, "nested.test")
-	if err = os.WriteFile(binary, raw, 0o700); err != nil {
+	if err = execfile.Write(binary, raw, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	sandbox := []string{"--ro-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", shared, shared, "--chdir", shared, "--"}
