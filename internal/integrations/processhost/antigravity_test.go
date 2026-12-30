@@ -650,7 +650,7 @@ func testLargeImage(t *testing.T, mode string) {
 			t.Fatal(s, err)
 		}
 		if mode == "initial" && len(s.Pending) == 1 {
-			if err := h.RespondPermission(ctx, a, s.Pending[0], Response{Deny: "no"}); err != nil {
+			if err := h.RespondControl(ctx, a, s.Pending[0], Response{Deny: "no"}); err != nil {
 				t.Fatal(err)
 			}
 			continue

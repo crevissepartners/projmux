@@ -76,34 +76,34 @@ func (c *agyProcessControl) reconcile(ctx context.Context, auth processhost.Auth
 	saved, found, err := c.store.Get(want.ID)
 	if err != nil {
 		if !c.now().Before(want.Deadline) {
-			return errors.Join(err, c.handle.ExpirePermission(ctx, auth, r))
+			return errors.Join(err, c.handle.ExpireControl(ctx, auth, r))
 		}
 		return err
 	}
 	if !found {
 		// A removed record must not restart the original approval window.
 		if !c.now().Before(want.Deadline) {
-			return c.handle.ExpirePermission(ctx, auth, r)
+			return c.handle.ExpireControl(ctx, auth, r)
 		}
 		return createSavedApproval(c.store, want)
 	}
 	if saved.AgentUID != want.AgentUID || saved.PaneUID != want.PaneUID || saved.SessionID != want.SessionID || saved.ToolName != want.ToolName || !bytes.Equal(saved.ToolInput, want.ToolInput) || !saved.CreatedAt.Equal(want.CreatedAt) || !saved.Deadline.Equal(want.Deadline) {
-		return c.handle.ExpirePermission(ctx, auth, r)
+		return c.handle.ExpireControl(ctx, auth, r)
 	}
 	switch saved.State {
 	case agentapproval.StateWaiting:
 		return nil
 	case agentapproval.StateAllowed:
-		err = c.handle.RespondPermission(ctx, auth, r, processhost.Response{Allow: true})
+		err = c.handle.RespondControl(ctx, auth, r, processhost.Response{Allow: true})
 	case agentapproval.StateDenied:
-		err = c.handle.RespondPermission(ctx, auth, r, processhost.Response{Deny: "reject_once"})
+		err = c.handle.RespondControl(ctx, auth, r, processhost.Response{Deny: "reject_once"})
 	default:
-		return c.handle.ExpirePermission(ctx, auth, r)
+		return c.handle.ExpireControl(ctx, auth, r)
 	}
 	// A saved answer outside the offered set cannot be delivered. Only
 	// cancel if the very same token is still pending; never substitute an option.
 	if processRunEnded(err) && errors.Is(err, processhost.ErrStale) {
-		return c.handle.ExpirePermission(ctx, auth, r)
+		return c.handle.ExpireControl(ctx, auth, r)
 	}
 	return err
 }

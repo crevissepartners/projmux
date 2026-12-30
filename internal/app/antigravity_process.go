@@ -51,7 +51,7 @@ func startProcessAntigravity(ctx context.Context, host *processhost.Host, launch
 	launch.Spawned = processCodexCreateSpawn(path, b)
 	owner := &agyOwner{path: path, mode: processOwnerMode(ctx), binding: b, recorder: processStopRecorder(ctx)}
 	owner.actions = agyForegroundActions
-	if cfg.Permissions {
+	if cfg.Permissions || cfg.Questions {
 		owner.actions = append(slices.Clone(agyForegroundActions), "respond")
 		slices.Sort(owner.actions)
 	}
@@ -247,7 +247,7 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 				if r.Decision != "" || r.Selections != nil || r.Prompt != "" || r.MessageRef != "" || (r.Turn != "" && r.Turn != r.Token.Turn) {
 					return processhost.ErrStale
 				}
-				return o.handle.RespondPermission(ctx, r.Authority, r.Token.request(), r.Response)
+				return o.handle.RespondControl(ctx, r.Authority, r.Token.request(), r.Response)
 			}
 			if r.Action == "interrupt" {
 				return o.handle.Interrupt(ctx, r.Authority, r.Turn)
