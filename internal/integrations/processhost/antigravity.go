@@ -97,6 +97,7 @@ type agyAdapter struct {
 	steers, pending  int
 	primary          json.RawMessage
 	writing          chan struct{}
+	control          bool // a direct decision or interrupt owns admission, not stdout
 	early            []agyEarlyEvent
 	earlyPermissions int
 	earlyBytes       int
@@ -303,7 +304,7 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 	if len(images) > 0 && !a.session.Server.Capabilities.Prompt.Image {
 		return d, antigravity.ErrImagesUnsupported
 	}
-	if a.writing != nil || len(p.requests) != 0 || a.expiring != 0 {
+	if a.control || a.writing != nil || len(p.requests) != 0 || a.expiring != 0 {
 		return d, ErrBusy
 	}
 	if operation == "" || len(operation) > 256 || p.usedTurns[operation] {
@@ -372,9 +373,6 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 // to drain earlier responses and output while stdin is backpressured.
 // A response to this particular write cannot run ahead of its admission.
 func (a *agyAdapter) promptLocked(ctx context.Context, text string, images [][]byte, complete func(json.RawMessage, *antigravity.RPCError) error) error {
-	if len(images) == 0 {
-		return a.client.Prompt(ctx, a.session, text, nil, complete)
-	}
 	sent := make(chan struct{})
 	a.writing = sent
 	a.p.mu.Unlock()
@@ -411,14 +409,18 @@ func (h *AntigravityHandle) Interrupt(ctx context.Context, authority Authority, 
 	if p.state != "ready" || turn == "" || turn != p.turn || p.interrupt != "" {
 		return ErrStale
 	}
-	if a.writing != nil {
+	if a.control || a.writing != nil || a.promptsDoneLocked() {
 		return ErrBusy
 	}
-	if err := a.client.Notify(ctx, "session/cancel", map[string]string{"sessionId": p.session}); err != nil {
-		return err
+	a.control = true
+	session := p.session
+	p.mu.Unlock()
+	err := a.client.Notify(ctx, "session/cancel", map[string]string{"sessionId": session})
+	p.mu.Lock()
+	if err == nil {
+		p.interrupt = turn
 	}
-	p.interrupt = turn
-	return a.cancelPermissionsLocked(false)
+	return a.finishControlLocked(err)
 }
 
 type agyEarlyEvent struct {
@@ -553,7 +555,7 @@ func (a *agyAdapter) finish(operation, steer string, result json.RawMessage, rpc
 	} else {
 		a.primary = result
 	}
-	if a.promptsDoneLocked() {
+	if !a.control && a.promptsDoneLocked() {
 		if err := a.cancelPermissionsLocked(true); err != nil {
 			return err
 		}
@@ -570,7 +572,7 @@ func (a *agyAdapter) promptsDoneLocked() bool {
 
 func (a *agyAdapter) drainLocked() {
 	p := a.p
-	if p.state != "ready" || !a.promptsDoneLocked() || a.expiring != 0 {
+	if p.state != "ready" || a.control || !a.promptsDoneLocked() || a.expiring != 0 {
 		return
 	}
 	p.expireLocked()
