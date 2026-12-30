@@ -88,7 +88,15 @@ type processCreateControl struct {
 
 func (c *createCommand) newProcessCreateControl(result processAgentCreateResult) (processCreateControl, error) {
 	if result.Provider == aiModeAntigravity {
-		// ACP currently rejects reverse requests and has no pending controls.
+		if h, ok := result.Handle.(*processhost.AntigravityHandle); ok && h.PermissionsEnabled() {
+			paths, err := c.processCreatePaths()
+			if err != nil {
+				return processCreateControl{}, err
+			}
+			paths.StateDir = filepath.Dir(filepath.Dir(result.registryPath))
+			control := &agyProcessControl{handle: h, binding: result.Binding, store: agentapproval.NewStore(paths.StateDir), window: c.processCreateApprovalWindow(paths), now: time.Now}
+			return processCreateControl{sync: control.syncControls, syncControls: control.syncControls}, nil
+		}
 		noop := func(context.Context) error { return nil }
 		return processCreateControl{sync: noop, syncControls: noop}, nil
 	}

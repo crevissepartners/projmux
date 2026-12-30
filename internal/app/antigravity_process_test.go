@@ -23,6 +23,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/core/persona"
 	"github.com/crevissepartners/projmux/internal/core/profile"
 	"github.com/crevissepartners/projmux/internal/core/projectlinks"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/agentapproval"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
@@ -79,6 +80,14 @@ func testAntigravityOwner(t *testing.T, images bool) {
    emit(method='session/request_permission',id='private-id',params=dict(sessionId=sid,toolCall=dict(toolCallId='private-tool',title=title),options=[dict(optionId='deny',name='Deny',kind='reject_once')]))
    answer=json.loads(next(sys.stdin))
    assert answer['id']=='private-id' and answer['result']==dict(outcome=dict(outcome='cancelled'))
+  if text in ('expire','closed','mismatch','gone','unoffered'):
+   emit(method='session/request_permission',id='same-id',params=dict(sessionId=sid,toolCall=dict(toolCallId='edit',title='Demo'),options=[dict(optionId='allow-now',name='Once',kind='allow_once')]))
+   if text!='gone':
+    answer=json.loads(next(sys.stdin))
+    assert answer['id']=='same-id' and answer['result']==dict(outcome=dict(outcome='cancelled'))
+   else:
+    assert json.loads(next(sys.stdin))['method']=='session/cancel'
+    assert json.loads(next(sys.stdin))['result']==dict(outcome=dict(outcome='cancelled'))
   if text in ('allow','deny'):
    options=[dict(optionId='forever',name='Allow',kind='allow_always'),dict(optionId='deny-now',name='Deny',kind='reject_once')]
    if text=='allow': options.append(dict(optionId='allow-now',name='Once',kind='allow_once'))
@@ -385,6 +394,7 @@ while True:
 			return false
 		})
 	}
+	testAgySavedApprovals(t, ctx, path, handle, auth)
 	if !call("turn", "second", "duplicate", auth).Stale || !call("turn", "third", "hold", auth).Accepted || !call("turn", "fourth", "busy", auth).Busy {
 		t.Fatal("wrong admission")
 	}
@@ -1273,5 +1283,99 @@ func TestAntigravitySteering(t *testing.T) {
 	}
 	if err != nil || bytes.Count(raw, []byte("session/prompt")) != 7 || bytes.Count(raw, []byte("R0lGODlh")) != 6 || bytes.Count(raw, []byte("/9j/")) != 1 || !bytes.Contains(raw, []byte(`"text":"--image"`)) {
 		t.Fatal("unexpected prompt count", err)
+	}
+}
+
+func testAgySavedApprovals(t *testing.T, ctx context.Context, path string, h *processhost.AntigravityHandle, auth processhost.Authority) {
+	t.Helper()
+	b := auth.Binding
+	dir := filepath.Dir(filepath.Dir(path))
+	store := agentapproval.NewStore(dir)
+	creator := &createCommand{processCreateContext: &mutationruntime.ProcessCreateContext{Paths: config.Paths{StateDir: dir}}}
+	owner, err := creator.newProcessCreateControl(processAgentCreateResult{Provider: aiModeAntigravity, Binding: b, Handle: h, registryPath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, text := range []string{"allow", "deny", "expire", "closed", "mismatch", "gone", "unoffered"} {
+		syncControls := owner.syncControls
+		if text == "expire" {
+			now := time.Now().UTC()
+			clock := func() time.Time { return now }
+			c := &agyProcessControl{handle: h, binding: b, store: store.WithClock(clock), window: time.Minute, now: clock}
+			syncControls = func(ctx context.Context) error {
+				err := c.syncControls(ctx)
+				if len(c.records) > 0 {
+					now = now.Add(time.Minute)
+				}
+				return err
+			}
+		}
+		if err := h.Turn(ctx, auth, "saved-"+text, text); err != nil {
+			t.Fatal(text, err)
+		}
+		var req processhost.Request
+		processCLIUntil(t, ctx, func() bool {
+			s, err := h.Observe(b)
+			if err != nil || s.State != "ready" {
+				t.Fatal(text, s.State, err)
+			}
+			if len(s.Pending) == 0 {
+				return false
+			}
+			req = s.Pending[0]
+			return true
+		})
+		if err := syncControls(ctx); err != nil {
+			t.Fatal(text, err)
+		}
+		id := processControlID(b, req)
+		record, found, err := store.Get(id)
+		if ids[id] || err != nil || !found || record.State != agentapproval.StateWaiting || !bytes.Equal(record.ToolInput, req.Input) {
+			t.Fatal(text, record.State, err)
+		}
+		ids[id] = true
+		switch text {
+		case "allow", "deny":
+			_, err = store.Answer(id, b.Agent, text == "allow", agentapproval.ViaCLI)
+		case "closed":
+			_, err = store.Close(id, agentapproval.CloseReasonCanceled)
+		case "mismatch":
+			data, readErr := os.ReadFile(store.Path())
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			data = bytes.ReplaceAll(data, []byte("Demo"), []byte("Changed"))
+			if err := os.WriteFile(store.Path(), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err = store.Answer(id, b.Agent, true, agentapproval.ViaCLI)
+		case "unoffered":
+			_, err = store.Answer(id, b.Agent, false, agentapproval.ViaCLI)
+		case "gone":
+			err = h.Interrupt(ctx, auth, req.Turn)
+		}
+		if err != nil {
+			t.Fatal(text, err)
+		}
+		processCLIUntil(t, ctx, func() bool {
+			if err := syncControls(ctx); err != nil {
+				t.Fatal(text, err)
+			}
+			s, err := h.Observe(b)
+			if err != nil || s.State != "ready" {
+				t.Fatal(text, s.State, err)
+			}
+			return s.Turn == "" && len(s.Pending) == 0
+		})
+		if err := syncControls(ctx); err != nil {
+			t.Fatal(text, err)
+		}
+		if text == "gone" {
+			saved, ok, err := store.Get(id)
+			if !ok || err != nil || saved.State != agentapproval.StateClosed {
+				t.Fatal(saved.State, err)
+			}
+		}
 	}
 }
