@@ -96,7 +96,7 @@ type agyAdapter struct {
 	early           []json.RawMessage
 	earlyBytes      int
 	earlyGap        bool
-	rejects         chan json.RawMessage
+	replies         chan agyReply
 }
 
 // ACP bounds its own lines, including a separate image budget only
@@ -200,10 +200,10 @@ func (a *agyAdapter) readOutput() {
 	defer a.stream.Close()
 	// Never make the sole output reader wait for the input writer.
 	// Bound both the queued IDs and the number of reply goroutines.
-	a.rejects = make(chan json.RawMessage, p.host.limits.Requests)
-	go a.rejectRequests()
+	a.replies = make(chan agyReply, p.host.limits.Requests)
+	go a.sendReplies()
 	err := a.client.Run(a.onEvent)
-	close(a.rejects)
+	close(a.replies)
 	if errors.Is(err, os.ErrClosed) {
 		// A descendant can retain stdout past the owned child's Wait. The
 		// supervisor drain closes the reader then; that is not protocol loss.
@@ -226,7 +226,11 @@ func (a *agyAdapter) readOutput() {
 	active := p.state == "ready"
 	p.mu.Unlock()
 	if active {
-		p.protocolFailure(errors.New("agy ACP connection lost"))
+		if errors.Is(err, errAgyReplyOverflow) {
+			p.protocolFailure(errAgyReplyOverflow)
+		} else {
+			p.protocolFailure(errors.New("agy ACP connection lost"))
+		}
 	}
 }
 
@@ -394,9 +398,22 @@ func (a *agyAdapter) clearEarlyLocked() {
 	a.earlyGap = false
 }
 
-func (a *agyAdapter) rejectRequests() {
-	for id := range a.rejects {
-		if err := a.client.RejectUnknown(context.Background(), id); err != nil {
+var errAgyReplyOverflow = errors.New("agy ACP reply queue full")
+
+type agyReply struct {
+	id     json.RawMessage
+	result any // nil means method not found
+}
+
+func (a *agyAdapter) sendReplies() {
+	for reply := range a.replies {
+		var err error
+		if reply.result == nil {
+			err = a.client.RejectUnknown(context.Background(), reply.id)
+		} else {
+			err = a.client.Reply(context.Background(), reply.id, reply.result)
+		}
+		if err != nil {
 			select {
 			case <-a.client.Done():
 			default:
@@ -409,11 +426,16 @@ func (a *agyAdapter) rejectRequests() {
 
 func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
 	if e.ID != nil {
+		reply := agyReply{id: e.ID}
+		if e.Method == "session/request_permission" {
+			// Never select an option without a bound user decision.
+			reply.result = map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
+		}
 		select {
-		case a.rejects <- e.ID:
+		case a.replies <- reply:
 			return nil
 		default:
-			return ErrBusy
+			return errAgyReplyOverflow
 		}
 	}
 	if e.Method != "session/update" {
