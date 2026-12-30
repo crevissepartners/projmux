@@ -82,7 +82,7 @@ func (c *Client) checkWindowIntent(ctx context.Context, intent core.WindowCreate
 	case host != "" && host != "tmux" && host != "process":
 		return checked, windowIntentRefusal("WindowCreateIntent.Host requires tmux or process")
 	case host == "process" && intent.Agent == nil:
-		return checked, windowIntentRefusal("process-window-provider-required: WindowCreateIntent with host process requires an Agent of provider claude or codex; nothing was created")
+		return checked, windowIntentRefusal("process-window-provider-required: WindowCreateIntent with host process requires an Agent of provider claude, codex or antigravity; nothing was created")
 	case host != "process" && intent.Detach:
 		return checked, windowIntentRefusal("WindowCreateIntent.Detach requires host process")
 	}

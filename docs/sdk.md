@@ -299,7 +299,7 @@ the stored instructions the request or its profile names; it writes nothing,
 runs no tmux command and starts no process. `Window` may be empty, and a named
 Window or Pane is only parsed, not resolved. A process request is first refused
 as `CreateAgent` refuses its shape, and a provider its profile chooses must be
-Claude or Codex. Without a refusal it returns `core.CreateAgentPreflight` with
+Claude, Codex or Antigravity. Without a refusal it returns `core.CreateAgentPreflight` with
 the provider the create will run, the profile's when the request names none.
 It does not authorize the create: `CreateAgent` checks again, so settings
 changed in between decide. It cannot answer what only the create's effects

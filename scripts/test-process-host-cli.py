@@ -15,6 +15,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
+    "antigravity_process_test.go",
     "agent_host_record_cli_test.go",
     "agent_lifecycle_record_cli_test.go",
     "agent_lifecycle_guidance_cli_test.go",

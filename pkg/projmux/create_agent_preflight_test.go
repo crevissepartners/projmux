@@ -108,7 +108,8 @@ func TestPreflightCreateAgentLeavesNoEffects(t *testing.T) {
 		{"missing-instructions", core.CreateAgentRequest{Project: "sample", Provider: "claude", Instructions: "absent"}, true},
 		{"missing-profile", core.CreateAgentRequest{Project: "sample", Provider: "claude", Profile: "absent"}, true},
 		{"effort", core.CreateAgentRequest{Project: "sample", Provider: "claude", Effort: "bad"}, true},
-		{"process-provider", core.CreateAgentRequest{Project: "sample", Host: "process", Detach: true, Profile: "other"}, true},
+		{"process-provider", core.CreateAgentRequest{Project: "sample", Host: "process", Detach: true, Profile: "other"}, false},
+		{"process-unknown", core.CreateAgentRequest{Project: "sample", Host: "process", Detach: true, Provider: "other"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := &preflightRunner{}
