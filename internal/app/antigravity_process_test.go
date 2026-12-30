@@ -843,6 +843,9 @@ func TestAntigravityInterrupt(t *testing.T) {
 	if _, err := client.InterruptTurn(ctx, req); err == nil {
 		t.Fatal("accepted duplicate interrupt")
 	}
+	if _, err := client.SteerTurn(ctx, core.TurnRequest{Ref: first.ref, Text: "late"}); err == nil {
+		t.Fatal("steer during cancellation")
+	}
 	if _, err := client.StartTurn(ctx, core.TurnRequest{Ref: first.ref, Text: "premature"}); err == nil {
 		t.Fatal("released turn before cancelled")
 	}
@@ -886,5 +889,120 @@ func TestAntigravityInterrupt(t *testing.T) {
 		if bytes.Contains(line, []byte(`"method":"session/prompt"`)) && !bytes.Contains(line, []byte(first.ref)) {
 			t.Fatal("guidance lost after cancelled prompt")
 		}
+	}
+}
+
+func TestAntigravitySteering(t *testing.T) {
+	f := newProcessCreateCLI(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	gate := filepath.Join(f.root, "allow-end")
+	script := patchFixture(t, agyOwnerFixture, "  if text=='hold':continue", fmt.Sprintf(`  if text.endswith('hold'):
+   active=n['id']
+   continue
+  if text=='reject':
+   emit(id=n['id'],error=dict(code=-32000,message='secret'))
+   continue
+  if text=='finish':
+   import os,time
+   emit(id=active,result=dict(stopReason='end_turn'))
+   emit(method='session/update',params=dict(sessionId=sid,update=dict(sessionUpdate='agent_message_chunk',content=dict(type='text',text='draining'))))
+   while not os.path.exists(%q): time.sleep(.01)
+   result=dict(stopReason='end_turn')
+  elif text=='last':
+   emit(id=active,result=dict(stopReason='end_turn'))`, gate))
+	script = patchFixture(t, script, " n=json.loads(line)", " open("+fmt.Sprintf("%q", f.trace)+",'a').write(line)\n n=json.loads(line)")
+	if err := os.WriteFile(filepath.Join(f.root, "agy"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := config.DefaultPathsFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: paths.ConfigDir, StateDir: paths.StateDir, ProjmuxExecutable: f.binary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeAntigravity, "--profile", "none", "--", "hold"))
+	wait := func(active bool) coremetadata.ProcessSessionRecord {
+		t.Helper()
+		return awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return (r.TurnID != "") == active })
+	}
+	initial := wait(true)
+	req := core.TurnRequest{Ref: first.ref, Generation: initial.Binding.Generation, Text: "reject"}
+	r, err := client.SteerTurn(ctx, req)
+	if err != nil || !r.Accepted || r.Mode != "steer" || r.Acceptance != "host" || r.Delivery != "unconfirmed" || r.TurnID != initial.TurnID {
+		t.Fatal(r, err)
+	}
+	out := detachedResumeCLI(t, ctx, f, "agent", "turn", "deliver", first.ref, "--", "finish")
+	if !bytes.Contains(out, []byte("turn="+safeApprovalDetail(initial.TurnID)+" mode=steer acceptance=host delivery=unconfirmed")) {
+		t.Fatal(string(out))
+	}
+	snap, err := client.ReadAgentProcess(ctx, core.AgentProcessRequest{Agent: first.ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batchReq := core.AgentProcessEventsRequest{Agent: first.ref, Binding: snap.Binding}
+	processCLIUntil(t, ctx, func() bool {
+		batch, err := client.ReadAgentProcessEvents(ctx, batchReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range batch.Events {
+			if bytes.Contains(e.Payload, []byte("draining")) {
+				return true
+			}
+		}
+		return false
+	})
+	if _, err := client.SteerTurn(ctx, req); err == nil {
+		t.Fatal("steered after primary response")
+	}
+	if _, err := client.StartTurn(ctx, req); err == nil {
+		t.Fatal("started while draining")
+	}
+	if err := os.WriteFile(gate, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	wait(false)
+	batch, err := client.ReadAgentProcessEvents(ctx, batchReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var replies, results int
+	for _, e := range batch.Events {
+		if e.Kind == "steer-result" {
+			replies++
+			if replies == 1 && (!bytes.Contains(e.Payload, []byte(r.Operation)) || !bytes.Contains(e.Payload, []byte("-32000")) || bytes.Contains(e.Payload, []byte("secret"))) {
+				t.Fatal(string(e.Payload))
+			}
+		}
+		if e.Kind == "turn-result" {
+			results++
+			if replies != 2 {
+				t.Fatal("early end")
+			}
+		}
+	}
+	if replies != 2 || results != 1 {
+		t.Fatal(batch.Events)
+	}
+	if _, err := client.SteerTurn(ctx, req); err == nil {
+		t.Fatal("idle steer")
+	}
+	req.Text = "second hold"
+	r, err = client.DeliverTurn(ctx, req)
+	if err != nil || r.Mode != "start" || r.TurnID == initial.TurnID || r.TurnID != wait(true).TurnID {
+		t.Fatal(r, err)
+	}
+	out = detachedResumeCLI(t, ctx, f, "agent", "turn", "steer", first.ref, "--", "last")
+	if !bytes.Contains(out, []byte("turn="+safeApprovalDetail(r.TurnID)+" acceptance=host delivery=unconfirmed")) {
+		t.Fatal(string(out))
+	}
+	wait(false)
+	first.shutdown(t)
+	raw, err := os.ReadFile(f.trace)
+	if err != nil || bytes.Count(raw, []byte("session/prompt")) != 5 {
+		t.Fatal("unexpected prompt count", err)
 	}
 }

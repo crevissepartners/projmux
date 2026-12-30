@@ -596,8 +596,13 @@ current Registry-backed `available`, and
 `completionPrecision` are separate fields. Use `-o json` for the stable machine
 projection.
 
-For Antigravity, `stop`, `mark-offline`, `relaunch`, `turn.start` and `turn.interrupt` are process-only.
+For Antigravity, `stop`, `mark-offline`, `relaunch` and all four turn actions are process-only.
 A new turn needs an idle ACP session on the current generation.
+Use `agent turn steer <agent-ref> -- <text>` during a running turn or
+`agent turn deliver <agent-ref> -- <text>` to start if idle and steer otherwise.
+A steer receipt (`acceptance=host delivery=unconfirmed`) confirms only a
+write to the ACP session. The provider can finish while the input is in
+flight. Do not resend automatically.
 Use `projmux agent turn interrupt <agent-ref>` to request cancellation of the
 current process turn without stopping the Agent. Success means the host wrote
 the request, not that cancellation won the race with completion. Wait for the

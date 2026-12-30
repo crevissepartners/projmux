@@ -205,7 +205,7 @@ func TestAntigravityProcessCapabilities(t *testing.T) {
 		t.Fatal("missing", action)
 	}
 	before := reg.Clone()
-	for _, action := range []string{"stop", "mark-offline", "relaunch", "turn.start"} {
+	for _, action := range []string{"stop", "mark-offline", "relaunch", "turn.start", "turn.deliver"} {
 		check(reg, a, action, true)
 	}
 	for _, action := range []string{"turn.steer", "turn.interrupt", "approval.review", "message.send"} {
@@ -235,6 +235,8 @@ func TestAntigravityProcessCapabilities(t *testing.T) {
 			}
 			check(r, a, "turn.start", false)
 			check(r, a, "turn.interrupt", state == "busy")
+			check(r, a, "turn.steer", state == "busy")
+			check(r, a, "turn.deliver", state == "busy")
 			if state == "tmux" || state == "owner" {
 				for _, action := range []string{"stop", "mark-offline", "relaunch"} {
 					check(r, a, action, false)
