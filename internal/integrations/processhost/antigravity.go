@@ -95,6 +95,9 @@ type agyAdapter struct {
 }
 
 func (a *agyAdapter) attach(stream io.ReadWriteCloser) {
+	if owned, ok := stream.(*ownedStream); ok {
+		owned.extraWrite = antigravity.ImageFrameAllowance
+	}
 	a.stream = stream
 	a.client = antigravity.NewACP(stream, a.p.host.limits.FrameBytes)
 }
@@ -177,7 +180,7 @@ func (a *agyAdapter) readOutput() {
 // guidance accompanies only the first non-error prompt, never
 // a replayed message. The caller's context bounds admission, not the turn.
 func (h *AntigravityHandle) Turn(ctx context.Context, authority Authority, operation, prompt string) error {
-	_, err := h.submit(ctx, authority, operation, "", prompt, UserTurnStart)
+	_, err := h.submit(ctx, authority, operation, "", prompt, nil, UserTurnStart)
 	return err
 }
 
@@ -188,10 +191,10 @@ func (h *AntigravityHandle) Deliver(ctx context.Context, authority Authority, op
 	if steerOnly {
 		mode = UserTurnSteer
 	}
-	return h.submit(ctx, authority, operation, expected, prompt, mode)
+	return h.submit(ctx, authority, operation, expected, prompt, nil, mode)
 }
 
-func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, operation, expected, prompt string, mode UserTurnMode) (UserTurnDelivery, error) {
+func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, operation, expected, prompt string, images [][]byte, mode UserTurnMode) (UserTurnDelivery, error) {
 	var d UserTurnDelivery
 	a := h.adapter
 	p := a.p
@@ -221,7 +224,7 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 			return d, ErrStale
 		}
 		d = UserTurnDelivery{WriteAttempted: true, Mode: UserTurnSteer, Operation: operation, TurnID: p.turn}
-		if err := a.client.Prompt(ctx, p.session, prompt, func(result json.RawMessage, rpcErr *antigravity.RPCError) error {
+		if err := a.client.Prompt(ctx, a.session, prompt, images, func(result json.RawMessage, rpcErr *antigravity.RPCError) error {
 			return a.finish(d.TurnID, operation, result, rpcErr)
 		}); err != nil {
 			return d, err
@@ -236,7 +239,7 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 	}
 	d = UserTurnDelivery{WriteAttempted: true, Mode: UserTurnStart, Operation: operation, TurnID: operation}
 	text := a.session.PromptText(prompt, !a.started)
-	if err := a.client.Prompt(ctx, p.session, text, func(result json.RawMessage, rpcErr *antigravity.RPCError) error {
+	if err := a.client.Prompt(ctx, a.session, text, images, func(result json.RawMessage, rpcErr *antigravity.RPCError) error {
 		return a.finish(operation, "", result, rpcErr)
 	}); err != nil {
 		return d, err

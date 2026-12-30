@@ -120,8 +120,15 @@ func validRPCID(id json.RawMessage) bool {
 }
 
 func (c *ACP) send(ctx context.Context, v any) error {
+	return c.sendBounded(ctx, v, c.limit)
+}
+
+func (c *ACP) sendBounded(ctx context.Context, v any, limit int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	data, err := json.Marshal(v)
-	if err != nil || len(data)+1 > c.limit {
+	if err != nil || len(data)+1 > limit {
 		return errProtocol
 	}
 	c.write.Lock()
@@ -147,18 +154,22 @@ func (c *ACP) send(ctx context.Context, v any) error {
 
 // begin registers the reply before the bounded write. Run calls complete
 // synchronously in wire order, outside the client lock.
-func (c *ACP) begin(ctx context.Context, method string, params any, complete func(acpFrame) error) (func(), error) {
-	payload, err := json.Marshal(params)
-	if err != nil {
-		return nil, errProtocol
-	}
+func (c *ACP) begin(ctx context.Context, method string, params any, allowance int, complete func(acpFrame) error) (func(), error) {
 	c.mu.Lock()
 	c.next++
 	id := c.next
 	c.pending[id] = complete
 	c.mu.Unlock()
 	forget := func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }
-	if err := c.send(ctx, acpFrame{Version: "2.0", Method: method, ID: json.RawMessage(strconv.FormatUint(id, 10)), Params: payload}); err != nil {
+	// Encode in a single pass: a large image must not be marshaled once
+	// for the payload and again as raw JSON for the envelope.
+	frame := struct {
+		Version string `json:"jsonrpc"`
+		ID      uint64 `json:"id"`
+		Method  string `json:"method"`
+		Params  any    `json:"params"`
+	}{"2.0", id, method, params}
+	if err := c.sendBounded(ctx, frame, c.limit+allowance); err != nil {
 		forget()
 		return nil, err
 	}
@@ -167,15 +178,26 @@ func (c *ACP) begin(ctx context.Context, method string, params any, complete fun
 
 // Prompt acknowledges only the write. The result follows the last update
 // on the reader goroutine. On transport loss Done replaces outstanding replies.
-func (c *ACP) Prompt(ctx context.Context, session, text string, complete func(json.RawMessage, *RPCError) error) error {
-	params := map[string]any{"sessionId": session, "prompt": []map[string]string{{"type": "text", "text": text}}}
-	_, err := c.begin(ctx, "session/prompt", params, func(f acpFrame) error { return complete(f.Result, f.Error) })
+func (c *ACP) Prompt(ctx context.Context, session Session, text string, images [][]byte, complete func(json.RawMessage, *RPCError) error) error {
+	if len(images) > 0 && !session.Server.Capabilities.Prompt.Image {
+		return ErrImagesUnsupported
+	}
+	blocks, allowance, err := imageBlocks(images)
+	if err != nil {
+		return err
+	}
+	prompt := []any{map[string]string{"type": "text", "text": text}}
+	for _, block := range blocks {
+		prompt = append(prompt, block)
+	}
+	params := map[string]any{"sessionId": session.ID, "prompt": prompt}
+	_, err = c.begin(ctx, "session/prompt", params, allowance, func(f acpFrame) error { return complete(f.Result, f.Error) })
 	return err
 }
 
 func (c *ACP) Call(ctx context.Context, method string, params, out any) error {
 	ch := make(chan acpFrame, 1)
-	forget, err := c.begin(ctx, method, params, func(f acpFrame) error { ch <- f; return nil })
+	forget, err := c.begin(ctx, method, params, 0, func(f acpFrame) error { ch <- f; return nil })
 	if err != nil {
 		return err
 	}
