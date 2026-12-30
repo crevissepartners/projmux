@@ -26,7 +26,7 @@ type agyCancellation struct {
 
 func (a *agyAdapter) cancelRequest(c agyCancellation) error {
 	if c.question {
-		return a.client.Reply(context.Background(), c.id, map[string]string{"action": "cancel"})
+		return a.client.Reply(context.Background(), c.id, antigravity.FormResult{Action: "cancel"})
 	}
 	return a.client.Reply(context.Background(), c.id, antigravity.CancelPermission())
 }
@@ -290,22 +290,51 @@ func (a *agyAdapter) earlyControlFailureLocked(early []agyEarlyEvent) error {
 	return nil
 }
 
-// RespondPermission submits exactly one offered, non-persistent decision.
-// A successful write is not proof that the provider performed the operation.
-func (h *AntigravityHandle) RespondPermission(ctx context.Context, auth Authority, token Request, response Response) error {
-	return h.writePermission(ctx, auth, token, response, false)
+func (c agyControl) result(pending Request, response Response, expire bool) (any, bool) {
+	if c.question {
+		if pending.Kind != "question" || response.Allow {
+			return nil, false
+		}
+		if expire {
+			return antigravity.FormResult{Action: "cancel"}, true
+		}
+		if response.Deny != "" {
+			return antigravity.FormResult{Action: "decline"}, response.Deny == "decline" && response.Answers == nil
+		}
+		return antigravity.AcceptForm(pending.Input, response.Answers)
+	}
+	if pending.Kind != "permission" {
+		return nil, false
+	}
+	if expire {
+		return antigravity.CancelPermission(), true
+	}
+	if response.Answers != nil || response.Allow == (response.Deny != "") {
+		return nil, false
+	}
+	selected := c.reject
+	if response.Allow {
+		selected = c.allow
+	}
+	return selected, selected.Outcome.Outcome == "selected" && selected.Outcome.OptionID != ""
 }
 
-// ExpirePermission cancels a pending prompt without selecting an option.
-func (h *AntigravityHandle) ExpirePermission(ctx context.Context, auth Authority, token Request) error {
-	return h.writePermission(ctx, auth, token, Response{}, true)
+// RespondControl submits exactly one offered permission decision or form
+// response. A successful write does not establish provider consumption.
+func (h *AntigravityHandle) RespondControl(ctx context.Context, auth Authority, token Request, response Response) error {
+	return h.writeControl(ctx, auth, token, response, false)
+}
+
+// ExpireControl cancels a pending prompt without selecting an option.
+func (h *AntigravityHandle) ExpireControl(ctx context.Context, auth Authority, token Request) error {
+	return h.writeControl(ctx, auth, token, Response{}, true)
 }
 
 func (h *AntigravityHandle) PermissionsEnabled() bool {
 	return h != nil && h.adapter != nil && h.adapter.config.Permissions
 }
 
-func (h *AntigravityHandle) writePermission(ctx context.Context, auth Authority, token Request, response Response, expire bool) error {
+func (h *AntigravityHandle) writeControl(ctx context.Context, auth Authority, token Request, response Response, expire bool) error {
 	a := h.adapter
 	p := a.p
 	p.mu.Lock()
@@ -315,24 +344,15 @@ func (h *AntigravityHandle) writePermission(ctx context.Context, auth Authority,
 	}
 	pending, ok := p.requests[token.ID]
 	choice, held := a.controls[token.ID]
-	if !ok || !held || p.state != "ready" || p.interrupt != "" || p.turn != pending.Turn || token.Turn != pending.Turn || token.Session != pending.Session || token.Connection != pending.Connection || token.Kind != "permission" || pending.Kind != token.Kind || token.Tool != pending.Tool || !bytes.Equal(token.Input, pending.Input) {
+	if !ok || !held || p.state != "ready" || p.interrupt != "" || p.turn != pending.Turn || token.Turn != pending.Turn || token.Session != pending.Session || token.Connection != pending.Connection || pending.Kind != token.Kind || token.Tool != pending.Tool || !bytes.Equal(token.Input, pending.Input) {
 		return ErrStale
 	}
 	if a.control || a.writing != nil || a.promptsDoneLocked() {
 		return ErrBusy
 	}
-	selected := antigravity.CancelPermission()
-	if !expire {
-		if response.Answers != nil || response.Allow == (response.Deny != "") {
-			return ErrStale
-		}
-		selected = choice.reject
-		if response.Allow {
-			selected = choice.allow
-		}
-		if selected.Outcome.Outcome != "selected" || selected.Outcome.OptionID == "" {
-			return ErrStale
-		}
+	selected, valid := choice.result(pending, response, expire)
+	if !valid {
+		return ErrStale
 	}
 	if err := ctx.Err(); err != nil {
 		return err

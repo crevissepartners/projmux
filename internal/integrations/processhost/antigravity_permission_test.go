@@ -259,10 +259,10 @@ func TestAntigravityPermissionWriteLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	decision := Response{Deny: "reject"}
-	if err := h.RespondPermission(ctx, auth, token, decision); !errors.Is(err, ErrClosed) {
+	if err := h.RespondControl(ctx, auth, token, decision); !errors.Is(err, ErrClosed) {
 		t.Fatal(err)
 	}
-	if err := h.RespondPermission(ctx, auth, token, decision); err == nil {
+	if err := h.RespondControl(ctx, auth, token, decision); err == nil {
 		t.Fatal("replayed lost answer")
 	}
 	events, s, err := h.Events(b, 0)

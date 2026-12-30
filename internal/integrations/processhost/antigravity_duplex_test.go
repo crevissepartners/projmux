@@ -142,7 +142,7 @@ func TestAntigravityDuplexWrites(t *testing.T) {
 						if len(s.Pending) != 1 {
 							t.Fatal("missing permission")
 						}
-						err = h.RespondPermission(ctx, auth, s.Pending[0], Response{Deny: "no"})
+						err = h.RespondControl(ctx, auth, s.Pending[0], Response{Deny: "no"})
 					}
 					if err != nil {
 						t.Fatal(err)
@@ -199,7 +199,7 @@ func TestAntigravityFinalDuringControl(t *testing.T) {
 				choice.reject.Outcome.OptionID = "deny"
 				a.controls[token.ID] = choice
 				want = "control-pending control-pending control-answered control-expired turn-result"
-				go func() { done <- h.RespondPermission(ctx, auth, token, Response{Deny: "no"}) }()
+				go func() { done <- h.RespondControl(ctx, auth, token, Response{Deny: "no"}) }()
 			} else {
 				go func() { done <- h.Interrupt(ctx, auth, "start") }()
 			}

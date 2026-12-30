@@ -78,6 +78,15 @@ func testAntigravityOwner(t *testing.T, images bool) {
 	}
 	exe := filepath.Join(root, "agy")
 	script := patchFixture(t, agyOwnerFixture, "  if text=='hold':continue", `  if text=='hold':continue
+  if text in ('accept-form','other-form','decline-form','expire-form'):
+   options=[{'title':'Blue','const':'b'},{'title':'Red','const':'r'}]
+   fields=dict(q1=dict(type='string',oneOf=options),q1_other=dict(type='string'),q2=dict(type='array',items=dict(anyOf=options)))
+   emit(method='elicitation/create',id=701,params=dict(sessionId=sid,mode='form',message='Colors?',requestedSchema=dict(type='object',properties=fields)))
+   answer=json.loads(next(sys.stdin))
+   expected={'accept-form':dict(action='accept',content=dict(q1='r',q2=['b','r'])),
+             'other-form':dict(action='accept',content=dict(q1_other='Red',q2=['r'])),
+             'decline-form':dict(action='decline'),'expire-form':dict(action='cancel')}
+   assert answer['id']==701 and answer['result']==expected[text]
   if text in ('oversize','escaped'):
    title='A'*40000 if text=='oversize' else '<'*6000
    emit(method='session/request_permission',id='private-id',params=dict(sessionId=sid,toolCall=dict(toolCallId='private-tool',title=title),options=[dict(optionId='deny',name='Deny',kind='reject_once')]))
@@ -135,7 +144,7 @@ while True:
 		t.Fatal(err)
 	}
 	launch := processhost.Launch{Binding: b, Command: processhost.AntigravityCommand(exe, root, env)}
-	handle, err := startProcessAntigravity(ctx, host, launch, processhost.AntigravityConfig{Instructions: "profile", Permissions: !images}, path, nil)
+	handle, err := startProcessAntigravity(ctx, host, launch, processhost.AntigravityConfig{Instructions: "profile", Permissions: !images, Questions: !images}, path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,6 +384,77 @@ while True:
 				t.Fatal(s, err)
 			}
 			return s.Turn == "" && len(s.Pending) == 0
+		})
+	}
+	for _, op := range []string{"accept-form", "other-form", "decline-form", "expire-form"} {
+		if !call("turn", op, op, auth).Accepted {
+			t.Fatal(op)
+		}
+		var token processhost.Request
+		processCLIUntil(t, ctx, func() bool {
+			snap, err := handle.Observe(b)
+			if err != nil || snap.State != "ready" {
+				t.Fatal(snap, err)
+			}
+			if len(snap.Pending) != 1 {
+				return false
+			}
+			token = snap.Pending[0]
+			return true
+		})
+		if token.Kind != "question" || token.Turn != op {
+			t.Fatal(token)
+		}
+		req := processForegroundRequest{Authority: auth, Action: "respond", Token: processForegroundToken{Request: token, Input: token.Input}, Response: processhost.Response{Answers: map[string]string{"q1": `["Red"]`, "q2": `["Blue","Red"]`}}}
+		answer := func(r processForegroundRequest) processForegroundResult {
+			t.Helper()
+			out, err := callProcessForeground(ctx, socket, inode, activation.HostProcess, processHostRequest(aiModeAntigravity, nil, &r))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		for _, change := range []func(*processForegroundRequest){
+			func(r *processForegroundRequest) { r.Authority.Binding.Generation = "old" },
+			func(r *processForegroundRequest) { r.Authority.Session = "other" },
+			func(r *processForegroundRequest) { r.Token.Turn = "old" },
+			func(r *processForegroundRequest) { r.Token.Kind = "permission" },
+			func(r *processForegroundRequest) { r.Token.Input = []byte("{}") },
+			func(r *processForegroundRequest) { r.Response.Allow = true },
+			func(r *processForegroundRequest) { r.Response.Deny = "decline" },
+			func(r *processForegroundRequest) { r.Response = processhost.Response{Deny: "no"} },
+			func(r *processForegroundRequest) {
+				r.Response.Answers = map[string]string{"q1": `["r"]`, "q2": `["Blue"]`}
+			},
+		} {
+			wrong := req
+			change(&wrong)
+			if !answer(wrong).Stale {
+				t.Fatal("accepted invalid form response", op)
+			}
+		}
+		switch op {
+		case "other-form":
+			req.Response.Answers = map[string]string{"q1_other": `["Red"]`, "q2": `["Red"]`}
+		case "decline-form":
+			req.Response = processhost.Response{Deny: "decline"}
+		}
+		if op == "expire-form" {
+			if err := handle.ExpireControl(ctx, auth, token); err != nil {
+				t.Fatal(err)
+			}
+		} else if !answer(req).Accepted {
+			t.Fatal(op)
+		}
+		if !answer(req).Stale {
+			t.Fatal("accepted replay")
+		}
+		processCLIUntil(t, ctx, func() bool {
+			snap, err := handle.Observe(b)
+			if err != nil || snap.State != "ready" {
+				t.Fatal(snap, err)
+			}
+			return snap.Turn == "" && len(snap.Pending) == 0
 		})
 	}
 	for _, tc := range []struct{ text, reason string }{
