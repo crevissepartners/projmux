@@ -249,7 +249,7 @@ func (c *agentCommand) relaunchDetachesByDefault(registry coremetadata.Registry,
 		return false, nil
 	}
 	pane, ambiguous := processResumePane(registry, target.Metadata.UID)
-	if pane == nil || ambiguous || (target.Spec.Provider != aiModeClaude && target.Spec.Provider != aiModeCodex) {
+	if pane == nil || ambiguous || (target.Spec.Provider != aiModeClaude && target.Spec.Provider != aiModeCodex && target.Spec.Provider != aiModeAntigravity) {
 		return false, nil
 	}
 	// An unreadable journal is reported by the route judgment.
@@ -495,8 +495,8 @@ func parseAgentRelaunchArgs(args []string, stderr io.Writer) (agentRelaunchReque
 		request.host = value
 		return nil
 	})
-	fs.StringVar(&request.model, "model", "", "claude or codex: model name the relaunch runs; recorded on the Agent")
-	fs.StringVar(&request.effort, "effort", "", "claude or codex: effort level, recorded on the Agent: "+strings.Join(claudeEffortLevels, "|"))
+	fs.StringVar(&request.model, "model", "", "claude, codex or process antigravity: model name the relaunch runs; recorded on the Agent")
+	fs.StringVar(&request.effort, "effort", "", "claude, codex or process antigravity: effort level, recorded on the Agent: "+strings.Join(claudeEffortLevels, "|"))
 	fs.Func("reset", "remove the override of these items so they follow the profile again: "+strings.Join(agentsettings.Items(), ",")+", or all", func(value string) error {
 		items, err := parseRelaunchReset(value)
 		request.reset = items

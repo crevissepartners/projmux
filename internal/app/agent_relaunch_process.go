@@ -27,6 +27,7 @@ const (
 )
 
 type processRelaunchRecipe struct {
+	acp         processhost.AntigravityConfig
 	restart     *agentRestart
 	guidance    agentGuidanceLaunch
 	links       projectLinksLaunch
@@ -133,7 +134,11 @@ func (c *agentCommand) validateProcessRelaunch(reg coremetadata.Registry, target
 	if request.socket.socket != "" || request.socket.socketPath != "" {
 		return usageError("agent relaunch: process agents do not use a tmux socket; nothing was changed")
 	}
-	if err := requireLaunchOptions(agentRelaunchSpelling, provider, request.model, request.effort, "nothing was changed"); err != nil {
+	if provider == aiModeAntigravity {
+		if err := (mutationruntime.AgentInputFields{}).RequireLaunchValues(agentRelaunchSpelling, request.model, request.effort, "nothing was changed"); err != nil {
+			return err
+		}
+	} else if err := requireLaunchOptions(agentRelaunchSpelling, provider, request.model, request.effort, "nothing was changed"); err != nil {
 		return err
 	}
 	if pane.Status.ProcessSession == nil || pane.Status.ProcessSession.Provider != provider || processRelaunchConversation(pane.Status.ProcessSession) == "" {
@@ -185,16 +190,28 @@ func (c *agentCommand) planProcessRelaunchRecipe(reg coremetadata.Registry, targ
 	if !ok {
 		return processRelaunchRecipe{}, refuse(relaunchReasonNoConversation, "process launcher is unavailable")
 	}
-	planner := relaunchPromptPlanner{launcher: c.rebind.launcher, guidance: ai.sharedGuidance()}
-	if request.host == "tmux" {
-		planner.processGuidance = func() mutationruntime.AgentGuidanceLaunch {
-			return planAgentGuidanceWith(c.rebind.launcher, provider, target.Metadata.Annotations).shared()
-		}
-	}
-	shared, sharedGuidance, sharedLinks := mutationruntime.RelaunchSettingsRequest(request.settings().shared(), mutationruntime.RelaunchSettingsTarget{Provider: provider, Host: "process", Project: *project, Annotations: target.Metadata.Annotations}, planner)
-	guidance, links, settingsRequest := localAgentGuidanceLaunch(sharedGuidance), localProjectLinksLaunch(sharedLinks), localAgentSettingsRequest(shared)
+	var acp processhost.AntigravityConfig
+	var guidance agentGuidanceLaunch
+	var links projectLinksLaunch
 	var err error
-	restart.settings, err = c.rebind.resolveSettings(provider, target.Metadata.Annotations, settingsRequest)
+	settingsRequest := request.settings()
+	if provider == aiModeAntigravity {
+		acp, restart.settings, err = ai.resolveAntigravitySettings(target.Metadata, *project, settingsRequest.shared(), agentRelaunchSpelling)
+		// Relaunch records prompt layers separately in the reservation.
+		guidance, links = restart.settings.guidance, restart.settings.links
+		restart.settings.guidance, restart.settings.links = agentGuidanceLaunch{}, projectLinksLaunch{}
+	} else {
+		planner := relaunchPromptPlanner{launcher: c.rebind.launcher, guidance: ai.sharedGuidance()}
+		if request.host == "tmux" {
+			planner.processGuidance = func() mutationruntime.AgentGuidanceLaunch {
+				return planAgentGuidanceWith(c.rebind.launcher, provider, target.Metadata.Annotations).shared()
+			}
+		}
+		shared, sharedGuidance, sharedLinks := mutationruntime.RelaunchSettingsRequest(request.settings().shared(), mutationruntime.RelaunchSettingsTarget{Provider: provider, Host: "process", Project: *project, Annotations: target.Metadata.Annotations}, planner)
+		guidance, links, settingsRequest = localAgentGuidanceLaunch(sharedGuidance), localProjectLinksLaunch(sharedLinks), localAgentSettingsRequest(shared)
+
+		restart.settings, err = c.rebind.resolveSettings(provider, target.Metadata.Annotations, settingsRequest)
+	}
 	if err != nil {
 		var profileErr *relaunchProfileError
 		if errors.As(err, &profileErr) {
@@ -248,7 +265,7 @@ func (c *agentCommand) planProcessRelaunchRecipe(reg coremetadata.Registry, targ
 	if ai.findAgentBinary(provider) == "" {
 		return processRelaunchRecipe{}, refuse(relaunchReasonNoConversation, ai.missingAgentRunnerMessage(provider))
 	}
-	return processRelaunchRecipe{restart: restart, guidance: guidance, links: links, annotations: annotations, workspace: workspace}, nil
+	return processRelaunchRecipe{acp: acp, restart: restart, guidance: guidance, links: links, annotations: annotations, workspace: workspace}, nil
 }
 
 func (r processRelaunchRecipe) result(target coremetadata.Agent, pane coremetadata.Pane, request agentRelaunchRequest) agentRelaunchResult {
@@ -266,6 +283,14 @@ func (c *agentCommand) planProcessRelaunchLaunch(target coremetadata.Agent, pane
 	launchSettings := r.restart.settings.writeSnapshot()
 	if r.restart.provider != aiModeCodex && launchSettings.snapshotErr != nil {
 		return processRelaunchLaunch{}, launchSettings.snapshotErr
+	}
+	if r.restart.provider == aiModeAntigravity {
+		ai, ok := c.ai.(*aiCommand)
+		if !ok {
+			return processRelaunchLaunch{}, processhost.ErrResumeRefused
+		}
+		command, err := ai.PlanProcessAntigravityCommand(r.workspace)
+		return processRelaunchLaunch{settings: launchSettings, applicationSettings: launchSettings, command: command, config: processResumeConfig{acp: r.acp}, prompt: prompt}, err
 	}
 	planned := processResumeCandidate{Agent: target.Clone(), Pane: pane.Clone(), Record: *pane.Status.ProcessSession.Clone()}
 	planned.Agent.Metadata.Annotations = r.annotations
@@ -429,6 +454,9 @@ func (c *agentCommand) startProcessRelaunch(ctx context.Context, cancel context.
 		}
 	}
 	result.SettingsApplication = preparedAgentSettingsApplication(agentApplicationSource{provider: recipe.restart.provider, host: "process", settings: launch.applicationSettings, guidance: recipe.guidance, links: recipe.links, workspace: coremetadata.AgentWorkspace{CWD: launch.command.Dir}, annotations: recipe.annotations})
+	if recipe.restart.provider == aiModeAntigravity {
+		projectACPSettings(result.SettingsApplication, launch.config.acp, owned.inputHandedOff)
+	}
 	owned.settingsApplication = result.SettingsApplication
 	result.NewPaneUID = binding.Pane
 	if candidate.HostLost != nil {

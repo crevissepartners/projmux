@@ -2368,8 +2368,12 @@ host reads as not a candidate although a resume may recover it
 
 ### Process relaunch and execution host moves
 
+Antigravity supports same-host process relaunch only. It loads the saved ACP
+session and applies model and effort before the first prompt. Instructions
+accompany that prompt, even when it comes after the relaunch.
+
 `RelaunchAgentRequest{Ref: "uid:agent-…", Detach: true}` restarts an existing
-process Claude or Codex Agent through the same internal owned executor as CLI
+process Claude, Codex or Antigravity Agent through the same internal owned executor as CLI
 `agent relaunch --detach`, even when its settings are unchanged. `Prompt` supplies
 explicit first input. Promptless same-host Claude instead returns `ClaimWaiting`
 with an exact child-free claim and a frozen launch recipe. The first peer input

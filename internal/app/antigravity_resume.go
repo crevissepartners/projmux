@@ -19,35 +19,43 @@ func (ai *aiCommand) planAntigravityResume(candidate processResumeCandidate, opt
 	if err != nil {
 		return processhost.Command{}, config, settings, err
 	}
-	a := candidate.Agent.Metadata
+	config.acp, settings, err = ai.resolveAntigravitySettings(candidate.Agent.Metadata, project, mutationruntime.AgentSettingsRequest{Model: opts.Model, Effort: opts.Effort, Source: "resume"}, "agent resume")
+	if err != nil {
+		return processhost.Command{}, config, settings, err
+	}
+	settings = settings.writeSnapshot()
+	return command, config, settings, settings.snapshotErr
+}
+
+// Resolve once, but defer snapshot writes until the caller commits to launching.
+func (ai *aiCommand) resolveAntigravitySettings(a coremetadata.ObjectMeta, project coremetadata.Project, request mutationruntime.AgentSettingsRequest, spelling string) (processhost.AntigravityConfig, agentSettingsLaunch, error) {
+	var config processhost.AntigravityConfig
+	var settings agentSettingsLaunch
 	guidance := ai.PlanProcessAgentGuidance()
 	links := ai.PlanCodexProjectLinks(project)
 	if err := errors.Join(guidance.unavailable, links.unavailable, links.project.unavailable); err != nil {
-		return processhost.Command{}, config, settings, err
+		return config, settings, err
 	}
 	guidance.recorded = a.Annotations[coremetadata.AnnotationAgentGuidanceDigest]
 	links.recorded = a.Annotations[coremetadata.AnnotationAgentProjectLinkRulesDigest]
 	links.project.recorded = a.Annotations[coremetadata.AnnotationAgentProjectGuidanceDigest]
-	request := mutationruntime.AgentSettingsRequest{ProcessAntigravity: true, ProjectUID: project.Metadata.UID, Model: opts.Model, Effort: opts.Effort, Source: "resume"}.WithPromptParts(guidance.shared(), links.shared())
+	request.ProcessAntigravity, request.ProjectUID = true, project.Metadata.UID
+	request = request.WithPromptParts(guidance.shared(), links.shared())
 	resolved, err := mutationruntime.ResolveAgentSettingsWithPaths(ai.processCreatePaths, aiModeAntigravity, a.Annotations, request)
 	if err != nil {
-		return processhost.Command{}, config, settings, localResumeError(err)
+		return config, settings, localResumeError(err)
 	}
 	if resolved.InstructionsErr != nil {
-		return processhost.Command{}, config, settings, resolved.InstructionsErr
+		return config, settings, resolved.InstructionsErr
 	}
 	next := resolved.Resolution.New
-	if err := (mutationruntime.AgentInputFields{}).RequireLaunchValues("agent resume", next.Model.Value, next.Effort.Value, "nothing was changed"); err != nil {
-		return processhost.Command{}, config, settings, err
-	}
-	resolved = resolved.WriteSnapshot()
-	if resolved.SnapshotErr != nil {
-		return processhost.Command{}, config, settings, resolved.SnapshotErr
+	if err := (mutationruntime.AgentInputFields{}).RequireLaunchValues(spelling, next.Model.Value, next.Effort.Value, "nothing was changed"); err != nil {
+		return config, settings, err
 	}
 	settings = localAgentSettingsLaunch(resolved)
 	settings.guidance, settings.links = guidance, links
-	config.acp = antigravityConfig(resourceCreateFlags{agentGuidance: guidance, projectLinks: links, model: next.Model.Value, effort: next.Effort.Value, personaLaunch: personaLaunch{content: resolved.ACPInstructions}}, a.UID)
-	return command, config, settings, nil
+	config = antigravityConfig(resourceCreateFlags{agentGuidance: guidance, projectLinks: links, model: next.Model.Value, effort: next.Effort.Value, personaLaunch: personaLaunch{content: resolved.ACPInstructions}}, a.UID)
+	return config, settings, nil
 }
 
 func (r *processAgentResumeResult) startAntigravityResume(ctx context.Context, host *processhost.Host, launch processhost.Launch, cfg processhost.AntigravityConfig, old processhost.SessionRecord, frame processResumeFirstFrame) error {

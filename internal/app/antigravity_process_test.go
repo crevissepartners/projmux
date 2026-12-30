@@ -462,3 +462,97 @@ func TestAntigravityResumeSDK(t *testing.T) {
 		}
 	}
 }
+
+func antigravityRelaunchFixture(t *testing.T) processCreateCLI {
+	t.Helper()
+	f := newProcessCreateCLI(t)
+	fixture := patchFixture(t, agyOwnerFixture, " n=json.loads(line)", " open("+fmt.Sprintf("%q", f.trace)+",'a').write(line)\n n=json.loads(line)")
+	fixture = patchFixture(t, fixture, "result={'protocolVersion':1}", "result={'protocolVersion':1,'agentCapabilities':{'loadSession':True}}")
+	fixture = patchFixture(t, fixture, " elif method=='session/new':result={'sessionId':sid}", ` elif method in ('session/new','session/load'):
+  if method=='session/load': assert n['params']['sessionId']==sid
+  opts=[dict(id=k,type='select',currentValue='base',options=[dict(value=v,name=v) for v in vs]) for k,vs in [('model',['stub-model','new-model']),('thought_level',['low','high'])]]
+  result={'configOptions':opts}
+  if method=='session/new': result['sessionId']=sid
+ elif method=='session/set_config_option':
+  next(x for x in opts if x['id']==n['params']['configId'])['currentValue']=n['params']['value']
+  result={'configOptions':opts}`)
+	if err := os.WriteFile(filepath.Join(f.root, "agy"), []byte(fixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestAntigravityRelaunch(t *testing.T) {
+	for _, mode := range []string{"default", "sdk", "lost"} {
+		t.Run(mode, func(t *testing.T) {
+			f := antigravityRelaunchFixture(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+			defer cancel()
+			var ref string
+			var old coremetadata.ProcessSessionRecord
+			if mode == "lost" {
+				ref, _, old = recordedLostHostCLI(t, ctx, f, aiModeAntigravity)
+			} else {
+				args := f.args("--provider", aiModeAntigravity, "--profile", "none", "--model", "stub-model")
+				if mode == "default" {
+					args = append(args, "--", "initial")
+				}
+				first := startResumeCLIInvocation(t, ctx, f, args)
+				ref = first.ref
+				if mode == "default" {
+					awaitDetachedRelaunchInitialConversation(t, ctx, f, ref)
+				}
+				old = awaitProcessResumeRecord(t, ctx, f, ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" })
+			}
+			cleanupDetachedResume(t, f, ref)
+			paths, err := config.DefaultPathsFromEnv()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := persona.NewDefaultStore(paths).Write("revised", []byte("updated instructions")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(paths.ConfigDir, "agent-default-host"), []byte("process"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.CommandContext(ctx, f.binary, "agent", "relaunch", ref, "--profile", "missing", "--yes").CombinedOutput(); err == nil || !bytes.Contains(out, []byte("missing")) {
+				t.Fatalf("invalid profile: %v %s", err, out)
+			}
+			args := []string{"agent", "relaunch", ref, "--yes", "--model", "new-model", "--effort", "high", "--instructions", "revised"}
+			if out, err := exec.CommandContext(ctx, f.binary, append(args, "--dry-run")...).CombinedOutput(); err != nil {
+				t.Fatalf("preview: %v %s", err, out)
+			}
+			reg := mustRegistry(t, f)
+			pane, _ := reg.Pane(old.Binding.PaneUID)
+			if pane.Status.Activation.Process == nil || pane.Status.ProcessSession.Binding != old.Binding {
+				t.Fatal("preview or invalid profile retired generation")
+			}
+			if mode == "sdk" {
+				client, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: paths.ConfigDir, StateDir: paths.StateDir, ProjmuxExecutable: f.binary})
+				if err != nil {
+					t.Fatal(err)
+				}
+				instructions := "revised"
+				if _, err := client.RelaunchAgent(ctx, core.RelaunchAgentRequest{Ref: ref, Confirm: true, Detach: true, Model: "new-model", Effort: "high", Instructions: &instructions, Prompt: "next task"}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				out := detachedResumeCLI(t, ctx, f, append(args, "--", "next task")...)
+				if !bytes.Contains(out, []byte("foreground=detached")) {
+					t.Fatal(string(out))
+				}
+			}
+			next := awaitProcessResumeRecord(t, ctx, f, ref, func(r *coremetadata.ProcessSessionRecord) bool {
+				return r.Binding.Generation != old.Binding.Generation && r.ConnectionID != ""
+			})
+			if next.Binding.AgentUID != old.Binding.AgentUID || next.Binding.PaneUID != old.Binding.PaneUID || next.SessionID != old.SessionID {
+				t.Fatal("identity changed")
+			}
+			processCLIUntil(t, ctx, func() bool {
+				raw, _ := os.ReadFile(f.trace)
+				return bytes.Contains(raw, []byte("next task")) && bytes.Contains(raw, []byte("updated instructions")) && bytes.Contains(raw, []byte("new-model")) && bytes.Contains(raw, []byte("high")) && bytes.Count(raw, []byte("session/load")) == 1
+			})
+			detachedResumeCLI(t, ctx, f, "agent", "stop", ref)
+		})
+	}
+}
