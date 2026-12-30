@@ -603,6 +603,20 @@ Use `agent turn steer <agent-ref> -- <text>` during a running turn or
 A steer receipt (`acceptance=host delivery=unconfirmed`) confirms only a
 write to the ACP session. The provider can finish while the input is in
 flight. Do not resend automatically.
+
+On an image-capable Antigravity process session, add one `--image <path>`
+per file after the Agent reference, before the text delimiter:
+
+```sh
+projmux agent turn start uid:… --image before.png --image after.png -- "Compare these screens"
+```
+
+The same syntax works for `steer` and `deliver`. The CLI reads regular files
+relative to its working directory or by absolute path. It sends the required
+text first, then file bytes in argument order, not file paths. Use PNG, JPEG,
+GIF or WebP (64 files at most, 20 MiB each, 30 MiB total). A missing or
+unsupported file refuses the entire request. There is no text-only fallback.
+
 Use `projmux agent turn interrupt <agent-ref>` to request cancellation of the
 current process turn without stopping the Agent. Success means the host wrote
 the request, not that cancellation won the race with completion. Wait for the

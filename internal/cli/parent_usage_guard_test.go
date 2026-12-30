@@ -630,7 +630,7 @@ func TestParentUsageGuardExpandsChildAlternations(t *testing.T) {
 		if strings.Join(node.path, " ") != "agent turn" {
 			continue
 		}
-		const line = "projmux agent turn start|steer <agent-ref> -- <text>"
+		const line = "projmux agent turn start|steer <agent-ref> [--image <path>]... -- <text>"
 		if !slices.Contains(node.route.Usage, line) {
 			t.Fatalf("agent turn usage lacks %q: %q", line, node.route.Usage)
 		}

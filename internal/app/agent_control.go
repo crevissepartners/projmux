@@ -239,11 +239,11 @@ func (c *agentCommand) runTurn(args []string, stdout, stderr io.Writer) error {
 }
 
 func (c *agentCommand) runTurnDeliver(args []string, stdout io.Writer) error {
-	// The delimiter is consumed once; flag-shaped text is provider input.
-	if len(args) != 4 || args[2] != "--" || strings.TrimSpace(args[1]) == "" || strings.TrimSpace(args[3]) == "" {
-		return usageError("agent turn deliver requires <agent-ref> -- <text>; quote text as one argument")
+	paths, text, err := splitAgentTurnText(args)
+	if err != nil {
+		return err
 	}
-	response, steered, err := c.deliverTurn(args[1], args[3])
+	response, steered, err := c.deliverTurn(args[1], text, paths...)
 	if err != nil {
 		return err
 	}
@@ -262,7 +262,7 @@ func (c *agentCommand) runTurnDeliver(args []string, stdout io.Writer) error {
 // epoch or owned process host selects start or steer from one lifecycle read.
 // Only an explicit invalid-operation refusal permits the legacy observer path;
 // transport failures and uncertain receipts never trigger another delivery.
-func (c *agentCommand) deliverTurn(ref, text string) (agentControlResponse, bool, error) {
+func (c *agentCommand) deliverTurn(ref, text string, paths ...string) (agentControlResponse, bool, error) {
 	if strings.TrimSpace(text) == "" {
 		return agentControlResponse{}, false, usageError("agent turn deliver requires text")
 	}
@@ -270,23 +270,33 @@ func (c *agentCommand) deliverTurn(ref, text string) (agentControlResponse, bool
 	if err != nil {
 		return agentControlResponse{}, false, err
 	}
-	r, err := c.turnService().Execute(context.Background(), reg, a, mutationruntime.TurnRequest{Action: "deliver", Text: text})
+	images, err := readTurnImages(a.Spec.Provider, paths)
+	if err != nil {
+		return agentControlResponse{}, false, err
+	}
+	r, err := c.turnService().Execute(context.Background(), reg, a, mutationruntime.TurnRequest{Action: "deliver", Text: text, Images: images})
 	return agentControlResponse(r.Response), r.Mode == "steer", err
 }
 
 func (c *agentCommand) runTurnInput(args []string, stdout io.Writer) error {
-	before, text, err := splitAgentTurnText(args[1:])
+	paths, text, err := splitAgentTurnText(args)
 	if err != nil {
 		return err
 	}
-	reg, a, err := c.resolveOneAgent("agent turn "+args[0], before[0], selector.VerbReview)
+	reg, a, err := c.resolveOneAgent("agent turn "+args[0], args[1], selector.VerbReview)
 	if err != nil {
 		return err
 	}
-	if handled, err := c.startDeferredUserTurn(args[0], reg, a, text, stdout); handled || err != nil {
+	images, err := readTurnImages(a.Spec.Provider, paths)
+	if err != nil {
 		return err
 	}
-	r, err := c.turnService().Execute(context.Background(), reg, a, mutationruntime.TurnRequest{Action: args[0], Text: text})
+	if len(images) == 0 {
+		if handled, err := c.startDeferredUserTurn(args[0], reg, a, text, stdout); handled || err != nil {
+			return err
+		}
+	}
+	r, err := c.turnService().Execute(context.Background(), reg, a, mutationruntime.TurnRequest{Action: args[0], Text: text, Images: images})
 	if err != nil {
 		return err
 	}
@@ -457,14 +467,6 @@ func (c *agentCommand) writeProcessTurn(stdout io.Writer, label string, agent co
 func (c *agentCommand) writeJoinedProcessTurn(stdout io.Writer, label string, agent coremetadata.Agent, operation string, join processTurnJoin) error {
 	_, err := fmt.Fprintf(stdout, "%s agent=uid:%s turn=%s runtime=process delivery=joined running-turn=%s origin=%s\n", c.agentActionText(label), agent.Metadata.UID, operation, join.Turn, join.Origin)
 	return err
-}
-
-func splitAgentTurnText(args []string) ([]string, string, error) {
-	separator := slices.Index(args, "--")
-	if separator != 1 || len(args) != 3 || strings.TrimSpace(args[0]) == "" || strings.TrimSpace(args[2]) == "" {
-		return nil, "", usageError("agent turn start|steer requires <agent-ref> -- <text>; quote text as one argument")
-	}
-	return args[:1], args[2], nil
 }
 
 func (c *agentCommand) runApproval(args []string, stdout, stderr io.Writer) error {
