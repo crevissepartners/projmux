@@ -95,7 +95,14 @@ func (c *createCommand) newProcessCreateControl(result processAgentCreateResult)
 			}
 			paths.StateDir = filepath.Dir(filepath.Dir(result.registryPath))
 			control := &agyProcessControl{handle: h, binding: result.Binding, store: agentapproval.NewStore(paths.StateDir), window: c.processCreateApprovalWindow(paths), now: time.Now}
-			return processCreateControl{sync: control.syncControls, syncControls: control.syncControls}, nil
+			attention := newProcessAttentionStore(paths.StateDir)
+			if err = attention.activate(result.Binding, result.Provider, result.endedAttention...); err != nil {
+				return processCreateControl{}, err
+			}
+			projection := &processAttentionProjection{store: attention, queue: notify.NewDefaultStore(paths)}
+			return processCreateControl{syncControls: control.syncControls, attention: projection, sync: func(ctx context.Context) error {
+				return errors.Join(control.syncControls(ctx), projection.sync(h, result.Binding))
+			}}, nil
 		}
 		noop := func(context.Context) error { return nil }
 		return processCreateControl{sync: noop, syncControls: noop}, nil
