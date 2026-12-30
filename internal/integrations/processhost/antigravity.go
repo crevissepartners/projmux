@@ -439,16 +439,16 @@ var errAgyDuplicatePermission = errors.New("agy ACP duplicate permission request
 var errAgyReplyOverflow = errors.New("agy ACP reply queue full")
 
 type agyReply struct {
-	id        json.RawMessage
-	cancelIDs []json.RawMessage
+	id            json.RawMessage
+	cancellations []agyCancellation
 }
 
 func (a *agyAdapter) sendReplies() {
 	for reply := range a.replies {
 		var err error
-		if len(reply.cancelIDs) > 0 {
-			for _, id := range reply.cancelIDs {
-				err = a.client.Reply(context.Background(), id, antigravity.CancelPermission())
+		if len(reply.cancellations) > 0 {
+			for _, cancellation := range reply.cancellations {
+				err = a.cancelRequest(cancellation)
 				if err != nil {
 					break
 				}
@@ -464,7 +464,7 @@ func (a *agyAdapter) sendReplies() {
 			}
 			return
 		}
-		if len(reply.cancelIDs) > 0 {
+		if len(reply.cancellations) > 0 {
 			a.p.mu.Lock()
 			a.expiring--
 			a.drainLocked()
@@ -475,18 +475,21 @@ func (a *agyAdapter) sendReplies() {
 
 func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
 	if e.ID != nil {
-		if e.Method != "session/request_permission" {
+		if e.Method != "session/request_permission" && e.Method != "elicitation/create" {
 			return a.queueReply(agyReply{id: e.ID})
 		}
 		a.p.mu.Lock()
 		defer a.p.mu.Unlock()
+		if e.Method == "elicitation/create" {
+			return a.queueCancellationsLocked([]agyCancellation{{id: e.ID, question: true}})
+		}
 		if a.config.Permissions {
 			if retained, err := a.retainPermissionLocked(e); retained || err != nil {
 				return err
 			}
 		}
 		// Automatic cancellations fence the next prompt just like expiry.
-		return a.queueCancellationsLocked([]json.RawMessage{e.ID})
+		return a.queueCancellationsLocked([]agyCancellation{{id: e.ID}})
 	}
 	if e.Method != "session/update" {
 		return nil
