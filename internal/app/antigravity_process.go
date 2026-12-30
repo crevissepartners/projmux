@@ -30,6 +30,7 @@ type agyOwner struct {
 	host, child coremetadata.ProcessIdentity
 	recorder    *processOwnerStopRecorder
 	media       sync.Mutex
+	actions     []string
 }
 
 func startProcessAntigravity(ctx context.Context, host *processhost.Host, launch processhost.Launch, cfg processhost.AntigravityConfig, path string, resume *processhost.SessionRecord) (*processhost.AntigravityHandle, error) {
@@ -49,6 +50,11 @@ func startProcessAntigravity(ctx context.Context, host *processhost.Host, launch
 	// The child birth proof is independent of provider protocol.
 	launch.Spawned = processCodexCreateSpawn(path, b)
 	owner := &agyOwner{path: path, mode: processOwnerMode(ctx), binding: b, recorder: processStopRecorder(ctx)}
+	owner.actions = agyForegroundActions
+	if cfg.Permissions {
+		owner.actions = append(slices.Clone(agyForegroundActions), "respond")
+		slices.Sort(owner.actions)
+	}
 	if resume == nil {
 		owner.handle, err = host.StartAntigravity(ctx, launch, cfg)
 	} else {
@@ -89,7 +95,7 @@ func (o *agyOwner) bind() error {
 }
 
 func (o *agyOwner) view(snap processhost.Snapshot, readOnly bool) (processHostObservation, bool) {
-	view := newProcessHostObservation(o.binding, o.host, o.child, snap, agyForegroundActions)
+	view := newProcessHostObservation(o.binding, o.host, o.child, snap, o.actions)
 	if o.handle.SupportsImages() {
 		view.Actions = append(view.Actions, mutationruntime.ImageTurnCapability)
 		slices.Sort(view.Actions)
@@ -207,7 +213,7 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 			}
 			return o.handle.ValidateAuthority(ctx, a)
 		}, func() error {
-			if err := processForegroundSupported(agyForegroundActions, r.Action); err != nil {
+			if err := processForegroundSupported(o.actions, r.Action); err != nil {
 				return err
 			}
 			if len(images) > 0 {
@@ -236,6 +242,12 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 					delivery = &value
 				}
 				return err
+			}
+			if r.Action == "respond" {
+				if r.Decision != "" || r.Selections != nil || r.Prompt != "" || r.MessageRef != "" || (r.Turn != "" && r.Turn != r.Token.Turn) {
+					return processhost.ErrStale
+				}
+				return o.handle.RespondPermission(ctx, r.Authority, r.Token.request(), r.Response)
 			}
 			if r.Action == "interrupt" {
 				return o.handle.Interrupt(ctx, r.Authority, r.Turn)

@@ -1,6 +1,7 @@
 package processhost
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -104,5 +105,48 @@ func (a *agyAdapter) cancelPermissionsLocked(reader bool) error {
 			return fmt.Errorf("cancel permission: %w", err)
 		}
 	}
+	return nil
+}
+
+// RespondPermission submits exactly one offered, non-persistent decision.
+// A successful write is not proof that the provider performed the operation.
+func (h *AntigravityHandle) RespondPermission(ctx context.Context, auth Authority, token Request, response Response) error {
+	a := h.adapter
+	p := a.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.admitLocked(ctx, auth); err != nil {
+		return err
+	}
+	pending, ok := p.requests[token.ID]
+	choice, held := a.permissions[token.ID]
+	if !ok || !held || p.state != "ready" || p.interrupt != "" || p.turn != pending.Turn || token.Turn != pending.Turn || token.Session != pending.Session || token.Connection != pending.Connection || token.Kind != "permission" || pending.Kind != token.Kind || token.Tool != pending.Tool || !bytes.Equal(token.Input, pending.Input) {
+		return ErrStale
+	}
+	if a.writing != nil {
+		return ErrBusy
+	}
+	if response.Answers != nil || response.Allow == (response.Deny != "") {
+		return ErrStale
+	}
+	selected := choice.reject
+	if response.Allow {
+		selected = choice.allow
+	}
+	if selected.Outcome.Outcome != "selected" || selected.Outcome.OptionID == "" {
+		return ErrStale
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Commit before the deadline-bound write: cancellation by the caller
+	// cannot strand a consumed token, and an uncertain write cannot replay.
+	delete(p.requests, token.ID)
+	delete(a.permissions, token.ID)
+	if err := a.client.Reply(context.WithoutCancel(ctx), choice.id, selected); err != nil {
+		p.emitLocked("control-expired", nil, &pending)
+		return responseLost(err)
+	}
+	p.emitLocked("control-answered", nil, &pending)
 	return nil
 }

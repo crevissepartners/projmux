@@ -17,6 +17,9 @@ func permissionFixture(in *bufio.Scanner, out *json.Encoder, text string, id int
 		map[string]string{"kind": "reject_once", "name": "Reject", "optionId": "temporary"},
 	}}
 	_ = out.Encode(map[string]any{"jsonrpc": "2.0", "id": "rpc-id", "method": "session/request_permission", "params": params})
+	if text == "broken-input" {
+		time.Sleep(time.Hour)
+	}
 	if text == "abandon" {
 		_ = out.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]string{"stopReason": "end_turn"}})
 	} else {
@@ -202,5 +205,69 @@ func TestAntigravitySteeredPermissionLifetime(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAntigravityPermissionWriteLoss(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	launch := agyLaunch(t, "new")
+	b := launch.Binding
+	h, err := testHost(t, nil).StartAntigravity(ctx, launch, AntigravityConfig{Permissions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = h.Stop(b); _, _ = h.Wait(ctx, b) }()
+	auth := Authority{Binding: b, Connection: b.Operation, Session: agyID}
+	if err := h.Turn(ctx, auth, "turn", "broken-input"); err != nil {
+		t.Fatal(err)
+	}
+	var token Request
+	for {
+		ch, err := h.Changed(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := h.Observe(b)
+		if err != nil || s.State != "ready" {
+			t.Fatal(s, err)
+		}
+		if len(s.Pending) == 1 {
+			token = s.Pending[0]
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-ch:
+		}
+	}
+	// Break the owner write end, not just the child's stdin: the
+	// supervisor may still hold a reference to the read end.
+	if err := h.adapter.stream.(agyStream).in.Close(); err != nil {
+		t.Fatal(err)
+	}
+	decision := Response{Deny: "reject"}
+	if err := h.RespondPermission(ctx, auth, token, decision); !errors.Is(err, ErrClosed) {
+		t.Fatal(err)
+	}
+	if err := h.RespondPermission(ctx, auth, token, decision); err == nil {
+		t.Fatal("replayed lost answer")
+	}
+	events, s, err := h.Events(b, 0)
+	if err != nil || len(s.Pending) != 0 {
+		t.Fatal(s, err)
+	}
+	expired := 0
+	for _, e := range events {
+		if e.Kind == "control-answered" {
+			t.Fatal("false acknowledgement")
+		}
+		if e.Kind == "control-expired" {
+			expired++
+		}
+	}
+	if expired != 1 {
+		t.Fatal(expired)
 	}
 }
