@@ -57,10 +57,10 @@ func (c *agyProcessControl) syncControls(ctx context.Context) error {
 		err = c.reconcile(ctx, auth, r, c.records[id])
 		// A consumed token can disappear between Observe and delivery.
 		// Only a failed authority check can declare the entire run stale.
-		if errors.Is(err, processhost.ErrClosed) {
+		if processRunEnded(err) && errors.Is(err, processhost.ErrClosed) {
 			return err
 		}
-		if !errors.Is(err, processhost.ErrStale) {
+		if !processRunEnded(err) {
 			retry.add(err)
 		}
 	}
@@ -102,7 +102,7 @@ func (c *agyProcessControl) reconcile(ctx context.Context, auth processhost.Auth
 	}
 	// A saved answer outside the offered set cannot be delivered. Only
 	// cancel if the very same token is still pending; never substitute an option.
-	if errors.Is(err, processhost.ErrStale) {
+	if processRunEnded(err) && errors.Is(err, processhost.ErrStale) {
 		return c.handle.ExpirePermission(ctx, auth, r)
 	}
 	return err

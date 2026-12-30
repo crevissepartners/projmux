@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/crevissepartners/projmux/internal/integrations/agents/antigravity"
 )
@@ -104,7 +105,7 @@ func (a *agyAdapter) retainPermissionLocked(e antigravity.ACPEvent) (bool, error
 		return false, nil
 	}
 	tool := parsed.Title
-	if tool == "" {
+	if strings.TrimSpace(tool) == "" {
 		tool = parsed.ToolCallID
 	}
 	// The 64 KiB control frame also carries the complete toolCall in

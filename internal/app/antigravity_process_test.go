@@ -58,6 +58,8 @@ func TestAntigravityOwner(t *testing.T) {
 	t.Run("images", func(t *testing.T) { testAntigravityOwner(t, true) })
 }
 
+type agyAuthorityProbe struct{}
+
 func testAntigravityOwner(t *testing.T, images bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -81,7 +83,7 @@ func testAntigravityOwner(t *testing.T, images bool) {
    answer=json.loads(next(sys.stdin))
    assert answer['id']=='private-id' and answer['result']==dict(outcome=dict(outcome='cancelled'))
   if text in ('expire','closed','mismatch','gone','unoffered'):
-   emit(method='session/request_permission',id='same-id',params=dict(sessionId=sid,toolCall=dict(toolCallId='edit',title='Demo'),options=[dict(optionId='allow-now',name='Once',kind='allow_once')]))
+   emit(method='session/request_permission',id='same-id',params=dict(sessionId=sid,toolCall=dict(toolCallId='edit',title='   ' if text=='closed' else 'Demo'),options=[dict(optionId='allow-now',name='Once',kind='allow_once')]))
    if text!='gone':
     answer=json.loads(next(sys.stdin))
     assert answer['id']=='same-id' and answer['result']==dict(outcome=dict(outcome='cancelled'))
@@ -116,7 +118,18 @@ while True:
 	}
 	env := []string{"HOME=" + root, "PATH=" + os.Getenv("PATH"), "PMX_TEST_PROCESS_CODEX_CHILD=1", "GORACE=atexit_sleep_ms=0"}
 	supervisor := processhost.Command{Path: os.Args[0], Args: []string{"internal", "codex-process-test-supervisor"}, Env: env}
-	host, err := processhost.NewHost(b.Host, supervisor, (&createCommand{}).processCreateTransactions(path), processhost.DefaultLimits())
+	tx := (&createCommand{}).processCreateTransactions(path)
+	currentCheck := tx.Current
+	tx.Current = func(ctx context.Context, binding processhost.Binding) error {
+		if n, ok := ctx.Value(agyAuthorityProbe{}).(*int); ok {
+			*n++
+			if *n == 2 {
+				return processhost.ErrNotJudged
+			}
+		}
+		return currentCheck(ctx, binding)
+	}
+	host, err := processhost.NewHost(b.Host, supervisor, tx, processhost.DefaultLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1339,6 +1352,9 @@ func testAgySavedApprovals(t *testing.T, ctx context.Context, path string, h *pr
 		case "allow", "deny":
 			_, err = store.Answer(id, b.Agent, text == "allow", agentapproval.ViaCLI)
 		case "closed":
+			if record.ToolName != "edit" {
+				t.Fatal("missing fallback label", record.ToolName)
+			}
 			_, err = store.Close(id, agentapproval.CloseReasonCanceled)
 		case "mismatch":
 			data, readErr := os.ReadFile(store.Path())
@@ -1357,6 +1373,16 @@ func testAgySavedApprovals(t *testing.T, ctx context.Context, path string, h *pr
 		}
 		if err != nil {
 			t.Fatal(text, err)
+		}
+		if text == "allow" {
+			// ValidateAuthority succeeds but admission of the saved decision cannot be judged.
+			probe := context.WithValue(ctx, agyAuthorityProbe{}, new(int))
+			if err := syncControls(probe); !errors.Is(err, processhost.ErrNotJudged) {
+				t.Fatal("lost authority check failure", err)
+			}
+			if s, err := h.Observe(b); err != nil || len(s.Pending) != 1 {
+				t.Fatal("decision consumed without authority", err)
+			}
 		}
 		processCLIUntil(t, ctx, func() bool {
 			if err := syncControls(ctx); err != nil {
