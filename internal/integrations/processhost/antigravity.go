@@ -94,15 +94,16 @@ type agyAdapter struct {
 	started       bool
 	replyOverflow atomic.Bool
 	// Protected by p.mu. A prompt response can race every other response.
-	steers, pending int
-	primary         json.RawMessage
-	writing         chan struct{}
-	early           []json.RawMessage
-	earlyBytes      int
-	earlyGap        bool
-	replies         chan agyReply
-	permissions     map[string]agyPermission
-	expiring        int
+	steers, pending  int
+	primary          json.RawMessage
+	writing          chan struct{}
+	early            []agyEarlyEvent
+	earlyPermissions int
+	earlyBytes       int
+	earlyGap         bool
+	replies          chan agyReply
+	permissions      map[string]agyPermission
+	expiring         bool
 }
 
 // ACP bounds its own lines, including a separate image budget only
@@ -353,8 +354,12 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 	}
 	p.beginTurnLocked(operation, TurnOriginHost)
 	p.emitLocked("turn-started", nil, nil)
-	for _, update := range a.early {
-		p.emitLocked("provider-event", update, nil)
+	for _, event := range a.early {
+		if event.permission != nil {
+			a.publishPermissionLocked(*event.permission)
+		} else {
+			p.emitLocked("provider-event", event.update, nil)
+		}
 	}
 	if a.earlyGap {
 		p.emitLocked("stream-gap", nil, nil)
@@ -412,7 +417,13 @@ func (h *AntigravityHandle) Interrupt(ctx context.Context, authority Authority, 
 	return a.cancelPermissionsLocked(false)
 }
 
+type agyEarlyEvent struct {
+	update     json.RawMessage
+	permission *agyPendingPermission
+}
+
 func (a *agyAdapter) clearEarlyLocked() {
+	a.earlyPermissions = 0
 	a.early = nil
 	a.earlyBytes = 0
 	a.earlyGap = false
@@ -422,15 +433,22 @@ var errAgyDuplicatePermission = errors.New("agy ACP duplicate permission request
 var errAgyReplyOverflow = errors.New("agy ACP reply queue full")
 
 type agyReply struct {
-	id      json.RawMessage
-	result  any // nil means method not found
-	expires bool
+	id        json.RawMessage
+	result    any // nil means method not found
+	cancelIDs []json.RawMessage
 }
 
 func (a *agyAdapter) sendReplies() {
 	for reply := range a.replies {
 		var err error
-		if reply.result == nil {
+		if len(reply.cancelIDs) > 0 {
+			for _, id := range reply.cancelIDs {
+				err = a.client.Reply(context.Background(), id, antigravity.CancelPermission())
+				if err != nil {
+					break
+				}
+			}
+		} else if reply.result == nil {
 			err = a.client.RejectUnknown(context.Background(), reply.id)
 		} else {
 			err = a.client.Reply(context.Background(), reply.id, reply.result)
@@ -443,9 +461,9 @@ func (a *agyAdapter) sendReplies() {
 			}
 			return
 		}
-		if reply.expires {
+		if len(reply.cancelIDs) > 0 {
 			a.p.mu.Lock()
-			a.expiring--
+			a.expiring = false
 			a.drainLocked()
 			a.p.mu.Unlock()
 		}
@@ -492,7 +510,7 @@ func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
 		if a.earlyGap || len(a.early) >= p.host.limits.Events || len(params.Update) > p.host.limits.FrameBytes-a.earlyBytes {
 			a.earlyGap = true
 		} else {
-			a.early = append(a.early, params.Update)
+			a.early = append(a.early, agyEarlyEvent{update: params.Update})
 			a.earlyBytes += len(params.Update)
 		}
 		return nil
@@ -550,7 +568,7 @@ func (a *agyAdapter) promptsDoneLocked() bool {
 
 func (a *agyAdapter) drainLocked() {
 	p := a.p
-	if p.state != "ready" || !a.promptsDoneLocked() || a.expiring != 0 {
+	if p.state != "ready" || !a.promptsDoneLocked() || a.expiring {
 		return
 	}
 	p.expireLocked()

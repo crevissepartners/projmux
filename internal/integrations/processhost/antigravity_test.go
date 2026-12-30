@@ -41,9 +41,15 @@ func (r *slowImageReader) Read(buf []byte) (int, error) {
 				}
 				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "id": r.original, "result": map[string]string{"stopReason": "end_turn"}})
 			}
-			for range 8 {
+			for i := range 8 {
+				if r.initial && i == 1 {
+					emitTestPermission(out, 92)
+				}
 				update := map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": strings.Repeat("x", 64<<10)}}
 				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": agyID, "update": update}})
+			}
+			if os.Getenv("AGY_IMAGE_BREAK") == "1" {
+				os.Exit(56)
 			}
 		}
 	} else if r.pause {
@@ -123,6 +129,15 @@ func agyFixture() {
 						os.Exit(54)
 					}
 				}
+				if imageReader.initial {
+					var response struct {
+						ID     int
+						Result struct{ Outcome struct{ OptionID string } }
+					}
+					if !in.Scan() || json.Unmarshal(in.Bytes(), &response) != nil || response.ID != 92 || response.Result.Outcome.OptionID != "deny" {
+						os.Exit(55)
+					}
+				}
 				reply["result"] = map[string]string{"stopReason": "end_turn"}
 				break
 			}
@@ -134,6 +149,10 @@ func agyFixture() {
 			}
 			text := prompt.Params.Prompt[0].Text
 			if text == "profile\n\nhold" || text == "append" {
+				continue
+			}
+			if text == "burst" {
+				permissionBurstFixture(in, out, f.ID)
 				continue
 			}
 			if text == "primary-first" || text == "steer-first" {
@@ -492,7 +511,7 @@ func imageSize() int {
 }
 
 func TestAntigravityLargeImage(t *testing.T) {
-	for _, mode := range []string{"steady", "paused", "small", "duplex", "initial"} {
+	for _, mode := range []string{"steady", "paused", "small", "duplex", "initial", "broken"} {
 		t.Run(mode, func(t *testing.T) { testLargeImage(t, mode) })
 	}
 }
@@ -513,14 +532,17 @@ func testLargeImage(t *testing.T, mode string) {
 		size = 700 << 10
 		launch.Command.Env = append(launch.Command.Env, "AGY_IMAGE_SMALL=1")
 	}
-	if mode == "initial" {
+	if mode == "broken" {
+		launch.Command.Env = append(launch.Command.Env, "AGY_IMAGE_BREAK=1")
+	}
+	if mode == "initial" || mode == "broken" {
 		launch.Command.Env = append(launch.Command.Env, "AGY_IMAGE_INITIAL=1")
 	}
 	if mode == "duplex" {
 		launch.Command.Env = append(launch.Command.Env, "AGY_IMAGE_DUPLEX=1")
 	}
 	b := launch.Binding
-	h, err := testHost(t, func(_ *Transactions, l *Limits) { l.Write = DefaultLimits().Write }).StartAntigravity(ctx, launch, AntigravityConfig{Instructions: "profile"})
+	h, err := testHost(t, func(_ *Transactions, l *Limits) { l.Write = DefaultLimits().Write }).StartAntigravity(ctx, launch, AntigravityConfig{Instructions: "profile", Permissions: mode == "initial" || mode == "broken"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,6 +550,24 @@ func testLargeImage(t *testing.T, mode string) {
 	a := Authority{Binding: b, Session: agyID, Connection: b.Operation}
 	data := make([]byte, size)
 	copy(data, "GIF89a")
+	if mode == "broken" {
+		if _, err := h.ImageTurn(ctx, a, "start", "", "look", [][]byte{data}, UserTurnStart); err == nil {
+			t.Fatal("accepted broken write")
+		}
+		h.adapter.p.mu.Lock()
+		staged := len(h.adapter.early) + h.adapter.earlyPermissions
+		h.adapter.p.mu.Unlock()
+		events, s, err := h.Events(b, 0)
+		if err != nil || staged != 0 || s.Turn != "" || len(s.Pending) != 0 {
+			t.Fatal("failed write retained staged input", err)
+		}
+		for _, e := range events {
+			if e.Kind == "turn-started" || e.Request != nil {
+				t.Fatal("published failed write")
+			}
+		}
+		return
+	}
 	if mode == "duplex" {
 		if err := h.Turn(ctx, a, "start", "hold"); err != nil {
 			t.Fatal(err)
@@ -601,8 +641,14 @@ func testLargeImage(t *testing.T, mode string) {
 		if err != nil || s.State != "ready" {
 			t.Fatal(s, err)
 		}
+		if mode == "initial" && len(s.Pending) == 1 {
+			if err := h.RespondPermission(ctx, a, s.Pending[0], Response{Deny: "no"}); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		if s.Turn == "" {
-			if mode == "initial" && (len(events) != 11 || events[1].Kind != "turn-started" || events[9].Kind != "provider-event") {
+			if mode == "initial" && (len(events) != 13 || events[1].Kind != "turn-started" || events[2].Kind != "provider-event" || events[3].Kind != "control-pending" || events[3].Turn != "start" || events[10].Kind != "provider-event" || events[11].Kind != "control-answered") {
 				t.Fatalf("wrong initial event sequence: %d", len(events))
 			}
 			if mode == "duplex" && (len(events) != 12 || events[10].Kind != "steer-result" || events[9].Kind != "provider-event") {

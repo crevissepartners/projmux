@@ -333,3 +333,102 @@ func TestAntigravityPermissionDiagnostics(t *testing.T) {
 	}
 	t.Fatal("missing duplicate ID diagnostic event")
 }
+
+func emitTestPermission(out *json.Encoder, id int) {
+	_ = out.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": map[string]any{
+		"sessionId": agyID, "toolCall": map[string]string{"toolCallId": "edit", "title": "Edit"},
+		"options": []map[string]string{{"kind": "reject_once", "name": "Reject", "optionId": "deny"}},
+	}})
+}
+
+func permissionBurstFixture(in *bufio.Scanner, out *json.Encoder, id int) {
+	for i := range 32 {
+		emitTestPermission(out, i+1)
+	}
+	// Hold the reply writer on a large method-not-found frame.
+	for _, suffix := range []string{"a", "b"} {
+		_ = out.Encode(map[string]any{"jsonrpc": "2.0", "id": strings.Repeat("x", 256<<10) + suffix, "method": "fixture/unknown"})
+	}
+	_ = out.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]string{"stopReason": "end_turn"}})
+	for {
+		if _, err := os.Stat("resume-read"); err == nil {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	for range 2 {
+		var reply struct{ Error struct{ Code int } }
+		if !in.Scan() || json.Unmarshal(in.Bytes(), &reply) != nil || reply.Error.Code != -32601 {
+			os.Exit(68)
+		}
+	}
+	var seen [33]bool
+	for range 32 {
+		var reply struct {
+			ID     int
+			Result struct{ Outcome struct{ Outcome string } }
+		}
+		if !in.Scan() || json.Unmarshal(in.Bytes(), &reply) != nil || reply.ID < 1 || reply.ID > 32 || seen[reply.ID] || reply.Result.Outcome.Outcome != "cancelled" {
+			os.Exit(69)
+		}
+		seen[reply.ID] = true
+	}
+}
+
+func TestAntigravityPermissionBurst(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	launch := agyLaunch(t, "new")
+	b := launch.Binding
+	h, err := testHost(t, func(_ *Transactions, l *Limits) { l.Write = 3 * time.Second }).StartAntigravity(ctx, launch, AntigravityConfig{Permissions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = h.Stop(b); _, _ = h.Wait(ctx, b) }()
+	auth := Authority{Binding: b, Connection: b.Operation, Session: agyID}
+	if err := h.Turn(ctx, auth, "first", "burst"); err != nil {
+		t.Fatal(err)
+	}
+	wait := func(expired bool) {
+		t.Helper()
+		for {
+			ch, err := h.Changed(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			events, s, err := h.Events(b, 0)
+			if err != nil || s.State != "ready" {
+				t.Fatal(s.State, s.Failure, err)
+			}
+			if !expired && s.Turn == "" {
+				return
+			}
+			count := 0
+			for _, e := range events {
+				if e.Kind == "control-expired" {
+					count++
+				}
+			}
+			if expired && count == 32 {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-ch:
+			}
+		}
+	}
+	wait(true)
+	if err := h.Turn(ctx, auth, "blocked", "early"); !errors.Is(err, ErrBusy) {
+		t.Fatal("turn fence", err)
+	}
+	if err := os.WriteFile(launch.Command.Dir+"/resume-read", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	wait(false)
+	if err := h.Turn(ctx, auth, "second", "next"); err != nil {
+		t.Fatal(err)
+	}
+	wait(false)
+}
