@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -115,7 +116,7 @@ func TestAntigravityQuestionAdmissionFailure(t *testing.T) {
 }
 
 func TestAntigravityQuestionNotHeld(t *testing.T) {
-	for _, mode := range []string{"disabled", "idle", "other-session", "url", "oversized"} {
+	for _, mode := range []string{"disabled", "idle", "other-session", "url", "invalid-field", "oversized"} {
 		t.Run(mode, func(t *testing.T) {
 			a, wire, _, q := agyQuestionFixture(t)
 			a.config.Questions = mode != "disabled"
@@ -126,6 +127,8 @@ func TestAntigravityQuestionNotHeld(t *testing.T) {
 				a.p.session = "other"
 			case "url":
 				q.Params = bytes.Replace(q.Params, []byte("form"), []byte("url"), 1)
+			case "invalid-field":
+				q.Params = bytes.Replace(q.Params, []byte("string"), []byte("object"), 1)
 			case "oversized":
 				q.Params = bytes.Replace(q.Params, []byte("Choose"), bytes.Repeat([]byte("x"), 16<<10), 1)
 			}
@@ -230,5 +233,90 @@ func TestAntigravityQuestionDuringFailedWrite(t *testing.T) {
 	close(g.release)
 	if writeErr := <-done; !errors.Is(writeErr, context.Canceled) || !errors.Is(err, errAgyDuplicateControl) {
 		t.Fatal(writeErr, err)
+	}
+}
+
+func TestAntigravityQuestionHistoryFence(t *testing.T) {
+	for _, mode := range []string{"idle", "steer", "count", "bytes"} {
+		t.Run(mode, func(t *testing.T) {
+			a, _, permission, q := agyQuestionFixture(t)
+			if mode == "idle" {
+				a.p.turn = ""
+			}
+			if mode == "count" {
+				a.cancelledIDs = map[string]bool{}
+				for i := range 4096 {
+					a.cancelledIDs["s:"+strconv.Itoa(i)] = true
+				}
+			}
+			if mode == "bytes" {
+				a.cancelledBytes = 1 << 20
+			}
+			err := a.onEvent(q)
+			if mode == "count" || mode == "bytes" {
+				if err == nil || err.Error() != "agy ACP cancellation history full" {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "idle" {
+				if len(a.cancelledIDs) != 0 {
+					t.Fatal("idle cancellation consumed turn history")
+				}
+				if err := a.onEvent(permission); !errors.Is(err, errAgyDuplicateControl) {
+					t.Fatal(err)
+				}
+				return
+			}
+			close(a.replies)
+			a.sendReplies()
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			a.p.mu.Lock()
+			err = a.promptLocked(ctx, "extra", nil, nil)
+			a.p.mu.Unlock()
+			if !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			if err := a.onEvent(permission); !errors.Is(err, errAgyDuplicateControl) {
+				t.Fatal("steer failure lost history", err)
+			}
+		})
+	}
+}
+
+func TestAntigravityQuestionHistoryFailure(t *testing.T) {
+	for _, mode := range []string{"count", "bytes"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			launch := agyLaunch(t, "new")
+			b := launch.Binding
+			h, err := testHost(t, nil).StartAntigravity(ctx, launch, AntigravityConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := h.adapter
+			// Pre-fill the budget so a single automatic cancellation hits the limit.
+			a.p.mu.Lock()
+			if mode == "bytes" {
+				a.cancelledBytes = 1 << 20
+			} else {
+				a.cancelledIDs = map[string]bool{}
+				for i := range 4096 {
+					a.cancelledIDs["s:"+strconv.Itoa(i)] = true
+				}
+			}
+			a.p.mu.Unlock()
+			// The provider can close the stream before Turn returns.
+			_ = h.Turn(ctx, Authority{Binding: b, Connection: b.Operation, Session: agyID}, "turn1", "permission")
+			end, err := h.Wait(ctx, b)
+			if err != nil || end.Failure != "agy ACP cancellation history full" {
+				t.Fatalf("failure=%q err=%v", end.Failure, err)
+			}
+		})
 	}
 }
