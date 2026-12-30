@@ -136,6 +136,10 @@ func agyFixture() {
 			if text == "profile\n\nhold" || text == "append" {
 				continue
 			}
+			if text == "permission" || text == "abandon" {
+				permissionFixture(in, out, text, f.ID)
+				continue
+			}
 			if text == "foreign-update" {
 				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "01234567-89ab-4def-8123-456789abcdef", "update": map[string]string{"sessionUpdate": "agent_message_chunk"}}})
 				continue
