@@ -6,11 +6,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	store "github.com/crevissepartners/projmux/internal/integrations/metadata"
-	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
@@ -110,7 +108,8 @@ func TestPreflightCreateAgentLeavesNoEffects(t *testing.T) {
 		{"missing-instructions", core.CreateAgentRequest{Project: "sample", Provider: "claude", Instructions: "absent"}, true},
 		{"missing-profile", core.CreateAgentRequest{Project: "sample", Provider: "claude", Profile: "absent"}, true},
 		{"effort", core.CreateAgentRequest{Project: "sample", Provider: "claude", Effort: "bad"}, true},
-		{"process-provider", core.CreateAgentRequest{Project: "sample", Host: "process", Detach: true, Profile: "other"}, true},
+		{"process-provider", core.CreateAgentRequest{Project: "sample", Host: "process", Detach: true, Profile: "other"}, false},
+		{"process-unknown", core.CreateAgentRequest{Project: "sample", Host: "process", Detach: true, Provider: "other"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := &preflightRunner{}
@@ -177,7 +176,7 @@ func TestPreflightCreateAgentProcessShape(t *testing.T) {
 		process(core.CreateAgentRequest{Detach: true, Provider: "claude", Placement: "down"}),
 		process(core.CreateAgentRequest{Detach: true, Provider: "claude", CwdFrom: "pane"}),
 		process(core.CreateAgentRequest{Detach: true, Provider: "claude", InteractiveOnly: true}),
-		process(core.CreateAgentRequest{Detach: true, Provider: "antigravity"}),
+		process(core.CreateAgentRequest{Detach: true, Provider: "other"}),
 		// The shape is refused before the settings.
 		process(core.CreateAgentRequest{Provider: "claude", Profile: "absent"}),
 	} {
@@ -188,11 +187,11 @@ func TestPreflightCreateAgentProcessShape(t *testing.T) {
 			t.Fatalf("%+v: preflight %v, CreateAgent %v", req, preErr, createErr)
 		}
 	}
-	_, err := c.PreflightCreateAgent(context.Background(), process(core.CreateAgentRequest{Detach: true, Profile: "other"}))
-	var refusal *Refusal
-	want := mutationruntime.RequireProcessProvider("antigravity")
-	if !errors.As(err, &refusal) || refusal.Code != CodeCreateExecutionFailed || want == nil || err.Error() != want.Error() || !strings.HasPrefix(err.Error(), "process-provider-unsupported:") {
-		t.Fatalf("profile provider: %v", err)
+	for _, provider := range []string{"", "antigravity"} {
+		got, err := c.PreflightCreateAgent(context.Background(), process(core.CreateAgentRequest{Detach: true, Provider: provider, Profile: "other", Model: "gemini-3", Effort: "high", Instructions: "reviewer"}))
+		if err != nil || got.Provider != "antigravity" {
+			t.Fatalf("ACP preflight: %+v %v", got, err)
+		}
 	}
 	// A Codex process Agent starts natively without a payload, so a profile
 	// asking for untrusted approval applies there, inferred or named, while a

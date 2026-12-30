@@ -119,10 +119,11 @@ func TestCanonicalCommandGraphProjectionMatchesBaseline(t *testing.T) {
 			route.Spelling, route.Summary, strings.Join(route.Sources, ","),
 			outputModesString(route.Outputs), fieldProjectionsString(route.Fields))
 	}
+	// The turn start summary now covers idle process Agents, not only Codex.
 	// Includes the skill list, show, preview, set and delete rows, and the
 	// config agent-idle-sleep row. It has no agent message qualify row: that
 	// command served only the removed reply-only Claude mode.
-	const want = "e94b3c086ec95540802d336f7e551349ad875d63bae6820b2f46f10f7b0a1c72"
+	const want = "f5d28f9e684ab7924dfa4f8c3aa9ba37c445242568ae4f29d82fdc3598ddd693"
 	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(baseline.String()))); got != want {
 		t.Fatalf("canonical command projection digest = %s, want %s\n%s", got, want, baseline.String())
 	}

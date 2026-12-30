@@ -299,7 +299,7 @@ the stored instructions the request or its profile names; it writes nothing,
 runs no tmux command and starts no process. `Window` may be empty, and a named
 Window or Pane is only parsed, not resolved. A process request is first refused
 as `CreateAgent` refuses its shape, and a provider its profile chooses must be
-Claude or Codex. Without a refusal it returns `core.CreateAgentPreflight` with
+Claude, Codex or Antigravity. Without a refusal it returns `core.CreateAgentPreflight` with
 the provider the create will run, the profile's when the request names none.
 It does not authorize the create: `CreateAgent` checks again, so settings
 changed in between decide. It cannot answer what only the create's effects
@@ -1703,7 +1703,7 @@ retried. Cancellation retains `errors.Is` context identity. See
 
 ### Detached process Agent creation
 
-`CreateAgentRequest{Host: "process", Detach: true}` starts one Claude or Codex
+`CreateAgentRequest{Host: "process", Detach: true}` starts one Claude, Codex or Antigravity
 Agent in the explicitly named Project and Window. Omitted `Host` continues to
 mean tmux; the SDK does not infer the configured default host. Foreground process
 ownership, tmux split placement, Pane anchors, and alternative launch lanes are

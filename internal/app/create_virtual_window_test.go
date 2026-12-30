@@ -124,7 +124,7 @@ func TestProcessVirtualWindowRejectsReplacedProject(t *testing.T) {
 }
 
 func TestProcessWindowProviderRefusedBeforeWrite(t *testing.T) {
-	for _, provider := range []string{"", "shell", "antigravity"} {
+	for _, provider := range []string{"", "shell"} {
 		t.Run(provider, func(t *testing.T) {
 			store := newFakeResourceStore(t)
 			tmux := newFakeTmux()

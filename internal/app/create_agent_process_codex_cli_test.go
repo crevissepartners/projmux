@@ -575,6 +575,12 @@ func TestProcessCodexCreateActualWaitSignalsCLI(t *testing.T) {
 
 func TestProcessCodexCreateUnsupportedProviderActualCLI(t *testing.T) {
 	f := newProcessCodexCreateCLI(t)
+	if err := os.MkdirAll(filepath.Join(f.root, "config", "projmux"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.root, "config", "projmux", "ai-enabled-agents"), []byte("codex,claude\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	args := f.args()
 	for i := range args {
 		if args[i] == "--provider" {

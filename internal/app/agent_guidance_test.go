@@ -154,7 +154,12 @@ func TestAgentGuidanceCLIControlsBeforeShowPreserveLegacyBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := agentguidance.NewDefaultStore(paths)
-	original := append(agentguidance.Default(), []byte("\nUSER\n")...)
+	// Migration recognizes archived defaults, not the current built-in guidance.
+	legacy, err := os.ReadFile(filepath.Join("..", "core", "agentguidance", "legacy", "002aad88.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := append(legacy, []byte("\nUSER\n")...)
 	if err := store.Save(original); err != nil {
 		t.Fatal(err)
 	}

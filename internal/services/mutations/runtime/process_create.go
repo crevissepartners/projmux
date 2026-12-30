@@ -28,8 +28,8 @@ func processCreateUsage(message string) error { return &createUsageError{message
 // cannot host. The detached child and the SDK preflight both ask it once the
 // provider, a profile's included, is resolved.
 func RequireProcessProvider(provider string) error {
-	if provider != "claude" && provider != "codex" {
-		return errors.New("process-provider-unsupported: this process creator requires Claude or Codex")
+	if provider != "claude" && provider != "codex" && provider != "antigravity" {
+		return errors.New("process-provider-unsupported: this process creator requires Claude, Codex or Antigravity")
 	}
 	return nil
 }

@@ -662,7 +662,7 @@ Subcommands:
 
 | Route | Summary |
 | --- | --- |
-| [`projmux agent turn start`](#projmux-agent-turn-start) | Send a new turn to one exact idle Codex thread |
+| [`projmux agent turn start`](#projmux-agent-turn-start) | Send a new turn to one exact idle Agent |
 | [`projmux agent turn steer`](#projmux-agent-turn-steer) | Request provider acceptance for one exact current Codex turn; delivery remains unconfirmed |
 | [`projmux agent turn deliver`](#projmux-agent-turn-deliver) | Deliver one input as a new or steered turn to one exact Codex Agent |
 | [`projmux agent turn interrupt`](#projmux-agent-turn-interrupt) | Interrupt one exact current Codex turn or send Esc to one fresh in-progress Claude turn |
@@ -671,7 +671,7 @@ Canonical spelling: `projmux agent turn start`, `projmux agent turn steer`, `pro
 
 #### `projmux agent turn start`
 
-Send a new turn to one exact idle Codex thread
+Send a new turn to one exact idle Agent
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -689,6 +689,8 @@ Allowed effects:
 ```
 projmux agent turn start <agent-ref> -- <text>
 ```
+
+An idle Antigravity process Agent accepts text through its existing ACP session.
 
 For an Offline, resumable Claude Agent with a live claimant, the claimant starts its owned provider using the exact raw text as the first frame. Success requires verified same-session init; concurrent pending input returns busy. The internal deadline is 30 seconds; expired or cancelled pending input is not submitted, and an uncertain handoff is never automatically replayed. Live Claude turns retain their existing behavior.
 
@@ -2157,7 +2159,7 @@ projmux create window [--host tmux|process] [--project <ref> | -p <ref>] [--prov
 
 `--creator uid:<agent>` declares the Agent that created this one. It is recorded as `projmux.io/creator-basis=explicit` with `projmux.io/creator-agent` only when no pane or process chain is observed; a valid pane chain wins over process-chain, which wins over a declaration, and a different declaration is reported on stderr. A value that names no Agent refuses the create before anything changes. The record is provenance, never authentication.
 
-With an Agent --provider, omitted --host follows config agent-host; process selects detached startup. Without --host, a create run by a process-hosted Agent (observed from its process chain, never from --creator) is process-hosted with detached startup, whatever the saved default is. Shell-only Windows remain tmux. Explicit --host overrides the setting. --host process creates a virtual Window with one foreground-owned Claude or Codex Agent, no shell, and no tmux calls. It requires an explicit Project and --provider claude|codex; missing providers fail with process-window-provider-required and other providers (including shell) with process-window-provider-unsupported before any write. Keep stdin open; EOF stops the owned provider. The payload is the Agent initial task.
+With an Agent --provider, omitted --host follows config agent-host; process selects detached startup. Without --host, a create run by a process-hosted Agent (observed from its process chain, never from --creator) is process-hosted with detached startup, whatever the saved default is. Shell-only Windows remain tmux. Explicit --host overrides the setting. --host process creates a virtual Window with one foreground-owned Claude, Codex or Antigravity Agent, no shell, and no tmux calls. It requires an explicit Project and --provider claude|codex|antigravity; missing providers fail with process-window-provider-required and other providers (including shell) with process-window-provider-unsupported before any write. Keep stdin open; EOF stops the owned provider. The payload is the Agent initial task.
 
 A virtual Window materializes when it needs tmux. create agent, create pane, and agent relaunch --host tmux use the requested Pane as its first tmux Pane without adding a shell. focus window uid:<ref> opens one shell. open and attach use an existing terminal Window, or materialize the primary Window with one shell when all Windows are virtual. Project picker and sidebar selection retain the virtual-primary-window refusal until virtual navigation is supported. Process Pane actions retain their process capability refusals.
 
@@ -2207,7 +2209,7 @@ Allowed effects:
 projmux create agent [--host tmux|process] [--detach] [--provider <provider>] [--project <ref> | -p <ref>] [--cwd <path>] [--add-dir <path>]... [--interactive-only] [--model <model>] [--effort <level>] [--instructions <name>] [--profile <name>] [--window <ref> | -w <ref>]... [--pane <ref>]... [--selector key=value]... [--create-window] [--all-windows | --primary-window] [--creator uid:<agent>] [--name <name>] [--label key=value]... [--placement right|down] [--cwd-from project|pane] [-o <mode>] [-- <payload>]
 ```
 
-Omitted --host follows config agent-host --default tmux|process (unset: tmux). Without --host, a create run by a process-hosted Agent (observed from its process chain, never from --creator) is process-hosted with detached startup, whatever the saved default is. Inferred process returns after detached startup, regardless of tty or stdin; explicit --host overrides the setting, and explicit --host process owns one foreground Claude or Codex Agent without tmux; Antigravity is refused as process-provider-unsupported. It requires an exact Project or Window, and accepts --create-window --window <exact name> to ensure a virtual Window when absent (an existing name is reused). It refuses fan-out, Pane anchors, placement, interactive modes, and -o pane-id before creation.
+Omitted --host follows config agent-host --default tmux|process (unset: tmux). Without --host, a create run by a process-hosted Agent (observed from its process chain, never from --creator) is process-hosted with detached startup, whatever the saved default is. Inferred process returns after detached startup, regardless of tty or stdin; explicit --host overrides the setting, and explicit --host process owns one foreground Claude, Codex or Antigravity Agent without tmux. Antigravity uses agy acp and prefixes launch instructions to the first user prompt. Only text input is supported; reverse requests are rejected. It requires an exact Project or Window, and accepts --create-window --window <exact name> to ensure a virtual Window when absent (an existing name is reused). It refuses fan-out, Pane anchors, placement, interactive modes, and -o pane-id before creation.
 
 Agent provider shortcuts accept the same host/detach policy. Explicit --detach=true or --detach=false overrides inferred lifetime; detach requires selected process. create agent --host process --detach returns exit 0 after verified startup and ownership; its Agent stays alive after stdin EOF, caller exit, terminal HUP, or caller provider group termination. Ownership reports foreground=detached; provider exit is read through existing termination records. agent stop stops one exact process generation after actual Wait and preserves its conversation. Direct create window --detach and tmux detach are unsupported. Reboot, logout, and whole service/cgroup or PID namespace termination survival are not guaranteed. An owner may reparent to the nearest subreaper; detachment does not escape its cgroup or PID namespace. Codex sandbox native tools may use a temporary PID namespace that ends with the tool, so detached Agents launched there may die after success.
 

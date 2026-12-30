@@ -1,12 +1,12 @@
 # Operating Process-Hosted Agents
 
-`projmux create agent --host process` runs one Claude or Codex Agent without
+`projmux create agent --host process` runs one Claude, Codex or Antigravity Agent without
 tmux, for scripts and CI. The creating command is the Agent's **owner**: it
 stays in the foreground by default, and the Agent lives exactly as long as that command.
 Add `--detach` to create an independent owner and return after verified startup.
 Alternatively, save `projmux config agent-host --default process` and omit
 `--host` on new CLI Agent creation, provider shortcuts, or
-`create window --provider claude|codex`. These inferred process creates use
+`create window --provider claude|codex|antigravity`. These inferred process creates use
 independent owners by default. Explicit `--host` overrides the preference;
 Agent routes and shortcuts also accept `--detach=false` for foreground lifetime.
 Unsupported tmux topology is refused before creation. Shell-only Windows and
@@ -76,7 +76,7 @@ the old argv or migrate it automatically.
 
 These rules are public CLI contract for process-hosted Agents.
 
-- `create agent --host process` publicly creates a foreground-owned Claude or Codex Agent by default; stdin EOF and signals retain their existing provider Wait exit contract.
+- `create agent --host process` publicly creates a foreground-owned Claude, Codex or Antigravity Agent by default; stdin EOF and signals retain their existing provider Wait exit contract.
 - `create agent --host process --detach` (including `--create-window`) opts into an independent owner and returns exit 0 only after startup and an exact identity/binding handshake.
 - A detached create or resume has 30 seconds to start. One that is still waiting for the Registry lock after 25 seconds, and has waited for at least one second, fails then with `process-detached-registry-lock-wait`, which names the lock and, when it can be observed, the process that holds it; the command returns after its owner has cleaned up, as after any failed start. Any other slow startup ends at the 30-second deadline.
 - A create that is refused, or that is cancelled or reaches its deadline while its provider starts, removes the Agent, Pane and Window it reserved. A detached create whose owner could not do that fails with `process-detached-cleanup-unconfirmed` as soon as the owner has ended: it names the remaining Agent and Pane and a cleanup command. When the owner ended without saying what it reserved, it names the Agents reserved since that create began that never started as possibly remaining, because another create may have reserved them.
