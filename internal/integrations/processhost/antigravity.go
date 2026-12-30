@@ -22,6 +22,8 @@ func AntigravityCommand(path, dir string, env []string) Command {
 
 type AntigravityConfig struct {
 	Model, Effort, Instructions string
+	// Enable only when an owner can present and answer requests.
+	Permissions bool
 }
 
 func (cfg AntigravityConfig) clone() adapterConfig { return cfg }
@@ -99,6 +101,8 @@ type agyAdapter struct {
 	earlyBytes      int
 	earlyGap        bool
 	replies         chan agyReply
+	permissions     map[string]agyPermission
+	expiring        int
 }
 
 // ACP bounds its own lines, including a separate image budget only
@@ -296,7 +300,7 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 	if len(images) > 0 && !a.session.Server.Capabilities.Prompt.Image {
 		return d, antigravity.ErrImagesUnsupported
 	}
-	if a.writing != nil {
+	if a.writing != nil || len(p.requests) != 0 {
 		return d, ErrBusy
 	}
 	if operation == "" || len(operation) > 256 || p.usedTurns[operation] {
@@ -322,6 +326,11 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 		}); err != nil {
 			// A primary response received during a failed write no longer
 			// has to wait for this supplemental prompt.
+			if a.promptsDoneLocked() {
+				// The failed steer did not add a pending reply. This is
+				// not the reader goroutine, so do not enqueue on replies.
+				err = errors.Join(err, a.cancelPermissionsLocked(false))
+			}
 			a.drainLocked()
 			return d, err
 		}
@@ -398,7 +407,7 @@ func (h *AntigravityHandle) Interrupt(ctx context.Context, authority Authority, 
 		return err
 	}
 	p.interrupt = turn
-	return nil
+	return a.cancelPermissionsLocked(false)
 }
 
 func (a *agyAdapter) clearEarlyLocked() {
@@ -410,8 +419,9 @@ func (a *agyAdapter) clearEarlyLocked() {
 var errAgyReplyOverflow = errors.New("agy ACP reply queue full")
 
 type agyReply struct {
-	id     json.RawMessage
-	result any // nil means method not found
+	id      json.RawMessage
+	result  any // nil means method not found
+	expires bool
 }
 
 func (a *agyAdapter) sendReplies() {
@@ -430,6 +440,12 @@ func (a *agyAdapter) sendReplies() {
 			}
 			return
 		}
+		if reply.expires {
+			a.p.mu.Lock()
+			a.expiring--
+			a.drainLocked()
+			a.p.mu.Unlock()
+		}
 	}
 }
 
@@ -437,16 +453,15 @@ func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
 	if e.ID != nil {
 		reply := agyReply{id: e.ID}
 		if e.Method == "session/request_permission" {
+			if a.config.Permissions {
+				if retained, err := a.retainPermission(e); retained || err != nil {
+					return err
+				}
+			}
 			// Never select an option without a bound user decision.
-			reply.result = map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
+			reply.result = antigravity.CancelPermission()
 		}
-		select {
-		case a.replies <- reply:
-			return nil
-		default:
-			a.replyOverflow.Store(true)
-			return errAgyReplyOverflow
-		}
+		return a.queueReply(reply)
 	}
 	if e.Method != "session/update" {
 		return nil
@@ -515,13 +530,24 @@ func (a *agyAdapter) finish(operation, steer string, result json.RawMessage, rpc
 	} else {
 		a.primary = result
 	}
+	if a.promptsDoneLocked() {
+		if err := a.cancelPermissionsLocked(true); err != nil {
+			return err
+		}
+	}
 	a.drainLocked()
 	return nil
 }
 
+// A primary result alone does not finish a turn: an admitted steer
+// can still issue permission requests until its own response arrives.
+func (a *agyAdapter) promptsDoneLocked() bool {
+	return a.primary != nil && a.pending == 0 && a.writing == nil
+}
+
 func (a *agyAdapter) drainLocked() {
 	p := a.p
-	if p.state != "ready" || a.writing != nil || a.primary == nil || a.pending != 0 {
+	if p.state != "ready" || !a.promptsDoneLocked() || a.expiring != 0 {
 		return
 	}
 	p.expireLocked()
