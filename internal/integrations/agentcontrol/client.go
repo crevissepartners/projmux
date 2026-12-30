@@ -117,7 +117,9 @@ func RequireCapability(spelling string, agent metadata.Agent) error {
 		return fmt.Errorf("%s unavailable: agent/%s has unsupported provider %q", spelling, agent.Metadata.Name, agent.Spec.Provider)
 	}
 	_, cell, ok := aiprovider.LookupAgentCapability(action, provider.ID)
-	if !ok || cell.Mode != aiprovider.SupportNativeExact {
+	// This is the Codex native binding gate. Process-only ACP controls
+	// are admitted separately, before this fallback.
+	if !ok || provider.ID == aiprovider.Antigravity || cell.Mode != aiprovider.SupportNativeExact {
 		return fmt.Errorf("%s unavailable: agent/%s provider %s does not support native exact control", spelling, agent.Metadata.Name, provider.ID)
 	}
 	return nil

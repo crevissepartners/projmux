@@ -184,6 +184,12 @@ func ActionEligibility(registry coremetadata.Registry, agent coremetadata.Agent,
 	if mode == aiprovider.SupportUnsupported {
 		return false, "unsupported by provider"
 	}
+	if agent.Spec.Provider == string(aiprovider.Antigravity) {
+		switch action {
+		case "stop", "mark-offline", "relaunch", "turn.start":
+			return antigravityProcessEligibility(registry, agent, action)
+		}
+	}
 	if strings.HasPrefix(action, "integrate.") || strings.HasPrefix(action, "app-server.") || action == "usage" {
 		return true, "action is not bound to one Agent runtime"
 	}
@@ -236,6 +242,55 @@ func ActionEligibility(registry coremetadata.Registry, agent coremetadata.Agent,
 				return false, reason
 			}
 		}
+	}
+	return true, "eligible from current Registry evidence"
+}
+
+// The ACP host owns a generation and a session, not a Codex broker epoch.
+// This reports only Registry evidence; commands still check the live owner.
+func antigravityProcessEligibility(reg coremetadata.Registry, a coremetadata.Agent, action string) (bool, string) {
+	pane, ambiguous := mutationruntime.ProcessAgentPane(reg, a.Metadata.UID)
+	if ambiguous || pane == nil || pane.Metadata.UID != a.Status.PaneRef || pane.Status.ProcessSession == nil {
+		return false, "requires an exact Antigravity process Pane"
+	}
+	record := pane.Status.ProcessSession
+	b := record.Binding
+	if record.Provider != a.Spec.Provider || b.AgentUID != a.Metadata.UID || b.PaneUID != pane.Metadata.UID {
+		return false, "process session binding does not match the Agent"
+	}
+	offline := a.Status.Phase == coremetadata.PhaseOffline && pane.Status.Activation.IsZero()
+	waited := offline && coremetadata.MatchesProcessWait(b, pane.Status.LastTermination) && coremetadata.SameProcessWait(pane.Status.LastTermination, a.Status.LastTermination)
+	current := a.Status.Phase == coremetadata.PhaseRunning && currentProcessActivation(reg, a, *pane)
+	if action == "stop" {
+		if waited {
+			return true, "exact process Wait is already recorded"
+		}
+		if current {
+			return true, "exact process generation requires durable Wait confirmation"
+		}
+		return false, "requires a live process owner or exact stopped Wait evidence"
+	}
+	lost := reg.ProcessHostLostOffline(pane.Metadata.UID)
+	if action == "mark-offline" && lost {
+		return true, "lost process host already retired"
+	}
+	if !aiprovider.ValidAntigravityConversationID(record.SessionID) || record.ConnectionID == "" || record.ConnectionID != b.OperationID {
+		return false, "requires a recorded ACP session on this generation"
+	}
+	if action == "mark-offline" && current {
+		return true, "execution requires proof that both owner and child are absent"
+	}
+	if ref := a.Status.SessionRef; ref != nil && (ref.Provider != record.Provider || ref.ConversationID() != record.SessionID) {
+		return false, "ACP session does not match the durable conversation"
+	}
+	if action == "relaunch" && (waited || lost) && record.ResumeState == coremetadata.ProcessResumable {
+		return true, "recorded ACP session can be loaded by a new owner"
+	}
+	if !current {
+		return false, "requires a current Antigravity process generation"
+	}
+	if action == "turn.start" && record.TurnID != "" {
+		return false, "a process turn is already active"
 	}
 	return true, "eligible from current Registry evidence"
 }

@@ -182,3 +182,70 @@ func TestTmuxControlCapabilitiesStillRequireExactEpochs(t *testing.T) {
 		})
 	}
 }
+
+func TestAntigravityProcessCapabilities(t *testing.T) {
+	const id = "01234567-89ab-4def-8123-456789abcdef"
+	reg, a := processWaitFixture(t, aiprovider.Antigravity)
+	p, _ := reg.Pane(a.Status.PaneRef)
+	act := *p.Status.Activation.Process
+	m := coremetadata.Mutator{}
+	if err := m.RecordProcessActivation(&reg, act, id); err != nil {
+		t.Fatal(err)
+	}
+	check := func(reg coremetadata.Registry, a coremetadata.Agent, action string, want bool) {
+		t.Helper()
+		for _, c := range Exact(reg, a, aiprovider.Antigravity).Capabilities {
+			if c.Action == action {
+				if c.Available == nil || *c.Available != want || c.Evidence != "registry" {
+					t.Errorf("%s want %t: %+v", action, want, c)
+				}
+				return
+			}
+		}
+		t.Fatal("missing", action)
+	}
+	before := reg.Clone()
+	for _, action := range []string{"stop", "mark-offline", "relaunch", "turn.start"} {
+		check(reg, a, action, true)
+	}
+	for _, action := range []string{"turn.steer", "turn.interrupt", "approval.review", "message.send"} {
+		check(reg, a, action, false)
+	}
+	if !reflect.DeepEqual(before, reg) {
+		t.Fatal("read changed registry")
+	}
+	for _, state := range []string{"busy", "generation", "connection", "session", "tmux", "owner"} {
+		t.Run(state, func(t *testing.T) {
+			r := reg.Clone()
+			p, _ := r.Pane(a.Status.PaneRef)
+			switch state {
+			case "busy":
+				p.Status.ProcessSession.TurnID = "active"
+			case "generation":
+				p.Status.ProcessSession.Binding.Generation = "old"
+			case "connection":
+				p.Status.ProcessSession.ConnectionID = "old"
+			case "session":
+				p.Status.ProcessSession.SessionID = ""
+			case "tmux":
+				p.Spec.Runtime.Kind = coremetadata.RuntimeTmux
+				p.Status.ProcessSession = nil
+			case "owner":
+				p.Metadata.OwnerRef.UID = "other"
+			}
+			check(r, a, "turn.start", false)
+			if state == "tmux" || state == "owner" {
+				for _, action := range []string{"stop", "mark-offline", "relaunch"} {
+					check(r, a, action, false)
+				}
+			}
+		})
+	}
+	if err := m.MarkProcessHostLostOffline(&reg, act); err != nil {
+		t.Fatal(err)
+	}
+	offline, _ := reg.Agent(a.Metadata.UID)
+	check(reg, *offline, "turn.start", false)
+	check(reg, *offline, "relaunch", true)
+	check(reg, *offline, "mark-offline", true)
+}

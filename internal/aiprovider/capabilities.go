@@ -99,17 +99,13 @@ func claudeOnly(mode AgentSupportMode, precision CompletionPrecision) []AgentCap
 	return out
 }
 
-// claudeAndCodex marks Claude and Codex supported with mode and every other
-// provider an explicit unsupported cell.
-func claudeAndCodex(mode AgentSupportMode, precision CompletionPrecision) []AgentCapabilityCell {
-	out := make([]AgentCapabilityCell, 0, len(providerOrder))
-	for _, provider := range AgentProviders() {
-		cell := AgentCapabilityCell{Provider: provider, Mode: SupportUnsupported, CompletionPrecision: CompletionNone}
-		if provider == Claude || provider == Codex {
-			cell.Mode = mode
-			cell.CompletionPrecision = precision
+func turnStartCells() []AgentCapabilityCell {
+	out := codexOnly(CompletionExactTurn)
+	for i := range out {
+		if out[i].Provider == Antigravity {
+			out[i].Mode = SupportNativeExact
+			out[i].CompletionPrecision = CompletionExactTurn
 		}
-		out = append(out, cell)
 	}
 	return out
 }
@@ -174,15 +170,15 @@ var agentActions = []AgentAction{
 	{ID: "topic.get", Group: "topic", Route: "agent topic", Callable: true, Cells: cells(SupportGenericRegistry, CompletionRegistryRead)},
 	{ID: "topic.set", Group: "topic", Route: "agent topic", Callable: true, Cells: cells(SupportGenericRegistry, CompletionRegistryCommit)},
 	{ID: "topic.clear", Group: "topic", Route: "agent topic", Callable: true, Cells: cells(SupportGenericRegistry, CompletionRegistryCommit)},
-	{ID: "stop", Group: "stop", Route: "agent stop", Callable: true, Cells: claudeAndCodex(SupportNativeExact, CompletionProcessWait)},
-	{ID: "mark-offline", Group: "mark-offline", Route: "agent mark-offline", Callable: true, Cells: claudeAndCodex(SupportGenericRegistry, CompletionRegistryCommit)},
+	{ID: "stop", Group: "stop", Route: "agent stop", Callable: true, Cells: cells(SupportNativeExact, CompletionProcessWait)},
+	{ID: "mark-offline", Group: "mark-offline", Route: "agent mark-offline", Callable: true, Cells: cells(SupportGenericRegistry, CompletionRegistryCommit)},
 	{ID: "resume", Group: "resume", Route: "agent resume", Callable: true, Cells: cells(SupportProviderResume, CompletionProviderLaunch)},
-	{ID: "relaunch", Group: "relaunch", Route: "agent relaunch", Callable: true, Cells: claudeAndCodex(SupportProviderResume, CompletionProviderLaunch)},
+	{ID: "relaunch", Group: "relaunch", Route: "agent relaunch", Callable: true, Cells: cells(SupportProviderResume, CompletionProviderLaunch)},
 	{ID: "instructions.attach", Group: "instructions", Route: "agent instructions attach", Callable: true, Cells: claudeOnly(SupportProviderResume, CompletionProviderLaunch)},
 	{ID: "instructions.detach", Group: "instructions", Route: "agent instructions detach", Callable: true, Cells: claudeOnly(SupportProviderResume, CompletionProviderLaunch)},
 	{ID: "persona.attach", Group: "persona", Route: "agent instructions attach", Callable: true, Cells: claudeOnly(SupportProviderResume, CompletionProviderLaunch)},
 	{ID: "persona.detach", Group: "persona", Route: "agent instructions detach", Callable: true, Cells: claudeOnly(SupportProviderResume, CompletionProviderLaunch)},
-	{ID: "turn.start", Group: "turn", Route: "agent turn start", Callable: true, Cells: codexOnly(CompletionExactTurn)},
+	{ID: "turn.start", Group: "turn", Route: "agent turn start", Callable: true, Cells: turnStartCells()},
 	{ID: "turn.steer", Group: "turn", Route: "agent turn steer", Callable: true, Cells: codexOnly(CompletionExactTurn)},
 	{ID: "turn.deliver", Group: "turn", Route: "agent turn deliver", Callable: true, Cells: codexOnly(CompletionExactTurn)},
 	{ID: "turn.interrupt", Group: "turn", Route: "agent turn interrupt", Callable: true, Cells: codexOnly(CompletionExactTurn)},
