@@ -835,6 +835,7 @@ WithSocketName	The injected tmux socket option is retained as an exact routing c
 WithTmuxConfigDigest	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 WriteKeymapFile	Internal keymap/catalog compatibility entrypoint retained for migration, authoring and independent binding-schema regression assertions.
 WriteKeymapMigrationPreflight	Internal keymap/catalog compatibility entrypoint retained for migration, authoring and independent binding-schema regression assertions.
+WriteProgram	Test-only executable copy: tests that copy a program and run it write the copy while no child can be forked, so none inherits the write descriptor (ETXTBSY); covered by TestWriteProgramExcludesForksWhileTheFileIsOpen.
 WriteShellAppConfig	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 WriteTmuxAppConfig	Internal configuration-generation compatibility entrypoint retained for original complete-render, shell-input and writer-effect regression assertions.
 WriteUsage	Public v0 route usage SDK entrypoint for external frontends (Backlog 822 Task 1); the binary does not import pkg/projmux, covered by TestPublicUsageEqualsCatalogRoute and TestPublicUsageEdges.

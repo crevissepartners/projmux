@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/crevissepartners/projmux/internal/testutil/execfile"
 )
 
 // This opt-in qualification runs the installed CLI against localhost SSE
@@ -199,7 +201,7 @@ func installedClaudeSupervisor(t *testing.T, root string) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(root, "processhost.test")
-	if err := os.WriteFile(path, raw, 0700); err != nil {
+	if err := execfile.WriteProgram(path, raw, 0700); err != nil {
 		t.Fatal(err)
 	}
 	return path

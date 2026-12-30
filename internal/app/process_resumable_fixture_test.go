@@ -17,6 +17,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"github.com/crevissepartners/projmux/internal/testutil/execfile"
 )
 
 type processResumableFixture struct {
@@ -172,7 +173,7 @@ func TestProcessSupportedResumableOwnerKillRemainsUnknownFixture(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(binary, raw, 0700); err != nil {
+			if err := execfile.WriteProgram(binary, raw, 0700); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

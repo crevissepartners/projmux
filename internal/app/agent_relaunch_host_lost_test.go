@@ -16,6 +16,7 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
+	"github.com/crevissepartners/projmux/internal/testutil/execfile"
 )
 
 func hostLostRelaunchCommand(t *testing.T) (*agentCommand, processResumeCandidate, *intmetadata.Store) {
@@ -293,7 +294,7 @@ func TestHostLostUnpublishedBirthActualWaitRestoresRecipe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(binary, raw, 0700); err != nil {
+	if err = execfile.WriteProgram(binary, raw, 0700); err != nil {
 		t.Fatal(err)
 	}
 	env := []string{"HOME=" + root, "XDG_CONFIG_HOME=" + root, "XDG_STATE_HOME=" + root, "PMX_TEST_PROCESS_CLAUDE_CHILD=1"}

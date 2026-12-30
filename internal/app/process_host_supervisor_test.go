@@ -15,6 +15,7 @@ import (
 
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"github.com/crevissepartners/projmux/internal/testutil/execfile"
 	"testing"
 )
 
@@ -83,7 +84,7 @@ func TestProcessSupervisorActualCLIIsolated(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(binary, raw, 0700); err != nil {
+			if err := execfile.WriteProgram(binary, raw, 0700); err != nil {
 				t.Fatal(err)
 			}
 			context, cancel := context.WithTimeout(context.Background(), 20*time.Second)

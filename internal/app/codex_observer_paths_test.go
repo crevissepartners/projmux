@@ -26,6 +26,7 @@ import (
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/tmuxopts"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
+	"github.com/crevissepartners/projmux/internal/testutil/execfile"
 )
 
 // Run the real observer entry in a subprocess, with exactly the argv produced
@@ -118,20 +119,13 @@ func TestNativeObserverExplicitPathsActualChildren(t *testing.T) {
 	if binary != "" {
 		executable = binary
 	} else {
-		source, err := os.Open(executable)
+		raw, err := os.ReadFile(executable)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer source.Close()
 		executable = filepath.Join(root, "projmux-fixture")
-		dest, err := os.OpenFile(executable, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0700)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, copyErr := io.Copy(dest, source)
-		closeErr := dest.Close()
-		if copyErr != nil || closeErr != nil {
-			t.Fatalf("copy fixture executable: %v %v", copyErr, closeErr)
+		if err := execfile.WriteProgram(executable, raw, 0700); err != nil {
+			t.Fatalf("copy fixture executable: %v", err)
 		}
 		// Only this copied app.test and its recovery children own the init routes.
 		// Keep the parent and other shared fixture dispatchers unmarked.

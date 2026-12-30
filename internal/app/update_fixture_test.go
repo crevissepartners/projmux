@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/app/updatecmd"
+	"github.com/crevissepartners/projmux/internal/testutil/execfile"
 	"github.com/crevissepartners/projmux/internal/version"
 )
 
@@ -148,7 +149,7 @@ func main(){if len(os.Args)>2 && os.Args[1]=="version" {fmt.Print("{\"version\":
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(target, raw, 0o700); err != nil {
+			if err := execfile.WriteProgram(target, raw, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			before := updateFixtureTreeHashes(t, home)
