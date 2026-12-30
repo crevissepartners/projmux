@@ -104,14 +104,15 @@ const (
 func ValidVia(via string) bool { return operatorclient.Valid(via) }
 
 var (
-	ErrNotFound       = errors.New("permission request not found")
-	ErrNotPending     = errors.New("permission request is already answered")
-	ErrExpired        = errors.New("permission request expired")
-	ErrClosed         = errors.New("permission request closed")
-	ErrCapacity       = errors.New("agent approval store is at capacity")
-	ErrMalformedStore = errors.New("malformed agent approval store")
-	ErrBusy           = errors.New("agent approval store is busy")
-	ErrInvalidRecord  = errors.New("invalid agent approval record")
+	ErrNotFound            = errors.New("permission request not found")
+	ErrDecisionUnavailable = errors.New("permission decision not offered")
+	ErrNotPending          = errors.New("permission request is already answered")
+	ErrExpired             = errors.New("permission request expired")
+	ErrClosed              = errors.New("permission request closed")
+	ErrCapacity            = errors.New("agent approval store is at capacity")
+	ErrMalformedStore      = errors.New("malformed agent approval store")
+	ErrBusy                = errors.New("agent approval store is busy")
+	ErrInvalidRecord       = errors.New("invalid agent approval record")
 	// ErrAudit is an answer refused because its allowed or denied line could
 	// not be appended to the audit log; the record was not written.
 	ErrAudit = errors.New("could not write the agent approval audit log")
@@ -380,6 +381,13 @@ func (s *Store) List(agentUID string) ([]Record, error) {
 // effect and the hook acts on it. The log may over-report an answer, never
 // under-report one.
 func (s *Store) Answer(id, agentUID string, allow bool, via string) (Record, error) {
+	return s.AnswerIfOffered(id, agentUID, allow, via, nil)
+}
+
+// AnswerIfOffered checks a provider's one-shot choices against the same
+// waiting record that will be settled. The optional predicate runs under
+// the store lock and must not mutate the input or perform I/O.
+func (s *Store) AnswerIfOffered(id, agentUID string, allow bool, via string, offered func(json.RawMessage, bool) bool) (Record, error) {
 	var out Record
 	err := s.withLock(patientLockWait, func() error {
 		state, err := s.loadLocked()
@@ -398,6 +406,12 @@ func (s *Store) Answer(id, agentUID string, allow bool, via string) (Record, err
 			line.Via, line.Reason = via, string(record.Effective(now).State)
 			s.auditLocked(line)
 			return err
+		}
+		if offered != nil && !offered(record.ToolInput, allow) {
+			line := auditLine(AuditRefused, record, now)
+			line.Via, line.Reason = via, "decision-unavailable"
+			s.auditLocked(line)
+			return ErrDecisionUnavailable
 		}
 		record.State = StateDenied
 		event := AuditDenied
