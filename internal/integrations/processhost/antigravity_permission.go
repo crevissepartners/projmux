@@ -34,11 +34,9 @@ func (a *agyAdapter) rejectionLocked(reason string) {
 	a.p.appendDiagnosticLocked([]byte("agy ACP " + reason + "\n"))
 }
 
-func (a *agyAdapter) retainPermission(e antigravity.ACPEvent) (bool, error) {
+func (a *agyAdapter) retainPermissionLocked(e antigravity.ACPEvent) (bool, error) {
 	p := a.p
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.state != "ready" || p.turn == "" || p.interrupt != "" || a.promptsDoneLocked() {
+	if p.state != "ready" || (p.turn == "" && a.writing == nil) || p.interrupt != "" || a.promptsDoneLocked() {
 		return false, nil
 	}
 	// Normalize escaped string IDs, keeping the JSON type distinct.
@@ -52,7 +50,14 @@ func (a *agyAdapter) retainPermission(e antigravity.ACPEvent) (bool, error) {
 	} else if key == "-0" {
 		key = "0"
 	}
-	if p.usedRequests[key] {
+	duplicate := p.usedRequests[key]
+	for _, event := range a.early {
+		if event.permission != nil && event.permission.key == key {
+			duplicate = true
+			break
+		}
+	}
+	if duplicate {
 		a.rejectionLocked("duplicate permission request ID")
 		return false, errAgyDuplicatePermission
 	}
@@ -62,7 +67,15 @@ func (a *agyAdapter) retainPermission(e antigravity.ACPEvent) (bool, error) {
 		a.rejectionLocked(oversized)
 		return false, nil
 	}
-	if len(e.ID) > 256 || len(p.requests) >= p.host.limits.Requests || len(p.usedRequests) >= p.host.limits.Events || p.activeCriticalLocked()+len(p.requests)+2 >= p.host.limits.Events {
+	// Reserve both pending and expiry events, and the start event
+	// that has not yet been published during a first image write.
+	reserved := p.activeCriticalLocked() + len(p.requests) + 2*a.earlyPermissions
+	if p.turn == "" {
+		reserved++
+	}
+	if len(e.ID) > 256 || len(p.requests)+a.earlyPermissions >= p.host.limits.Requests ||
+		len(p.usedRequests)+a.earlyPermissions >= p.host.limits.Events ||
+		reserved+2 >= p.host.limits.Events {
 		return false, nil
 	}
 	parsed, ok := antigravity.ParsePermission(e.Params, p.session)
@@ -92,15 +105,34 @@ func (a *agyAdapter) retainPermission(e antigravity.ACPEvent) (bool, error) {
 	if label, _ := json.Marshal(tool); len(label) > 1024 {
 		tool = "Antigravity tool"
 	}
-	req := Request{ID: "agy-" + strconv.FormatUint(p.seq+1, 10), Connection: p.connection, Session: p.session, Turn: p.turn, Kind: "permission", Tool: tool, Input: input}
+	pending := agyPendingPermission{key: key, tool: tool, input: input, choices: agyPermission{e.ID, allow, reject}}
+	if p.turn == "" {
+		// A first image write releases p.mu. Stage only validated, bounded
+		// requests in wire order; never issue a token before admission.
+		a.early = append(a.early, agyEarlyEvent{permission: &pending})
+		a.earlyPermissions++
+	} else {
+		a.publishPermissionLocked(pending)
+	}
+	return true, nil
+}
+
+type agyPendingPermission struct {
+	key, tool string
+	input     json.RawMessage
+	choices   agyPermission
+}
+
+func (a *agyAdapter) publishPermissionLocked(pending agyPendingPermission) {
+	p := a.p
+	req := Request{ID: "agy-" + strconv.FormatUint(p.seq+1, 10), Connection: p.connection, Session: p.session, Turn: p.turn, Kind: "permission", Tool: pending.tool, Input: pending.input}
 	if a.permissions == nil {
 		a.permissions = make(map[string]agyPermission)
 	}
-	a.permissions[req.ID] = agyPermission{e.ID, allow, reject}
+	a.permissions[req.ID] = pending.choices
 	p.requests[req.ID] = req
-	p.usedRequests[key] = true
+	p.usedRequests[pending.key] = true
 	p.emitLocked("control-pending", nil, &req)
-	return true, nil
 }
 
 // A turn ends all its requests. The reader cannot block on a competing
@@ -112,20 +144,46 @@ func (a *agyAdapter) cancelPermissionsLocked(reader bool) error {
 	}
 	defer clear(a.permissions)
 	defer p.expireLocked()
+	var ids []json.RawMessage
 	for _, id := range p.requestIDsLocked() {
 		perm, ok := a.permissions[id]
 		if !ok {
 			continue
 		}
-		reply := agyReply{id: perm.id, result: antigravity.CancelPermission(), expires: reader}
 		if reader {
-			if err := a.queueReply(reply); err != nil {
+			ids = append(ids, perm.id)
+		} else if err := a.client.Reply(context.Background(), perm.id, antigravity.CancelPermission()); err != nil {
+			return fmt.Errorf("cancel permission: %w", err)
+		}
+	}
+	if len(ids) > 0 {
+		// Reserve one queue entry for the whole bounded set. Keep the
+		// current turn fenced until the writer finishes the last reply.
+		return a.queueCancellationsLocked(ids)
+	}
+	return nil
+}
+
+func (a *agyAdapter) queueCancellationsLocked(ids []json.RawMessage) error {
+	if err := a.queueReply(agyReply{cancelIDs: ids}); err != nil {
+		return err
+	}
+	a.expiring++
+	return nil
+}
+
+// A local refusal can leave the connection open. The submitting goroutine
+// cannot enqueue on the reader-owned channel. Fence admission but release
+// the host lock so incoming events can drain while we write cancellations.
+func (a *agyAdapter) earlyPermissionFailureLocked(early []agyEarlyEvent) error {
+	a.expiring++
+	a.p.mu.Unlock()
+	defer func() { a.p.mu.Lock(); a.expiring--; a.drainLocked() }()
+	for _, event := range early {
+		if event.permission != nil {
+			if err := a.client.Reply(context.Background(), event.permission.choices.id, antigravity.CancelPermission()); err != nil {
 				return err
 			}
-			// Do not admit the next prompt ahead of a queued cancellation.
-			a.expiring++
-		} else if err := a.client.Reply(context.Background(), reply.id, reply.result); err != nil {
-			return fmt.Errorf("cancel permission: %w", err)
 		}
 	}
 	return nil
