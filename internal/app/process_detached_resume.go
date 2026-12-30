@@ -40,9 +40,6 @@ func (r processDetachedResumeRequest) options() processAgentResumeOptions {
 }
 
 func (c *agentCommand) runDetachedProcessResume(agent coremetadata.Agent, flags resourceQueryFlags, model, effort string, peer bool, prompt []string, stdout, stderr io.Writer) error {
-	if peer && agent.Spec.Provider == aiModeAntigravity {
-		return usageError("agent resume: Antigravity does not support --wait-for-peer")
-	}
 	if peer && len(prompt) > 0 {
 		return usageError("agent resume: --wait-for-peer cannot be combined with a prompt")
 	}

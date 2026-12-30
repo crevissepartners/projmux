@@ -341,6 +341,12 @@ func TestAntigravityResumeCLI(t *testing.T) {
 	first.shutdown(t)
 	old := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ResumeState == coremetadata.ProcessResumable })
 	resume := []string{"agent", "resume", first.ref}
+	for _, extra := range [][]string{{"--wait-for-peer"}, {"--wait-for-peer", "--detach"}} {
+		out, err := exec.CommandContext(ctx, f.binary, append(resume, extra...)...).CombinedOutput()
+		if err == nil || !bytes.Contains(out, []byte("Antigravity does not support --wait-for-peer")) || bytes.Contains(out, []byte("foreground=claimed")) {
+			t.Fatalf("unexpected claim %v: %v %s", extra, err, out)
+		}
+	}
 	if out, err := exec.CommandContext(ctx, f.binary, resume...).CombinedOutput(); err == nil || ctx.Err() != nil {
 		t.Fatalf("load not advertised: %v %s", err, out)
 	}
