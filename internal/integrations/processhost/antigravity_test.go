@@ -39,6 +39,9 @@ func agyFixture() {
 				os.Exit(27)
 			}
 			text := prompt.Params.Prompt[0].Text
+			if text == "profile\n\nhold" || text == "append" {
+				continue
+			}
 			if text == "foreign-update" {
 				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "01234567-89ab-4def-8123-456789abcdef", "update": map[string]string{"sessionUpdate": "agent_message_chunk"}}})
 				continue
@@ -318,6 +321,33 @@ func TestAntigravityRejectsForeignUpdate(t *testing.T) {
 	for _, e := range events {
 		if e.Kind == "provider-event" {
 			t.Fatal("foreign event reached reader")
+		}
+	}
+}
+
+func TestAntigravitySteerFences(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	launch := agyLaunch(t, "new")
+	b := launch.Binding
+	h, err := testHost(t, nil).StartAntigravity(ctx, launch, AntigravityConfig{Instructions: "profile"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = h.Stop(b); _, _ = h.Wait(ctx, b) }()
+	a := Authority{Binding: b, Session: agyID, Connection: b.Operation}
+	if err := h.Turn(ctx, a, "start", "hold"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Deliver(ctx, a, "op", "old", "append", false); !errors.Is(err, ErrStale) {
+		t.Fatal(err)
+	}
+	if _, err := h.Deliver(ctx, a, "op", "start", "append", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"start", "op"} {
+		if _, err := h.Deliver(ctx, a, id, "start", "append", false); !errors.Is(err, ErrStale) {
+			t.Fatal(err)
 		}
 	}
 }

@@ -15,7 +15,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
-var agyForegroundActions = []string{"delete-stop", "interrupt", "stop", "turn"}
+var agyForegroundActions = []string{"delete-stop", "interrupt", "stop", "turn", "user-deliver", "user-steer"}
 
 type agyOwner struct {
 	path, mode  string
@@ -152,7 +152,8 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 		}
 	case req.Foreground != nil && req.Observe == nil && req.Events == nil:
 		r := *req.Foreground
-		return controlProcessForeground(ctx, peer, r, func(ctx context.Context, a processhost.Authority) error {
+		var delivery *processhost.UserTurnDelivery
+		result := controlProcessForeground(ctx, peer, r, func(ctx context.Context, a processhost.Authority) error {
 			snap, err := o.handle.Observe(a.Binding)
 			if err != nil {
 				return err
@@ -168,6 +169,13 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 			if err := processForegroundSupported(agyForegroundActions, r.Action); err != nil {
 				return err
 			}
+			if r.Action == "user-deliver" || r.Action == "user-steer" {
+				value, err := o.handle.Deliver(ctx, r.Authority, r.Operation, r.Turn, r.Prompt, r.Action == "user-steer")
+				if err == nil {
+					delivery = &value
+				}
+				return err
+			}
 			if r.Action == "interrupt" {
 				return o.handle.Interrupt(ctx, r.Authority, r.Turn)
 			}
@@ -179,6 +187,8 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 				return o.handle.Stop(r.Authority.Binding)
 			})
 		})
+		result.UserDelivery = delivery
+		return result
 	}
 	return stale
 }

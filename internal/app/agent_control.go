@@ -248,8 +248,8 @@ func (c *agentCommand) runTurnDeliver(args []string, stdout io.Writer) error {
 		return err
 	}
 	if steered {
-		if response.Acceptance != agentControlAcceptanceProvider || response.Delivery != agentControlDeliveryUnconfirmed {
-			return &exactAgentControlBindingError{Reason: "turn/deliver steer response did not carry the exact provider-acceptance receipt"}
+		if (response.Acceptance != agentControlAcceptanceProvider && response.Acceptance != "host") || response.Delivery != agentControlDeliveryUnconfirmed {
+			return &exactAgentControlBindingError{Reason: "turn/deliver steer response did not carry the exact acceptance receipt"}
 		}
 		_, err = fmt.Fprintf(stdout, "%s thread=%s turn=%s mode=steer acceptance=%s delivery=%s\n", c.agentActionText(agentActionSteerTurn), safeApprovalDetail(response.ThreadID), safeApprovalDetail(response.TurnID), response.Acceptance, response.Delivery)
 	} else {
@@ -258,7 +258,7 @@ func (c *agentCommand) runTurnDeliver(args []string, stdout io.Writer) error {
 	return err
 }
 
-// deliverTurn submits one input to one exact Codex Agent. The tmux control
+// deliverTurn submits one input to one exact Agent. The tmux control
 // epoch or owned process host selects start or steer from one lifecycle read.
 // Only an explicit invalid-operation refusal permits the legacy observer path;
 // transport failures and uncertain receipts never trigger another delivery.

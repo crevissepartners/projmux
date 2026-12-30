@@ -1021,6 +1021,8 @@ can be ahead of the returned events; do not use its sequence as the cursor.
   in subsequent `tool_call_update` objects for that ID. A partial update can
   change status without repeating the title. Handle missing earlier data
   after a gap or an omitted payload; a later update can still arrive.
+- `steer-result` reports an additional prompt response by `operation`. It does
+  not end the turn. Wait for `turn-result` even if the extra prompt failed.
 - `turn-result` carries the prompt result (including `stopReason`) or an
   error with its numeric code. A connection loss can end the generation
   without a prompt result.
@@ -1266,7 +1268,21 @@ refused with `claude turn interrupt unavailable: resolve exact tmux socket: ...`
 An explicit `SocketPath` names the exact server and skips that proof. The
 inherited `TMUX` is never read.
 
-Antigravity process owners accept `StartTurn` and `InterruptTurn`. The latter
+Antigravity process owners support all four actions. `SteerTurn` writes an
+additional ACP prompt to the running session. `DeliverTurn` starts if idle
+and steers otherwise. A change of turn during admission is refused, not
+retried. For these two actions `ThreadID` names the session and `TurnID`
+the original host operation. A steer reports `Acceptance="host"` and
+`Delivery="unconfirmed"`: ACP does not pin a prompt to a provider turn or
+acknowledge consumption. Completion may race the write. Each additional
+response emits a `steer-result` process event with the input's `operation`,
+`stopReason` and `error` (null or an RPC code object). The host publishes
+the original `turn-result` only after all replies, in either arrival order.
+The default host fences up to 255 additional prompts per turn. Further
+inputs are refused as stale before writing. If a reply never comes, stop
+the owner rather than replaying the input.
+
+`InterruptTurn`
 requires a recorded active turn and sends one ACP `session/cancel` notification
 for that session. `Accepted` confirms the write only. Final updates may arrive
 until the prompt result; `stopReason: "cancelled"` confirms cancellation.
@@ -1327,7 +1343,7 @@ the cancellation could not be recorded, the call reports an unknown outcome. An
 input whose cancellation was not recorded can still be taken within 30 seconds
 of being recorded, so do not send it again. A result recorded at that same moment is returned as it is.
 
-A process Codex steer that finds no turn to join is refused with
+A process Codex or Antigravity steer that finds no turn to join is refused with
 `CodeTurnBusy`. Its message is the CLI's error line, including the next step
 (``; next: `projmux agent turn start uid:... -- <text>` ``). Busy refusals of
 other actions carry no next step.
@@ -1370,7 +1386,7 @@ longer ones, up to the 1 MiB provider frame limit
 Deliver asks the native epoch or process owner to select idle start or busy
 steer once. Only an explicit native `invalid-operation` refusal permits the
 legacy start, then `turn-in-progress`, then steer path. Transport loss, timeout,
-stale bindings and uncertain receipts never replay input. Steer preserves
+stale bindings and uncertain receipts never replay input. Codex steer preserves
 `Acceptance="provider"` and `Delivery="unconfirmed"`.
 
 Cancellation reaches admission, native authority fencing, Registry rechecks and
@@ -1382,7 +1398,7 @@ steer receipts into `stale-turn` or an incomplete process refusal. These ambiguo
 responses conservatively report `OutcomeUnknown`; explicit pre-write binding
 and socket refusals remain known. For explicit process start or
 interrupt, `Operation` and the legacy CLI-compatible `TurnID` identify the host
-request. Deliver/steer typed receipts instead identify the provider turn; a
+request. Codex deliver/steer typed receipts instead identify the provider turn; a
 public session read observes that provider turn separately. Inspect current identity before
 recovery rather than automatically resubmitting. `*projmux.Refusal` exposes
 provider/control/transport reason codes; context errors remain ordinary errors.
@@ -1816,7 +1832,7 @@ eligible. Tmux authority checks are unchanged. This remains
 Registry evidence, not a live execution guarantee: `LiveVerified` stays false,
 and mutations revalidate the actual provider authority at execution time.
 
-For Antigravity, `stop`, `mark-offline`, `relaunch`, `turn.start` and `turn.interrupt` require a
+For Antigravity, `stop`, `mark-offline`, `relaunch` and all four turn actions require a
 process Pane. Turn identity is the operation tracked by the ACP host, not a
 Codex thread. Availability does not probe session loading or process liveness.
 

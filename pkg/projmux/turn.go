@@ -41,7 +41,7 @@ func (c *Client) StartTurn(ctx context.Context, req core.TurnRequest) (core.Turn
 	return c.turn(ctx, req, "start")
 }
 
-// SteerTurn joins an exact active Codex turn; delivery remains unconfirmed.
+// SteerTurn targets a running Codex or process Antigravity turn; delivery remains unconfirmed.
 func (c *Client) SteerTurn(ctx context.Context, req core.TurnRequest) (core.TurnResult, error) {
 	return c.turn(ctx, req, "steer")
 }

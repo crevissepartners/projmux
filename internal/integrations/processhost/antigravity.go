@@ -89,6 +89,9 @@ type agyAdapter struct {
 	client  *antigravity.ACP
 	session antigravity.Session
 	started bool
+	// Protected by p.mu. A prompt response can race every other response.
+	steers, pending int
+	primary         json.RawMessage
 }
 
 func (a *agyAdapter) attach(stream io.ReadWriteCloser) {
@@ -174,35 +177,77 @@ func (a *agyAdapter) readOutput() {
 // guidance accompanies only the first non-error prompt, never
 // a replayed message. The caller's context bounds admission, not the turn.
 func (h *AntigravityHandle) Turn(ctx context.Context, authority Authority, operation, prompt string) error {
+	_, err := h.submit(ctx, authority, operation, "", prompt, UserTurnStart)
+	return err
+}
+
+// Deliver sends one extra ACP prompt on the observed turn, or (for automatic
+// delivery only) starts while idle. A successful write is not an ACP reply.
+func (h *AntigravityHandle) Deliver(ctx context.Context, authority Authority, operation, expected, prompt string, steerOnly bool) (UserTurnDelivery, error) {
+	var mode UserTurnMode
+	if steerOnly {
+		mode = UserTurnSteer
+	}
+	return h.submit(ctx, authority, operation, expected, prompt, mode)
+}
+
+func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, operation, expected, prompt string, mode UserTurnMode) (UserTurnDelivery, error) {
+	var d UserTurnDelivery
 	a := h.adapter
 	p := a.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err := p.admitLocked(ctx, authority); err != nil {
-		return err
+		return d, err
 	}
 	if p.state != "ready" || p.session == "" {
-		return ErrClosed
+		return d, ErrClosed
 	}
 	if operation == "" || len(operation) > 256 || p.usedTurns[operation] {
-		return ErrStale
+		return d, ErrStale
 	}
-	if p.turn != "" || p.activeCriticalLocked() >= p.host.limits.Events {
-		return ErrBusy
+	if mode != UserTurnStart && (p.turn != expected || p.interrupt != "" || a.primary != nil) {
+		return d, ErrStale
 	}
+	if p.activeCriticalLocked() >= p.host.limits.Events {
+		return d, ErrBusy
+	}
+	if p.turn != "" {
+		if mode == UserTurnStart {
+			return d, ErrBusy
+		}
+		// Keep the original operation fenced until every reply arrives.
+		if a.steers+1 >= p.host.limits.Events {
+			return d, ErrStale
+		}
+		d = UserTurnDelivery{WriteAttempted: true, Mode: UserTurnSteer, Operation: operation, TurnID: p.turn}
+		if err := a.client.Prompt(ctx, p.session, prompt, func(result json.RawMessage, rpcErr *antigravity.RPCError) error {
+			return a.finish(d.TurnID, operation, result, rpcErr)
+		}); err != nil {
+			return d, err
+		}
+		a.steers++
+		a.pending++
+		p.fenceOperationLocked(operation)
+		return d, nil
+	}
+	if mode == UserTurnSteer {
+		return d, ErrBusy
+	}
+	d = UserTurnDelivery{WriteAttempted: true, Mode: UserTurnStart, Operation: operation, TurnID: operation}
 	text := a.session.PromptText(prompt, !a.started)
 	if err := a.client.Prompt(ctx, p.session, text, func(result json.RawMessage, rpcErr *antigravity.RPCError) error {
-		return a.finish(operation, result, rpcErr)
+		return a.finish(operation, "", result, rpcErr)
 	}); err != nil {
-		return err
+		return d, err
 	}
 	p.beginTurnLocked(operation, TurnOriginHost)
 	p.emitLocked("turn-started", nil, nil)
-	return nil
+	return d, nil
 }
 
-// Interrupt writes a notification, not a completion. Only the response
-// to the original prompt can release the turn; final updates can still arrive.
+// Interrupt writes a notification, not a completion. Only the responses
+// to all prompts can release the turn; final updates can still arrive.
 func (h *AntigravityHandle) Interrupt(ctx context.Context, authority Authority, turn string) error {
 	a := h.adapter
 	p := a.p
@@ -249,7 +294,7 @@ func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
 	return nil
 }
 
-func (a *agyAdapter) finish(operation string, result json.RawMessage, rpcErr *antigravity.RPCError) error {
+func (a *agyAdapter) finish(operation, steer string, result json.RawMessage, rpcErr *antigravity.RPCError) error {
 	p := a.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -259,23 +304,35 @@ func (a *agyAdapter) finish(operation string, result json.RawMessage, rpcErr *an
 	if operation != p.turn {
 		return ErrStale
 	}
+	var end struct {
+		StopReason string `json:"stopReason"`
+	}
 	if rpcErr != nil {
 		result, _ = json.Marshal(map[string]any{"error": rpcErr})
 	} else {
-		var end struct {
-			StopReason string `json:"stopReason"`
-		}
 		if json.Unmarshal(result, &end) != nil || end.StopReason == "" {
 			return ErrStale
 		}
 		// ACP excludes a refused prompt from subsequent context.
 		// A cancelled initial turn may not have retained its guidance either.
-		if end.StopReason != "refusal" && end.StopReason != "cancelled" {
+		if steer == "" && end.StopReason != "refusal" && end.StopReason != "cancelled" {
 			a.started = true
 		}
 	}
+	if steer != "" {
+		a.pending--
+		raw, _ := json.Marshal(map[string]any{"operation": steer, "stopReason": end.StopReason, "error": rpcErr})
+		p.emitLocked("steer-result", raw, nil)
+	} else {
+		a.primary = result
+	}
+	if a.primary == nil || a.pending != 0 {
+		return nil
+	}
 	p.expireLocked()
-	p.emitLocked("turn-result", result, nil)
+	p.emitLocked("turn-result", a.primary, nil)
+	a.primary = nil
+	a.steers = 0
 	p.endTurnLocked()
 	p.interrupt = ""
 	p.trimCriticalLocked()

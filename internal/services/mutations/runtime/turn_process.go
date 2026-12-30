@@ -87,14 +87,14 @@ func CallProcessTurn(ctx context.Context, registryPath string, load func() (meta
 		out.OutcomeUnknown = true
 		return out, fmt.Errorf("process-host-unavailable: %w", err)
 	}
-	out, err = ProjectProcessTurn(out, req, response)
+	out, err = ProjectProcessTurn(out, req, response, session)
 	// The command and the SDK print this refusal, so its next step is made here.
 	if req.Action == "steer" && errors.Is(err, processhost.ErrBusy) {
 		err = fmt.Errorf("%w; next: `projmux agent turn start uid:%s -- <text>`", err, a.Metadata.UID)
 	}
 	return out, err
 }
-func ProjectProcessTurn(out TurnResult, req TurnRequest, response ProcessTurnResponse) (TurnResult, error) {
+func ProjectProcessTurn(out TurnResult, req TurnRequest, response ProcessTurnResponse, session *metadata.ProcessSessionRecord) (TurnResult, error) {
 	if err := ProcessTurnAcceptance(response); err != nil {
 		// An all-false response can follow a provider write whose reply was lost.
 		// Closed also does not witness whether admission preceded provider exit.
@@ -109,9 +109,22 @@ func ProjectProcessTurn(out TurnResult, req TurnRequest, response ProcessTurnRes
 			out.OutcomeUnknown = true
 			return out, processhost.ErrStale
 		}
+		acceptance := "provider"
+		if session.Provider == "antigravity" {
+			expected := session.TurnID
+			if expected == "" {
+				expected = out.Operation
+			}
+			if !r.WriteAttempted || r.TurnID != expected || (session.TurnID == "") != (r.Mode == processhost.UserTurnStart) || response.Join != nil {
+				out.OutcomeUnknown = true
+				return out, processhost.ErrStale
+			}
+			out.ThreadID = session.SessionID
+			acceptance = "host"
+		}
 		out.Mode, out.TurnID = string(r.Mode), r.TurnID
 		if r.Mode == processhost.UserTurnSteer {
-			out.Acceptance, out.Delivery = "provider", "unconfirmed"
+			out.Acceptance, out.Delivery = acceptance, "unconfirmed"
 		}
 	} else {
 		out.TurnID = out.Operation

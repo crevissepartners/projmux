@@ -56,8 +56,9 @@ const (
 	PeerHistoryInject UserTurnMode = "inject"
 )
 
-// UserTurnDelivery witnesses provider acceptance, not model consumption.
-// Operation is the caller's deduplication ID; TurnID is the provider's turn ID.
+// UserTurnDelivery identifies one input and its target turn. Codex confirms
+// provider acceptance; ACP confirms only a write to the session and uses
+// a host turn ID. Neither confirms model consumption.
 type UserTurnDelivery struct {
 	WriteAttempted bool `json:",omitempty"`
 	Mode           UserTurnMode

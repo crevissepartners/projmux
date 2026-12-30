@@ -172,7 +172,7 @@ Subcommands:
 | [`projmux agent mark-offline`](#projmux-agent-mark-offline) | Mark one process Agent whose host died Offline without starting its provider; preserve the Agent, Pane, and conversation |
 | [`projmux agent resume`](#projmux-agent-resume) | Resume one retired process Agent with optional detached ownership, or rebind an Offline or Failed tmux Agent |
 | [`projmux agent relaunch`](#projmux-agent-relaunch) | Restart one exact Claude, Codex or process Antigravity Agent on the same conversation with another profile, instructions, model, or effort |
-| [`projmux agent turn`](#projmux-agent-turn) | Send or steer one exact native Codex turn, or interrupt an exact Codex or Claude turn |
+| [`projmux agent turn`](#projmux-agent-turn) | Send, steer, deliver or interrupt a turn on one exact Agent |
 | [`projmux agent approval`](#projmux-agent-approval) | Review one exact pending native Codex approval, or list and answer Claude and Codex permission requests |
 | [`projmux agent review`](#projmux-agent-review) | Start a native review on an exact-bound Codex Agent |
 | [`projmux agent integrate`](#projmux-agent-integrate) | Install, remove, or preview provider hooks and tmux-bell integration |
@@ -637,7 +637,7 @@ Output modes (`-o`): `json`
 
 ### `projmux agent turn`
 
-Send or steer one exact native Codex turn, or interrupt an exact Codex or Claude turn
+Send, steer, deliver or interrupt a turn on one exact Agent
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -663,8 +663,8 @@ Subcommands:
 | Route | Summary |
 | --- | --- |
 | [`projmux agent turn start`](#projmux-agent-turn-start) | Send a new turn to one exact idle Agent |
-| [`projmux agent turn steer`](#projmux-agent-turn-steer) | Request provider acceptance for one exact current Codex turn; delivery remains unconfirmed |
-| [`projmux agent turn deliver`](#projmux-agent-turn-deliver) | Deliver one input as a new or steered turn to one exact Codex Agent |
+| [`projmux agent turn steer`](#projmux-agent-turn-steer) | Steer an active Codex or process Antigravity turn; delivery remains unconfirmed |
+| [`projmux agent turn deliver`](#projmux-agent-turn-deliver) | Deliver one input as a new or steered turn to one exact Codex or process Antigravity Agent |
 | [`projmux agent turn interrupt`](#projmux-agent-turn-interrupt) | Request interruption of a Codex, Claude or process Antigravity turn |
 
 Canonical spelling: `projmux agent turn start`, `projmux agent turn steer`, `projmux agent turn deliver`, `projmux agent turn interrupt`
@@ -698,7 +698,7 @@ For a process-hosted Claude Agent with a running turn, including one Claude star
 
 #### `projmux agent turn steer`
 
-Request provider acceptance for one exact current Codex turn; delivery remains unconfirmed
+Steer an active Codex or process Antigravity turn; delivery remains unconfirmed
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -719,7 +719,7 @@ projmux agent turn steer <agent-ref> -- <text>
 
 #### `projmux agent turn deliver`
 
-Deliver one input as a new or steered turn to one exact Codex Agent
+Deliver one input as a new or steered turn to one exact Codex or process Antigravity Agent
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -738,7 +738,7 @@ Allowed effects:
 projmux agent turn deliver <agent-ref> -- <text>
 ```
 
-The control epoch (tmux) or owned process host chooses start or steer from one lifecycle read. The receipt includes mode=start or mode=steer; steer confirms provider acceptance and keeps delivery=unconfirmed. Only an older tmux observer's invalid-operation refusal allows the legacy start-then-steer path. Other failures are never resent. Claude is unsupported. Quote the text as one argument after --; flag-shaped text stays input.
+The control epoch (tmux) or owned process host chooses start or steer from one lifecycle read. The receipt includes mode=start or mode=steer; steer confirms provider acceptance for Codex or a host write for Antigravity and keeps delivery=unconfirmed. Only an older tmux observer's invalid-operation refusal allows the legacy start-then-steer path. Other failures are never resent. Claude is unsupported. Quote the text as one argument after --; flag-shaped text stays input.
 
 #### `projmux agent turn interrupt`
 

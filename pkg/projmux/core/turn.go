@@ -19,7 +19,8 @@ type TurnRequest struct {
 
 // TurnResult preserves receipts on post-effect failures. Accepted records an
 // observed acceptance, not provider completion. OutcomeUnknown forbids replay
-// without inspection. Steer acceptance=provider retains delivery=unconfirmed.
+// without inspection. Steer delivery stays unconfirmed: acceptance is
+// provider for Codex and host (ACP write only) for Antigravity.
 type TurnResult struct {
 	AgentUID, PaneUID, Generation, ThreadID, TurnID, Operation string
 	Mode, Acceptance, Delivery, RunningTurn, Origin            string
