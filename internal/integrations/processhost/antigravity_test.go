@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -16,16 +17,44 @@ const agyID = "c84550c9-db50-4a19-9f52-83fa90c61670"
 // Take longer than the normal one-second deadline, either by reading
 // steadily or by pausing after the first chunk.
 type slowImageReader struct {
-	read  int
-	pause bool
+	read     int
+	pause    bool
+	duplex   bool
+	initial  bool
+	original int
 }
 
 func (r *slowImageReader) Read(buf []byte) (int, error) {
 	n, err := os.Stdin.Read(buf[:min(len(buf), 8192)])
-	if r.pause {
+	if r.initial || r.duplex && r.original != 0 {
+		r.read += n
+		if r.read >= 64<<10 && r.read-n < 64<<10 {
+			// Complete the primary prompt while the steer is still being written.
+			out := json.NewEncoder(os.Stdout)
+			if r.duplex {
+				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "fixture/unknown", "id": 91})
+				for {
+					if _, err := os.Stat("resume-read"); err == nil {
+						break
+					}
+					time.Sleep(time.Millisecond)
+				}
+				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "id": r.original, "result": map[string]string{"stopReason": "end_turn"}})
+			}
+			for range 8 {
+				update := map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": strings.Repeat("x", 64<<10)}}
+				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": agyID, "update": update}})
+			}
+		}
+	} else if r.pause {
 		r.read += n
 		if r.read >= 64<<10 && r.read-n < 64<<10 {
 			// The first chunk may have been accepted by the pipe alone.
+			if marker := os.Getenv("AGY_IMAGE_READING"); marker != "" {
+				if err := os.WriteFile(marker, nil, 0600); err != nil {
+					os.Exit(53)
+				}
+			}
 			time.Sleep(1500 * time.Millisecond)
 		}
 	} else if n > 0 {
@@ -37,8 +66,9 @@ func (r *slowImageReader) Read(buf []byte) (int, error) {
 func agyFixture() {
 	mode := os.Getenv("PROCESSHOST_AGY")
 	in := bufio.NewScanner(os.Stdin)
+	imageReader := &slowImageReader{initial: os.Getenv("AGY_IMAGE_INITIAL") == "1", pause: os.Getenv("AGY_IMAGE_PAUSE") == "1", duplex: os.Getenv("AGY_IMAGE_DUPLEX") == "1"}
 	if mode == "image" {
-		in = bufio.NewScanner(&slowImageReader{pause: os.Getenv("AGY_IMAGE_PAUSE") == "1"})
+		in = bufio.NewScanner(imageReader)
 	}
 	in.Buffer(nil, 2<<20)
 	out := json.NewEncoder(os.Stdout)
@@ -70,8 +100,25 @@ func agyFixture() {
 					os.Exit(51)
 				}
 				blocks := body.Params.Prompt
-				if len(blocks) != 2 || blocks[0].Text != "profile\n\nlook" || blocks[1].Type != "image" || blocks[1].MimeType != "image/gif" || len(blocks[1].Data) != 1<<20 {
+				if imageReader.duplex && imageReader.original == 0 {
+					imageReader.original = f.ID
+					continue
+				}
+				want := "profile\n\nlook"
+				if imageReader.duplex {
+					want = "look"
+				}
+				if len(blocks) != 2 || blocks[0].Text != want || blocks[1].Type != "image" || blocks[1].MimeType != "image/gif" || len(blocks[1].Data) != imageSize() {
 					os.Exit(52)
+				}
+				if imageReader.duplex {
+					var resp struct {
+						ID    int
+						Error struct{ Code int }
+					}
+					if !in.Scan() || json.Unmarshal(in.Bytes(), &resp) != nil || resp.ID != 91 || resp.Error.Code != -32601 {
+						os.Exit(54)
+					}
 				}
 				reply["result"] = map[string]string{"stopReason": "end_turn"}
 				break
@@ -406,17 +453,40 @@ func TestAntigravitySteerFences(t *testing.T) {
 	}
 }
 
-func TestAntigravityLargeImage(t *testing.T) {
-	t.Run("steady", func(t *testing.T) { testLargeImage(t, false) })
-	t.Run("paused", func(t *testing.T) { testLargeImage(t, true) })
+func imageSize() int {
+	if os.Getenv("AGY_IMAGE_SMALL") == "1" {
+		return 700 << 10
+	}
+	return 1 << 20
 }
 
-func testLargeImage(t *testing.T, pause bool) {
+func TestAntigravityLargeImage(t *testing.T) {
+	for _, mode := range []string{"steady", "paused", "small", "duplex", "initial"} {
+		t.Run(mode, func(t *testing.T) { testLargeImage(t, mode) })
+	}
+}
+
+func testLargeImage(t *testing.T, mode string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	launch := agyLaunch(t, "image")
-	if pause {
+	marker := launch.Command.Dir + "/reading"
+	if mode == "paused" {
+		launch.Command.Env = append(launch.Command.Env, "AGY_IMAGE_READING="+marker)
+	}
+	if mode == "paused" || mode == "small" {
 		launch.Command.Env = append(launch.Command.Env, "AGY_IMAGE_PAUSE=1")
+	}
+	size := 1 << 20
+	if mode == "small" {
+		size = 700 << 10
+		launch.Command.Env = append(launch.Command.Env, "AGY_IMAGE_SMALL=1")
+	}
+	if mode == "initial" {
+		launch.Command.Env = append(launch.Command.Env, "AGY_IMAGE_INITIAL=1")
+	}
+	if mode == "duplex" {
+		launch.Command.Env = append(launch.Command.Env, "AGY_IMAGE_DUPLEX=1")
 	}
 	b := launch.Binding
 	h, err := testHost(t, func(_ *Transactions, l *Limits) { l.Write = DefaultLimits().Write }).StartAntigravity(ctx, launch, AntigravityConfig{Instructions: "profile"})
@@ -425,9 +495,70 @@ func testLargeImage(t *testing.T, pause bool) {
 	}
 	defer func() { _ = h.Stop(b); _, _ = h.Wait(ctx, b) }()
 	a := Authority{Binding: b, Session: agyID, Connection: b.Operation}
-	data := make([]byte, 1<<20)
+	data := make([]byte, size)
 	copy(data, "GIF89a")
-	if _, err := h.submit(ctx, a, "start", "", "look", [][]byte{data}, UserTurnStart); err != nil {
+	if mode == "duplex" {
+		if err := h.Turn(ctx, a, "start", "hold"); err != nil {
+			t.Fatal(err)
+		}
+		sent := make(chan error, 1)
+		go func() {
+			_, err := h.submit(ctx, a, "extra", "start", "look", [][]byte{data}, UserTurnSteer)
+			sent <- err
+		}()
+		for {
+			h.adapter.p.mu.Lock()
+			writing := h.adapter.writing != nil
+			h.adapter.p.mu.Unlock()
+			if writing {
+				break
+			}
+			select {
+			case err := <-sent:
+				t.Fatal("steer not reserved", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(time.Millisecond):
+			}
+		}
+		if err := h.Interrupt(ctx, a, "start"); !errors.Is(err, ErrBusy) {
+			t.Fatal("concurrent interrupt", err)
+		}
+		if err := os.WriteFile(launch.Command.Dir+"/resume-read", nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-sent; err != nil {
+			t.Fatal(err)
+		}
+	} else if mode == "paused" {
+		sent := make(chan error, 1)
+		go func() {
+			_, err := h.submit(ctx, a, "start", "", "look", [][]byte{data}, UserTurnStart)
+			sent <- err
+		}()
+		for {
+			if _, err := os.Stat(marker); err == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case err := <-sent:
+				t.Fatal("missing reader marker", err)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		snap, err := h.Observe(b)
+		if err != nil || snap.State != "ready" || snap.Turn != "" {
+			t.Fatalf("observation waited for write or exposed uncommitted turn: %+v %v", snap, err)
+		}
+		if err := h.Turn(ctx, a, "duplicate", "hold"); !errors.Is(err, ErrBusy) {
+			t.Fatal("concurrent admission", err)
+		}
+		if err := <-sent; err != nil {
+			t.Fatal(err)
+		}
+	} else if _, err := h.submit(ctx, a, "start", "", "look", [][]byte{data}, UserTurnStart); err != nil {
 		t.Fatal(err)
 	}
 	for {
@@ -440,6 +571,12 @@ func testLargeImage(t *testing.T, pause bool) {
 			t.Fatal(s, err)
 		}
 		if s.Turn == "" {
+			if mode == "initial" && (len(events) != 11 || events[1].Kind != "turn-started" || events[9].Kind != "provider-event") {
+				t.Fatalf("wrong initial event sequence: %d", len(events))
+			}
+			if mode == "duplex" && (len(events) != 12 || events[10].Kind != "steer-result" || events[9].Kind != "provider-event") {
+				t.Fatalf("wrong duplex event sequence: %d", len(events))
+			}
 			if events[len(events)-1].Kind != "turn-result" {
 				t.Fatal(events)
 			}
