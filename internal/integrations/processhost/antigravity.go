@@ -92,6 +92,7 @@ type agyAdapter struct {
 	// Protected by p.mu. A prompt response can race every other response.
 	steers, pending int
 	primary         json.RawMessage
+	writing         chan struct{}
 }
 
 // ACP bounds its own lines, including a separate image budget only
@@ -100,9 +101,46 @@ type agyStream struct{ *ownedStream }
 
 func (s agyStream) Read(buf []byte) (int, error) { return s.reader.Read(buf) }
 
+// Only ACP image prompts can exceed the normal frame limit. Give the
+// reader an extra interval to start draining, then refresh on progress.
+// Keep the entire write below the five-second local control deadline.
+// The adapter serializes whole frames, including all these chunks.
+func (s agyStream) WriteImage(b []byte) (int, error) {
+	if len(b) > s.limit+antigravity.ImageFrameAllowance {
+		return 0, errors.New("ACP image exceeds host limit")
+	}
+	start := time.Now()
+	// A successful first chunk may only mean the pipe had spare capacity.
+	initial := start.Add(2 * s.write)
+	end := start.Add(4 * time.Second)
+	written := 0
+	for len(b) > 0 {
+		deadline := time.Now().Add(s.write)
+		if deadline.Before(initial) {
+			deadline = initial
+		}
+		if deadline.After(end) {
+			deadline = end
+		}
+		if err := s.in.SetWriteDeadline(deadline); err != nil {
+			return written, err
+		}
+		chunk := b[:min(len(b), 64<<10)]
+		n, err := s.in.Write(chunk)
+		written += n
+		if err != nil {
+			return written, err
+		}
+		if n != len(chunk) {
+			return written, io.ErrShortWrite
+		}
+		b = b[n:]
+	}
+	return written, nil
+}
+
 func (a *agyAdapter) attach(stream io.ReadWriteCloser) {
 	if owned, ok := stream.(*ownedStream); ok {
-		owned.extraWrite = antigravity.ImageFrameAllowance
 		stream = agyStream{owned}
 	}
 	a.stream = stream
@@ -213,6 +251,9 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 	if p.state != "ready" || p.session == "" {
 		return d, ErrClosed
 	}
+	if a.writing != nil {
+		return d, ErrBusy
+	}
 	if operation == "" || len(operation) > 256 || p.usedTurns[operation] {
 		return d, ErrStale
 	}
@@ -231,9 +272,12 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 			return d, ErrStale
 		}
 		d = UserTurnDelivery{WriteAttempted: true, Mode: UserTurnSteer, Operation: operation, TurnID: p.turn}
-		if err := a.client.Prompt(ctx, a.session, prompt, images, func(result json.RawMessage, rpcErr *antigravity.RPCError) error {
+		if err := a.promptLocked(ctx, prompt, images, func(result json.RawMessage, rpcErr *antigravity.RPCError) error {
 			return a.finish(d.TurnID, operation, result, rpcErr)
 		}); err != nil {
+			// A primary response received during a failed write no longer
+			// has to wait for this supplemental prompt.
+			a.drainLocked()
 			return d, err
 		}
 		a.steers++
@@ -246,7 +290,7 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 	}
 	d = UserTurnDelivery{WriteAttempted: true, Mode: UserTurnStart, Operation: operation, TurnID: operation}
 	text := a.session.PromptText(prompt, !a.started)
-	if err := a.client.Prompt(ctx, a.session, text, images, func(result json.RawMessage, rpcErr *antigravity.RPCError) error {
+	if err := a.promptLocked(ctx, text, images, func(result json.RawMessage, rpcErr *antigravity.RPCError) error {
 		return a.finish(operation, "", result, rpcErr)
 	}); err != nil {
 		return d, err
@@ -254,6 +298,29 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 	p.beginTurnLocked(operation, TurnOriginHost)
 	p.emitLocked("turn-started", nil, nil)
 	return d, nil
+}
+
+// Keep one admission reserved, but allow observations and the ACP reader
+// to drain earlier responses and output while stdin is backpressured.
+// A response to this particular write cannot run ahead of its admission.
+func (a *agyAdapter) promptLocked(ctx context.Context, text string, images [][]byte, complete func(json.RawMessage, *antigravity.RPCError) error) error {
+	if len(images) == 0 {
+		return a.client.Prompt(ctx, a.session, text, nil, complete)
+	}
+	sent := make(chan struct{})
+	a.writing = sent
+	a.p.mu.Unlock()
+	err := a.client.Prompt(ctx, a.session, text, images, func(result json.RawMessage, rpcErr *antigravity.RPCError) error {
+		<-sent
+		return complete(result, rpcErr)
+	})
+	a.p.mu.Lock()
+	a.writing = nil
+	close(sent)
+	if err == nil && a.p.state != "ready" {
+		return ErrClosed
+	}
+	return err
 }
 
 // Interrupt writes a notification, not a completion. Only the responses
@@ -266,7 +333,7 @@ func (h *AntigravityHandle) Interrupt(ctx context.Context, authority Authority, 
 	if err := p.admitLocked(ctx, authority); err != nil {
 		return err
 	}
-	if p.state != "ready" || turn == "" || turn != p.turn || p.interrupt != "" {
+	if a.writing != nil || p.state != "ready" || turn == "" || turn != p.turn || p.interrupt != "" {
 		return ErrStale
 	}
 	if err := a.client.Notify(ctx, "session/cancel", map[string]string{"sessionId": p.session}); err != nil {
@@ -293,6 +360,13 @@ func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
 	p := a.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// On initial input wait for turn-started publication. On a steer the
+	// original turn is already open and updates must drain immediately.
+	if sent := a.writing; sent != nil && p.turn == "" {
+		p.mu.Unlock()
+		<-sent
+		p.mu.Lock()
+	}
 	// Never turn load replay or session-wide notices into a live turn.
 	if p.state != "ready" || p.turn == "" {
 		return nil
@@ -336,8 +410,14 @@ func (a *agyAdapter) finish(operation, steer string, result json.RawMessage, rpc
 	} else {
 		a.primary = result
 	}
-	if a.primary == nil || a.pending != 0 {
-		return nil
+	a.drainLocked()
+	return nil
+}
+
+func (a *agyAdapter) drainLocked() {
+	p := a.p
+	if p.state != "ready" || a.writing != nil || a.primary == nil || a.pending != 0 {
+		return
 	}
 	p.expireLocked()
 	p.emitLocked("turn-result", a.primary, nil)
@@ -349,5 +429,4 @@ func (a *agyAdapter) finish(operation, steer string, result json.RawMessage, rpc
 	if completed := p.launch.TurnCompleted; completed != nil && completed.Notify != nil {
 		go completed.Notify(p.launch.Binding)
 	}
-	return nil
 }

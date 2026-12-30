@@ -156,7 +156,13 @@ func (c *ACP) sendBounded(ctx context.Context, v any, limit int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	n, err := c.stream.Write(append(data, '\n'))
+	// Image frames use progress deadlines even below the text frame
+	// limit. The same lock still serializes the entire JSON line.
+	write := c.stream.Write
+	if media, ok := c.stream.(interface{ WriteImage([]byte) (int, error) }); ok && limit > c.limit {
+		write = media.WriteImage
+	}
+	n, err := write(append(data, '\n'))
 	if err == nil && n != len(data)+1 {
 		err = io.ErrShortWrite
 	}
