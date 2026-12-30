@@ -11,7 +11,6 @@
 # package-agnostic baseline records the symbol once and reports both raw and
 # unique finding counts.
 
-AntigravityCommand
 AuditGoStringLiterals
 Catalog.MissingLocaleKeys
 InteractiveListLines
