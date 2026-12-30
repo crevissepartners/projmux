@@ -85,6 +85,9 @@ func agyFixture() {
 			os.Exit(21)
 		}
 		reply := map[string]any{"jsonrpc": "2.0", "id": f.ID}
+		if mode == "overflow" && (f.Method == "session/new" || f.Method == "session/load") {
+			f.Method = "fixture/overflow"
+		}
 		switch f.Method {
 		case "session/prompt":
 			if mode == "image" {
@@ -147,6 +150,13 @@ func agyFixture() {
 		case "fixture/partialExit":
 			_, _ = os.Stdout.WriteString(`{"jsonrpc":`)
 			os.Exit(7)
+		case "fixture/overflow":
+			// Keep the reply writer in the first frame until the queue fills.
+			for i := range 6 {
+				id := strings.Repeat("x", 256<<10) + string(rune('a'+i))
+				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "fixture/unknown", "id": id})
+			}
+			time.Sleep(time.Hour)
 		case "fixture/dropOutput":
 			_ = os.Stdout.Close()
 			continue
@@ -157,6 +167,19 @@ func agyFixture() {
 			reply["result"] = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true, "promptCapabilities": map[string]bool{"image": mode == "image"}}}
 		case "session/new":
 			if mode == "new" {
+				if os.Getenv("AGY_CANCEL_UNOWNED") == "1" {
+					_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/request_permission"})
+					_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/request_permission", "id": "unowned", "params": map[string]string{"sessionId": "other"}})
+					var cancelled struct {
+						ID     string
+						Result struct {
+							Outcome struct{ Outcome, OptionID string }
+						}
+					}
+					if !in.Scan() || json.Unmarshal(in.Bytes(), &cancelled) != nil || cancelled.ID != "unowned" || cancelled.Result.Outcome.Outcome != "cancelled" || cancelled.Result.Outcome.OptionID != "" {
+						os.Exit(57)
+					}
+				}
 				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "fixture/unknown", "id": 97})
 				var response struct {
 					ID    int
@@ -607,5 +630,54 @@ func TestAntigravityPartialExit(t *testing.T) {
 	s, err := p.Wait(ctx, launch.Binding)
 	if err != nil || s.Exit == nil || s.Exit.Code != 7 || s.Failure != "" || s.ownerStopped {
 		t.Fatalf("partial exit: %+v %v", s, err)
+	}
+}
+
+func TestAntigravityUnownedPermission(t *testing.T) {
+	h := testHost(t, nil)
+	launch := agyLaunch(t, "new")
+	launch.Command.Env = append(launch.Command.Env, "AGY_CANCEL_UNOWNED=1")
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	p, err := h.StartAntigravity(ctx, launch, AntigravityConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Stop(launch.Binding)
+}
+
+func TestAntigravityReplyOverflow(t *testing.T) {
+	h := testHost(t, func(_ *Transactions, limits *Limits) { limits.Requests = 2; limits.Write = 3 * time.Second })
+	launch := agyLaunch(t, "new")
+	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
+	defer cancel()
+	var child *Handle
+	launch.Spawned = &SpawnCallback{Publish: func(_ context.Context, p *Handle) error { child = p; return nil }}
+	p, err := h.StartAntigravity(ctx, launch, AntigravityConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Stop(launch.Binding)
+	if err := child.adapter.(*agyAdapter).client.Notify(ctx, "fixture/overflow", struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := p.Wait(ctx, launch.Binding)
+	if err != nil || s.Exit == nil || s.Failure != "agy ACP reply queue full" {
+		t.Fatalf("overflow: %q %v", s.Failure, err)
+	}
+}
+
+func TestAntigravityStartupReplyOverflow(t *testing.T) {
+	h := testHost(t, func(_ *Transactions, l *Limits) { l.Requests = 2; l.Write = 3 * time.Second })
+	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
+	defer cancel()
+	launch := agyLaunch(t, "overflow")
+	p, err := h.StartAntigravity(ctx, launch, AntigravityConfig{})
+	if err == nil || p == nil {
+		t.Fatal("expected startup refusal", err)
+	}
+	s, err := p.Wait(ctx, launch.Binding)
+	if err != nil || s.Session != "" || s.Exit == nil || s.Failure != "agy ACP reply queue full" {
+		t.Fatalf("startup overflow: %q %v", s.Failure, err)
 	}
 }
