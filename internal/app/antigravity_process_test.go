@@ -52,6 +52,11 @@ for line in sys.stdin:
 `
 
 func TestAntigravityOwner(t *testing.T) {
+	t.Run("text", func(t *testing.T) { testAntigravityOwner(t, false) })
+	t.Run("images", func(t *testing.T) { testAntigravityOwner(t, true) })
+}
+
+func testAntigravityOwner(t *testing.T, images bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	root := codexHostMoveFixtureShortState(t, shortTempDomain(t))
@@ -67,7 +72,25 @@ func TestAntigravityOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	exe := filepath.Join(root, "agy")
-	if err := os.WriteFile(exe, []byte(agyOwnerFixture), 0700); err != nil {
+	script := agyOwnerFixture
+	if images {
+		script = patchFixture(t, script, "{'protocolVersion':1}", "{'protocolVersion':1,'agentCapabilities':{'promptCapabilities':{'image':True}}}")
+		script = patchFixture(t, script, "for line in sys.stdin:", `import os,time,base64
+while True:
+ line=sys.stdin.buffer.readline(131072)
+ if not line:break
+ if not line.endswith(b'\n'):
+  open("receiving","w").close()
+  while not os.path.exists("continue"):time.sleep(.005)
+  line+=sys.stdin.buffer.readline()`)
+		script = patchFixture(t, script, "  text=n", `  blocks=n['params']['prompt']
+  assert len(blocks)==3 and blocks[0]['text']=='profile\n\nlook'
+  assert base64.b64decode(blocks[1]['data'])==b'GIF89a'+bytes(1<<20)
+  assert base64.b64decode(blocks[2]['data'])==b'\xff\xd8\xff'
+  open('verified','w').close()
+  text=n`)
+	}
+	if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	env := []string{"HOME=" + root, "PATH=" + os.Getenv("PATH"), "PMX_TEST_PROCESS_CODEX_CHILD=1", "GORACE=atexit_sleep_ms=0"}
@@ -93,6 +116,54 @@ func TestAntigravityOwner(t *testing.T) {
 	observer := runtimeservice.ProcessObserver{Ctx: ctx, Binding: b, Registry: current, RegistryPath: path}
 	if snap, err := observer.Observe(b); err != nil || snap.State != "ready" {
 		t.Fatal(snap, err)
+	}
+	if images {
+		active, _ := current.Agent(b.Agent)
+		call := func(data [][]byte) (mutationruntime.TurnResult, error) {
+			return mutationruntime.CallProcessTurn(ctx, path, store.LoadReadOnly, current, *active, mutationruntime.TurnRequest{Action: "start", Text: "look", Images: data})
+		}
+		if out, err := call([][]byte{[]byte("not image")}); err == nil || out.Accepted || out.OutcomeUnknown {
+			t.Fatal(out, err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			out, err := call([][]byte{append([]byte("GIF89a"), make([]byte, 1<<20)...), {255, 216, 255}})
+			if err == nil && !out.Accepted {
+				err = errors.New("image prompt not accepted")
+			}
+			done <- err
+		}()
+		processCLIUntil(t, ctx, func() bool {
+			if _, err := os.Stat(filepath.Join(root, "receiving")); err == nil {
+				return true
+			}
+			select {
+			case err := <-done:
+				t.Fatal("early return", err)
+			default:
+			}
+			return false
+		})
+		if snap, err := observer.Observe(b); err != nil || snap.Turn != "" || snap.State != "ready" {
+			t.Fatal(snap, err)
+		}
+		if out, err := call([][]byte{[]byte("GIF89a")}); !errors.Is(err, processhost.ErrBusy) || out.Accepted || out.OutcomeUnknown {
+			t.Fatal("concurrent image", out, err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "continue"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		processCLIUntil(t, ctx, func() bool { _, err := os.Stat(filepath.Join(root, "verified")); return err == nil })
+		return
+	}
+	target, _ := current.Agent(b.Agent)
+	refused, refusal := mutationruntime.CallProcessTurn(ctx, path, store.LoadReadOnly, current, *target, mutationruntime.TurnRequest{Action: "start", Text: "never", Images: [][]byte{[]byte("GIF89a")}})
+	var failure *mutationruntime.TurnFailure
+	if !errors.As(refusal, &failure) || failure.Code != "turn-provider-unsupported" || refused.Accepted || refused.OutcomeUnknown {
+		t.Fatal(refused, refusal)
 	}
 	socket := processHostSocket(aiModeAntigravity, path, b.Pane, b.Generation)
 	inode, err := localipc.InspectOwnedSocket(socket)

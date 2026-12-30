@@ -1,18 +1,24 @@
 package app
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/antigravity"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
 var agyForegroundActions = []string{"delete-stop", "interrupt", "stop", "turn", "user-deliver", "user-steer"}
@@ -23,6 +29,7 @@ type agyOwner struct {
 	handle      *processhost.AntigravityHandle
 	host, child coremetadata.ProcessIdentity
 	recorder    *processOwnerStopRecorder
+	media       sync.Mutex
 }
 
 func startProcessAntigravity(ctx context.Context, host *processhost.Host, launch processhost.Launch, cfg processhost.AntigravityConfig, path string, resume *processhost.SessionRecord) (*processhost.AntigravityHandle, error) {
@@ -83,6 +90,10 @@ func (o *agyOwner) bind() error {
 
 func (o *agyOwner) view(snap processhost.Snapshot, readOnly bool) (processHostObservation, bool) {
 	view := newProcessHostObservation(o.binding, o.host, o.child, snap, agyForegroundActions)
+	if o.handle.SupportsImages() {
+		view.Actions = append(view.Actions, mutationruntime.ImageTurnCapability)
+		slices.Sort(view.Actions)
+	}
 	view.OwnerMode = o.mode
 	view.Coordination = 0
 	store := intmetadata.NewStore(o.path)
@@ -103,12 +114,15 @@ func (o *agyOwner) view(snap processhost.Snapshot, readOnly bool) (processHostOb
 }
 
 func (o *agyOwner) serve(listener *localipc.Listener) {
+	// Leave capacity for observation while an attachment is being sent.
+	slots := make(chan struct{}, 4)
 	for {
 		conn, err := acceptThroughClaudeShortage(listener.Unix)
 		if err != nil {
 			return
 		}
-		o.exchange(conn)
+		slots <- struct{}{}
+		go func() { defer func() { <-slots }(); o.exchange(conn) }()
 	}
 }
 
@@ -121,15 +135,39 @@ func (o *agyOwner) exchange(conn *net.UnixConn) {
 	}
 	// Share the process observation envelope, never the Claude helper path.
 	var req claudeProcessCheck
-	if localipc.ReadJSON(conn, &req) != nil || req.Helper != nil || req.Input != nil || req.Register || req.Lookup || req.Session != "" || req.Binding != (processhost.Binding{}) || req.Questions != nil || req.Idle {
+	input := bufio.NewReader(conn)
+	first, err := input.Peek(1)
+	if err != nil {
+		return
+	}
+	var images [][]byte
+	if first[0] == 0 {
+		// Only one request can allocate an image batch at a time.
+		if !o.media.TryLock() {
+			// Do not queue an input for an unrelated later turn. Drain the
+			// bounded sender before returning its explicit busy refusal.
+			if _, err := io.Copy(io.Discard, io.LimitReader(input, antigravity.MaxTotalImageBytes+2*localipc.MaxFrameBytes)); err == nil {
+				_ = localipc.WriteJSON(conn, processForegroundResult{Busy: true})
+			}
+			return
+		}
+		defer o.media.Unlock()
+		images, err = mutationruntime.ReadImageTurn(input, &req)
+		if err != nil || req.Foreground == nil || req.Observe != nil || req.Events != nil || !mutationruntime.ImageTurnAction(req.Foreground.Action) || strings.TrimSpace(req.Foreground.Prompt) == "" {
+			return
+		}
+	} else if localipc.ReadJSON(input, &req) != nil {
+		return
+	}
+	if req.Helper != nil || req.Input != nil || req.Register || req.Lookup || req.Session != "" || req.Binding != (processhost.Binding{}) || req.Questions != nil || req.Idle {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), localipc.Deadline)
 	defer cancel()
-	_ = localipc.WriteJSON(conn, o.respond(ctx, peer, req))
+	_ = localipc.WriteJSON(conn, o.respond(ctx, peer, req, images))
 }
 
-func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentity, req claudeProcessCheck) processForegroundResult {
+func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentity, req claudeProcessCheck, images [][]byte) processForegroundResult {
 	stale := processForegroundResult{Stale: true}
 	switch {
 	case req.Observe != nil && req.Events == nil && req.Foreground == nil:
@@ -167,6 +205,26 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 			return o.handle.ValidateAuthority(ctx, a)
 		}, func() error {
 			if err := processForegroundSupported(agyForegroundActions, r.Action); err != nil {
+				return err
+			}
+			if len(images) > 0 {
+				var mode processhost.UserTurnMode
+				switch r.Action {
+				case "turn":
+					mode = processhost.UserTurnStart
+				case "user-steer":
+					mode = processhost.UserTurnSteer
+				case "user-deliver":
+				default:
+					return errProcessHostUnsupportedAction
+				}
+				value, err := o.handle.ImageTurn(ctx, r.Authority, r.Operation, r.Turn, r.Prompt, images, mode)
+				if errors.Is(err, antigravity.ErrImagesUnsupported) {
+					return errProcessHostUnsupportedAction
+				}
+				if err == nil && mode != processhost.UserTurnStart {
+					delivery = &value
+				}
 				return err
 			}
 			if r.Action == "user-deliver" || r.Action == "user-steer" {

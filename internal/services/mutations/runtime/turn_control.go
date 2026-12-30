@@ -11,7 +11,10 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agentcontrol"
 )
 
-type TurnRequest struct{ Action, Text, Via string }
+type TurnRequest struct {
+	Action, Text, Via string
+	Images            [][]byte
+}
 type TurnResult struct {
 	AgentUID, PaneUID, Generation, ThreadID, TurnID, Operation string
 	Mode, Acceptance, Delivery, RunningTurn, Origin            string
@@ -67,6 +70,9 @@ func (s TurnService) Execute(ctx context.Context, reg metadata.Registry, a metad
 	declared := found && pane.Metadata.OwnerUID() == a.Metadata.UID && pane.Spec.Runtime.EffectiveKind() == metadata.RuntimeProcess
 	if s.ProcessDeclared != nil {
 		declared = declared || s.ProcessDeclared(reg, a)
+	}
+	if len(req.Images) > 0 && (!declared || a.Spec.Provider != "antigravity" || req.Action == "interrupt") {
+		return out, turnFailure("turn-provider-unsupported", errImageRoute)
 	}
 	if declared {
 		supported := a.Spec.Provider == "codex" ||
