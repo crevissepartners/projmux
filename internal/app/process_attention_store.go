@@ -182,7 +182,7 @@ func (s *processAttentionStore) syncDirectory() error {
 // same Pane proven to be over. It neither needs nor changes any other run's
 // record: a late write or clear of an older run reaches only its own.
 func (s *processAttentionStore) activate(binding processhost.Binding, provider string, ended ...processhost.Binding) error {
-	if binding.Pane == "" || binding.Generation == "" || binding.Host == "" || (provider != "claude" && provider != "codex") {
+	if binding.Pane == "" || binding.Generation == "" || binding.Host == "" || (provider != "claude" && provider != "codex" && provider != aiModeAntigravity) {
 		return processhost.ErrStale
 	}
 	return s.update(func(records map[string]processAttentionRecord) error {

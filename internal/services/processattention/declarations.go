@@ -33,7 +33,7 @@ func Declarations(reg coremetadata.Registry) Declared {
 		a := pane.Status.Activation.Process
 		if a == nil {
 			agent, ok := reg.Agent(pane.Metadata.OwnerUID())
-			if !ok || agent.Status.PaneRef != pane.Metadata.UID || (agent.Spec.Provider != "claude" && agent.Spec.Provider != "codex") {
+			if !ok || agent.Status.PaneRef != pane.Metadata.UID || (agent.Spec.Provider != "claude" && agent.Spec.Provider != "codex" && agent.Spec.Provider != "antigravity") {
 				continue
 			}
 			window, ok := reg.Window(agent.Metadata.OwnerUID())

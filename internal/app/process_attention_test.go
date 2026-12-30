@@ -918,3 +918,34 @@ func TestProcessAttentionProjectionLockTimeoutRetriesCursor(t *testing.T) {
 		t.Fatalf("retry lost or duplicated events: %+v notices=%d err=%v", after, len(notices), err)
 	}
 }
+
+func TestProcessAttentionAntigravity(t *testing.T) {
+	b := processhost.Binding{Host: "h", Pane: "p", Agent: "a", Generation: "g", Operation: "o", Project: "project", Window: "window"}
+	s, q, p := newProcessAttentionFixture(t, t.TempDir(), b, aiModeAntigravity)
+	h := newProcessAttentionRingHost(b)
+	h.snap.Provider = aiModeAntigravity
+	check := func(badge, notice string) {
+		t.Helper()
+		if err := p.sync(h, b); err != nil {
+			t.Fatal(err)
+		}
+		r := attentionRecord(t, s, b.Pane)
+		if r.badge() != badge || r.NoticeKind != notice {
+			t.Fatal(r)
+		}
+	}
+	h.snap.Turn = "active"
+	h.emit(processhost.Event{Kind: "turn-started"})
+	check(aibadge.InProgress, "")
+	h.output(processhost.DefaultLimits().Events + 1)
+	check(aibadge.InProgress, "error")
+	entries, err := q.List()
+	if err != nil || len(entries) != 1 || entries[0].Metadata[notify.MetaEvent] != "stop-failure" {
+		t.Fatal(entries, err)
+	}
+	h.snap.Turn = ""
+	for raw, want := range map[string]string{`{"stopReason":"end_turn"}`: aibadge.ResponseComplete, `{"stopReason":"cancelled"}`: aibadge.ResponseComplete, `{"stopReason":"refusal"}`: "error", `{"error":{"code":-32000}}`: "error"} {
+		h.emit(processhost.Event{Kind: "turn-result", Raw: []byte(raw)})
+		check(aibadge.ResponseComplete, want)
+	}
+}

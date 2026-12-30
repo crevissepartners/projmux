@@ -1044,6 +1044,12 @@ badge of every process Agent that has one. Whatever the number of Agents, it
 reads the process attention store file once, loads the Registry once when the
 store is not empty, and never touches an owner socket.
 
+For Antigravity, each pending permission produces a critical notification
+without tool input. A stream gap reports an error without ending a running
+turn. The primary result determines completion after all steering replies:
+`end_turn` and `cancelled` give a completion notice; refusals, limits and
+RPC failures give an error notice.
+
 - `core.ProcessAttention.Agents` maps an Agent UID (without `uid:`) to a
   `core.ProcessAttentionBadge`: `in_progress`, `approval_required`,
   `input_required` or `response_complete`. An Agent with no badge is absent. The

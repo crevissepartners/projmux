@@ -331,9 +331,9 @@ func (c *agentCommand) processResumeResult(candidate processResumeCandidate, bin
 
 func (r *processAgentResumeResult) startProcessResume(ctx context.Context, creator *createCommand, plan processhost.Command, config processResumeConfig, frame processResumeFirstFrame) error {
 	ctx, r.owner.stopRecorder = newProcessOwnerStop(ctx, r.owner.registryPath, r.Binding)
-	// Codex was checked before its reservation. Claude starts beside a run nobody
+	// Codex was checked before its reservation. Other providers may start beside a run nobody
 	// can prove ended, so it only learns which records it may drop.
-	if r.owner.Provider == aiModeClaude {
+	if r.owner.Provider == aiModeClaude || r.owner.Provider == aiModeAntigravity {
 		r.owner.endedAttention, _ = checkResumeAttention(r.owner.registryPath, *r.previousRecord)
 	}
 	executable, err := creator.processCreateExecutable()

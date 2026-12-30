@@ -61,7 +61,14 @@ func processAttentionID(binding processhost.Binding, sequence uint64) string {
 	return fmt.Sprintf("ai:process:%s:%d", hex.EncodeToString(sum[:16]), sequence)
 }
 
-func processAttentionFailed(raw json.RawMessage) bool {
+func processAttentionFailed(provider string, raw json.RawMessage) bool {
+	if provider == aiModeAntigravity {
+		var result struct {
+			StopReason string           `json:"stopReason"`
+			Error      *json.RawMessage `json:"error"`
+		}
+		return json.Unmarshal(raw, &result) != nil || result.Error != nil || (result.StopReason != "end_turn" && result.StopReason != "cancelled")
+	}
 	var result struct {
 		IsError bool   `json:"is_error"`
 		Subtype string `json:"subtype"`
@@ -204,7 +211,7 @@ func processAttentionRestore(handle processAttentionHost, binding processhost.Bi
 	if err != nil {
 		return processAttentionRecord{}, err
 	}
-	if snap.Binding != binding || snap.Exit != nil || (snap.State != "starting" && snap.State != "ready") || (snap.Provider != "claude" && snap.Provider != "codex") {
+	if snap.Binding != binding || snap.Exit != nil || (snap.State != "starting" && snap.State != "ready") || (snap.Provider != "claude" && snap.Provider != "codex" && snap.Provider != aiModeAntigravity) {
 		return processAttentionRecord{}, processhost.ErrStale
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), processAttentionLockWaitLimit)
@@ -218,7 +225,7 @@ func processAttentionRestore(handle processAttentionHost, binding processhost.Bi
 func (r *processAttentionRecord) applyEvent(event processhost.Event) (string, error) {
 	kind := ""
 	switch event.Kind {
-	case "turn-submitted", "message-reserved", "provider-turn-started":
+	case "turn-started", "turn-submitted", "message-reserved", "provider-turn-started":
 		r.PendingEnded = false
 		r.Badge = aibadge.InProgress
 	case "control-pending":
@@ -240,7 +247,7 @@ func (r *processAttentionRecord) applyEvent(event processhost.Event) (string, er
 			break
 		}
 		r.Badge, kind = aibadge.ResponseComplete, aibadge.ResponseComplete
-		if processAttentionFailed(event.Raw) {
+		if processAttentionFailed(r.Provider, event.Raw) {
 			kind = "error"
 		}
 	case "protocol-error", "host-unknown", "stream-gap", "message-reservation-expired":
@@ -302,7 +309,9 @@ func (r *processAttentionRecord) reconcilePending(snap processhost.Snapshot, pus
 	}
 	// Pending is authoritative, so settling one request cannot clear another
 	// request or leave an obsolete required-action badge after an answer.
-	if snap.Turn != "" && r.Badge != aibadge.ResponseComplete {
+	// A stream gap can hide the start of a new ACP turn. Its live
+	// snapshot still distinguishes a running prompt from a final result.
+	if snap.Turn != "" && (r.Badge != aibadge.ResponseComplete || (r.Provider == aiModeAntigravity && !r.Terminal)) {
 		r.Badge = aibadge.InProgress
 	}
 	r.Sequence = snap.Sequence

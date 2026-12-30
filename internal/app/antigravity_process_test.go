@@ -20,6 +20,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/config"
 	"github.com/crevissepartners/projmux/internal/core/agentguidance"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/core/notify"
 	"github.com/crevissepartners/projmux/internal/core/persona"
 	"github.com/crevissepartners/projmux/internal/core/profile"
 	"github.com/crevissepartners/projmux/internal/core/projectlinks"
@@ -715,6 +716,13 @@ func TestAntigravityResumeSDK(t *testing.T) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+	processCLIUntil(t, ctx, func() bool {
+		state, err := client.ReadProcessAttention(ctx, core.ProcessAttentionRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.Agents[strings.TrimPrefix(first.ref, "uid:")] == core.ProcessAttentionResponseComplete
+	})
 }
 
 func antigravityRelaunchFixture(t *testing.T) processCreateCLI {
@@ -1433,6 +1441,33 @@ func TestAntigravityApprovalsCLIAndSDK(t *testing.T) {
 		out, err := exec.CommandContext(ctx, f.binary, append([]string{"agent", "approval"}, args...)...).CombinedOutput()
 		return string(out), err
 	}
+	uid := strings.TrimPrefix(first.ref, "uid:")
+	waitBadge := func(want core.ProcessAttentionBadge, n int) {
+		t.Helper()
+		processCLIUntil(t, ctx, func() bool {
+			state, err := client.ReadProcessAttention(ctx, core.ProcessAttentionRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Agents[uid] != want {
+				return false
+			}
+			entries, err := notify.NewDefaultStore(paths).List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := 0
+			for _, entry := range entries {
+				if entry.Metadata[notify.MetaAgentUID] == uid && entry.Metadata[notify.MetaEvent] == "permission" {
+					count++
+					if entry.Metadata[notify.MetaAgent] != aiModeAntigravity || entry.Severity != notify.SeverityCritical || strings.Contains(fmt.Sprint(entry), "Edit ") {
+						t.Fatal(entry)
+					}
+				}
+			}
+			return count == n
+		})
+	}
 	for i := range 2 {
 		var item core.ApprovalRequest
 		processCLIUntil(t, ctx, func() bool {
@@ -1446,6 +1481,7 @@ func TestAntigravityApprovalsCLIAndSDK(t *testing.T) {
 			item = list.Requests[0]
 			return item.ToolName == fmt.Sprintf("Edit %d", i)
 		})
+		waitBadge(core.ProcessAttentionApprovalRequired, i+1)
 		out, err := run("list", first.ref, "-o", "json")
 		var list core.ApprovalList
 		if err != nil || json.Unmarshal([]byte(out), &list) != nil || len(list.Requests) != 1 || list.Requests[0].ID != item.ID || item.Answerable == nil || !*item.Answerable || item.DenyDecision != "reject_once" {
@@ -1479,6 +1515,7 @@ func TestAntigravityApprovalsCLIAndSDK(t *testing.T) {
 		}
 	}
 	processCLIUntil(t, ctx, func() bool { _, err := os.Stat(f.trace); return err == nil })
+	waitBadge(core.ProcessAttentionResponseComplete, 2)
 	first.shutdown(t)
 }
 
