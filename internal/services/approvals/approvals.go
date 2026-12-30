@@ -2,6 +2,7 @@
 package approvals
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -84,6 +85,8 @@ type Record struct {
 
 func StoreRefusal(err error) (string, string) {
 	switch {
+	case errors.Is(err, agentapproval.ErrDecisionUnavailable):
+		return ReasonDecisionUnavailable, "does not offer that one-time decision"
 	case errors.Is(err, agentapproval.ErrNotFound):
 		return ReasonNotFound, "does not exist"
 	case errors.Is(err, agentapproval.ErrNotPending):
@@ -247,6 +250,53 @@ func (c Service) ListStore(ctx context.Context, agent coremetadata.Agent) (List,
 	return c.listStore(agent, store)
 }
 
+// The owner builds this envelope itself. Never infer authority from
+// toolCall contents or from an option's display name.
+func agyChoices(input json.RawMessage) (bool, bool) {
+	// Store records contain a valid JSON object. Require exactly the three
+	// owner fields, without repeated keys or case-insensitive aliases.
+	d := json.NewDecoder(bytes.NewReader(input))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return false, false
+	}
+	var allow, reject *bool
+	var tool map[string]json.RawMessage
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return false, false
+		}
+		switch key {
+		case "allowOnce":
+			if allow != nil || d.Decode(&allow) != nil || allow == nil {
+				return false, false
+			}
+		case "rejectOnce":
+			if reject != nil || d.Decode(&reject) != nil || reject == nil {
+				return false, false
+			}
+		case "toolCall":
+			if tool != nil || d.Decode(&tool) != nil || tool == nil {
+				return false, false
+			}
+		default:
+			return false, false
+		}
+	}
+	if allow == nil || reject == nil || tool == nil {
+		return false, false
+	}
+	return *allow, *reject
+}
+
+func agyOffered(input json.RawMessage, allow bool) bool {
+	yes, no := agyChoices(input)
+	if allow {
+		return yes
+	}
+	return no
+}
+
 func (c Service) listStore(agent coremetadata.Agent, store *agentapproval.Store) (List, error) {
 	records, err := store.List(agent.Metadata.UID)
 	if err != nil {
@@ -255,7 +305,20 @@ func (c Service) listStore(agent coremetadata.Agent, store *agentapproval.Store)
 	out := List{Provider: coremetadata.NormalizeProvider(agent.Spec.Provider), AgentUID: agent.Metadata.UID, AgentName: agent.Metadata.Name, Answering: string(c.Answering()), Requests: []Record{}}
 	for _, v := range records {
 		if v.State == agentapproval.StateWaiting {
-			out.Requests = append(out.Requests, Record{ID: v.ID, State: v.State, ToolName: v.ToolName, AgentType: v.AgentType, ToolInput: v.ToolInput, CreatedAt: v.CreatedAt, Deadline: v.Deadline})
+			item := Record{ID: v.ID, State: v.State, ToolName: v.ToolName, AgentType: v.AgentType, ToolInput: v.ToolInput, CreatedAt: v.CreatedAt, Deadline: v.Deadline}
+			if out.Provider == "antigravity" {
+				allow, reject := agyChoices(v.ToolInput)
+				if allow {
+					item.Answers = append(item.Answers, "allow")
+				}
+				if reject {
+					item.Answers = append(item.Answers, "deny")
+					item.DenyDecision = "reject_once"
+				}
+				answerable := len(item.Answers) > 0
+				item.Answerable = &answerable
+			}
+			out.Requests = append(out.Requests, item)
 		}
 	}
 	return out, nil
@@ -300,7 +363,11 @@ func (c Service) AnswerStore(ctx context.Context, r Request, agent coremetadata.
 	if err := ctx.Err(); err != nil {
 		return AnswerResult{}, err
 	}
-	answered, err := store.Answer(r.RequestID, agent.Metadata.UID, r.Allow, r.Via)
+	var offered func(json.RawMessage, bool) bool
+	if coremetadata.NormalizeProvider(agent.Spec.Provider) == "antigravity" {
+		offered = agyOffered
+	}
+	answered, err := store.AnswerIfOffered(r.RequestID, agent.Metadata.UID, r.Allow, r.Via, offered)
 	var warning error
 	if errors.Is(err, agentapproval.ErrCommittedNotSynced) {
 		warning, err = err, nil

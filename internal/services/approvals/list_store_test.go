@@ -3,6 +3,10 @@ package approvals
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,6 +46,73 @@ func TestListStoreReportsAgentProvider(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertList(1)
+		})
+	}
+}
+
+func TestAntigravityStoredChoices(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		answers     []string
+	}{
+		{"allow", `{"toolCall":{"rejectOnce":true},"allowOnce":true,"rejectOnce":false}`, []string{"allow"}},
+		{"reject", `{"toolCall":{"allowOnce":true},"allowOnce":false,"rejectOnce":true}`, []string{"deny"}},
+		{"both", `{"toolCall":{},"allowOnce":true,"rejectOnce":true}`, []string{"allow", "deny"}},
+		{"neither", `{"toolCall":{},"allowOnce":false,"rejectOnce":false}`, nil},
+		{"missing", `{"toolCall":{},"allowOnce":true}`, nil},
+		{"duplicate", `{"toolCall":{},"allowOnce":false,"allowOnce":true,"rejectOnce":true}`, nil},
+		{"duplicate reject", `{"toolCall":{},"allowOnce":true,"rejectOnce":false,"rejectOnce":true}`, nil},
+		{"unknown", `{"toolCall":{},"allowOnce":true,"rejectOnce":true,"extra":false}`, nil},
+		{"missing tool", `{"allowOnce":true,"rejectOnce":true}`, nil},
+		{"alias", `{"toolCall":{},"AllowOnce":true,"rejectOnce":false}`, nil},
+		{"invalid", `{"toolCall":{},"allowOnce":"yes","rejectOnce":true}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := agentapproval.NewStore(t.TempDir())
+			agent := coremetadata.Agent{Metadata: coremetadata.ObjectMeta{UID: "agent", Name: "fixture"}, Spec: coremetadata.AgentSpec{Provider: "antigravity"}}
+			service := Service{OpenStore: func() (*agentapproval.Store, error) { return store, nil }, Answering: func() config.AgentApprovalAnswering { return config.AgentApprovalAnsweringProjmux }}
+			rec, err := store.Create(agentapproval.Record{ID: "permission-0000000000000001", AgentUID: "agent", ToolName: "shell", ToolInput: json.RawMessage(tc.input), Deadline: time.Now().Add(time.Hour)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := service.ListStore(t.Context(), agent)
+			if err != nil || len(list.Requests) != 1 {
+				t.Fatal(list, err)
+			}
+			item := list.Requests[0]
+			if !slices.Equal(item.Answers, tc.answers) || item.Answerable == nil || *item.Answerable != (len(tc.answers) > 0) || (item.DenyDecision == "reject_once") != slices.Contains(tc.answers, "deny") {
+				t.Fatal(item)
+			}
+			answer := func(allow bool) error {
+				_, err := service.AnswerStore(t.Context(), Request{RequestID: rec.ID, Via: agentapproval.ViaCLI, Allow: allow}, agent)
+				return err
+			}
+			for _, flag := range []string{"allow", "deny"} {
+				if slices.Contains(tc.answers, flag) {
+					continue
+				}
+				var failure *Failure
+				if err := answer(flag == "allow"); !errors.As(err, &failure) || failure.Code != ReasonDecisionUnavailable {
+					t.Fatal(err)
+				}
+				if got, ok, err := store.Get(rec.ID); err != nil || !ok || got.State != agentapproval.StateWaiting {
+					t.Fatal(got, err)
+				}
+				audit, err := os.ReadFile(store.AuditPath())
+				if err != nil || !strings.Contains(string(audit), "decision-unavailable") {
+					t.Fatal(string(audit), err)
+				}
+			}
+			if len(tc.answers) > 0 {
+				allow := tc.answers[0] == "allow"
+				if err := answer(allow); err != nil {
+					t.Fatal(err)
+				}
+				var failure *Failure
+				if err := answer(!allow); !errors.As(err, &failure) || failure.Code != ReasonNotPending {
+					t.Fatal(err)
+				}
+			}
 		})
 	}
 }
