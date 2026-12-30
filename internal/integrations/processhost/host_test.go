@@ -137,6 +137,10 @@ func authority(p *Handle) Authority {
 	s, _ := p.Observe(binding())
 	return Authority{Binding: binding(), Connection: s.Connection, Session: s.Session}
 }
+
+// observeUntil returns the snapshot it gave the predicate. What the predicate
+// reads elsewhere, such as events, can be newer than that snapshot: use
+// observeAfter to judge the state that follows an event.
 func observeUntil(t *testing.T, p *Handle, predicate func(Snapshot) bool) Snapshot {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -152,6 +156,18 @@ func observeUntil(t *testing.T, p *Handle, predicate func(Snapshot) bool) Snapsh
 	}
 	s, _ := p.Observe(binding())
 	t.Fatalf("observation timeout: %+v", s)
+	return s
+}
+
+// observeAfter waits until happened reports true, then takes the snapshot it
+// returns.
+func observeAfter(t *testing.T, p *Handle, happened func() bool) Snapshot {
+	t.Helper()
+	observeUntil(t, p, func(Snapshot) bool { return happened() })
+	s, err := p.Observe(binding())
+	if err != nil {
+		t.Fatal(err)
+	}
 	return s
 }
 func turn(t *testing.T, p *Handle, id, prompt string) {

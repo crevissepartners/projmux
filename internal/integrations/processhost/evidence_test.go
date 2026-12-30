@@ -221,13 +221,13 @@ func TestProviderCancellationExpiresExactRequest(t *testing.T) {
 				return n
 			}
 			send("foreign-request")
-			s = observeUntil(t, p, func(Snapshot) bool { return echoes() == 1 })
+			s = observeAfter(t, p, func() bool { return echoes() == 1 })
 			if len(s.Pending) != 1 {
 				t.Fatal("foreign cancellation consumed pending request")
 			}
 			send(req.ID)
 			send(req.ID)
-			s = observeUntil(t, p, func(Snapshot) bool { return echoes() == 3 })
+			s = observeAfter(t, p, func() bool { return echoes() == 3 })
 			if len(s.Pending) != 0 || s.Turn != "cancelled" || s.State != "ready" {
 				t.Fatal(s)
 			}
