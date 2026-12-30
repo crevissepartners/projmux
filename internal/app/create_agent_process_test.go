@@ -9,10 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/codexappserver"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
 func TestProcessCodexLaunchAndSettingsHaveDedicatedOwnership(t *testing.T) {
@@ -245,5 +247,61 @@ func TestProcessCreateTypedCreatorRejectsArgvSyntax(t *testing.T) {
 		if err != nil || request.options.Creator != value {
 			t.Fatalf("bare UID changed %q: %+v %v", value, request, err)
 		}
+	}
+}
+
+func TestProcessAntigravityLaunch(t *testing.T) {
+	home := t.TempDir()
+	binary := filepath.Join(home, "agy")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "")
+	ai := &aiCommand{homeDir: func() (string, error) { return home, nil }, lookupEnv: func(key string) string {
+		if key == "PATH" {
+			return home
+		}
+		return ""
+	}}
+	ai.processCreateContext = &mutationruntime.ProcessCreateContext{Paths: config.Paths{ConfigDir: home + "/config", StateDir: home + "/state"}}
+	c := &createCommand{agents: ai}
+	plan := processAgentCreatePlan{workspace: coremetadata.AgentWorkspace{CWD: home}, flags: resourceCreateFlags{provider: aiModeAntigravity, model: "gemini-3", effort: "high", personaLaunch: personaLaunch{content: "persona-only"}}}
+	prepare := func() error { return c.prepareProcessCreateLaunch(&plan, aiModeAntigravity) }
+	if err := prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if plan.command.Path != binary || plan.command.Dir != home || !reflect.DeepEqual(plan.command.Args, []string{"acp"}) {
+		t.Fatal("expected dedicated agy acp launch")
+	}
+	plan.workspace.AdditionalWritableRoots = []string{home + "/extra"}
+	if prepare() == nil {
+		t.Fatal("ignored writable root")
+	}
+	plan.workspace.AdditionalWritableRoots = nil
+	plan.flags.model = "--unsafe"
+	if prepare() == nil {
+		t.Fatal("invalid model accepted")
+	}
+	plan.flags.model = "gemini-3"
+	plan.flags.effort = "invalid"
+	if prepare() == nil {
+		t.Fatal("invalid effort accepted")
+	}
+}
+
+func TestProcessAntigravityInstructions(t *testing.T) {
+	flags := resourceCreateFlags{model: "gemini-3", effort: "high", personaLaunch: personaLaunch{content: "persona-only"}}
+	if got := antigravityConfig(flags, "agent-test"); got.Instructions != "persona-only" || got.Model != flags.model || got.Effort != flags.effort {
+		t.Fatal(got)
+	}
+	flags.agentGuidance = agentGuidanceLaunch{active: true, digest: "a", text: []byte("process-help")}
+	flags.projectLinks = projectLinksLaunch{active: true, digest: "b", text: []byte("link-rules"), project: projectGuidanceLaunch{active: true, digest: "c", text: []byte("project-help")}}
+	rest := antigravityConfig(flags, "agent-test").Instructions
+	for _, part := range []string{"process-help", "--creator uid:agent-test", "--source uid:agent-test", "persona-only", "project-help", "link-rules"} {
+		_, suffix, ok := strings.Cut(rest, part)
+		if !ok {
+			t.Fatalf("missing or out of order: %s", part)
+		}
+		rest = suffix
 	}
 }

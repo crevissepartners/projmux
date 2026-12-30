@@ -43,6 +43,11 @@ func (c AgentInputFields) RequireLaunchOptions(spelling, provider, model, effort
 	if provider != "claude" && provider != "codex" {
 		return createUsage(fmt.Sprintf("%s "+c.Option("model")+" and "+c.Option("effort")+" apply only to "+c.Option("provider")+" %s or %s; %s", spelling, "claude", "codex", outcome))
 	}
+	return c.RequireLaunchValues(spelling, model, effort, outcome)
+}
+
+// RequireLaunchValues checks syntax after the launch lane admits model and effort.
+func (c AgentInputFields) RequireLaunchValues(spelling, model, effort, outcome string) error {
 	if model != "" && !ClaudeModelName.MatchString(model) {
 		return createUsage(fmt.Sprintf("%s "+c.Option("model")+" %q is not a model name; %s", spelling, model, outcome))
 	}

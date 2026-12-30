@@ -164,8 +164,7 @@ func (c *createCommand) startProcessAgent(ctx context.Context, request processAg
 	}
 	launch := processhost.Launch{Binding: result.Binding, Command: plan.command}
 	if result.Provider == aiModeAntigravity {
-		flags := plan.flags
-		cfg := processhost.AntigravityConfig{Model: flags.model, Effort: flags.effort, Instructions: flags.agentGuidance.shared().DeveloperInstructions(flags.projectLinks.developerInstructions(flags.personaLaunch.content))}
+		cfg := antigravityConfig(plan.flags, result.Binding.Agent)
 		var handle *processhost.AntigravityHandle
 		handle, err = startProcessAntigravity(ctx, host, launch, cfg, path, nil)
 		if handle != nil {
@@ -266,7 +265,11 @@ func processCreateFlags(opts processAgentCreateOptions) resourceCreateFlags {
 
 func (c *createCommand) prepareProcessCreateLaunch(plan *processAgentCreatePlan, provider string) error {
 	flags := &plan.flags
-	if err := requireClaudeLaunchOptions(canonicalCreateAgent, provider, *flags); err != nil {
+	if provider == aiModeAntigravity {
+		if err := (mutationruntime.AgentInputFields{}).RequireLaunchValues(canonicalCreateAgent, flags.model, flags.effort, "nothing was created"); err != nil {
+			return err
+		}
+	} else if err := requireClaudeLaunchOptions(canonicalCreateAgent, provider, *flags); err != nil {
 		return err
 	}
 	if flags.persona != "" {
@@ -278,6 +281,9 @@ func (c *createCommand) prepareProcessCreateLaunch(plan *processAgentCreatePlan,
 	}
 	if err := c.prepareProfileSettings(canonicalCreateAgent, provider, flags); err != nil {
 		return err
+	}
+	if provider == aiModeAntigravity {
+		return c.prepareAntigravityLaunch(plan)
 	}
 	c.prepareProjectLinks(provider, plan.project, flags)
 	c.prepareProcessAgentGuidance(flags)
