@@ -99,7 +99,7 @@ func claudeOnly(mode AgentSupportMode, precision CompletionPrecision) []AgentCap
 	return out
 }
 
-func turnStartCells() []AgentCapabilityCell {
+func codexAndACPTurnCells() []AgentCapabilityCell {
 	out := codexOnly(CompletionExactTurn)
 	for i := range out {
 		if out[i].Provider == Antigravity {
@@ -178,10 +178,10 @@ var agentActions = []AgentAction{
 	{ID: "instructions.detach", Group: "instructions", Route: "agent instructions detach", Callable: true, Cells: claudeOnly(SupportProviderResume, CompletionProviderLaunch)},
 	{ID: "persona.attach", Group: "persona", Route: "agent instructions attach", Callable: true, Cells: claudeOnly(SupportProviderResume, CompletionProviderLaunch)},
 	{ID: "persona.detach", Group: "persona", Route: "agent instructions detach", Callable: true, Cells: claudeOnly(SupportProviderResume, CompletionProviderLaunch)},
-	{ID: "turn.start", Group: "turn", Route: "agent turn start", Callable: true, Cells: turnStartCells()},
+	{ID: "turn.start", Group: "turn", Route: "agent turn start", Callable: true, Cells: codexAndACPTurnCells()},
 	{ID: "turn.steer", Group: "turn", Route: "agent turn steer", Callable: true, Cells: codexOnly(CompletionExactTurn)},
 	{ID: "turn.deliver", Group: "turn", Route: "agent turn deliver", Callable: true, Cells: codexOnly(CompletionExactTurn)},
-	{ID: "turn.interrupt", Group: "turn", Route: "agent turn interrupt", Callable: true, Cells: codexOnly(CompletionExactTurn)},
+	{ID: "turn.interrupt", Group: "turn", Route: "agent turn interrupt", Callable: true, Cells: codexAndACPTurnCells()},
 	{ID: "approval.review", Group: "approval", Route: "agent approval review", Callable: true, Cells: codexOnly(CompletionExactApproval)},
 	{ID: "review", Group: "review", Route: "agent review", Callable: true, Cells: codexOnly(CompletionExactTurn)},
 	{ID: "integrate.install", Group: "integrate", Route: "agent integrate", Callable: true, Cells: cells(SupportProviderHook, CompletionLocalConfigCommit)},

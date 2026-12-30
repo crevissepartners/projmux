@@ -15,7 +15,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
-var agyForegroundActions = []string{"delete-stop", "stop", "turn"}
+var agyForegroundActions = []string{"delete-stop", "interrupt", "stop", "turn"}
 
 type agyOwner struct {
 	path, mode  string
@@ -167,6 +167,9 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 		}, func() error {
 			if err := processForegroundSupported(agyForegroundActions, r.Action); err != nil {
 				return err
+			}
+			if r.Action == "interrupt" {
+				return o.handle.Interrupt(ctx, r.Authority, r.Turn)
 			}
 			if r.Action == "turn" {
 				return o.handle.Turn(ctx, r.Authority, r.Operation, r.Prompt)

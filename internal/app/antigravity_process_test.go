@@ -169,6 +169,15 @@ func TestAntigravityOwner(t *testing.T) {
 	if !call("turn", "second", "duplicate", auth).Stale || !call("turn", "third", "hold", auth).Accepted || !call("turn", "fourth", "busy", auth).Busy {
 		t.Fatal("wrong admission")
 	}
+	for _, wrong := range []processhost.Authority{bad, auth} {
+		turn := "third"
+		if wrong == auth {
+			turn = "second"
+		}
+		if err := handle.Interrupt(ctx, wrong, turn); !errors.Is(err, processhost.ErrStale) {
+			t.Fatalf("foreign interrupt: %v", err)
+		}
+	}
 	active, _ := current.Agent(b.Agent)
 	if err := mutationruntime.CallProcessAgentStop(ctx, path, current, *active); err != nil {
 		t.Fatal("stop refused", err)
@@ -788,5 +797,94 @@ func TestAntigravityLiveEventsSDK(t *testing.T) {
 	batch, err := client.ReadAgentProcessEvents(ctx, req)
 	if err != nil || !batch.Terminal || batch.Snapshot.Exit == nil {
 		t.Fatal(batch, err)
+	}
+}
+
+func TestAntigravityInterrupt(t *testing.T) {
+	f := newProcessCreateCLI(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	gate := filepath.Join(f.root, "allow-end")
+	script := patchFixture(t, agyOwnerFixture, " elif method=='session/prompt':", fmt.Sprintf(` elif method=='session/cancel':
+  import os,time
+  assert 'id' not in n and n['params']=={'sessionId':sid}
+  emit(method='session/update',params=dict(sessionId=sid,update=dict(sessionUpdate='agent_message_chunk',content=dict(type='text',text='finishing'))))
+  while not os.path.exists(%q): time.sleep(.01)
+  emit(id=active,result=dict(stopReason='cancelled'))
+  active=None
+  continue
+ elif method=='session/prompt':
+  if n['params']['prompt'][0]['text'].endswith('hold'):
+   active=n['id']
+   continue`, gate))
+	script = patchFixture(t, script, " n=json.loads(line)", " open("+fmt.Sprintf("%q", f.trace)+",'a').write(line)\n n=json.loads(line)")
+	if err := os.WriteFile(filepath.Join(f.root, "agy"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := config.DefaultPathsFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: paths.ConfigDir, StateDir: paths.StateDir, ProjmuxExecutable: f.binary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeAntigravity, "--profile", "none", "--", "hold"))
+	wait := func(active bool) coremetadata.ProcessSessionRecord {
+		t.Helper()
+		return awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return (r.TurnID != "") == active })
+	}
+	initial := wait(true)
+	req := core.TurnRequest{Ref: first.ref, Generation: initial.Binding.Generation}
+	if _, err := client.InterruptTurn(ctx, core.TurnRequest{Ref: first.ref, Generation: "stale"}); err == nil {
+		t.Fatal("accepted stale generation")
+	}
+	detachedResumeCLI(t, ctx, f, "agent", "turn", "interrupt", first.ref)
+	if _, err := client.InterruptTurn(ctx, req); err == nil {
+		t.Fatal("accepted duplicate interrupt")
+	}
+	if _, err := client.StartTurn(ctx, core.TurnRequest{Ref: first.ref, Text: "premature"}); err == nil {
+		t.Fatal("released turn before cancelled")
+	}
+	snap, err := client.ReadAgentProcess(ctx, core.AgentProcessRequest{Agent: first.ref})
+	if err != nil || !snap.Running || !slices.Contains(snap.Actions, "interrupt") {
+		t.Fatal(snap, err)
+	}
+	if err := os.WriteFile(gate, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	wait(false)
+	if _, err := client.InterruptTurn(ctx, req); err == nil {
+		t.Fatal("accepted idle interrupt")
+	}
+	batch, err := client.ReadAgentProcessEvents(ctx, core.AgentProcessEventsRequest{Agent: first.ref, Binding: snap.Binding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := batch.Events
+	if len(events) < 2 || !bytes.Contains(events[len(events)-2].Payload, []byte("finishing")) || !bytes.Contains(events[len(events)-1].Payload, []byte("cancelled")) {
+		t.Fatal(events)
+	}
+	detachedResumeCLI(t, ctx, f, "agent", "turn", "start", first.ref, "--", "next hold")
+	second := wait(true)
+	if second.TurnID == initial.TurnID || second.Binding != initial.Binding || second.SessionID != initial.SessionID {
+		t.Fatal("wrong turn identity")
+	}
+	if result, err := client.InterruptTurn(ctx, req); err != nil || !result.Accepted || !result.Process {
+		t.Fatal(result, err)
+	}
+	wait(false)
+	detachedResumeCLI(t, ctx, f, "agent", "turn", "start", first.ref, "--", "continue task")
+	processCLIUntil(t, ctx, func() bool { raw, _ := os.ReadFile(f.trace); return bytes.Contains(raw, []byte("continue task")) })
+	wait(false)
+	first.shutdown(t)
+	raw, err := os.ReadFile(f.trace)
+	if err != nil || bytes.Count(raw, []byte("session/cancel")) != 2 || bytes.Count(raw, []byte("session/prompt")) != 3 {
+		t.Fatalf("wrong prompt or cancellation count: %v", err)
+	}
+	for line := range bytes.Lines(raw) {
+		if bytes.Contains(line, []byte(`"method":"session/prompt"`)) && !bytes.Contains(line, []byte(first.ref)) {
+			t.Fatal("guidance lost after cancelled prompt")
+		}
 	}
 }

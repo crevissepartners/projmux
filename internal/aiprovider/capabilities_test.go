@@ -129,7 +129,7 @@ func TestAgentCapabilityCatalogPinsCodexNativeAndSharedFamilies(t *testing.T) {
 				t.Fatalf("missing %s/%s", id, provider)
 			}
 			want := SupportUnsupported
-			if provider == Codex || (provider == Antigravity && id == "turn.start") {
+			if provider == Codex || (provider == Antigravity && (id == "turn.start" || id == "turn.interrupt")) {
 				want = SupportNativeExact
 			}
 			if cell.Mode != want {

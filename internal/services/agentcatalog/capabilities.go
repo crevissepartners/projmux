@@ -186,7 +186,7 @@ func ActionEligibility(registry coremetadata.Registry, agent coremetadata.Agent,
 	}
 	if agent.Spec.Provider == string(aiprovider.Antigravity) {
 		switch action {
-		case "stop", "mark-offline", "relaunch", "turn.start":
+		case "stop", "mark-offline", "relaunch", "turn.start", "turn.interrupt":
 			return antigravityProcessEligibility(registry, agent, action)
 		}
 	}
@@ -288,6 +288,9 @@ func antigravityProcessEligibility(reg coremetadata.Registry, a coremetadata.Age
 	}
 	if !current {
 		return false, "requires a current Antigravity process generation"
+	}
+	if action == "turn.interrupt" && record.TurnID == "" {
+		return false, "requires an active process turn"
 	}
 	if action == "turn.start" && record.TurnID != "" {
 		return false, "a process turn is already active"

@@ -201,6 +201,26 @@ func (h *AntigravityHandle) Turn(ctx context.Context, authority Authority, opera
 	return nil
 }
 
+// Interrupt writes a notification, not a completion. Only the response
+// to the original prompt can release the turn; final updates can still arrive.
+func (h *AntigravityHandle) Interrupt(ctx context.Context, authority Authority, turn string) error {
+	a := h.adapter
+	p := a.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.admitLocked(ctx, authority); err != nil {
+		return err
+	}
+	if p.state != "ready" || turn == "" || turn != p.turn || p.interrupt != "" {
+		return ErrStale
+	}
+	if err := a.client.Notify(ctx, "session/cancel", map[string]string{"sessionId": p.session}); err != nil {
+		return err
+	}
+	p.interrupt = turn
+	return nil
+}
+
 func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
 	if e.ID != nil {
 		return a.client.RejectUnknown(context.Background(), e.ID)
@@ -249,7 +269,8 @@ func (a *agyAdapter) finish(operation string, result json.RawMessage, rpcErr *an
 			return ErrStale
 		}
 		// ACP excludes a refused prompt from subsequent context.
-		if end.StopReason != "refusal" {
+		// A cancelled initial turn may not have retained its guidance either.
+		if end.StopReason != "refusal" && end.StopReason != "cancelled" {
 			a.started = true
 		}
 	}

@@ -1266,6 +1266,13 @@ refused with `claude turn interrupt unavailable: resolve exact tmux socket: ...`
 An explicit `SocketPath` names the exact server and skips that proof. The
 inherited `TMUX` is never read.
 
+Antigravity process owners accept `StartTurn` and `InterruptTurn`. The latter
+requires a recorded active turn and sends one ACP `session/cancel` notification
+for that session. `Accepted` confirms the write only. Final updates may arrive
+until the prompt result; `stopReason: "cancelled"` confirms cancellation.
+Idle, stale and repeated cancellation requests are refused. If the first
+turn was cancelled, the next input includes launch guidance again.
+
 Claude tmux input and Claude steer/deliver remain unsupported.
 
 A child-free deferred claim changes only one call: `StartTurn` on a resumable
@@ -1809,7 +1816,7 @@ eligible. Tmux authority checks are unchanged. This remains
 Registry evidence, not a live execution guarantee: `LiveVerified` stays false,
 and mutations revalidate the actual provider authority at execution time.
 
-For Antigravity, `stop`, `mark-offline`, `relaunch` and `turn.start` require a
+For Antigravity, `stop`, `mark-offline`, `relaunch`, `turn.start` and `turn.interrupt` require a
 process Pane. Turn identity is the operation tracked by the ACP host, not a
 Codex thread. Availability does not probe session loading or process liveness.
 

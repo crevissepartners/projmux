@@ -665,7 +665,7 @@ Subcommands:
 | [`projmux agent turn start`](#projmux-agent-turn-start) | Send a new turn to one exact idle Agent |
 | [`projmux agent turn steer`](#projmux-agent-turn-steer) | Request provider acceptance for one exact current Codex turn; delivery remains unconfirmed |
 | [`projmux agent turn deliver`](#projmux-agent-turn-deliver) | Deliver one input as a new or steered turn to one exact Codex Agent |
-| [`projmux agent turn interrupt`](#projmux-agent-turn-interrupt) | Interrupt one exact current Codex turn or send Esc to one fresh in-progress Claude turn |
+| [`projmux agent turn interrupt`](#projmux-agent-turn-interrupt) | Request interruption of a Codex, Claude or process Antigravity turn |
 
 Canonical spelling: `projmux agent turn start`, `projmux agent turn steer`, `projmux agent turn deliver`, `projmux agent turn interrupt`
 
@@ -742,7 +742,7 @@ The control epoch (tmux) or owned process host chooses start or steer from one l
 
 #### `projmux agent turn interrupt`
 
-Interrupt one exact current Codex turn or send Esc to one fresh in-progress Claude turn
+Request interruption of a Codex, Claude or process Antigravity turn
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -760,6 +760,8 @@ Allowed effects:
 ```
 projmux agent turn interrupt <agent-ref> [--via <client>]
 ```
+
+Antigravity process owners send session/cancel for the recorded active turn. Acceptance is not cancellation confirmation; wait for the prompt result before starting another turn.
 
 Claude requires explicit --via <client>: cli, popup, or an operator client name of 1-32 lowercase ASCII letters, digits, and '-', starting with a letter; another name is refused as operator-client-invalid. The source is reported by the caller and does not prove which client was used or who the user is. A sent Esc confirms tmux delivery, not Claude cancellation. The private state file agent-turn-interrupt-audit.jsonl records the exact Agent and Pane UIDs, time, source, and delivery outcome.
 
