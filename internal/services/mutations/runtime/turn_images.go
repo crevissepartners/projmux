@@ -58,11 +58,23 @@ func imageRequest(request processTurnEnvelope, images [][]byte) (io.Reader, erro
 	}
 	var prefix bytes.Buffer
 	prefix.WriteString(imagePrefix)
-	prefix.WriteByte(byte(len(images)))
-	for _, data := range images {
-		prefix.Write(binary.BigEndian.AppendUint32(nil, uint32(len(data))))
+	count := len(images)
+	if count == 0 || count > antigravity.MaxImages {
+		return nil, turnFailure("turn-invalid-input", antigravity.ErrImageLimit)
 	}
-	prefix.Write(binary.BigEndian.AppendUint32(nil, uint32(len(header))))
+	prefix.WriteByte(byte(count))
+	for _, data := range images {
+		size := len(data)
+		if size == 0 || size > antigravity.MaxImageBytes {
+			return nil, turnFailure("turn-invalid-input", antigravity.ErrImageLimit)
+		}
+		prefix.Write(binary.BigEndian.AppendUint32(nil, uint32(size)))
+	}
+	length := len(header)
+	if length > localipc.MaxFrameBytes {
+		return nil, turnFailure(ProcessTurnInputTooLarge, localipc.ErrFrameMalformed)
+	}
+	prefix.Write(binary.BigEndian.AppendUint32(nil, uint32(length)))
 	prefix.Write(header)
 	parts := []io.Reader{&prefix}
 	for _, data := range images {

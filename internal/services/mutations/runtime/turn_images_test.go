@@ -52,7 +52,13 @@ func TestImageTurnFraming(t *testing.T) {
 }
 
 func TestImageTurnOldOwner(t *testing.T) {
-	path := t.TempDir() + "/i"
+	// CI's TMPDIR may already exceed the Unix socket path limit.
+	root, err := os.MkdirTemp("/tmp", "pmx-image-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	path := root + "/i"
 	listener, err := localipc.Listen(path)
 	if err != nil {
 		t.Fatal(err)
