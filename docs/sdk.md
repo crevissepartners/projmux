@@ -1010,6 +1010,8 @@ can be ahead of the returned events; do not use its sequence as the cursor.
 
 - `turn-started` opens the turn. Display the submitted input at the sender;
   the host does not synthesize another user message from its launch prompt.
+  Ignore unknown update types and skip `user_message_chunk` here to avoid
+  duplicating the submitted input.
 - Each `provider-event` carries the **update object** from ACP
   `session/update` (`params.update`), not a JSON-RPC envelope. Dispatch on
   `sessionUpdate`. Append text blocks from `agent_message_chunk` in sequence;
@@ -1022,6 +1024,8 @@ can be ahead of the returned events; do not use its sequence as the cursor.
 - `turn-result` carries the prompt result (including `stopReason`) or an
   error with its numeric code. A connection loss can end the generation
   without a prompt result.
+  At turn or generation end, clear any remaining in-progress tool indicators
+  without assuming success: an omitted update can hide both ID and status.
 
 These are bounded live events, not a transcript archive. Session loading does
 not feed old messages into the live turn. Treat all payloads as untrusted
