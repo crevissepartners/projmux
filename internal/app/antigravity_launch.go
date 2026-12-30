@@ -11,7 +11,7 @@ import (
 
 func (c *aiCommand) PlanProcessAntigravityCommand(workspace coremetadata.AgentWorkspace) (processhost.Command, error) {
 	if len(workspace.AdditionalWritableRoots) != 0 {
-		return processhost.Command{}, errors.New("Antigravity ACP does not support additional writable roots")
+		return processhost.Command{}, errors.New("additional writable roots are not supported by Antigravity ACP")
 	}
 	path := c.findAgentBinary(aiModeAntigravity)
 	if path == "" {
