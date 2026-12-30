@@ -1481,3 +1481,24 @@ func TestAntigravityApprovalsCLIAndSDK(t *testing.T) {
 	processCLIUntil(t, ctx, func() bool { _, err := os.Stat(f.trace); return err == nil })
 	first.shutdown(t)
 }
+
+func TestAntigravityApprovalTextEscapesControls(t *testing.T) {
+	const title = "edit\u202e\u009b31m\U000e0001파일"
+	raw, err := json.Marshal(map[string]string{"path": title})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := writeAgentPermissionList(&out, agentPermissionList{Provider: aiModeAntigravity, Requests: []agentPermissionRecord{{ToolName: title, ToolInput: raw}}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(out.String(), "\u202e\u009b\U000e0001") {
+		t.Fatalf("unsafe controls: %q", out.String())
+	}
+	_, rest, ok := strings.Cut(out.String(), "  input: ")
+	input, _, _ := strings.Cut(rest, "\n")
+	var decoded map[string]string
+	if !ok || json.Unmarshal([]byte(input), &decoded) != nil || decoded["path"] != title {
+		t.Fatalf("lost input: %q", input)
+	}
+}

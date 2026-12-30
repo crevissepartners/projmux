@@ -1110,8 +1110,8 @@ A second or late answer is refused and changes nothing, with one reason token:
 `permission-not-pending` (already allowed or denied, or already answered in
 Claude Code's own prompt), `permission-expired`, `permission-not-found`,
 `permission-answering-off` (the setting is `claude`), or
-`permission-provider-unsupported` (neither a Claude nor a Codex Agent; nothing
-is written).
+`permission-provider-unsupported` (not Claude, Codex or process Antigravity;
+nothing is written).
 
 Answering in the terminal: "No" or Esc sends the waiting hook SIGTERM, which
 closes its record. "Yes" does not tell the hook at all, so the Claude ingest of
@@ -1490,7 +1490,10 @@ A killed owner still releases its dedicated provider lifetime; without a durable
 Wait receipt, subsequent reads conservatively show unknown. Other terminals can
 use `agent turn start`, `agent turn interrupt` (Claude requires `--via cli`), `agent question`, and
 `agent approval` to operate on its exact Agent UID. Process Claude and Codex always capture
-questions and approvals because it has no provider TUI. Default Agent guidance
+questions and approvals because they have no provider TUI. Process Antigravity
+captures one-time ACP approvals without a hook. If an owner is killed before
+it closes a waiting record, the record can remain until its deadline. An answer
+can then be saved but cannot reach the terminated provider. Default Agent guidance
 explains this execution location; custom or disabled guidance adds no such text.
 
 Default stdout starts with `agent uid:<agent> pane uid:<pane> runtime=process

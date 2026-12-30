@@ -27,18 +27,15 @@ const (
 	// request closed because it was answered in Claude Code's own prompt (or
 	// its hook was canceled) before a projmux answer arrived.
 	ReasonNotPending = "permission-not-pending"
-	// ReasonExpired: the answer window ended; Claude Code's own
-	// prompt decides.
+	// ReasonExpired: the answer window ended.
 	ReasonExpired = "permission-expired"
 	// ReasonAnsweringOff: agent-approval-answering is not projmux.
 	ReasonAnsweringOff = "permission-answering-off"
-	// ReasonProviderUnsupported: the Agent is neither a Claude nor
-	// a Codex Agent.
+	// ReasonProviderUnsupported: the Agent is not Claude, Codex
+	// or process Antigravity.
 	ReasonProviderUnsupported = "permission-provider-unsupported"
-	// ReasonDecisionUnavailable: the pending Codex approval offers
-	// no decision the answer may send: accept for --allow, or decline and
-	// then cancel for --deny (a permissions grant offers neither).
-	// `agent approval review` shows the decisions it does offer.
+	// ReasonDecisionUnavailable: the requested one-time decision is not
+	// offered by Codex or process Antigravity.
 	ReasonDecisionUnavailable = "permission-decision-unavailable"
 )
 

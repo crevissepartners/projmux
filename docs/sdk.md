@@ -668,7 +668,7 @@ Pinned against the CLI by `TestUsageDisplaySDKCLIParity`.
 `projmux.IsClaudeApprovalRequestID(id)` reports whether `id` has the shape of a
 permission request id projmux mints for a Claude Agent: `permission-` followed
 by 16 lowercase hexadecimal digits, with nothing before or after; `id` is not
-trimmed. `AnswerApproval` trims a Claude Agent's `RequestID` and refuses it with
+trimmed. `AnswerApproval` trims `RequestID` for Claude and process Antigravity Agents and refuses it with
 `CodePermissionNotFound` before it is answered when this is false. A true result
 does not mean the request exists or is pending. It is the rule behind that
 refusal, not a second copy (`TestIsClaudeApprovalRequestIDEqualsInternal`).
@@ -1435,7 +1435,9 @@ with `Allow: true` for `allow_once` or false for `reject_once`. No persistent
 choice, native review or tmux fallback is available. An unavailable decision
 returns `CodePermissionDecisionUnavailable` without settling the request.
 
-The receipt confirms an audited store decision, not tool execution. If the
+The receipt confirms an audited store decision, not tool execution. A killed
+owner may leave a waiting record until its deadline; a decision saved after
+that owner died cannot reach the provider. If the
 host is busy before writing, the owner retries only a still-pending token.
 Do not resubmit a saved answer. A closed or answered request returns
 `CodePermissionNotPending`; expiration returns `CodePermissionExpired`.

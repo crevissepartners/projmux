@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
 
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -29,18 +31,15 @@ const (
 	// request closed because it was answered in Claude Code's own prompt (or
 	// its hook was canceled) before a projmux answer arrived.
 	permissionReasonNotPending = "permission-not-pending"
-	// permissionReasonExpired: the answer window ended; Claude Code's own
-	// prompt decides.
+	// permissionReasonExpired: the answer window ended.
 	permissionReasonExpired = approvals.ReasonExpired
 	// permissionReasonAnsweringOff: agent-approval-answering is not projmux.
 	permissionReasonAnsweringOff = "permission-answering-off"
-	// permissionReasonProviderUnsupported: the Agent is neither a Claude nor
-	// a Codex Agent.
+	// permissionReasonProviderUnsupported: the Agent is not Claude, Codex
+	// or process Antigravity.
 	permissionReasonProviderUnsupported = "permission-provider-unsupported"
-	// permissionReasonDecisionUnavailable: the pending Codex approval offers
-	// no decision the answer may send: accept for --allow, or decline and
-	// then cancel for --deny (a permissions grant offers neither).
-	// `agent approval review` shows the decisions it does offer.
+	// permissionReasonDecisionUnavailable: the requested one-time decision is not
+	// offered by Codex or process Antigravity.
 	permissionReasonDecisionUnavailable = "permission-decision-unavailable"
 )
 
@@ -275,7 +274,13 @@ func writeAgentPermissionList(out io.Writer, result agentPermissionList, now tim
 			fmt.Fprintf(&b, "\tcreated %s\tdeadline %s (%s left)", view.CreatedAt.UTC().Format(time.RFC3339),
 				view.Deadline.UTC().Format(time.RFC3339), view.Deadline.Sub(now).Round(time.Second))
 		}
-		fmt.Fprintf(&b, "\n  input: %s\n", view.ToolInput)
+		if result.Provider == aiModeAntigravity {
+			b.WriteString("\n  input: ")
+			writeAntigravityInput(&b, view.ToolInput)
+			b.WriteByte('\n')
+		} else {
+			fmt.Fprintf(&b, "\n  input: %s\n", view.ToolInput)
+		}
 	}
 	if result.Provider == aiModeAntigravity {
 		b.WriteString("note: only offered one-time decisions are accepted; the first saved answer wins\n")
@@ -315,4 +320,20 @@ func permissionStoreRefusal(err error) (string, string) {
 		return permissionReasonExpired, "expired; Claude Code's own prompt decides it"
 	}
 	return approvals.StoreRefusal(err)
+}
+
+// Stored inputs are compact JSON. Escape invisible characters for the
+// terminal without changing the tool arguments or the machine projection.
+func writeAntigravityInput(b *strings.Builder, input json.RawMessage) {
+	for _, r := range string(input) {
+		switch {
+		case unicode.IsPrint(r):
+			b.WriteRune(r)
+		case r <= 0xffff:
+			fmt.Fprintf(b, `\u%04x`, r)
+		default:
+			hi, lo := utf16.EncodeRune(r)
+			fmt.Fprintf(b, `\u%04x\u%04x`, hi, lo)
+		}
+	}
 }

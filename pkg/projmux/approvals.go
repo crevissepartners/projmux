@@ -166,7 +166,7 @@ func (c *Client) AnswerApproval(ctx context.Context, input AnswerApprovalRequest
 		return core.ApprovalReceipt{}, err
 	}
 	r := approvals.Request{Spelling: "agent approval answer", RequestID: strings.TrimSpace(input.RequestID), Allow: input.Allow, Via: via}
-	// A Claude request id is minted by projmux, so a malformed one names nothing.
+	// Claude and process Antigravity use projmux-minted request IDs.
 	// Refuse it before the answering policy, the store lock and the audit log.
 	if (metadata.NormalizeProvider(agent.Spec.Provider) == "claude" || agent.Spec.Provider == "antigravity") && !agentapproval.ValidID(r.RequestID) {
 		return core.ApprovalReceipt{}, approvalRefusal(approvals.Refuse(r.Spelling, agent, approvals.ReasonNotFound, fmt.Sprintf("permission request %q does not exist", r.RequestID)))
