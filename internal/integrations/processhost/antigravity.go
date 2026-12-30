@@ -249,6 +249,8 @@ func (a *agyAdapter) readOutput() {
 	if active {
 		if errors.Is(err, errAgyDuplicateControl) {
 			p.protocolFailure(errAgyDuplicateControl)
+		} else if errors.Is(err, errAgyHistoryFull) {
+			p.protocolFailure(errAgyHistoryFull)
 		} else if errors.Is(err, errAgyReplyOverflow) {
 			p.protocolFailure(errAgyReplyOverflow)
 		} else {
@@ -444,6 +446,7 @@ func (a *agyAdapter) clearEarlyLocked() {
 	a.earlyGap = false
 }
 
+var errAgyHistoryFull = errors.New("agy ACP cancellation history full")
 var errAgyDuplicateControl = errors.New("agy ACP duplicate control request ID")
 var errAgyReplyOverflow = errors.New("agy ACP reply queue full")
 

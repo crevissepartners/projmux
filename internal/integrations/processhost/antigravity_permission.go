@@ -65,7 +65,7 @@ func (a *agyAdapter) receiveControlLocked(e antigravity.ACPEvent) error {
 	// Never evict an ID and risk writing a second reply in this turn.
 	if a.p.turn != "" || a.writing != nil {
 		if len(a.cancelledIDs) >= 4096 || len(key) > (1<<20)-a.cancelledBytes {
-			return errors.New("agy ACP cancellation history full")
+			return errAgyHistoryFull
 		}
 		if a.cancelledIDs == nil {
 			a.cancelledIDs = make(map[string]bool)
