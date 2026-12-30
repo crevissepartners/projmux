@@ -420,17 +420,24 @@ while True:
 			func(r *processForegroundRequest) { r.Token.Turn = "old" },
 			func(r *processForegroundRequest) { r.Token.Kind = "permission" },
 			func(r *processForegroundRequest) { r.Token.Input = []byte("{}") },
-			func(r *processForegroundRequest) { r.Response.Allow = true },
-			func(r *processForegroundRequest) { r.Response.Deny = "decline" },
-			func(r *processForegroundRequest) { r.Response = processhost.Response{Deny: "no"} },
-			func(r *processForegroundRequest) {
-				r.Response.Answers = map[string]string{"q1": `["r"]`, "q2": `["Blue"]`}
-			},
 		} {
 			wrong := req
 			change(&wrong)
-			if !answer(wrong).Stale {
-				t.Fatal("accepted invalid form response", op)
+			if got := answer(wrong); !got.Stale || got.InvalidAnswer || got.Accepted {
+				t.Fatal("expected stale question", op, got)
+			}
+		}
+		for _, response := range []processhost.Response{
+			{},
+			{Allow: true, Answers: req.Response.Answers},
+			{Deny: "decline", Answers: req.Response.Answers},
+			{Deny: "no"},
+			{Answers: map[string]string{"q1": `["r"]`, "q2": `["Blue"]`}},
+		} {
+			wrong := req
+			wrong.Response = response
+			if got := answer(wrong); !got.InvalidAnswer || got.Stale || got.Accepted || got.Busy || got.Closed || got.Unjudged || got.Unsupported {
+				t.Fatal("expected invalid answer", op, got)
 			}
 		}
 		switch op {
@@ -446,8 +453,8 @@ while True:
 		} else if !answer(req).Accepted {
 			t.Fatal(op)
 		}
-		if !answer(req).Stale {
-			t.Fatal("accepted replay")
+		if got := answer(req); !got.Stale || got.InvalidAnswer || got.Accepted {
+			t.Fatal("expected stale replay", got)
 		}
 		processCLIUntil(t, ctx, func() bool {
 			snap, err := handle.Observe(b)
