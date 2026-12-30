@@ -2,6 +2,7 @@ package processhost
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crevissepartners/projmux/internal/integrations/agents/antigravity"
 )
 
 func permissionFixture(in *bufio.Scanner, out *json.Encoder, text string, id int) {
@@ -431,4 +434,69 @@ func TestAntigravityPermissionBurst(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(false)
+}
+
+type permissionWire struct{ bytes.Buffer }
+
+func (*permissionWire) Close() error { return nil }
+
+func TestAntigravityPermissionPrewriteFailure(t *testing.T) {
+	wire := new(permissionWire)
+	p := &Handle{state: "ready", session: agyID, host: testHost(t, func(_ *Transactions, l *Limits) { l.Requests = 1 })}
+	a := &agyAdapter{p: p, writing: make(chan struct{}), client: antigravity.NewACP(wire, 1<<20)}
+	a.session.Server.Capabilities.Prompt.Image = true
+	var frame struct{ ID, Params json.RawMessage }
+	var input bytes.Buffer
+	emitTestPermission(json.NewEncoder(&input), 91)
+	if err := json.Unmarshal(input.Bytes(), &frame); err != nil {
+		t.Fatal(err)
+	}
+	event := antigravity.ACPEvent{ID: frame.ID, Params: frame.Params}
+	if ok, err := a.retainPermissionLocked(event); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if ok, err := a.retainPermissionLocked(event); ok || !errors.Is(err, errAgyDuplicatePermission) {
+		t.Fatal("duplicate", ok, err)
+	}
+	event.ID = json.RawMessage("92")
+	if ok, err := a.retainPermissionLocked(event); ok || err != nil {
+		t.Fatal("capacity", ok, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	p.mu.Lock()
+	err := a.promptLocked(ctx, "look", [][]byte{[]byte("GIF89a")}, nil)
+	p.mu.Unlock()
+	if !errors.Is(err, context.Canceled) || len(a.early) != 0 || len(p.requests) != 0 {
+		t.Fatal(err)
+	}
+	var reply struct {
+		ID     int
+		Result struct{ Outcome struct{ Outcome string } }
+	}
+	if json.Unmarshal(wire.Bytes(), &reply) != nil || reply.ID != 91 || reply.Result.Outcome.Outcome != "cancelled" {
+		t.Fatal("missing prewrite cancellation")
+	}
+}
+
+func TestAntigravityPermissionAutomaticFence(t *testing.T) {
+	wire := new(permissionWire)
+	p := &Handle{state: "ready", session: agyID, turn: "first", host: testHost(t, nil)}
+	a := &agyAdapter{p: p, client: antigravity.NewACP(wire, 1<<20), replies: make(chan agyReply, 3)}
+	for _, id := range []string{"1", "2", "3"} {
+		if err := a.onEvent(antigravity.ACPEvent{Method: "session/request_permission", ID: json.RawMessage(id)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.finish("first", "", json.RawMessage(`{"stopReason":"end_turn"}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	if p.turn != "first" {
+		t.Fatal("released turn before automatic cancellation")
+	}
+	close(a.replies)
+	a.sendReplies()
+	if p.turn != "" || strings.Count(wire.String(), "cancelled") != 3 {
+		t.Fatal("automatic cancellation failed")
+	}
 }

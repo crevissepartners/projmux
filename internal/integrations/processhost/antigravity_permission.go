@@ -34,10 +34,8 @@ func (a *agyAdapter) rejectionLocked(reason string) {
 	a.p.appendDiagnosticLocked([]byte("agy ACP " + reason + "\n"))
 }
 
-func (a *agyAdapter) retainPermission(e antigravity.ACPEvent) (bool, error) {
+func (a *agyAdapter) retainPermissionLocked(e antigravity.ACPEvent) (bool, error) {
 	p := a.p
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.state != "ready" || (p.turn == "" && a.writing == nil) || p.interrupt != "" || a.promptsDoneLocked() {
 		return false, nil
 	}
@@ -161,10 +159,32 @@ func (a *agyAdapter) cancelPermissionsLocked(reader bool) error {
 	if len(ids) > 0 {
 		// Reserve one queue entry for the whole bounded set. Keep the
 		// current turn fenced until the writer finishes the last reply.
-		if err := a.queueReply(agyReply{cancelIDs: ids}); err != nil {
-			return err
+		return a.queueCancellationsLocked(ids)
+	}
+	return nil
+}
+
+func (a *agyAdapter) queueCancellationsLocked(ids []json.RawMessage) error {
+	if err := a.queueReply(agyReply{cancelIDs: ids}); err != nil {
+		return err
+	}
+	a.expiring++
+	return nil
+}
+
+// A local refusal can leave the connection open. The submitting goroutine
+// cannot enqueue on the reader-owned channel. Fence admission but release
+// the host lock so incoming events can drain while we write cancellations.
+func (a *agyAdapter) earlyPermissionFailureLocked(early []agyEarlyEvent) error {
+	a.expiring++
+	a.p.mu.Unlock()
+	defer func() { a.p.mu.Lock(); a.expiring--; a.drainLocked() }()
+	for _, event := range early {
+		if event.permission != nil {
+			if err := a.client.Reply(context.Background(), event.permission.choices.id, antigravity.CancelPermission()); err != nil {
+				return err
+			}
 		}
-		a.expiring = true
 	}
 	return nil
 }
