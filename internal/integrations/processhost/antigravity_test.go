@@ -13,9 +13,24 @@ import (
 
 const agyID = "c84550c9-db50-4a19-9f52-83fa90c61670"
 
+// Read steadily, but take longer than the normal one-second control
+// deadline to consume a base64-encoded MiB.
+type slowImageReader struct{}
+
+func (slowImageReader) Read(buf []byte) (int, error) {
+	n, err := os.Stdin.Read(buf[:min(len(buf), 8192)])
+	if n > 0 {
+		time.Sleep(time.Duration(n) * time.Microsecond)
+	}
+	return n, err
+}
+
 func agyFixture() {
 	mode := os.Getenv("PROCESSHOST_AGY")
 	in := bufio.NewScanner(os.Stdin)
+	if mode == "image" {
+		in = bufio.NewScanner(slowImageReader{})
+	}
 	in.Buffer(nil, 2<<20)
 	out := json.NewEncoder(os.Stdout)
 	for in.Scan() {
@@ -377,7 +392,7 @@ func TestAntigravityLargeImage(t *testing.T) {
 	defer cancel()
 	launch := agyLaunch(t, "image")
 	b := launch.Binding
-	h, err := testHost(t, nil).StartAntigravity(ctx, launch, AntigravityConfig{Instructions: "profile"})
+	h, err := testHost(t, func(_ *Transactions, l *Limits) { l.Write = DefaultLimits().Write }).StartAntigravity(ctx, launch, AntigravityConfig{Instructions: "profile"})
 	if err != nil {
 		t.Fatal(err)
 	}

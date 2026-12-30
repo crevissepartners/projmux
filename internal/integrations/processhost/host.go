@@ -1173,11 +1173,47 @@ func (s *ownedStream) Write(b []byte) (int, error) {
 	if len(b) > s.limit+s.extraWrite {
 		return 0, errors.New("provider control frame exceeds host limit")
 	}
+	if len(b) > s.limit {
+		return s.writeLargeFrame(b)
+	}
 	if err := s.in.SetWriteDeadline(time.Now().Add(s.write)); err != nil {
 		return 0, err
 	}
 	return s.in.Write(b)
 }
+
+// Only ACP image prompts can exceed the normal frame limit. Give the
+// reader an extra interval to start draining, then refresh on progress.
+// Keep the entire write below the five-second local control deadline.
+// The adapter serializes whole frames, including all these chunks.
+func (s *ownedStream) writeLargeFrame(b []byte) (int, error) {
+	end := time.Now().Add(4 * time.Second)
+	written := 0
+	for len(b) > 0 {
+		deadline := time.Now().Add(s.write)
+		if written == 0 {
+			deadline = deadline.Add(s.write)
+		}
+		if deadline.After(end) {
+			deadline = end
+		}
+		if err := s.in.SetWriteDeadline(deadline); err != nil {
+			return written, err
+		}
+		chunk := b[:min(len(b), 64<<10)]
+		n, err := s.in.Write(chunk)
+		written += n
+		if err != nil {
+			return written, err
+		}
+		if n != len(chunk) {
+			return written, io.ErrShortWrite
+		}
+		b = b[n:]
+	}
+	return written, nil
+}
+
 func (s *ownedStream) Close() error {
 	s.once.Do(func() { _ = s.in.Close(); _ = s.out.Close(); _ = s.lifetime.Close() })
 	return nil
