@@ -945,31 +945,11 @@ func TestDeferredClaudeRelaunchGoUserWinsPendingSlotActualCLI(t *testing.T) {
 	}
 }
 
-// Pause only after excluding every claim critical section, and prove stopped
-// before releasing the guard so a live claimant never retains it while parked.
+// deferredPauseClaimant stops the claimant outside every critical section of its
+// claim and of the inbox, so that a paused claimant never keeps a sender out.
 func deferredPauseClaimant(t *testing.T, ctx context.Context, f processCreateCLI, ref string, run *deferredCLIClaim) [32]byte {
 	t.Helper()
-	uid := strings.TrimPrefix(ref, "uid:")
-	path := deferredFixtureCommand(f).deferredClaimPath(uid)
-	unlock, err := lockDeferredClaim(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unlock()
-	record, err := readDeferredClaim(path)
-	if err != nil || record.Process.PID != run.cmd.Process.Pid || !deferredClaimLive(record) || !deferredClaimMatches(record, mustRegistry(t, f), uid) {
-		t.Fatal("claimant pause authority", record, err)
-	}
-	if err = run.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
-		t.Fatal(err)
-	}
-	processCLIUntil(t, ctx, func() bool {
-		out, err := exec.CommandContext(ctx, "/bin/ps", "-o", "state=", "-p", fmt.Sprint(record.Process.PID)).CombinedOutput()
-		if err != nil {
-			t.Fatal("owned claimant stopped proof", err, string(out))
-		}
-		return strings.HasPrefix(strings.TrimSpace(string(out)), "T")
-	})
+	record := deferredPauseClaim(t, ctx, f, ref, func(record deferredClaimRecord) bool { return record.Process.PID == run.cmd.Process.Pid })
 	// Use the identity this existing authority check already read; do not
 	// probe the process again or expose its PID/birth value in diagnostics.
 	identity, _ := json.Marshal(record.Process)
@@ -1727,25 +1707,31 @@ func TestSDKStartTurnDeferredHandsOverActualCLI(t *testing.T) {
 	}
 }
 
-// deferredPauseDetachedClaimant stops the detached claimant outside the claim
-// guard's critical section. The returned call continues it; cleanup does too.
-func deferredPauseDetachedClaimant(t *testing.T, ctx context.Context, f processCreateCLI, ref string) func() {
+// deferredPauseClaim stops the claimant that own accepts and proves its
+// authority while nothing can change the claim.
+func deferredPauseClaim(t *testing.T, ctx context.Context, f processCreateCLI, ref string, own func(deferredClaimRecord) bool) deferredClaimRecord {
 	t.Helper()
 	uid := strings.TrimPrefix(ref, "uid:")
 	path := deferredFixtureCommand(f).deferredClaimPath(uid)
-	unlock, err := lockDeferredClaim(path)
-	if err != nil {
-		t.Fatal(err)
+	before, err := readDeferredClaim(path)
+	if err != nil || !own(before) {
+		t.Fatal("claimant pause authority", before, err)
 	}
-	defer unlock()
+	release := pauseOutsideLocks(t, ctx, before.Process, deferredPauseLocks(t, f, path)...)
+	defer release()
 	record, err := readDeferredClaim(path)
-	if err != nil || !record.Detached || !deferredClaimLive(record) || !deferredClaimMatches(record, mustRegistry(t, f), uid) {
+	if err != nil || record.Process != before.Process || !own(record) || !deferredClaimLive(record) || !deferredClaimMatches(record, mustRegistry(t, f), uid) {
+		_ = syscall.Kill(before.Process.PID, syscall.SIGCONT)
 		t.Fatal("claimant pause authority", record, err)
 	}
-	pid := record.Process.PID
-	if err = syscall.Kill(pid, syscall.SIGSTOP); err != nil {
-		t.Fatal(err)
-	}
+	return record
+}
+
+// deferredPauseDetachedClaimant stops the detached claimant outside its critical
+// sections. The returned call continues it; cleanup does too.
+func deferredPauseDetachedClaimant(t *testing.T, ctx context.Context, f processCreateCLI, ref string) func() {
+	t.Helper()
+	pid := deferredPauseClaim(t, ctx, f, ref, func(record deferredClaimRecord) bool { return record.Detached }).Process.PID
 	paused := true
 	resume := func() {
 		if paused {
@@ -1756,13 +1742,6 @@ func deferredPauseDetachedClaimant(t *testing.T, ctx context.Context, f processC
 		}
 	}
 	t.Cleanup(resume)
-	processCLIUntil(t, ctx, func() bool {
-		out, err := exec.CommandContext(ctx, "/bin/ps", "-o", "state=", "-p", fmt.Sprint(pid)).CombinedOutput()
-		if err != nil {
-			t.Fatal("owned claimant stopped proof", err, string(out))
-		}
-		return strings.HasPrefix(strings.TrimSpace(string(out)), "T")
-	})
 	return resume
 }
 

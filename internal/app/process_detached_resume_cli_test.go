@@ -28,7 +28,6 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/aisessions"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
-	localstate "github.com/crevissepartners/projmux/internal/state"
 	"github.com/crevissepartners/projmux/pkg/projmux"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
@@ -792,34 +791,14 @@ if at('crash-at-eof'): os._exit(7)
 			}
 		}
 		defer resumeOwner()
-		until("the sleeping owner paused", func() bool {
-			unlock, err := lockDeferredClaim(claimPath)
-			if err != nil {
-				return false
-			}
-			defer unlock()
-			// A claim that is gone reads as empty, and PID 0 is this test's own
-			// process group.
-			claim, err := mutationruntime.ReadDeferredClaim(claimPath)
-			if err != nil || claim.Process.PID <= 0 || claim.Process != owner || claim.Binding.Generation != retired || !mutationruntime.DeferredClaimLive(claim) {
-				t.Fatalf("no sleeping owner to pause: %+v %v", claim, err)
-			}
-			if err = syscall.Kill(claim.Process.PID, syscall.SIGSTOP); err != nil {
-				t.Fatal(err)
-			}
-			paused = claim.Process.PID
-			until("the sleeping owner stopped", func() bool {
-				out, err := exec.CommandContext(ctx, "/bin/ps", "-o", "state=", "-p", fmt.Sprint(paused)).Output()
-				return err == nil && bytes.HasPrefix(bytes.TrimSpace(out), []byte("T"))
-			})
-			// An owner paused while it held the message store would stop every
-			// sender: let it go on and pause it again.
-			if _, _, err = store.Get(three[0]); err != nil {
-				resumeOwner()
-				return false
-			}
-			return true
-		})
+		step = "the sleeping owner paused"
+		release := pauseOutsideLocks(t, bounded(), owner, deferredPauseLocks(t, f, claimPath)...)
+		paused = owner.PID
+		claim, err := mutationruntime.ReadDeferredClaim(claimPath)
+		release()
+		if err != nil || claim.Process != owner || claim.Binding.Generation != retired || !mutationruntime.DeferredClaimLive(claim) {
+			t.Fatalf("no sleeping owner to pause: %+v %v", claim, err)
+		}
 		for _, ref := range three {
 			step = ref + " send"
 			sent = append(sent, ref)
@@ -1387,19 +1366,17 @@ func TestDetachedProcessResumeClaimPeerOrderCLI(t *testing.T) {
 					SessionSame, ThreadSame, ConnectionPresent, TurnPresent bool
 				}
 				Pause struct {
-					Started, Finished                          time.Duration
-					Inbox, Claim, Identity, Input, Stop, Proof string
-					ClaimUnlock, InboxClose, Rescue, Preserve  string
-					StopSent, ProofOK                          bool
+					Started, Finished                                       time.Duration
+					Locks, Identity, Input, Stop, Release, Rescue, Preserve string
+					StopSent                                                bool
 				}
 				NotSampled [4]string
 				Peers      [3]peerPoll
 			}
 			diagnostic.NotSampled = [4]string{"source-record", "host", "lease", "pending"}
-			diagnostic.Pause.Inbox, diagnostic.Pause.Claim = "not-sampled", "not-sampled"
-			diagnostic.Pause.Identity, diagnostic.Pause.Input = "not-sampled", "not-sampled"
-			diagnostic.Pause.Stop, diagnostic.Pause.Proof = "not-sampled", "not-sampled"
-			diagnostic.Pause.ClaimUnlock, diagnostic.Pause.InboxClose, diagnostic.Pause.Rescue, diagnostic.Pause.Preserve = "not-called", "not-called", "not-needed", "not-needed"
+			diagnostic.Pause.Locks, diagnostic.Pause.Identity = "not-sampled", "not-sampled"
+			diagnostic.Pause.Input, diagnostic.Pause.Stop = "not-sampled", "not-sampled"
+			diagnostic.Pause.Release, diagnostic.Pause.Rescue, diagnostic.Pause.Preserve = "not-called", "not-needed", "not-needed"
 			for i, ref := range []string{"detached-first", "detached-second", "detached-third"} {
 				diagnostic.Peers[i] = peerPoll{Ref: ref, Stage: "not-sampled", Command: "not-sampled", Decode: "not-sampled", LastValid: validReceipt{State: "not-sampled", Reason: "not-sampled", Unknown: "not-sampled"}}
 			}
@@ -1459,8 +1436,6 @@ func TestDetachedProcessResumeClaimPeerOrderCLI(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Only this fresh fixture's pre-send, input-free claim may use
-			// inbox -> claim order. No Store method may reenter the held inbox.
 			sameClaimProcess := func() string {
 				identity, _, identityErr := localipc.Process(claim.Process.PID)
 				if errors.Is(identityErr, localipc.ErrProcessAbsent) {
@@ -1491,62 +1466,42 @@ func TestDetachedProcessResumeClaimPeerOrderCLI(t *testing.T) {
 				}
 				return "sent"
 			}
-			var inboxCloseErr error
 			func() {
 				diagnostic.Pause.Started = time.Since(started)
-				var inboxGuard *os.File
-				var claimUnlock func()
+				release := func() {}
 				// t.Fatal/Goexit also runs this finalizer, before source.shutdown.
 				defer func() {
-					if claimUnlock != nil {
-						diagnostic.Pause.ClaimUnlock = "called"
-						claimUnlock()
-						// The func() API hides Close errors; this is not release proof.
-						diagnostic.Pause.ClaimUnlock = "returned"
-					}
-					if inboxGuard != nil {
-						inboxCloseErr = inboxGuard.Close()
-						diagnostic.Pause.InboxClose = "returned-nil"
-						if inboxCloseErr != nil {
-							diagnostic.Pause.InboxClose = "returned-error"
+					release()
+					if diagnostic.Pause.StopSent {
+						diagnostic.Pause.Release = "called"
+						if t.Failed() {
+							diagnostic.Pause.Rescue = continueClaim()
+							if diagnostic.Pause.Rescue != "sent" {
+								preservePauseRoot()
+							}
 						}
-					}
-					if diagnostic.Pause.StopSent && (!diagnostic.Pause.ProofOK || t.Failed() || inboxCloseErr != nil) {
-						diagnostic.Pause.Rescue = continueClaim()
-						if diagnostic.Pause.Rescue != "sent" {
-							preservePauseRoot()
-						}
-					}
-					if inboxCloseErr != nil {
-						preservePauseRoot()
 					}
 					diagnostic.Pause.Finished = time.Since(started)
 				}()
-				stage("pause-inbox-guard")
-				inbox := messagestore.NewStore(filepath.Dir(filepath.Dir(f.store.Path()))).Path()
-				relative, pathErr := filepath.Rel(f.root, inbox)
-				if pathErr != nil || filepath.IsAbs(relative) || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
-					diagnostic.Pause.Inbox = "outside-fixture"
-					t.Fatal("claim pause inbox outside fixture")
-				}
-				if err = localstate.EnsurePrivateDir(filepath.Dir(inbox)); err != nil {
-					diagnostic.Pause.Inbox = "prepare-error"
-					t.Fatal("claim pause inbox directory unavailable")
-				}
-				inboxGuard, err = localstate.AcquireFileLockContext(ctx, inbox+".flock", localstate.LockWaitLimit, nil)
-				if err != nil {
-					diagnostic.Pause.Inbox = "acquire-error"
-					t.Fatal("claim pause inbox guard unavailable")
-				}
-				diagnostic.Pause.Inbox = "acquired"
-				stage("pause-claim-guard")
 				claimPath := c.deferredClaimPath(old.Binding.AgentUID)
-				claimUnlock, err = mutationruntime.LockDeferredClaimContext(ctx, claimPath)
-				if err != nil {
-					diagnostic.Pause.Claim = "acquire-error"
-					t.Fatal("claim pause claim guard unavailable")
+				locks := deferredPauseLocks(t, f, claimPath)
+				for _, lock := range locks {
+					relative, pathErr := filepath.Rel(f.root, lock)
+					if pathErr != nil || filepath.IsAbs(relative) || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
+						diagnostic.Pause.Locks = "outside-fixture"
+						t.Fatal("claim pause lock outside fixture")
+					}
 				}
-				diagnostic.Pause.Claim = "acquired"
+				stage("pause-outside-locks")
+				diagnostic.Pause.Stop = "attempted"
+				release = pauseOutsideLocks(t, ctx, claim.Process, locks...)
+				diagnostic.Pause.Locks, diagnostic.Pause.Stop, diagnostic.Pause.StopSent = "acquired", "stopped", true
+				t.Cleanup(func() {
+					// Absence suppresses the signal; it is not provider Wait evidence.
+					if result := continueClaim(); result != "sent" && result != "absent" {
+						preservePauseRoot()
+					}
+				})
 				stage("pause-authority")
 				current, claimErr := readDeferredClaim(claimPath)
 				reg, registryErr := f.store.LoadReadOnly()
@@ -1578,45 +1533,7 @@ func TestDetachedProcessResumeClaimPeerOrderCLI(t *testing.T) {
 					t.Fatal("claim pause requires no user input")
 				}
 				diagnostic.Pause.Input = "absent"
-				stage("sigstop")
-				diagnostic.Pause.Stop = "attempted"
-				if err = process.Signal(syscall.SIGSTOP); err != nil {
-					diagnostic.Pause.Stop = "signal-error"
-					t.Fatal(err)
-				}
-				diagnostic.Pause.Stop, diagnostic.Pause.StopSent = "sent", true
-				t.Cleanup(func() {
-					// Absence suppresses the signal; it is not provider Wait evidence.
-					if result := continueClaim(); result != "sent" && result != "absent" {
-						preservePauseRoot()
-					}
-				})
-				stage("pause-stopped-proof")
-				processCLIUntil(t, ctx, func() bool {
-					if sameClaimProcess() != "same" {
-						diagnostic.Pause.Proof = "identity-error"
-						t.Fatal("claim pause identity unavailable before stopped proof")
-					}
-					out, proofErr := exec.CommandContext(ctx, "/bin/ps", "-o", "state=", "-p", fmt.Sprint(claim.Process.PID)).CombinedOutput()
-					if proofErr != nil {
-						diagnostic.Pause.Proof = "command-error"
-						t.Fatal("claim pause stopped observation unavailable")
-					}
-					if sameClaimProcess() != "same" {
-						diagnostic.Pause.Proof = "identity-error"
-						t.Fatal("claim pause identity unavailable after stopped proof")
-					}
-					if !strings.HasPrefix(strings.TrimSpace(string(out)), "T") {
-						diagnostic.Pause.Proof = "not-yet-stopped"
-						return false
-					}
-					diagnostic.Pause.Proof, diagnostic.Pause.ProofOK = "stopped", true
-					return true
-				})
 			}()
-			if inboxCloseErr != nil {
-				t.Fatal("claim pause inbox close failed")
-			}
 			for i, ref := range []string{"detached-first", "detached-second", "detached-third"} {
 				stage("enqueue")
 				diagnostic.EnqueueRef, diagnostic.EnqueueResult = ref, "in-flight"
@@ -2315,39 +2232,12 @@ func TestDetachedProcessResumeClaimSelfNoticeOrderCLI(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			inbox := messagestore.NewStore(filepath.Dir(filepath.Dir(f.store.Path()))).Path()
-			if err = localstate.EnsurePrivateDir(filepath.Dir(inbox)); err != nil {
-				t.Fatal(err)
-			}
 			t.Cleanup(func() {
 				if identity, _, e := localipc.Process(claim.Process.PID); e == nil && identity == claim.Process {
 					_ = process.Signal(syscall.SIGCONT)
 				}
 			})
-			// A function so that both locks are released on every failure too.
-			func() {
-				inboxGuard, err := localstate.AcquireFileLockContext(ctx, inbox+".flock", localstate.LockWaitLimit, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer func() {
-					if err := inboxGuard.Close(); err != nil {
-						t.Error(err)
-					}
-				}()
-				unlock, err := mutationruntime.LockDeferredClaimContext(ctx, claimPath)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer unlock()
-				if err = process.Signal(syscall.SIGSTOP); err != nil {
-					t.Fatal(err)
-				}
-				processCLIUntil(t, ctx, func() bool {
-					out, e := exec.CommandContext(ctx, "/bin/ps", "-o", "state=", "-p", fmt.Sprint(claim.Process.PID)).Output()
-					return e == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "T")
-				})
-			}()
+			pauseOutsideLocks(t, ctx, claim.Process, deferredPauseLocks(t, f, claimPath)...)()
 			refs := []string{"wake-self-first", "wake-peer", "wake-self-last"}
 			for i, ref := range refs {
 				sender := first.ref

@@ -14,34 +14,90 @@ import (
 	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
+	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	localstate "github.com/crevissepartners/projmux/internal/state"
 )
 
-// pauseOutsideLocks: the order the tests use today.
+// pauseOutsideLocks stops a process that holds none of the locks and waits for
+// none, and returns with the locks held by the test. The caller checks what
+// they guard, releases them and continues the process.
+//
+// The process is stopped first and the locks are taken after it. Taken before,
+// a process that queues behind the test is handed the lock on release: macOS
+// completes the wait of a stopped process, which then keeps the lock until it
+// is continued. A process stopped inside a critical section is let go on and
+// stopped again.
 func pauseOutsideLocks(t *testing.T, ctx context.Context, process coremetadata.ProcessIdentity, locks ...string) (release func()) {
 	t.Helper()
 	var held []*os.File
-	for _, path := range locks {
-		lock, err := localstate.AcquireFileLockContext(ctx, path, 2*time.Second, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		held = append(held, lock)
-	}
-	time.Sleep(5 * time.Millisecond)
-	if err := syscall.Kill(process.PID, syscall.SIGSTOP); err != nil {
-		t.Fatal(err)
-	}
-	processCLIUntil(t, ctx, func() bool {
-		out, err := exec.CommandContext(ctx, "/bin/ps", "-o", "state=", "-p", fmt.Sprint(process.PID)).Output()
-		return err == nil && bytes.HasPrefix(bytes.TrimSpace(out), []byte("T"))
-	})
-	return func() {
+	release = func() {
 		for _, lock := range held {
 			_ = lock.Close()
 		}
+		held = nil
 	}
+	signal := func(sig syscall.Signal) {
+		t.Helper()
+		// Only the process the caller named: PID 0 is this test's own group.
+		if identity, _, err := localipc.Process(process.PID); err != nil || process.PID <= 0 || identity != process {
+			t.Fatalf("%v of process %+v, found %+v: %v", sig, process, identity, err)
+		}
+		if err := syscall.Kill(process.PID, sig); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stopped := false
+	// Neither a failure nor a retry leaves it stopped or a lock held.
+	defer func() {
+		if stopped {
+			release()
+			_ = syscall.Kill(process.PID, syscall.SIGCONT)
+		}
+	}()
+	for {
+		signal(syscall.SIGSTOP)
+		stopped = true
+		processCLIUntil(t, ctx, func() bool {
+			out, err := exec.CommandContext(ctx, "/bin/ps", "-o", "state=", "-p", fmt.Sprint(process.PID)).Output()
+			return err == nil && bytes.HasPrefix(bytes.TrimSpace(out), []byte("T"))
+		})
+		busy := false
+		for _, path := range locks {
+			lock, err := tryFileLock(path)
+			if errors.Is(err, syscall.EWOULDBLOCK) {
+				busy = true
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			held = append(held, lock)
+		}
+		if !busy {
+			stopped = false
+			return release
+		}
+		release()
+		signal(syscall.SIGCONT)
+		stopped = false
+		select {
+		case <-ctx.Done():
+			t.Fatal("the process was never outside its locks")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// deferredPauseLocks names the locks a waiting claimant takes and a sender
+// needs: the one of its claim and the one of the shared inbox.
+func deferredPauseLocks(t *testing.T, f processCreateCLI, claimPath string) []string {
+	t.Helper()
+	inbox := messagestore.NewStore(filepath.Dir(filepath.Dir(f.store.Path()))).Path()
+	if err := localstate.EnsurePrivateDir(filepath.Dir(inbox)); err != nil {
+		t.Fatal(err)
+	}
+	return []string{claimPath + ".lock", inbox + ".flock"}
 }
 
 // tryFileLock takes the lock only if nothing holds it now. It never joins the
