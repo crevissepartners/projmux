@@ -148,6 +148,35 @@ func (m *codexProcessMessages) deliver(ctx context.Context, record messagestore.
 	return *result.Receipt, nil
 }
 func (m *codexProcessMessages) receive(ctx context.Context, target *codexProcessEndpoint, messageRef string) (codexProcessReceipt, error) {
+	return m.receiveInto(ctx, processPeerInbox{adapter: "codex-inbox",
+		target: func(ctx context.Context, end coremessage.Route) (coremessage.Route, error) {
+			return codexMessageRouteOf(ctx, target, end)
+		},
+		source: func(ctx context.Context, end coremessage.Route) (coremessage.Route, error) {
+			return m.peerSourceRoute(ctx, target, end)
+		},
+		deliver: func(ctx context.Context, operation, content string, validate func(context.Context) error) (string, error) {
+			// Active peer input appends history without steering. Recheck both
+			// routes inside serialized host admission, before consuming the claim.
+			delivery, err := target.handle.DeliverPeerContext(ctx, target.authority(), operation, content, validate)
+			if err == nil && delivery.Mode == processhost.PeerHistoryInject {
+				return "host-history-injected", nil
+			}
+			return "host-turn-accepted", err
+		}}, messageRef)
+}
+
+// processPeerInbox is one process host's end of a peer message: how it proves
+// both routes and how its provider takes the content. deliver calls validate
+// before it writes. A busy host keeps the message for later when holdsBusy.
+type processPeerInbox struct {
+	adapter        string
+	target, source func(context.Context, coremessage.Route) (coremessage.Route, error)
+	deliver        func(ctx context.Context, operation, content string, validate func(context.Context) error) (string, error)
+	holdsBusy      bool
+}
+
+func (m *codexProcessMessages) receiveInto(ctx context.Context, inbox processPeerInbox, messageRef string) (codexProcessReceipt, error) {
 	// One claim covers the read, host admission and terminal receipt. A failed
 	// receipt commit cannot cause a replay: the host consumes the operation ID.
 	m.mu.Lock()
@@ -174,9 +203,9 @@ func (m *codexProcessMessages) receive(ctx context.Context, target *codexProcess
 	}
 	checks, done := processhost.CheckTime(ctx)
 	defer done()
-	to, err := codexMessageRouteOf(checks, target, envelope.Target)
+	to, err := inbox.target(checks, envelope.Target)
 	kind, reason, unknown := coremessage.EventDeliver, "host-turn-accepted", false
-	from, sourceErr := m.peerSourceRoute(checks, target, envelope.Source)
+	from, sourceErr := inbox.source(checks, envelope.Source)
 	routeErr := codexPeerRouteRefusal(envelope, to, err, from, sourceErr)
 	previous, known := m.outcomes[messageRef]
 	switch {
@@ -204,25 +233,21 @@ func (m *codexProcessMessages) receive(ctx context.Context, target *codexProcess
 			kind, reason = coremessage.EventRefuse, "host-busy"
 			break
 		}
-		// Active peer input appends history without steering. Recheck both
-		// routes inside serialized host admission, before consuming the claim.
 		operation := fmt.Sprintf("message-%x", sha256.Sum256([]byte(messageRef)))
-		delivery, turnErr := target.handle.DeliverPeerContext(ctx, target.authority(), operation, content, func(ctx context.Context) error {
+		accepted, turnErr := inbox.deliver(ctx, operation, content, func(ctx context.Context) error {
 			if envelope.Authority != coremessage.PeerAuthority() || envelope.Origin != (coremessage.Origin{}) || envelope.Validate() != nil || !envelope.Deadline.After(now().UTC()) {
 				return processhost.ErrStale
 			}
-			freshTo, targetErr := codexMessageRouteOf(ctx, target, envelope.Target)
-			freshFrom, sourceErr := m.peerSourceRoute(ctx, target, envelope.Source)
+			freshTo, targetErr := inbox.target(ctx, envelope.Target)
+			freshFrom, sourceErr := inbox.source(ctx, envelope.Source)
 			return codexPeerRouteRefusal(envelope, freshTo, targetErr, freshFrom, sourceErr)
 		})
-		if errors.Is(turnErr, processhost.ErrNotJudged) {
+		if errors.Is(turnErr, processhost.ErrNotJudged) || inbox.holdsBusy && errors.Is(turnErr, processhost.ErrBusy) {
 			return codexProcessReceipt{}, turnErr
 		}
 		switch {
 		case turnErr == nil:
-			if delivery.Mode == processhost.PeerHistoryInject {
-				reason = "host-history-injected"
-			}
+			reason = accepted
 		case errors.Is(turnErr, processhost.ErrBusy):
 			kind, reason = coremessage.EventRefuse, "host-busy"
 		case errors.Is(turnErr, processhost.ErrStale):
@@ -239,7 +264,7 @@ func (m *codexProcessMessages) receive(ctx context.Context, target *codexProcess
 		}
 		m.outcomes[messageRef] = coremessage.Event{Kind: kind, Reason: reason, OutcomeUnknown: unknown}
 	}
-	record, _, err = m.store.ApplyMatching(envelope, "codex-inbox", coremessage.Event{Kind: kind, MessageRef: envelope.MessageRef, ConversationRef: envelope.ConversationRef, Target: envelope.Target, Reason: reason, ObservedAt: now().UTC(), OutcomeUnknown: unknown})
+	record, _, err = m.store.ApplyMatching(envelope, inbox.adapter, coremessage.Event{Kind: kind, MessageRef: envelope.MessageRef, ConversationRef: envelope.ConversationRef, Target: envelope.Target, Reason: reason, ObservedAt: now().UTC(), OutcomeUnknown: unknown})
 	if err == nil {
 		delete(m.outcomes, messageRef)
 	}

@@ -116,6 +116,9 @@ func (r liveAgentMessageRouteResolver) Resolve(registry coremetadata.Registry, a
 		defer cancel()
 		return resolveLiveProcessCodexRoute(ctx, r.registryPath, registry, agent.Metadata.UID)
 	}
+	if agent.Spec.Provider == aiModeAntigravity {
+		return agentmessages.ResolveProcessAntigravity(context.Background(), r.registryPath, registry, agent.Metadata.UID)
+	}
 	resolve := coremetadata.ResolveAgentRoute
 	if agent.Spec.Provider == aiModeClaude && processAgentAnswers(registry, agent) {
 		proof, ok := discoverProcessClaudeProof(r.registryPath, registry, agent.Metadata.UID)
@@ -345,6 +348,9 @@ func (c *agentCommand) pushCoordination(record messagestore.Record, target corem
 ) (messagestore.Record, error) {
 	if _, ok := targetRoute.Authority().(coremetadata.CodexProcessRouteEvidence); ok {
 		return c.pushProcessCodexCoordination(record, targetRoute)
+	}
+	if _, ok := targetRoute.Authority().(coremetadata.AntigravityProcessRouteEvidence); ok {
+		return c.peerMessageService().PushProcessAntigravity(context.Background(), record, targetRoute)
 	}
 	if target.Spec.Provider == string(aiprovider.Claude) {
 		private, submitErr := c.messageClaude.Submit(context.Background(), c.messagePaths.registryPath, targetRoute, envelope)

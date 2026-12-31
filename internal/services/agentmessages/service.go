@@ -149,7 +149,7 @@ func (s Service) Status(ctx context.Context, ref string) (Receipt, error) {
 		}
 	} else if r.Adapter == "claude-coordination" {
 		r, err = s.refreshClaude(ctx, route, r)
-	} else if r.Adapter == "codex-inbox" {
+	} else if r.Adapter == "codex-inbox" || r.Adapter == "antigravity-inbox" {
 		r, found, err = s.Store.Status(ref, s.clock())
 		if err == nil && !found {
 			err = store.ErrNotFound

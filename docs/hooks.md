@@ -1049,8 +1049,10 @@ decline` answers the whole form with the protocol's own decline. An unanswered
 form is canceled at its deadline, and one whose turn ends is closed as
 `turn-ended`. A form projmux cannot show in full is canceled, never shortened.
 Only the prompts are saved, in `agent-questions/.antigravity/`, not the
-answer. Antigravity in tmux does not support these commands, and `agent
-question ask` does not accept an Antigravity Agent yet.
+answer. Antigravity in tmux does not support these commands. `agent question
+ask` accepts a process Antigravity Agent as it does Claude and Codex. After an
+upgrade it can refuse one while the question owner of the earlier projmux still
+runs; that owner ends when the open CLI questions are settled.
 
 If nobody answers within the window, the question expires, the popup closes,
 and Claude Code shows its own prompt as usual. The hook reads the window for

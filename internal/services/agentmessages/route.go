@@ -10,6 +10,7 @@ import (
 	claude "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	runtimeservice "github.com/crevissepartners/projmux/internal/services/runtime"
 	"syscall"
 )
 
@@ -20,6 +21,9 @@ func resolveLiveRoute(ctx context.Context, path string, reg metadata.Registry, a
 	pane, found := reg.Pane(a.Status.PaneRef)
 	var route metadata.AgentRouteRef
 	var reason string
+	if a.Spec.Provider == "antigravity" {
+		return ResolveProcessAntigravity(ctx, path, reg, a.Metadata.UID)
+	}
 	if found && pane.Metadata.OwnerUID() == a.Metadata.UID && pane.Spec.Runtime.EffectiveKind() == metadata.RuntimeProcess {
 		if a.Spec.Provider == "codex" {
 			return resolveProcessCodex(ctx, path, reg, a)
@@ -95,7 +99,10 @@ func ProcessPushUndecided(unjudged bool, err error) bool {
 }
 
 func exchangeCodex(ctx context.Context, path string, e metadata.CodexProcessRouteEvidence, req peerForeground) (peerForegroundResult, error) {
-	socket := claude.ActivationLeaseDir(path, e.PaneUID, e.Generation) + "/codex-host.sock"
+	return exchangeProcess(ctx, claude.ActivationLeaseDir(path, e.PaneUID, e.Generation)+"/codex-host.sock", e.HostProcess, req)
+}
+
+func exchangeProcess(ctx context.Context, socket string, host metadata.ProcessIdentity, req peerForeground) (peerForegroundResult, error) {
 	identity, err := localipc.InspectOwnedSocket(socket)
 	if err != nil {
 		return peerForegroundResult{}, localipc.ErrSocketReplaced
@@ -103,7 +110,7 @@ func exchangeCodex(ctx context.Context, path string, e metadata.CodexProcessRout
 	bounded, cancel := context.WithTimeout(ctx, localipc.Deadline)
 	defer cancel()
 	var result peerForegroundResult
-	err = localipc.ExchangeOwnedJSON(bounded, socket, identity, e.HostProcess, peerForegroundEnvelope{&req}, &result)
+	err = localipc.ExchangeOwnedJSON(bounded, socket, identity, host, peerForegroundEnvelope{&req}, &result)
 	return result, err
 }
 func resolveProcessCodex(ctx context.Context, path string, reg metadata.Registry, a metadata.Agent) (metadata.AgentRouteRef, error) {
@@ -136,28 +143,81 @@ func resolveProcessCodex(ctx context.Context, path string, reg metadata.Registry
 	return route, nil
 }
 
+// ResolveProcessAntigravity proves the route of one process Antigravity Agent
+// with its live host. It only reads. A host that did not answer proves nothing
+// and is a ProbeUnansweredError.
+func ResolveProcessAntigravity(ctx context.Context, path string, reg metadata.Registry, uid string) (metadata.AgentRouteRef, error) {
+	undecided := false
+	route, reason := metadata.ResolveProcessAntigravityRoute(reg, uid, func(e metadata.AntigravityProcessRouteEvidence, b metadata.ProcessBinding) bool {
+		result, err := exchangeAntigravity(ctx, path, e, peerForeground{Action: "validate", Authority: processhost.Authority{Binding: schemaBinding(b), Session: e.SessionID, Connection: e.Connection}})
+		undecided = err != nil && !ProcessHostGone(err) || err == nil && result.Unjudged
+		return err == nil && result.Accepted
+	})
+	if undecided {
+		if err := ctx.Err(); err != nil {
+			return metadata.AgentRouteRef{}, err
+		}
+		return metadata.AgentRouteRef{}, ProbeUnansweredError{Provider: "antigravity", Probe: "process host check"}
+	}
+	if reason != "" {
+		return route, errors.New(reason)
+	}
+	return route, nil
+}
+
+func exchangeAntigravity(ctx context.Context, path string, e metadata.AntigravityProcessRouteEvidence, req peerForeground) (peerForegroundResult, error) {
+	return exchangeProcess(ctx, runtimeservice.ProcessHostSocket("antigravity", path, e.PaneUID, e.Generation), e.HostProcess, req)
+}
+
+// PushProcessAntigravity asks the target's owner to deliver one accepted record.
+// An owner that cannot take input now, as while a question waits, wrote nothing:
+// the record is held and its release asks again.
+func (s Service) PushProcessAntigravity(ctx context.Context, r store.Record, route metadata.AgentRouteRef) (store.Record, error) {
+	evidence, exact := route.Authority().(metadata.AntigravityProcessRouteEvidence)
+	if !exact {
+		return s.terminal(r, message.EventStale, "stale-binding", false, processhost.ErrStale)
+	}
+	return s.pushProcess(ctx, r, route, evidence.SessionID, evidence.Connection, claudeHoldReasonTurnActive, func(ctx context.Context, req peerForeground) (peerForegroundResult, error) {
+		return exchangeAntigravity(ctx, s.RegistryPath, evidence, req)
+	})
+}
+
 func (s Service) pushProcessCodex(ctx context.Context, r store.Record, route metadata.AgentRouteRef) (store.Record, error) {
+	evidence, exact := route.Authority().(metadata.CodexProcessRouteEvidence)
+	if !exact {
+		return s.terminal(r, message.EventStale, "stale-binding", false, processhost.ErrStale)
+	}
+	return s.pushProcess(ctx, r, route, evidence.ThreadID, evidence.Connection, "", func(ctx context.Context, req peerForeground) (peerForegroundResult, error) {
+		return exchangeCodex(ctx, s.RegistryPath, evidence, req)
+	})
+}
+
+// pushProcess hands one record to a process host. A busy host refuses it, or
+// holds it for busyHold when the provider names one.
+func (s Service) pushProcess(ctx context.Context, r store.Record, route metadata.AgentRouteRef, session, connection, busyHold string, exchange func(context.Context, peerForeground) (peerForegroundResult, error)) (store.Record, error) {
 	reg, err := s.LoadRegistry()
 	if err != nil {
 		return r, err
 	}
 	pane, found := reg.Pane(route.PaneUID)
-	evidence, exact := route.Authority().(metadata.CodexProcessRouteEvidence)
-	if !found || !exact || pane.Status.ProcessSession == nil {
+	if !found || pane.Status.ProcessSession == nil {
 		return s.terminal(r, message.EventStale, "stale-binding", false, processhost.ErrStale)
 	}
-	request := peerForeground{Action: "peer-message", MessageRef: r.Envelope.MessageRef, Authority: processhost.Authority{Binding: schemaBinding(pane.Status.ProcessSession.Binding), Session: evidence.ThreadID, Connection: evidence.Connection}}
-	result, err := exchangeCodex(ctx, s.RegistryPath, evidence, request)
-	undecided := func() bool { return ProcessPushUndecided(result.Unjudged, err) }
-	if undecided() && PauseRecheck(ctx) {
-		result, err = exchangeCodex(ctx, s.RegistryPath, evidence, request)
-	}
-	if undecided() {
-		held, _, err := s.Store.Apply(r.Envelope.MessageRef, s.event(r, message.EventHold, HoldReasonUnconfirmed, false))
+	hold := func(reason string) (store.Record, error) {
+		held, _, err := s.Store.Apply(r.Envelope.MessageRef, s.event(r, message.EventHold, reason, false))
 		if err != nil {
 			return r, err
 		}
 		return held, nil
+	}
+	request := peerForeground{Action: "peer-message", MessageRef: r.Envelope.MessageRef, Authority: processhost.Authority{Binding: schemaBinding(pane.Status.ProcessSession.Binding), Session: session, Connection: connection}}
+	result, err := exchange(ctx, request)
+	undecided := func() bool { return ProcessPushUndecided(result.Unjudged, err) }
+	if undecided() && PauseRecheck(ctx) {
+		result, err = exchange(ctx, request)
+	}
+	if undecided() {
+		return hold(HoldReasonUnconfirmed)
 	}
 	if err != nil {
 		return s.terminal(r, message.EventFail, "delivery-outcome-unknown", true, err)
@@ -168,6 +228,9 @@ func (s Service) pushProcessCodex(ctx context.Context, r store.Record, route met
 		}
 		if result.Stale {
 			return s.terminal(r, message.EventStale, "stale-binding", false, processhost.ErrStale)
+		}
+		if result.Busy && busyHold != "" {
+			return hold(busyHold)
 		}
 		if result.Busy {
 			return s.terminal(r, message.EventRefuse, "host-busy", false, processhost.ErrBusy)

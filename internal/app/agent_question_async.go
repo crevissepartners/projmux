@@ -38,6 +38,11 @@ func (c *agentCommand) askQuestion(req agentQuestionRequest, a metadata.Agent, o
 	if e = start(); e != nil {
 		return errors.Join(fmt.Errorf("question %s: expiry owner start failed: %w", r.ID, e), cli.RemoveUnstarted(r.ID))
 	}
+	if a.Spec.Provider == aiModeAntigravity {
+		if owned, e := cli.AntigravityOwned(); e != nil || !owned {
+			return errors.Join(errors.New("agent question ask: a question owner started by an earlier projmux is still running and cannot deliver to an Antigravity Agent; it ends when the open questions of agent question list are settled, so ask again then; nothing was asked"), e, cli.RemoveUnstarted(r.ID))
+		}
+	}
 	if req.json {
 		return json.NewEncoder(out).Encode(struct {
 			ID        string              `json:"id"`
@@ -155,7 +160,20 @@ func runQuestionOutbox(args []string) error {
 		}
 		time.Sleep(time.Second)
 	}
-	unlock := questionOutboxOwnerRelease(release, releaseAdmission)
+	var antigravity func()
+	for {
+		var marked bool
+		if antigravity, marked, e = cli.LockAntigravityOwner(); e != nil {
+			release()
+			return e
+		}
+		if marked {
+			break
+		}
+		// Only a momentary probe can hold it: this process is the one owner.
+		time.Sleep(10 * time.Millisecond)
+	}
+	unlock := questionOutboxOwnerRelease(func() { antigravity(); release() }, releaseAdmission)
 	defer unlock()
 	if e = notify(); e != nil {
 		return e

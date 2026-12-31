@@ -277,6 +277,16 @@ func (h *AntigravityHandle) Deliver(ctx context.Context, authority Authority, op
 	return h.submit(ctx, authority, operation, expected, prompt, nil, mode)
 }
 
+// agyPeer delivers another Agent's message: it starts a turn while idle or
+// joins the running one, and is only busy, never stale, while neither can be.
+const agyPeer UserTurnMode = "peer"
+
+// DeliverPeer sends one peer message. ErrBusy and a result without
+// WriteAttempted both prove that nothing was written.
+func (h *AntigravityHandle) DeliverPeer(ctx context.Context, authority Authority, operation, content string) (UserTurnDelivery, error) {
+	return h.submit(ctx, authority, operation, "", content, nil, agyPeer)
+}
+
 // SupportsImages reports the capability negotiated by this generation.
 func (h *AntigravityHandle) SupportsImages() bool {
 	a := h.adapter
@@ -318,7 +328,13 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 	if operation == "" || len(operation) > 256 || p.usedTurns[operation] {
 		return d, ErrStale
 	}
-	if mode != UserTurnStart && (p.turn != expected || p.interrupt != "" || a.primary != nil) {
+	if mode == agyPeer {
+		// The turn lasts until its joined prompts end, so a finished first
+		// prompt alone does not close it.
+		if p.interrupt != "" || a.promptsDoneLocked() || a.steers+1 >= p.host.limits.Events {
+			return d, ErrBusy
+		}
+	} else if mode != UserTurnStart && (p.turn != expected || p.interrupt != "" || a.primary != nil) {
 		return d, ErrStale
 	}
 	if p.activeCriticalLocked() >= p.host.limits.Events {

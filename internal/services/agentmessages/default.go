@@ -166,7 +166,7 @@ func probeError(outcome claude.ProbeOutcome, probe string) error {
 func (s Service) DeliverOrHold(ctx context.Context, r store.Record, a metadata.Agent, route metadata.AgentRouteRef, e message.Envelope, push func(context.Context, store.Record, metadata.Agent, metadata.AgentRouteRef, message.Envelope) (store.Record, error), release func() error) (store.Record, error) {
 	// Only a process Codex can be put to sleep: a tmux Codex takes no lock.
 	_, processCodex := route.Authority().(metadata.CodexProcessRouteEvidence)
-	if a.Spec.Provider != "claude" && (a.Spec.Provider != "codex" || !processCodex) {
+	if a.Spec.Provider != "claude" && a.Spec.Provider != "antigravity" && (a.Spec.Provider != "codex" || !processCodex) {
 		return push(ctx, r, a, route, e)
 	}
 	if locker, ok := s.Store.(interface {
@@ -222,7 +222,7 @@ func (s Service) DeliverOrHold(ctx context.Context, r store.Record, a metadata.A
 			return updated, err
 		}
 		// A Codex host that held the message itself brings it on its own.
-		if updated.Delivery.State == message.StateHeld && (a.Spec.Provider == "claude" || updated.Delivery.Reason == HoldReasonUnconfirmed) {
+		if updated.Delivery.State == message.StateHeld && (a.Spec.Provider != "codex" || updated.Delivery.Reason == HoldReasonUnconfirmed) {
 			return updated, release()
 		}
 		return updated, nil
@@ -256,6 +256,9 @@ func (s Service) terminal(r store.Record, kind message.EventKind, reason string,
 func (s Service) pushNative(ctx context.Context, r store.Record, a metadata.Agent, route metadata.AgentRouteRef, e message.Envelope, control agentcontrol.Client) (store.Record, error) {
 	if _, ok := route.Authority().(metadata.CodexProcessRouteEvidence); ok {
 		return s.pushProcessCodex(ctx, r, route)
+	}
+	if _, ok := route.Authority().(metadata.AntigravityProcessRouteEvidence); ok {
+		return s.PushProcessAntigravity(ctx, r, route)
 	}
 	if r.Delivery.State.Terminal() {
 		return r, nil

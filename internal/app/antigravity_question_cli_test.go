@@ -61,9 +61,6 @@ func TestAntigravityQuestionsCLIAndSDK(t *testing.T) {
 			t.Fatal("want", code, "got", err)
 		}
 	}
-	if out, err := run("ask", first.ref, "--questions", `[{"question":"Go?","options":[{"label":"yes"}]}]`); err == nil || !strings.Contains(out, "question-provider-unsupported") {
-		t.Fatal(out, err)
-	}
 	previous, index, label := "", 1, "Blue"
 	for i := range 4 {
 		var item core.QuestionView

@@ -65,9 +65,10 @@ func TestAgentCapabilityCatalogPinsCurrentGroupsAndDeferredVocabulary(t *testing
 			}
 		}
 	}
-	_, antigravitySend, _ := LookupAgentCapability("message.send", Antigravity)
-	if antigravitySend.Mode != SupportUnsupported {
-		t.Fatalf("unsupported coordination directions changed: antigravity send=%#v", antigravitySend)
+	for _, provider := range AgentProviders() {
+		if _, send, _ := LookupAgentCapability("message.send", provider); send.Mode == SupportUnsupported {
+			t.Errorf("%s message.send=%#v", provider, send)
+		}
 	}
 }
 
