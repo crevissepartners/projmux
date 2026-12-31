@@ -368,6 +368,13 @@ func applyExactProcessQuestions(ctx context.Context, peer coremetadata.ProcessId
 	if (r.Action != "" && r.Action != "decline") || (r.Action == "decline" && (r.QuestionID == "" || len(r.Selections) != 0)) || (r.Action == "" && ((r.QuestionID == "" && len(r.Selections) != 0) || (r.QuestionID != "" && len(r.Selections) == 0))) {
 		return result
 	}
+	return dispatchProcessQuestions(ctx, peer, r, current)
+}
+
+// dispatchProcessQuestions also serves owners that validate answer shape
+// against the live question before classifying a malformed submission.
+func dispatchProcessQuestions(ctx context.Context, peer coremetadata.ProcessIdentity, r processQuestionRequest, current func(context.Context, processhost.Binding) error) processForegroundResult {
+	result := processForegroundResult{Stale: true}
 	callback, ok := processQuestionCallbacks.Load(r.Binding)
 	if !ok {
 		return result

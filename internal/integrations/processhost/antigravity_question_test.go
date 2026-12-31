@@ -116,7 +116,7 @@ func TestAntigravityQuestionAdmissionFailure(t *testing.T) {
 }
 
 func TestAntigravityQuestionNotHeld(t *testing.T) {
-	for _, mode := range []string{"disabled", "idle", "other-session", "url", "invalid-field", "oversized"} {
+	for _, mode := range []string{"disabled", "idle", "other-session", "url", "invalid-field", "oversized", "oversized-display"} {
 		t.Run(mode, func(t *testing.T) {
 			a, wire, _, q := agyQuestionFixture(t)
 			a.config.Questions = mode != "disabled"
@@ -129,6 +129,15 @@ func TestAntigravityQuestionNotHeld(t *testing.T) {
 				q.Params = bytes.Replace(q.Params, []byte("form"), []byte("url"), 1)
 			case "invalid-field":
 				q.Params = bytes.Replace(q.Params, []byte("string"), []byte("object"), 1)
+			case "oversized-display":
+				fields := map[string]any{}
+				for i := 1; i <= 16; i++ {
+					fields["q"+strconv.Itoa(i)] = map[string]string{"type": "string"}
+				}
+				q.Params, _ = json.Marshal(map[string]any{"sessionId": agyID, "mode": "form", "message": string(bytes.Repeat([]byte("x"), 15700)), "requestedSchema": map[string]any{"type": "object", "properties": fields}})
+				if _, ok := antigravity.FormInput(q.Params, agyID); !ok {
+					t.Fatal("fixture must fit before display conversion")
+				}
 			case "oversized":
 				q.Params = bytes.Replace(q.Params, []byte("Choose"), bytes.Repeat([]byte("x"), 16<<10), 1)
 			}

@@ -103,6 +103,9 @@ func (c *createCommand) newProcessCreateControl(result processAgentCreateResult)
 			if err = attention.activate(result.Binding, result.Provider, result.endedAttention...); err != nil {
 				return processCreateControl{}, err
 			}
+			if control.questions != nil {
+				processQuestionCallbacks.Store(result.Binding, processQuestionCallback(control.exactQuestions))
+			}
 			projection := &processAttentionProjection{store: attention, queue: notify.NewDefaultStore(paths)}
 			return processCreateControl{syncControls: control.syncControls, attention: projection, sync: func(ctx context.Context) error {
 				return errors.Join(control.syncControls(ctx), projection.sync(h, result.Binding))

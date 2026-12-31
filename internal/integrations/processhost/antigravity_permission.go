@@ -162,6 +162,12 @@ func (a *agyAdapter) parseControlLocked(e antigravity.ACPEvent, key string, ques
 	p := a.p
 	if question {
 		input, ok := antigravity.FormInput(e.Params, p.session)
+		if ok {
+			if _, err := AntigravityQuestionDisplay(input); err != nil {
+				p.emitLocked("question-rejected", json.RawMessage(`{"reason":"question display exceeds 16 KiB"}`), nil)
+				return agyPendingControl{}, false
+			}
+		}
 		return agyPendingControl{key: key, tool: "elicitation/create", input: input, choices: agyControl{id: e.ID, question: true}}, ok
 	}
 	const maxInput = 32 << 10

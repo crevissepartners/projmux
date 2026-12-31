@@ -39,6 +39,8 @@ type processForegroundRequest struct {
 // processQuestionRequest is a question-only private operation. The opaque ID
 // selects the host's pending token; client selections never become argv or logs.
 type processQuestionRequest struct {
+	// Local only: route an exact ACP token through the same admission as selections.
+	agyToken   *processForegroundRequest
 	Action     string `json:",omitempty"`
 	Binding    processhost.Binding
 	QuestionID string
