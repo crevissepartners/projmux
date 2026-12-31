@@ -76,8 +76,7 @@ for a shorter critical path; runner time and wall time must be measured separate
   prove execution. On Linux, CI runs each batch of this target on a runner of
   its own, and the `Process Host CLI Tests` job fails unless every batch
   succeeded. It is behind aggregate `Test`, separately from the five required
-  job names. It is
-  not a Local check. `make test` does not run these fixtures (its projection
+  job names. It is not a Local check. `make test` does not run these fixtures (its projection
   fixtures, for example, pin the guidance digest a create records), so their
   failures show only in `Test`: read `Test` before merging.
   The runner additionally builds a CLI with the private
@@ -120,8 +119,9 @@ for a shorter critical path; runner time and wall time must be measured separate
   The dynamically discovered, sorted test inventory is dealt one test at a time
   into six disjoint batches, run with `-count=1 -cpu=1` and `GOMAXPROCS=1`; the
   builds use every processor. The target runs the batches in turn, and
-  `PROCESS_CLI_BATCH=<n>` runs only that one, as each CI runner does. Each batch retains its own Go 420-second timeout and Python
-  480-second subprocess bound to preserve Go timeout diagnostics. Both CLI
+  `PROCESS_CLI_BATCH=<n>` runs only that one, as each CI runner does. Each
+  batch retains its own Go 420-second timeout and Python 480-second subprocess
+  bound to preserve Go timeout diagnostics. Both CLI
   builds and precompilation run once per invocation. The watchdog of a batch's
   job is 24 minutes: the command bounds total 1080 seconds, leaving 360 seconds
   for setup and cleanup.
