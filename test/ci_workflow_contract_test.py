@@ -214,6 +214,7 @@ UPLOAD_STEP_STATUS = {
     "Upload contract evidence": "always()",
     "Preserve failing attempt evidence": "failure()",
     "Preserve passing attempt evidence": "success()",
+    "Record the tested tree": "success()",
 }
 
 
@@ -1681,8 +1682,8 @@ class CIWorkflowContractTest(unittest.TestCase):
 
     def test_artifact_uploads_run_only_on_github_com(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        # The four Security evidence uploads plus four e2e uploads and three unit evidence uploads.
-        self.assertEqual(assert_artifact_uploads_run_only_on_github_com(workflow), 11)
+        # The four Security evidence uploads plus four e2e uploads, three unit evidence uploads and the tested tree.
+        self.assertEqual(assert_artifact_uploads_run_only_on_github_com(workflow), 12)
 
     def test_artifact_upload_contract_rejects_a_missing_condition(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -1706,6 +1707,93 @@ class CIWorkflowContractTest(unittest.TestCase):
                     )
                     with self.assertRaises(AssertionError):
                         assert_artifact_uploads_run_only_on_github_com(mutated)
+
+    def test_main_push_skips_only_a_tree_a_pull_request_run_passed(self) -> None:
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        main = (ROOT / ".github/workflows/main-ci.yml").read_text(encoding="utf-8")
+        triggers = ci[ci.index("\non:\n") : ci.index("\nconcurrency:\n")]
+        self.assertEqual(
+            triggers.strip(),
+            'on:\n  workflow_call:\n  pull_request:\n  schedule:\n    - cron: "17 3 * * *"',
+        )
+        self.assertIn("\non:\n  push:\n    branches:\n      - main\n\n", main)
+        # ci.yml's group uses the caller's name, so a group here could cancel it.
+        self.assertNotIn("concurrency:", main)
+        # The lookup may fail in any way; the suite then still runs.
+        self.assertIn("    continue-on-error: true\n", workflow_job(main, "tested-tree"))
+        self.assertIn(
+            "    if: ${{ !cancelled() && needs.tested-tree.outputs.tested != 'true' }}\n"
+            "    uses: ./.github/workflows/ci.yml",
+            workflow_job(main, "ci"),
+        )
+        # The tree is recorded only after the gate has accepted every child.
+        test = workflow_job(ci, "test")
+        self.assertLess(
+            test.index("- name: Require every child to succeed"),
+            test.index("- name: Record the tested tree"),
+        )
+        self.assertIn(
+            "name: tested-tree-${{ steps.tested-tree.outputs.tree }}",
+            workflow_step(test, "Record the tested tree"),
+        )
+
+    def test_tested_tree_lookup_confirms_the_run_or_says_false(self) -> None:
+        tree = "a" * 40
+        passed = {
+            "path": ".github/workflows/ci.yml",
+            "event": "pull_request",
+            "status": "completed",
+            "conclusion": "success",
+            "head_repository": {"full_name": "o/r"},
+            "html_url": "https://example.invalid/run/7",
+        }
+        found = {"artifacts": [{"name": f"tested-tree-{tree}", "workflow_run": {"id": 7}}]}
+        cases = {
+            "passed": (found, passed, "true"),
+            "no artifact": ({"artifacts": []}, passed, "false"),
+            "another tree": (
+                {"artifacts": [{"name": "tested-tree-b", "workflow_run": {"id": 7}}]},
+                passed,
+                "false",
+            ),
+            "failed": (found, {**passed, "conclusion": "failure"}, "false"),
+            "rerunning": (found, {**passed, "status": "in_progress", "conclusion": None}, "false"),
+            "not a pull request": (found, {**passed, "event": "schedule"}, "false"),
+            "another workflow": (found, {**passed, "path": ".github/workflows/x.yml"}, "false"),
+            "fork": (found, {**passed, "head_repository": {"full_name": "f/r"}}, "false"),
+            "deleted fork": (found, {**passed, "head_repository": None}, "false"),
+            "listing refused": (None, passed, "false"),
+            "run refused": (found, None, "false"),
+            "unexpected answer": ({}, passed, "false"),
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            gh = root / "gh"
+            gh.write_text(
+                "#!/bin/sh\n"
+                'case "$2" in\n'
+                f'"repos/o/r/actions/artifacts?name=tested-tree-{tree}&per_page=100") f=list ;;\n'
+                "repos/o/r/actions/runs/7) f=run ;;\n"
+                "*) exit 9 ;;\n"
+                "esac\n"
+                f'cat "{root}/$f"\n',
+                encoding="utf-8",
+            )
+            gh.chmod(0o700)
+            for name, (listing, run, expected) in cases.items():
+                with self.subTest(case=name):
+                    for file, answer in (("list", listing), ("run", run)):
+                        (root / file).unlink(missing_ok=True)
+                        if answer is not None:
+                            (root / file).write_text(json.dumps(answer), encoding="utf-8")
+                    completed = subprocess.run(
+                        [sys.executable, str(ROOT / "scripts/tested-tree.py"),
+                         "--repo", "o/r", "--tree", tree],
+                        check=False, capture_output=True, text=True,
+                        env={**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"]},
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    self.assertEqual(completed.stdout, f"tested={expected}\n")
 
     def test_darwin_children_preserve_every_command(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
