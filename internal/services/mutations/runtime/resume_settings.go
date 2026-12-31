@@ -34,7 +34,7 @@ type AgentSettingsLaunch struct {
 	// the launch passes none. It is written only by a launch, never by a
 	// preflight or a dry run.
 	Snapshot func() error
-	// snapshotErr is why the new instructions snapshot could not be written.
+	// SnapshotErr is why the new instructions snapshot could not be written.
 	SnapshotErr error
 }
 

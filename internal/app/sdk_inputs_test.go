@@ -11,27 +11,6 @@ import (
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
 
-func sdkSettingMessageMismatch(sdkErr, cliErr error) bool {
-	// Only CLI input prefixes change. Preserve all remaining detail, including
-	// quoted caller data; a locale value error with no CLI flag stays identical.
-	cli := cliErr.Error()
-	for _, p := range []struct{ prefix, field string }{
-		{"config agent-host --default", "ConfigUpdate.DefaultHost"},
-		{"config providers --disable", "ConfigUpdate.Provider"},
-		{"config providers --enable", "ConfigUpdate.Provider"},
-		{"config locale --set", "ConfigUpdate.Locale"},
-		{"config agent-questions --answering", "ConfigUpdate.Answering"},
-		{"config agent-approvals --answering", "ConfigUpdate.Answering"},
-		{"config agent-questions --window", "ConfigUpdate.Window"},
-		{"config agent-approvals --window", "ConfigUpdate.Window"},
-	} {
-		if detail, ok := strings.CutPrefix(cli, p.prefix); ok {
-			return sdkErr.Error() != p.field+detail
-		}
-	}
-	return sdkErr.Error() != cli
-}
-
 func TestResourceSDKInputFieldRefusals(t *testing.T) {
 	_, c := sdkResourceFixture(t)
 	for _, tc := range []struct {

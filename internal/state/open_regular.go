@@ -12,10 +12,10 @@ import (
 var ErrNotRegular = errors.New("not a regular file")
 
 // OpenRegular opens the regular file name inside root for reading and returns
-// it with the FileInfo of the opened file. It is the only way the stores of
-// user-edited files (profiles, instructions, agent guidance, Project link
-// rules) and of their snapshots open a file;
-// TestUserFilesAreOpenedOnlyThroughOpenRegular keeps it so.
+// it with the FileInfo of the opened file. The stores of user-edited files
+// (profiles, instructions, agent guidance, Project link rules) and of their
+// snapshots read files through it. Nothing checks that, so a new read there has
+// to call it too.
 //
 // The type is checked before the open, because opening a FIFO for reading
 // waits for a writer. The open itself is non-blocking and the type is checked

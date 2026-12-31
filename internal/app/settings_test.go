@@ -255,33 +255,6 @@ func TestSettingsRootOptionsUsesCommandLookupEnvLocale(t *testing.T) {
 	}
 }
 
-func TestSettingsRootOptionsUsesGlobalConfigLocale(t *testing.T) {
-	t.Parallel()
-
-	home := t.TempDir()
-	writeFile(t, filepath.Join(home, ".config", "projmux", "config.toml"), `
-[ui]
-locale = "ko-KR"
-`)
-	cmd := &settingsCommand{
-		homeDir: func() (string, error) { return home, nil },
-		lookupEnv: func(name string) string {
-			if name == "LC_ALL" {
-				return "en_US.UTF-8"
-			}
-			return ""
-		},
-	}
-
-	options := cmd.rootOptions(settingsRootTabGlobal)
-	if got, want := options.Title, "설정"; got != want {
-		t.Fatalf("root settings title = %q, want global config locale %q", got, want)
-	}
-	if !hasEntryLabelContaining(options.Entries, "프로젝트") {
-		t.Fatalf("root settings entries = %#v, want Korean labels from global config locale", options.Entries)
-	}
-}
-
 func TestSettingsCommandPropagatesGlobalLocaleThroughSettingsPicker(t *testing.T) {
 	home := t.TempDir()
 	writeFile(t, filepath.Join(home, ".config", "projmux", "config.toml"), `

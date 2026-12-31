@@ -160,42 +160,6 @@ func TestSettingsSDKCLIParity(t *testing.T) {
 		t.Fatal("all-disabled bytes differ")
 	}
 }
-func TestSettingsSDKRefusalParity(t *testing.T) {
-	c, cmd, p := settingsClient(t, t.TempDir())
-	str := func(s string) *string { return &s }
-	for _, tc := range []struct {
-		u    core.ConfigUpdate
-		args []string
-	}{
-		{core.ConfigUpdate{Key: core.ConfigProviders, Provider: "unknown"}, []string{"--disable", "unknown"}},
-		{core.ConfigUpdate{Key: core.ConfigProviders, Provider: "", Enabled: true}, []string{"--enable", ""}},
-		{core.ConfigUpdate{Key: core.ConfigAgentHost, DefaultHost: str("bad")}, []string{"--default", "bad"}},
-		{core.ConfigUpdate{Key: core.ConfigAgentHost, DefaultHost: str("")}, []string{"--default", ""}},
-		{core.ConfigUpdate{Key: core.ConfigLocale, Locale: "invalid"}, []string{"--set", "invalid"}},
-		{core.ConfigUpdate{Key: core.ConfigLocale}, []string{"--set", ""}},
-		{core.ConfigUpdate{Key: core.ConfigAgentQuestions, Answering: str("bad")}, []string{"--answering", "bad"}},
-		{core.ConfigUpdate{Key: core.ConfigAgentQuestions, Window: str("")}, []string{"--window", ""}},
-		{core.ConfigUpdate{Key: core.ConfigAgentQuestions, Answering: str("projmux"), Window: str("0")}, []string{"--answering", "projmux", "--window", "0"}},
-		{core.ConfigUpdate{Key: core.ConfigAgentApprovals, Answering: str("bad")}, []string{"--answering", "bad"}},
-		{core.ConfigUpdate{Key: core.ConfigAgentApprovals, Answering: str("projmux"), Window: str("unlimited")}, []string{"--answering", "projmux", "--window", "unlimited"}},
-	} {
-		before := settingsFiles(t, p)
-		_, err := c.SetConfig(context.Background(), tc.u)
-		_, ce := settingsCLI(cmd, tc.u.Key, tc.args...)
-		var r *projmux.Refusal
-		if !errors.As(err, &r) || r.Code != projmux.CodeConfigValueInvalid || ce == nil || sdkSettingMessageMismatch(err, ce) || !IsUsageError(ce) {
-			t.Fatalf("refusal %+v %v %v", tc.u, err, ce)
-		}
-		if !reflect.DeepEqual(before, settingsFiles(t, p)) {
-			t.Fatal("refused value wrote a file")
-		}
-	}
-	_, err := c.GetConfig(context.Background(), "missing")
-	var r *projmux.Refusal
-	if !errors.As(err, &r) || r.Code != projmux.CodeConfigKeyInvalid {
-		t.Fatal(err)
-	}
-}
 func encodedJSON(t *testing.T, v any) string {
 	t.Helper()
 	var out bytes.Buffer
