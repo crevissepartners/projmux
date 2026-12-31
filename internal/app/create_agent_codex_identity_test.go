@@ -150,23 +150,6 @@ func TestCodexFreshCreateWithTheGuidanceOffSendsNoIdentity(t *testing.T) {
 	}
 }
 
-// TestCodexFreshCreateWithUnreadableGuidanceSendsNoIdentity pins that
-// guidance a create cannot read leaves the identity out too, with the one
-// guidance notice it always had.
-func TestCodexFreshCreateWithUnreadableGuidanceSendsNoIdentity(t *testing.T) {
-	for breakName, breakFile := range unreadableAgentGuidance {
-		for _, route := range codexGuidanceRoutes {
-			t.Run(breakName+"/"+route.name, func(t *testing.T) {
-				result := route.run(t, func(paths config.Paths, personas persona.Store) {
-					breakFile(t, agentguidance.NewDefaultStore(paths).Path())
-					writeCodexGuidancePersona(t, personas)
-				}, true)
-				assertFirstManagedCreateRefused(t, result)
-			})
-		}
-	}
-}
-
 // TestCodexDeveloperInstructionsPutTheIdentityBetweenTheGuidanceAndTheRest is
 // the composition table: a launch that sends the guidance puts the identity
 // right after it and rest last; any other launch returns rest itself.

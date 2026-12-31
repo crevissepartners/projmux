@@ -959,34 +959,16 @@ func TestHomePaneMenuSplitUsesCanonicalCreate(t *testing.T) {
 	}
 }
 
-func TestCanonicalProducerNegativeAuditHasZeroHiddenStderr(t *testing.T) {
-	fx := canonicalFixture(t, true)
-	fx.tmux.fail = []string{"split-window"}
-	fx.tmux.failMessage = "phase12 exact split refusal"
-	before := fx.store.snapshot()
-	_, err := fx.create.createFromIntent(agentPaneIntent{
-		producer: canonicalProducerDirectShell, placement: "right", anchorPaneID: fx.originID,
-	}, ioDiscard{}, ioDiscard{})
-	if err == nil || !strings.Contains(err.Error(), "phase12 exact split refusal") {
-		t.Fatalf("error = %v, want exact materializer reason", err)
-	}
-	if !cli.ClassifyFailure(err, IsUsageError(err)).Print {
-		t.Fatalf("canonical UI error %v would be hidden by cmd/projmux", err)
-	}
-	if fx.store.writes != 0 || fx.store.snapshot() != before {
-		t.Fatalf("failed canonical materialization committed Registry state")
-	}
-}
-
 // TestCanonicalProducerSubprocessFailureKeepsItsCause drives a UI create whose
 // tmux split fails with a real exit status 1: the returned error keeps the
 // subprocess cause, and cmd/projmux prints it once, exits 1, and journals a
-// runtime outcome.
+// runtime outcome. The Registry stays as it was.
 func TestCanonicalProducerSubprocessFailureKeepsItsCause(t *testing.T) {
 	fx := canonicalFixture(t, true)
 	fx.tmux.fail = []string{"split-window"}
 	fx.tmux.failMessage = "exact split refusal"
 	fx.tmux.failCause = exec.Command("sh", "-c", "exit 1").Run()
+	before := fx.store.snapshot()
 	_, err := fx.create.createFromIntent(agentPaneIntent{
 		producer: canonicalProducerDirectShell, placement: "right", anchorPaneID: fx.originID,
 	}, ioDiscard{}, ioDiscard{})
@@ -994,6 +976,9 @@ func TestCanonicalProducerSubprocessFailureKeepsItsCause(t *testing.T) {
 		t.Fatalf("error = %v, want exact materializer reason", err)
 	}
 	assertPrintedRuntimeSubprocessFailure(t, []string{"internal", "agent-pane", "launch-shell", "right"}, err)
+	if fx.store.writes != 0 || fx.store.snapshot() != before {
+		t.Fatalf("failed canonical materialization committed Registry state")
+	}
 }
 
 // TestVisibleCanonicalCreateErrorFollowsTheEntrypointVerdict pins which UI

@@ -220,6 +220,11 @@ func TestCreateRefusesInvalidArgvBeforeConsultingTheRuntime(t *testing.T) {
 			want: "requires --provider",
 		},
 		{
+			name: "an explicit Project does not make the provider optional",
+			args: []string{"agent", "--project", "alpha"},
+			want: "requires --provider",
+		},
+		{
 			name: "an empty provider is not a provider",
 			args: []string{"agent", "--provider", ""},
 			want: "requires --provider",

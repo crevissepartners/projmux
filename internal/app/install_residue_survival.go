@@ -297,7 +297,7 @@ func parseInstallResidueLedgerRecords(path string) ([]installResidueRecord, bool
 	return records, true
 }
 
-// runInstallResidueSurvival is the `--survival` route.
+// Survival answers the `--survival` route.
 //
 // Unlike the census route this one is a question a reader asked, so an
 // unreadable ledger is an error rather than a swallowed failure: there is no

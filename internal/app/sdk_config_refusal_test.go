@@ -54,9 +54,12 @@ func TestSetConfigRefusalFieldsRebuildCLIMessage(t *testing.T) {
 		{"approvals empty answering", core.ConfigUpdate{Key: core.ConfigAgentApprovals, Answering: str("")}, []string{"--answering", ""}, invalid, "ConfigUpdate.Answering", "config agent-approvals --answering"},
 		{"approvals unknown answering", core.ConfigUpdate{Key: core.ConfigAgentApprovals, Answering: str("bad")}, []string{"--answering", "bad"}, invalid, "ConfigUpdate.Answering", "config agent-approvals --answering"},
 		{"default host", core.ConfigUpdate{Key: core.ConfigAgentHost, DefaultHost: str("bad")}, []string{"--default", "bad"}, invalid, "ConfigUpdate.DefaultHost", "config agent-host --default"},
+		{"empty default host", core.ConfigUpdate{Key: core.ConfigAgentHost, DefaultHost: str("")}, []string{"--default", ""}, invalid, "ConfigUpdate.DefaultHost", "config agent-host --default"},
 		{"questions empty window", core.ConfigUpdate{Key: core.ConfigAgentQuestions, Window: str("")}, []string{"--window", ""}, invalid, "ConfigUpdate.Window", "config agent-questions --window"},
 		{"questions window", core.ConfigUpdate{Key: core.ConfigAgentQuestions, Window: str("0")}, []string{"--window", "0"}, invalid, "ConfigUpdate.Window", "config agent-questions --window"},
 		{"approvals window", core.ConfigUpdate{Key: core.ConfigAgentApprovals, Window: str("unlimited")}, []string{"--window", "unlimited"}, invalid, "ConfigUpdate.Window", "config agent-approvals --window"},
+		{"questions answering and window", core.ConfigUpdate{Key: core.ConfigAgentQuestions, Answering: str("projmux"), Window: str("0")}, []string{"--answering", "projmux", "--window", "0"}, invalid, "ConfigUpdate.Window", "config agent-questions --window"},
+		{"approvals answering and window", core.ConfigUpdate{Key: core.ConfigAgentApprovals, Answering: str("projmux"), Window: str("unlimited")}, []string{"--answering", "projmux", "--window", "unlimited"}, invalid, "ConfigUpdate.Window", "config agent-approvals --window"},
 		{"empty locale", core.ConfigUpdate{Key: core.ConfigLocale}, []string{"--set", ""}, invalid, "ConfigUpdate.Locale", "config locale --set"},
 		{"unknown locale", core.ConfigUpdate{Key: core.ConfigLocale, Locale: "invalid"}, []string{"--set", "invalid"}, invalid, "ConfigUpdate.Locale", ""},
 		// A caller value that spells a route stays part of the reason.
@@ -74,8 +77,8 @@ func TestSetConfigRefusalFieldsRebuildCLIMessage(t *testing.T) {
 			want := "unknown config key: " + string(tc.u.Key)
 			if tc.args != nil {
 				cliErr := cli(tc.u.Key, tc.args...)
-				if cliErr == nil {
-					t.Fatal("CLI accepted the input")
+				if !IsUsageError(cliErr) {
+					t.Fatalf("CLI error = %v, want a usage error", cliErr)
 				}
 				want = cliErr.Error()
 			}

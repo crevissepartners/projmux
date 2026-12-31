@@ -97,13 +97,20 @@ func TestSettingsStaticNodeLabelsHaveExplicitLocaleCoverage(t *testing.T) {
 	var keys []i18n.Key
 	seenValues := map[string]string{}
 	for _, node := range settingsNodeCatalog {
-		if node.Value == "" || node.Dynamic || (node.Value == settingsNoopValue && !node.Hidden) {
+		if node.Value == "" || (node.Value == settingsNoopValue && !node.Hidden) {
 			continue
 		}
 		if previous, ok := seenValues[node.Value]; ok {
-			t.Fatalf("static value %q is owned by both %q and %q", node.Value, previous, node.ID)
+			t.Fatalf("value %q is owned by both %q and %q", node.Value, previous, node.ID)
 		}
 		seenValues[node.Value] = node.ID
+		meta, ok := settingsEntryMetaForValue(node.Value)
+		if !ok || !settingsEntryOwnerHandles(meta.Owner, node.Value) || meta.Axis&node.Axis == 0 {
+			t.Fatalf("node %q value %q has no reachable owner on axis %b: %#v, %v", node.ID, node.Value, node.Axis, meta, ok)
+		}
+		if node.Dynamic {
+			continue
+		}
 		label, key := node.entryLabel()
 		if key == "" {
 			t.Fatalf("static node %q has no explicit label key", node.ID)
@@ -111,9 +118,8 @@ func TestSettingsStaticNodeLabelsHaveExplicitLocaleCoverage(t *testing.T) {
 		if node.Owner == settingsOwnerNone || !settingsEntryOwnerHandles(node.Owner, node.Value) {
 			t.Fatalf("static node %q owner %s cannot handle %q", node.ID, settingsEntryOwnerName(node.Owner), node.Value)
 		}
-		meta, ok := settingsEntryMetaForValue(node.Value)
-		if !ok || meta != settingsEntryMetaFromNode(node) {
-			t.Fatalf("static node %q metadata projection = %#v, %v; want %#v", node.ID, meta, ok, settingsEntryMetaFromNode(node))
+		if meta != settingsEntryMetaFromNode(node) {
+			t.Fatalf("static node %q metadata projection = %#v; want %#v", node.ID, meta, settingsEntryMetaFromNode(node))
 		}
 		keys = append(keys, key)
 		if node.LabelKey != "" && node.LabelKey != key {
@@ -917,35 +923,6 @@ type settingsDirectionalTmuxRunnerFunc func(context.Context, string, ...string) 
 
 func (f settingsDirectionalTmuxRunnerFunc) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return f(ctx, name, args...)
-}
-
-// TestSettingsNavigationControlOwnerCardinality pins the control-owner
-// cardinality: a rendered picker value belongs to exactly one navigation node,
-// and that node's owning loop is the one the reachability table names.
-func TestSettingsNavigationControlOwnerCardinality(t *testing.T) {
-	t.Parallel()
-
-	owners := map[string]string{}
-	for _, node := range settingsNodeCatalog {
-		if node.Value == "" || node.Value == settingsNoopValue {
-			continue
-		}
-		if previous, ok := owners[node.Value]; ok {
-			t.Fatalf("picker value %q is claimed by both %q and %q; a control has exactly one owner", node.Value, previous, node.ID)
-		}
-		owners[node.Value] = node.ID
-
-		meta, ok := settingsEntryMetaForValue(node.Value)
-		if !ok {
-			t.Fatalf("navigation node %q renders value %q with no catalog metadata", node.ID, node.Value)
-		}
-		if meta.Owner == settingsOwnerNone || !settingsEntryOwnerHandles(meta.Owner, node.Value) {
-			t.Fatalf("navigation node %q renders value %q with no reachable owner loop: %#v", node.ID, node.Value, meta)
-		}
-		if meta.Axis&node.Axis == 0 {
-			t.Fatalf("navigation node %q axis %b does not intersect catalog axis %b for value %q", node.ID, node.Axis, meta.Axis, node.Value)
-		}
-	}
 }
 
 // TestSettingsRenderedRowsMapOntoNavigationCatalog walks every static Settings

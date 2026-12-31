@@ -192,7 +192,7 @@ func (m *MaterializeRuntime) GuardedWriteSteps(steps []RuntimeMutationStep) []Ru
 	return guarded
 }
 
-// invalidateRouteIdentity drops every cached proof. Callers use it when the
+// InvalidateRouteIdentity drops every cached proof. Callers use it when the
 // route itself is re-resolved or rebound onto a different server.
 func (m *MaterializeRuntime) InvalidateRouteIdentity(reason string) {
 	if m == nil {

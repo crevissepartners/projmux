@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -2293,101 +2292,57 @@ func TestResourceCreateAdoptsAnAlreadyLiveWindow(t *testing.T) {
 	}
 }
 
-// TestCreateHelpAdvertisesOnlyImplementedProjections is the help-honesty audit.
-//
-// Two earlier Phases shipped help that promised a capability the route did not
-// have. Here the advertised `-o` catalog of each resource-backed create node is
-// checked against what the route actually produces, token by token.
-func TestCreateHelpAdvertisesOnlyImplementedProjections(t *testing.T) {
+// TestCreateHelpAdvertisesOnlyWhatTheRouteAccepts runs what the help of every
+// resource-backed create node advertises through the route itself: each flag of
+// the usage synopsis reaches the route's own parser, and each `-o` mode
+// produces a result.
+func TestCreateHelpAdvertisesOnlyWhatTheRouteAccepts(t *testing.T) {
 	t.Parallel()
 
-	for _, test := range []struct {
-		node     string
-		spelling string
-		args     []string
-		// shape is the exact resourceCreateShape the route under test passes to
-		// parseResourceCreateFlags. The probe below registers its flags from
-		// this value rather than from the node name, so a route that gains a
-		// shape flag cannot advertise it in help while the probe still denies
-		// it exists.
-		shape resourceCreateShape
-	}{
-		{node: "window", spelling: canonicalCreateWindow, args: []string{"window", "--project", "beta"},
-			shape: resourceCreateShape{initialProvider: true, host: true}},
-		{node: "pane", spelling: canonicalCreatePane, args: []string{"pane", "--project", "beta", "--window", "main"},
-			shape: resourceCreateShape{split: true}},
-	} {
-		t.Run(test.node, func(t *testing.T) {
+	nodes := map[string][]string{
+		"window": {"--project", "beta"},
+		"pane":   {"--project", "beta", "--window", "main"},
+		"agent":  {"--project", "alpha", "--window", "review", "--provider", "codex", "--interactive-only"},
+	}
+	for _, provider := range cli.ProviderCreateShortcuts() {
+		nodes[provider] = []string{"--project", "alpha", "--window", "review"}
+	}
+	nodes["codex"] = append(nodes["codex"], "--interactive-only")
+
+	create, _ := cli.LookupRoute("create")
+	for node, args := range nodes {
+		t.Run(node, func(t *testing.T) {
 			t.Parallel()
 
-			create, ok := cli.LookupRoute("create")
-			if !ok {
-				t.Fatal("create route missing from the manifest")
+			run := func(args ...string) error {
+				cmd, _ := newTestAgentCreateCommand(t, newFakeResourceStore(t), newFakeTmux())
+				_, _, err := runRoute(t, cmd, append([]string{node}, args...)...)
+				return err
 			}
-			var node cli.Route
-			for _, child := range create.Children {
-				if child.Name == test.node {
-					node = child
+			at := slices.IndexFunc(create.Children, func(child cli.Route) bool { return child.Name == node })
+			if at < 0 || len(create.Children[at].Usage) == 0 || len(create.Children[at].Outputs) == 0 {
+				t.Fatalf("create %s has no usage or output modes in the manifest", node)
+			}
+			for _, mode := range create.Children[at].Outputs {
+				if _, _, err := cli.ResolveOutputToken("create "+node, string(mode)); err != nil {
+					t.Errorf("advertised mode %q does not resolve: %v", mode, err)
+				}
+				if err := run(append(slices.Clone(args), "-o", string(mode))...); err != nil {
+					t.Errorf("advertised mode %q fails at runtime: %v", mode, err)
 				}
 			}
-			if node.Name == "" {
-				t.Fatalf("create %s is not in the manifest", test.node)
-			}
-			if len(node.Outputs) == 0 {
-				t.Fatalf("create %s advertises no output modes", test.node)
-			}
-			// Everything the node advertises resolves against the canonical
-			// route, and every advertised token actually produces a result.
-			for _, mode := range node.Outputs {
-				if _, _, err := cli.ResolveOutputToken(test.spelling, string(mode)); err != nil {
-					t.Fatalf("advertised mode %q does not resolve for %q: %v", mode, test.spelling, err)
+			for token := range strings.FieldsSeq(strings.Join(create.Children[at].Usage, " ")) {
+				name := strings.Trim(token, "[]|.")
+				if !strings.HasPrefix(name, "-") || name == argumentTerminator {
+					continue
 				}
-				store := newFakeResourceStore(t)
-				cmd, _ := newTestResourceCreateCommand(t, store, newFakeTmux())
-				args := append(append([]string(nil), test.args...), "-o", string(mode))
-				if _, _, err := runRoute(t, cmd, args...); err != nil {
-					t.Fatalf("advertised mode %q fails at runtime: %v", mode, err)
-				}
-			}
-			// And the usage synopsis names only flags the parser defines.
-			fs := flag.NewFlagSet("probe", flag.ContinueOnError)
-			out := resourceCreateFlags{}
-			fs.Var(&out.projects, "project", "")
-			if test.shape.initialProvider {
-				fs.String("provider", "", "")
-			}
-			if test.shape.host {
-				fs.String("host", "", "")
-			}
-			if test.shape.split {
-				fs.Var(&out.windows, "window", "")
-				fs.Var(&out.panes, "pane", "")
-				fs.Var(&out.selectors, "selector", "")
-				fs.Bool("create-window", false, "")
-				fs.Bool("all-windows", false, "")
-				fs.Bool("primary-window", false, "")
-				fs.String("placement", "", "")
-				fs.String(splitCWDFromFlag, "", "")
-			}
-			if test.shape.provider || test.shape.initialProvider {
-				fs.String(creatorFlagName, "", "")
-			}
-			fs.String("name", "", "")
-			fs.Var(&out.labels, "label", "")
-			fs.String("output", "", "")
-			for _, usage := range node.Usage {
-				for token := range strings.FieldsSeq(usage) {
-					token = strings.Trim(token, "[]|.")
-					if !strings.HasPrefix(token, "--") {
-						continue
-					}
-					name := strings.TrimPrefix(token, "--")
-					if name == "" {
-						continue
-					}
-					if fs.Lookup(name) == nil {
-						t.Fatalf("usage line %q advertises --%s, which the %s parser does not define", usage, name, test.spelling)
-					}
+				// The parser stops at the first problem it meets. A flag it
+				// defines gets past its own name: to the undefined flag behind
+				// it, or, for a boolean, to the value it cannot take.
+				err := run(name+"=x", "--undefined-probe")
+				if err == nil || !strings.HasSuffix(err.Error(), "not defined: -undefined-probe") &&
+					!strings.Contains(err.Error(), "invalid boolean value") {
+					t.Errorf("usage advertises %s, which the create %s parser does not take: %v", name, node, err)
 				}
 			}
 		})
