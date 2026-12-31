@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
+	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/antigravity"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
@@ -21,7 +23,7 @@ import (
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
-var agyForegroundActions = []string{"delete-stop", "interrupt", "stop", "turn", "user-deliver", "user-steer"}
+var agyForegroundActions = []string{"delete-stop", "interrupt", "peer-message", "stop", "turn", "user-deliver", "user-steer", "validate"}
 
 type agyOwner struct {
 	path, mode  string
@@ -31,6 +33,7 @@ type agyOwner struct {
 	recorder    *processOwnerStopRecorder
 	media       sync.Mutex
 	actions     []string
+	messages    *codexProcessMessages
 }
 
 func startProcessAntigravity(ctx context.Context, host *processhost.Host, launch processhost.Launch, cfg processhost.AntigravityConfig, path string, resume *processhost.SessionRecord) (*processhost.AntigravityHandle, error) {
@@ -50,9 +53,12 @@ func startProcessAntigravity(ctx context.Context, host *processhost.Host, launch
 		return closeErr
 	}
 	launch.Completion = &processhost.Completion{Cleanup: closeLease}
+	// A message held while this owner could not take it is asked for again.
+	launch.TurnCompleted = processClaudeTurnCompletion()
 	// The child birth proof is independent of provider protocol.
 	launch.Spawned = processCodexCreateSpawn(path, b)
-	owner := &agyOwner{path: path, mode: processOwnerMode(ctx), binding: b, recorder: processStopRecorder(ctx)}
+	owner := &agyOwner{path: path, mode: processOwnerMode(ctx), binding: b, recorder: processStopRecorder(ctx),
+		messages: &codexProcessMessages{store: messagestore.NewStore(filepath.Dir(filepath.Dir(path)))}}
 	owner.actions = agyForegroundActions
 	if cfg.Permissions || cfg.Questions {
 		owner.actions = append(slices.Clone(agyForegroundActions), "respond")
@@ -227,6 +233,7 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 			return dispatchProcessQuestions(ctx, peer, q, o.currentQuestionOwner)
 		}
 		var delivery *processhost.UserTurnDelivery
+		var receipt *codexProcessReceipt
 		result := controlProcessForeground(ctx, peer, r, func(ctx context.Context, a processhost.Authority) error {
 			snap, err := o.handle.Observe(a.Binding)
 			if err != nil {
@@ -241,6 +248,16 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 			return o.handle.ValidateAuthority(ctx, a)
 		}, func() error {
 			if err := processForegroundSupported(o.actions, r.Action); err != nil {
+				return err
+			}
+			switch r.Action {
+			case "validate":
+				return nil
+			case "peer-message":
+				value, err := o.receive(ctx, r.Authority, r.MessageRef)
+				if err == nil {
+					receipt = &value
+				}
 				return err
 			}
 			if len(images) > 0 {
@@ -287,7 +304,7 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 				return o.handle.Stop(r.Authority.Binding)
 			})
 		})
-		result.UserDelivery = delivery
+		result.UserDelivery, result.Receipt = delivery, receipt
 		return result
 	}
 	return stale

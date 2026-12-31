@@ -85,9 +85,6 @@ func (c *agentCommand) runQuestion(args []string, stdout, stderr io.Writer) erro
 		}
 		return MapMetadataError(err)
 	}
-	if request.action == "ask" && coremetadata.NormalizeProvider(agent.Spec.Provider) == aiModeAntigravity {
-		return refuse(questionReasonProviderUnsupported, "is an Antigravity Agent, which cannot receive the result message yet")
-	}
 	switch request.action {
 	case "enable":
 		return c.setQuestionChannel(request, agent, true, stdout)

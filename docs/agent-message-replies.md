@@ -37,6 +37,24 @@ promise deduplication: bounded message claims prevent replay, and unresolved
 claims can exhaust admission until their outcomes are resolved. Receipt and
 model consumption remain separate.
 
+## Antigravity peer delivery
+
+A process Antigravity Agent sends and receives peer messages; one in tmux does
+neither. Its owner submits the envelope as one ACP `session/prompt`: on an idle
+session it starts a turn (`host-turn-accepted`), and during a turn it joins it
+(`host-turn-steered`). ACP has no separate peer role, so the envelope marks the
+text as untrusted coordination from another Agent. The receipt proves the owner
+wrote the prompt, not that the model read or answered it.
+
+While the Agent waits for a permission or question answer, or is being
+interrupted, the message is `held target-turn-active` and is delivered once
+afterwards. An uncertain write is never repeated. `agent resume --wait-for-peer`
+does not support Antigravity. A Claude or Codex process Agent started by an
+earlier projmux build cannot verify an Antigravity sender and refuses the
+message until it is relaunched.
+
+## Correlation
+
 An explicit Claude reply names the original request with `--reply-to`. The
 broker preserves that request's `conversationRef`, reverses its source and
 target Agents, and retains peer, untrusted, coordination-only authority. The

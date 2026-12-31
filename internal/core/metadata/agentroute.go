@@ -53,6 +53,11 @@ func (r AgentRouteRef) Incarnation() string {
 			return ""
 		}
 		material = "codex-session"
+	case AntigravityProcessRouteEvidence:
+		if !authority.Valid() {
+			return ""
+		}
+		material = "antigravity-session\x00" + authority.SessionID
 	case ClaudeAuthorityRef:
 		if !authority.Valid() {
 			return ""
@@ -91,6 +96,9 @@ func (r AgentRouteRef) FullIncarnation() string {
 			return ""
 		}
 		material = fmt.Sprintf("codex-process\x00%s\x00%s\x00%s\x00%s\x00%d\x00%d\x00%s\x00%d\x00%d\x00%s", authority.HostInstance, authority.Generation, authority.ThreadID, authority.Connection, authority.Process.PID, authority.Process.OwnerUID, authority.Process.Start, authority.HostProcess.PID, authority.HostProcess.OwnerUID, authority.HostProcess.Start)
+	case AntigravityProcessRouteEvidence:
+		// No earlier build wrote a full-authority digest for this provider.
+		return ""
 	case ClaudeAuthorityRef:
 		if !authority.Valid() {
 			return ""
@@ -248,6 +256,51 @@ func ResolveProcessCodexRoute(reg Registry, agentUID string, e CodexProcessRoute
 		return refused()
 	}
 
+	return AgentRouteRef{AgentUID: agentUID, PaneUID: e.PaneUID, Generation: e.Generation, authority: e}, ""
+}
+
+// AntigravityProcessRouteEvidence is a non-durable authority for the ACP session
+// of one dedicated host child.
+type AntigravityProcessRouteEvidence struct {
+	HostInstance, PaneUID, Generation, SessionID, Connection string
+	Process, HostProcess                                     ProcessIdentity
+}
+
+func (AntigravityProcessRouteEvidence) Provider() string   { return "antigravity" }
+func (AntigravityProcessRouteEvidence) providerAuthority() {}
+func (e AntigravityProcessRouteEvidence) Valid() bool {
+	return e.HostInstance != "" && e.PaneUID != "" && e.Generation != "" && e.SessionID != "" && e.Connection != "" && e.Process.Valid() && e.HostProcess.Valid()
+}
+func (e AntigravityProcessRouteEvidence) sameAuthority(other ProviderAuthorityRef) bool {
+	b, ok := other.(AntigravityProcessRouteEvidence)
+	return ok && e.Valid() && e == b
+}
+
+// ResolveProcessAntigravityRoute reads the one current activation of a process
+// Antigravity Agent and requires verify, a check with its live host, to accept
+// it. An Antigravity Agent in tmux has no route.
+func ResolveProcessAntigravityRoute(reg Registry, agentUID string, verify func(AntigravityProcessRouteEvidence, ProcessBinding) bool) (AgentRouteRef, string) {
+	refused := func() (AgentRouteRef, string) {
+		return AgentRouteRef{}, "process Antigravity authority is unavailable"
+	}
+	agent, found := reg.Agent(agentUID)
+	if !found || agent.Status.Phase != PhaseRunning {
+		return refused()
+	}
+	pane, found := reg.Pane(agent.Status.PaneRef)
+	if found && pane.Spec.Runtime.EffectiveKind() == RuntimeTmux {
+		return AgentRouteRef{}, "Antigravity Agent messages require the process host"
+	}
+	if !found || pane.Status.Activation.Process == nil || pane.Status.ProcessSession == nil {
+		return refused()
+	}
+	binding, session := pane.Status.Activation.Process.Binding, pane.Status.ProcessSession.SessionID
+	activation, provider, current := reg.CurrentProcessActivation(binding)
+	e := AntigravityProcessRouteEvidence{HostInstance: binding.HostInstanceID, PaneUID: pane.Metadata.UID, Generation: binding.Generation, SessionID: session, Connection: binding.OperationID, Process: activation.Child, HostProcess: activation.HostProcess}
+	if !current || provider != "antigravity" || binding.AgentUID != agentUID || binding.PaneUID != e.PaneUID || !e.Valid() ||
+		!processActivationSessionMatches(pane.Status.ProcessSession, binding, provider, session, false) || verify == nil || !verify(e, binding) {
+		return refused()
+	}
 	return AgentRouteRef{AgentUID: agentUID, PaneUID: e.PaneUID, Generation: e.Generation, authority: e}, ""
 }
 
