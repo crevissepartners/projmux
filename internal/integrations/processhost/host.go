@@ -948,7 +948,7 @@ func (p *Handle) publishLocked(event Event) {
 	p.changedLocked()
 	// Rejections do not create live requests. Keep repeated diagnostics
 	// bounded even when the current turn never ends.
-	if event.Kind != "output" && event.Kind != "provider-event" && event.Kind != "permission-rejected" {
+	if event.Kind != "output" && event.Kind != "provider-event" && event.Kind != "permission-rejected" && event.Kind != "question-rejected" {
 		p.critical = append(p.critical, event)
 		p.trimCriticalLocked()
 		return
