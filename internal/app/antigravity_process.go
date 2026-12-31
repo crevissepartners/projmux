@@ -45,7 +45,10 @@ func startProcessAntigravity(ctx context.Context, host *processhost.Host, launch
 	}
 	var once sync.Once
 	var closeErr error
-	closeLease := func(ctx context.Context) error { once.Do(func() { closeErr = release(ctx) }); return closeErr }
+	closeLease := func(ctx context.Context) error {
+		once.Do(func() { processQuestionCallbacks.Delete(b); closeErr = release(ctx) })
+		return closeErr
+	}
 	launch.Completion = &processhost.Completion{Cleanup: closeLease}
 	// The child birth proof is independent of provider protocol.
 	launch.Spawned = processCodexCreateSpawn(path, b)
@@ -168,7 +171,7 @@ func (o *agyOwner) exchange(conn *net.UnixConn) {
 	} else if localipc.ReadJSON(input, &req) != nil {
 		return
 	}
-	if req.Helper != nil || req.Input != nil || req.Register || req.Lookup || req.Session != "" || req.Binding != (processhost.Binding{}) || req.Questions != nil || req.Idle {
+	if req.Helper != nil || req.Input != nil || req.Register || req.Lookup || req.Session != "" || req.Binding != (processhost.Binding{}) || req.Idle {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), localipc.Deadline)
@@ -176,8 +179,25 @@ func (o *agyOwner) exchange(conn *net.UnixConn) {
 	_ = localipc.WriteJSON(conn, o.respond(ctx, peer, req, images))
 }
 
+func (o *agyOwner) currentQuestionOwner(ctx context.Context, b processhost.Binding) error {
+	snap, err := o.handle.Observe(b)
+	if err != nil {
+		return err
+	}
+	if _, ok := o.view(snap, false); !ok {
+		return processhost.ErrStale
+	}
+	return o.handle.CheckGeneration(ctx, b)
+}
+
 func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentity, req claudeProcessCheck, images [][]byte) processForegroundResult {
 	stale := processForegroundResult{Stale: true}
+	if q := req.Questions; q != nil {
+		if !o.handle.QuestionsEnabled() || q.Binding != o.binding || req.Foreground != nil || req.Observe != nil || req.Events != nil || (q.QuestionID == "" && (!q.isList() || len(q.Selections) != 0)) {
+			return stale
+		}
+		return dispatchProcessQuestions(ctx, peer, *q, o.currentQuestionOwner)
+	}
 	switch {
 	case req.Observe != nil && req.Events == nil && req.Foreground == nil:
 		snap, err := o.handle.Observe(*req.Observe)
@@ -199,6 +219,13 @@ func (o *agyOwner) respond(ctx context.Context, peer coremetadata.ProcessIdentit
 		}
 	case req.Foreground != nil && req.Observe == nil && req.Events == nil:
 		r := *req.Foreground
+		if r.Action == "respond" && r.Token.Kind == "question" {
+			if !o.handle.QuestionsEnabled() || r.Authority.Binding != o.binding {
+				return stale
+			}
+			q := processQuestionRequest{Binding: o.binding, QuestionID: processControlID(o.binding, r.Token.request()), agyToken: &r}
+			return dispatchProcessQuestions(ctx, peer, q, o.currentQuestionOwner)
+		}
 		var delivery *processhost.UserTurnDelivery
 		result := controlProcessForeground(ctx, peer, r, func(ctx context.Context, a processhost.Authority) error {
 			snap, err := o.handle.Observe(a.Binding)

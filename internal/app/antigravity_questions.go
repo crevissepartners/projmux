@@ -2,55 +2,21 @@ package app
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"reflect"
-	"strings"
+	"sort"
 
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/antigravity"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
-// Save display text once. Only the live host may map labels to ACP values.
-func agyQuestionDisplay(input json.RawMessage) (json.RawMessage, error) {
-	var form antigravity.Form
-	if json.Unmarshal(input, &form) != nil {
-		return nil, agentquestion.ErrInvalidQuestions
-	}
-	prompts := make([]agentquestion.Question, 0, len(form.Questions))
-	for i, q := range form.Questions {
-		parts := []string{}
-		if i == 0 {
-			parts = append(parts, form.Message)
-		}
-		parts = append(parts, q.Title, q.Description)
-		if q.Other != nil {
-			parts = append(parts, q.Other.Title, q.Other.Description)
-		}
-		text := strings.TrimSpace(strings.Join(parts, "\n"))
-		if text == "" {
-			text = q.ID
-		}
-		prompt := agentquestion.Question{ID: q.ID, Question: text, MultiSelect: q.Multi, IsOther: q.Other != nil}
-		for _, choice := range q.Choices {
-			prompt.Options = append(prompt.Options, agentquestion.Option{Label: choice.Label})
-		}
-		prompts = append(prompts, prompt)
-	}
-	raw, err := json.Marshal(prompts)
-	if err != nil {
-		return nil, err
-	}
-	_, err = agentquestion.ParseCodexQuestions(raw)
-	return raw, err
-}
-
 // Called under c.mu. Anchor the deadline before touching disk, even when
 // the first save fails. Never extend it by recreating a missing record.
 func (c *agyProcessControl) syncForm(ctx context.Context, auth processhost.Authority, id string, r processhost.Request) error {
 	want, ok := c.forms[id]
 	if !ok {
-		raw, err := agyQuestionDisplay(r.Input)
+		raw, err := processhost.AntigravityQuestionDisplay(r.Input)
 		if err != nil {
 			return c.handle.ExpireControl(ctx, auth, r)
 		}
@@ -87,4 +53,120 @@ func (c *agyProcessControl) closeForms(pending map[string]bool) error {
 		}
 	}
 	return retry.err()
+}
+
+// Serialize the direct claim, write and settlement with synchronization.
+// A pending direct receipt must never look like a closed form to syncForm.
+func (c *agyProcessControl) exactQuestions(ctx context.Context, q processQuestionRequest) ([]ExactProcessQuestion, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if q.Binding != c.binding {
+		return nil, processhost.ErrStale
+	}
+	snap, err := c.handle.Observe(c.binding)
+	if err != nil {
+		return nil, err
+	}
+	auth := processhost.Authority{Binding: c.binding, Session: snap.Session, Connection: snap.Connection}
+	if err := c.handle.ValidateAuthority(ctx, auth); err != nil {
+		return nil, err
+	}
+	var views []ExactProcessQuestion
+	for _, token := range snap.Pending {
+		if token.Kind != "question" {
+			continue
+		}
+		id := processControlID(c.binding, token)
+		if !q.isList() && id != q.QuestionID {
+			continue
+		}
+		if raw := q.agyToken; raw != nil && (raw.Authority != auth || !reflect.DeepEqual(raw.Token.request(), token) || raw.Turn != "" && raw.Turn != token.Turn) {
+			return nil, processhost.ErrStale
+		}
+		want, ok := c.forms[id]
+		if !ok {
+			return nil, processhost.ErrBusy
+		}
+		saved, found, err := c.questions.Get(id)
+		if err != nil {
+			return nil, unreadableSaved(err)
+		}
+		if !found {
+			return nil, processhost.ErrBusy
+		}
+		want.UpdatedAt = saved.UpdatedAt
+		if !reflect.DeepEqual(saved, want) || !c.now().Before(want.Deadline) {
+			if q.isList() {
+				continue
+			}
+			return nil, processhost.ErrStale
+		}
+		prompts, err := saved.ParsedQuestions()
+		if err != nil {
+			return nil, err
+		}
+		if q.isList() {
+			views = append(views, ExactProcessQuestion{QuestionID: id, Policy: "projmux", Delivery: "held-question", CanAnswer: true, CanDecline: true, Prompts: prompts, State: saved.State, Deadline: &saved.Deadline})
+			continue
+		}
+		response, err := agyFormResponse(q, prompts, token)
+		if err != nil {
+			return nil, err
+		}
+		receipt, err := c.questions.BeginDirect(saved)
+		if err != nil {
+			return nil, err
+		}
+		err = c.handle.RespondControl(ctx, auth, token, response)
+		settled := settleDirect(c.questions, receipt, token, func() (processhost.Snapshot, error) { return c.handle.Observe(c.binding) }, err)
+		if errors.Is(err, processhost.ErrInvalidAnswer) {
+			err = agentquestion.ErrInvalidAnswer
+		}
+		return nil, errors.Join(err, settled)
+	}
+	if !q.isList() {
+		return nil, processhost.ErrStale
+	}
+	sort.Slice(views, func(i, j int) bool { return views[i].QuestionID < views[j].QuestionID })
+	return views, nil
+}
+
+func agyFormResponse(q processQuestionRequest, prompts []agentquestion.Question, token processhost.Request) (processhost.Response, error) {
+	invalid := processhost.Response{}
+	var response processhost.Response
+	switch {
+	case q.agyToken != nil:
+		r := q.agyToken
+		if r.Decision != "" || r.Selections != nil || r.Prompt != "" || r.MessageRef != "" || r.Operation != "" || r.PauseGoal || r.Response.Allow {
+			return invalid, agentquestion.ErrInvalidAnswer
+		}
+		response = r.Response
+	case q.Action == "decline" && len(q.Selections) == 0:
+		response.Deny = "decline"
+	case q.Action != "":
+		return invalid, agentquestion.ErrInvalidAnswer
+	default:
+		answers, err := agentquestion.BuildCodexAnswers(prompts, q.Selections)
+		if err != nil {
+			return invalid, err
+		}
+		for i, p := range prompts {
+			s := q.Selections[i]
+			if !s.HasText && s.Text != "" {
+				return invalid, agentquestion.ErrInvalidAnswer
+			}
+			if s.HasText && p.IsOther {
+				answers[p.ID+"_other"] = answers[p.ID]
+				delete(answers, p.ID)
+			}
+		}
+		response.Answers = answers
+	}
+	if response.Deny == "decline" && response.Answers == nil {
+		return response, nil
+	}
+	if _, ok := antigravity.AcceptForm(token.Input, response.Answers); !ok || response.Deny != "" {
+		return invalid, agentquestion.ErrInvalidAnswer
+	}
+	return response, nil
 }

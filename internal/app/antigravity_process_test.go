@@ -78,7 +78,9 @@ func testAntigravityOwner(t *testing.T, images bool) {
 		t.Fatal(err)
 	}
 	exe := filepath.Join(root, "agy")
-	script := patchFixture(t, agyOwnerFixture, "  if text=='hold':continue", `  if text=='hold':continue
+	script := patchFixture(t, agyOwnerFixture, "  if text=='hold':continue", `  if text=='hold':
+   emit(method='elicitation/create',id=702,params=dict(sessionId=sid,mode='form',message='Name?',requestedSchema=dict(type='object',properties=dict(q1=dict(type='string')))))
+   continue
   if text in ('accept-form','other-form','decline-form','expire-form'):
    options=[{'title':'Blue','const':'b'},{'title':'Red','const':'r'}]
    fields=dict(q1=dict(type='string',oneOf=options),q1_other=dict(type='string'),q2=dict(type='array',items=dict(anyOf=options)))
@@ -391,6 +393,7 @@ while True:
 	formClock := func() time.Time { return formNow }
 	formStore := agentquestion.NewAntigravityStore(root).WithClock(formClock)
 	forms := &agyProcessControl{handle: handle, binding: b, questions: formStore, questionWindow: time.Minute, now: formClock}
+	processQuestionCallbacks.Store(b, processQuestionCallback(forms.exactQuestions))
 	for _, op := range []string{"accept-form", "other-form", "decline-form", "expire-form"} {
 		if !call("turn", op, op, auth).Accepted {
 			t.Fatal(op)
@@ -470,6 +473,17 @@ while True:
 				t.Fatal("expected invalid answer", op, got)
 			}
 		}
+		for _, change := range []func(*processForegroundRequest){
+			func(r *processForegroundRequest) { r.Selections = map[int]agentquestion.Selection{} },
+			func(r *processForegroundRequest) { r.Decision = "allow" },
+			func(r *processForegroundRequest) { r.Prompt = "mixed" },
+		} {
+			bad := req
+			change(&bad)
+			if got := answer(bad); !got.InvalidAnswer || got.Stale || got.Accepted {
+				t.Fatal("mixed question", got)
+			}
+		}
 		switch op {
 		case "other-form":
 			req.Response.Answers = map[string]string{"q1_other": `["Red"]`, "q2": `["Red"]`}
@@ -518,7 +532,7 @@ while True:
 			t.Fatal(err)
 		}
 		closed, found, err := formStore.Get(id)
-		if err != nil || (op != "expire-form" && (!found || closed.State != agentquestion.StateClosed || closed.Disposition != string(agentquestion.CloseReasonTurnEnded))) || len(forms.forms) != 0 {
+		if err != nil || (op != "expire-form" && (!found || closed.State != agentquestion.StateClosed || closed.Disposition != string(agentquestion.CloseReasonAnsweredDirect))) || len(forms.forms) != 0 {
 			t.Fatal("unclosed form", closed, err)
 		}
 	}
@@ -553,7 +567,86 @@ while True:
 			return false
 		})
 	}
-	testAgySavedApprovals(t, ctx, path, handle, auth)
+	owner := testAgySavedApprovals(t, ctx, path, handle, auth)
+	questions := agentquestion.NewAntigravityStore(filepath.Dir(filepath.Dir(path)))
+	ask := func(q processQuestionRequest) processForegroundResult {
+		t.Helper()
+		q.Binding = b
+		out, err := callProcessForeground(ctx, socket, inode, activation.HostProcess, claudeProcessCheck{Questions: &q})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	pendingForm := func() string {
+		t.Helper()
+		processCLIUntil(t, ctx, func() bool {
+			snap, err := handle.Observe(b)
+			if err != nil || snap.State != "ready" {
+				t.Fatal(snap, err)
+			}
+			return len(snap.Pending) == 1
+		})
+		if err := owner.syncControls(ctx); err != nil {
+			t.Fatal(err)
+		}
+		out := ask(processQuestionRequest{})
+		if !out.Accepted || len(out.Questions) != 1 || !out.Questions[0].CanAnswer || !out.Questions[0].CanDecline {
+			t.Fatal(out)
+		}
+		return out.Questions[0].QuestionID
+	}
+	for _, op := range []string{"accept-form", "other-form", "decline-form"} {
+		if !call("turn", "saved-"+op, op, auth).Accepted {
+			t.Fatal(op)
+		}
+		id := pendingForm()
+		before, found, err := questions.Get(id)
+		if err != nil || !found {
+			t.Fatal(err)
+		}
+		q := processQuestionRequest{QuestionID: id, Selections: map[int]agentquestion.Selection{0: {Labels: []string{"Blue", "Red"}}, 1: {Labels: []string{"Blue", "Red"}}}}
+		if got := ask(q); !got.InvalidAnswer || got.Accepted || got.Stale {
+			t.Fatal(got)
+		}
+		for _, bad := range []processQuestionRequest{{QuestionID: id}, {QuestionID: id, Action: "decline", Selections: q.Selections}, {QuestionID: id, Action: "unknown", Selections: q.Selections}} {
+			if got := ask(bad); !got.InvalidAnswer || got.Accepted || got.Stale {
+				t.Fatal(got)
+			}
+		}
+		if after, _, err := questions.Get(id); err != nil || !reflect.DeepEqual(after, before) {
+			t.Fatal("invalid answer changed saved record", after, err)
+		}
+		switch op {
+		case "accept-form":
+			q.Selections[0] = agentquestion.Selection{Labels: []string{"Red"}}
+		case "other-form":
+			q.Selections[0] = agentquestion.Selection{HasText: true, Text: "Red"}
+			q.Selections[1] = agentquestion.Selection{Labels: []string{"Red"}}
+		case "decline-form":
+			q.Action = "decline"
+			q.Selections = nil
+		}
+		if got := ask(q); !got.Accepted {
+			t.Fatal(op, got)
+		}
+		if got := ask(q); !got.Stale || got.Accepted {
+			t.Fatal("replayed", got)
+		}
+		processCLIUntil(t, ctx, func() bool {
+			snap, err := handle.Observe(b)
+			if err != nil || snap.State != "ready" {
+				t.Fatal(snap, err)
+			}
+			return snap.Turn == ""
+		})
+		if err := owner.syncControls(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if after, _, err := questions.Get(id); err != nil || after.State != agentquestion.StateClosed || len(after.Answers) != 0 {
+			t.Fatal(after, err)
+		}
+	}
 	if !call("turn", "second", "duplicate", auth).Stale || !call("turn", "third", "hold", auth).Accepted || !call("turn", "fourth", "busy", auth).Busy {
 		t.Fatal("wrong admission")
 	}
@@ -566,6 +659,7 @@ while True:
 			t.Fatalf("foreign interrupt: %v", err)
 		}
 	}
+	stopID := pendingForm()
 	active, _ := current.Agent(b.Agent)
 	if err := mutationruntime.CallProcessAgentStop(ctx, path, current, *active); err != nil {
 		t.Fatal("stop refused", err)
@@ -573,6 +667,13 @@ while True:
 	end, err := handle.Wait(ctx, b)
 	if err != nil || end.Exit == nil || end.Failure != "" {
 		t.Fatal(end, err)
+	}
+	_ = owner.syncControls(ctx)
+	if stopped, found, err := questions.Get(stopID); err != nil || !found || stopped.State != agentquestion.StateClosed || stopped.Disposition != string(agentquestion.CloseReasonTurnEnded) {
+		t.Fatal("pending after stop", stopped, err)
+	}
+	if _, ok := processQuestionCallbacks.Load(b); ok {
+		t.Fatal("callback still installed")
 	}
 	if _, err := os.Stat(socket); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("lease remains", err)
@@ -1457,7 +1558,7 @@ func TestAntigravitySteering(t *testing.T) {
 	}
 }
 
-func testAgySavedApprovals(t *testing.T, ctx context.Context, path string, h *processhost.AntigravityHandle, auth processhost.Authority) {
+func testAgySavedApprovals(t *testing.T, ctx context.Context, path string, h *processhost.AntigravityHandle, auth processhost.Authority) processCreateControl {
 	t.Helper()
 	b := auth.Binding
 	dir := filepath.Dir(filepath.Dir(path))
@@ -1562,6 +1663,7 @@ func testAgySavedApprovals(t *testing.T, ctx context.Context, path string, h *pr
 			}
 		}
 	}
+	return owner
 }
 
 func TestAntigravityApprovalsCLIAndSDK(t *testing.T) {
