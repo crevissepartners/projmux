@@ -22,10 +22,7 @@ func ReceiptFailureAction(receipt Receipt, claudeContentBytes int) string {
 }
 
 func adapterForReplyReceipt(receipt Receipt) string {
-	if receipt.Target.Provider == "claude" {
-		return "claude-coordination"
-	}
-	return "codex-inbox"
+	return messagestore.AdapterFor(receipt.Target.Provider)
 }
 
 func agentMessageReplyFailureAction(record messagestore.Record, claudeContentBytes int) string {

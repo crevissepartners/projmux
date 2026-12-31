@@ -205,10 +205,10 @@ func TestAntigravityProcessCapabilities(t *testing.T) {
 		t.Fatal("missing", action)
 	}
 	before := reg.Clone()
-	for _, action := range []string{"stop", "mark-offline", "relaunch", "turn.start", "turn.deliver", "question.list", "question.answer"} {
+	for _, action := range []string{"stop", "mark-offline", "relaunch", "turn.start", "turn.deliver", "question.list", "question.answer", "message.send", "message.status"} {
 		check(reg, a, action, true)
 	}
-	for _, action := range []string{"turn.steer", "turn.interrupt", "approval.review", "message.send", "question.enable", "question.disable"} {
+	for _, action := range []string{"turn.steer", "turn.interrupt", "approval.review", "question.enable", "question.disable"} {
 		check(reg, a, action, false)
 	}
 	if !reflect.DeepEqual(before, reg) {

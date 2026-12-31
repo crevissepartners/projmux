@@ -187,7 +187,7 @@ func ActionEligibility(registry coremetadata.Registry, agent coremetadata.Agent,
 	if agent.Spec.Provider == string(aiprovider.Antigravity) {
 		switch action {
 		case "stop", "mark-offline", "relaunch", "turn.start", "turn.steer", "turn.deliver", "turn.interrupt",
-			"question.list", "question.answer":
+			"question.list", "question.answer", "message.send", "message.status":
 			return antigravityProcessEligibility(registry, agent, action)
 		}
 	}

@@ -351,11 +351,7 @@ func (s Service) claudeSendPrecheck(ctx context.Context, spelling string, target
 func (s Service) acceptAndDeliver(ctx context.Context, spelling string, envelope message.Envelope, target metadata.Agent,
 	targetRoute metadata.AgentRouteRef, claudeContentBytes int, accepted func(), report func(Receipt, int) error,
 ) error {
-	adapter := "codex-inbox"
-	if target.Spec.Provider == string(aiprovider.Claude) {
-		adapter = "claude-coordination"
-	}
-	record, created, err := s.Store.PutAccepted(envelope, adapter)
+	record, created, err := s.Store.PutAccepted(envelope, store.AdapterFor(target.Spec.Provider))
 	if err != nil {
 		return fmt.Errorf("%s: %w", spelling, err)
 	}

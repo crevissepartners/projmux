@@ -163,7 +163,7 @@ func TestAgentMessageSendGatesBothStaticCellsAndRoutesBeforeStoreOrAdapter(t *te
 	})
 }
 
-func TestAgentMessageUnsupportedProviderStopsBeforeRouteAndStore(t *testing.T) {
+func TestAgentMessageToTmuxAntigravityStopsBeforeStore(t *testing.T) {
 	h := newSessionRefHarness(t, aiModeAntigravity)
 	active := insideTmux(h.paneUID, "")
 	var trace []string
@@ -171,18 +171,18 @@ func TestAgentMessageUnsupportedProviderStopsBeforeRouteAndStore(t *testing.T) {
 		activeTarget: active.lookup,
 		messagePaths: agentMessagePaths{loadRegistry: func() (coremetadata.Registry, error) { return h.registry.Clone(), nil }},
 		messageStore: &traceMessageStore{trace: &trace, base: messagestore.NewStore(t.TempDir())},
-		messageRoute: &traceMessageRouteResolver{trace: &trace},
+		messageRoute: liveAgentMessageRouteResolver{},
 		messageNow:   func() time.Time { return sessionRefObservedAt },
 		messageNewRef: func(string) string {
-			return "must-not-be-called"
+			return "msg-refused"
 		},
 	}
 	_, _, err := runRoute(t, cmd, "message", "send", "uid:"+h.agentUID, "--", "hello")
-	if err == nil || !strings.Contains(err.Error(), "capability message.send unsupported") {
+	if err == nil || !strings.Contains(err.Error(), "Antigravity Agent messages require the process host") {
 		t.Fatalf("error = %v", err)
 	}
 	if len(trace) != 0 {
-		t.Fatalf("unsupported route touched side effects: %v", trace)
+		t.Fatalf("refused route touched side effects: %v", trace)
 	}
 }
 

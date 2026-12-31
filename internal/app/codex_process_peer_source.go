@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"github.com/crevissepartners/projmux/internal/services/agentmessages"
 )
 
 // This separate, read-only service cannot wait for a peer admission or another
@@ -185,6 +187,16 @@ func resolveCodexPeerSourceRoute(ctx context.Context, registryPath string, reg c
 	}
 	if a.Spec.Provider == aiModeCodex {
 		return resolvePeerProcessCodexRoute(bounded, registryPath, reg, uid)
+	}
+	if a.Spec.Provider == aiModeAntigravity {
+		route, err := agentmessages.ResolveProcessAntigravity(bounded, registryPath, reg, uid)
+		if unanswered := (agentmessages.ProbeUnansweredError{}); errors.As(err, &unanswered) || bounded.Err() != nil {
+			return coremetadata.AgentRouteRef{}, processhost.ErrNotJudged
+		}
+		if err != nil {
+			return coremetadata.AgentRouteRef{}, fmt.Errorf("%w: %w", processhost.ErrStale, err)
+		}
+		return route, nil
 	}
 	if a.Spec.Provider != aiModeClaude || p.Status.ProcessSession == nil {
 		return coremetadata.AgentRouteRef{}, processhost.ErrStale

@@ -494,5 +494,5 @@ func (c *agentCommand) prepareResume(spelling string, registry coremetadata.Regi
 // only response surface, independently of tmux's question/approval opt-in.
 func processAgentAnswers(registry coremetadata.Registry, agent coremetadata.Agent) bool {
 	pane, found := registry.Pane(agent.Status.PaneRef)
-	return (agent.Spec.Provider == aiModeClaude || agent.Spec.Provider == aiModeCodex) && found && pane.Metadata.OwnerUID() == agent.Metadata.UID && pane.Spec.Runtime.EffectiveKind() == coremetadata.RuntimeProcess
+	return found && (agent.Spec.Provider == aiModeClaude || agent.Spec.Provider == aiModeCodex || agent.Spec.Provider == aiModeAntigravity) && pane.Metadata.OwnerUID() == agent.Metadata.UID && pane.Spec.Runtime.EffectiveKind() == coremetadata.RuntimeProcess
 }

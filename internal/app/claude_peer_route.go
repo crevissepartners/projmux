@@ -7,6 +7,7 @@ import (
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
+	"github.com/crevissepartners/projmux/internal/services/agentmessages"
 )
 
 // claudeRouteJudge resolves an Agent's route. A refusal that comes with an error
@@ -42,9 +43,9 @@ func tmuxClaudeRouteResolver(registryPath, self string) func(coremetadata.Regist
 
 // resolveClaudePeerRoute proves another Agent's route at a Claude target
 // helper, tmux or process alike. A tmux route is resolved first and exactly as
-// before. A process-hosted Claude or Codex Agent is then proved only by the
+// before. A process-hosted Agent is then proved only by the
 // same live recheck its own sends use: the exact provider process chain and
-// registration for Claude, the host validate for Codex. The Registry alone
+// registration for Claude, the host validate for Codex and Antigravity. The Registry alone
 // selects the Agent; no envelope or payload value chooses the authority.
 func resolveClaudePeerRoute(registryPath string, reg coremetadata.Registry, agentUID string) (coremetadata.AgentRouteRef, string) {
 	route, reason, _ := judgeClaudePeerRoute(registryPath, reg, agentUID)
@@ -81,6 +82,17 @@ func judgeClaudePeerRoute(registryPath string, reg coremetadata.Registry, agentU
 				err = nil
 			}
 			return coremetadata.AgentRouteRef{}, "process Codex authority is unavailable", err
+		}
+		return route, "", nil
+	case aiModeAntigravity:
+		ctx, cancel := context.WithTimeout(context.Background(), claudePeerCheckTime)
+		defer cancel()
+		route, err := agentmessages.ResolveProcessAntigravity(ctx, registryPath, reg, agentUID)
+		if err != nil {
+			if unanswered := (claudeProbeUnansweredError{}); !errors.As(err, &unanswered) {
+				err = ctx.Err()
+			}
+			return coremetadata.AgentRouteRef{}, "process Antigravity authority is unavailable", err
 		}
 		return route, "", nil
 	}

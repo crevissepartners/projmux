@@ -598,7 +598,8 @@ projection.
 
 For Antigravity, `stop`, `mark-offline`, `relaunch`, the question actions and all four turn actions are process-only.
 A new turn needs an idle ACP session on the current generation. `question.list`
-stays available on a stopped Agent, whose saved history it reads. `question.enable`
+stays available on a stopped Agent, whose saved history it reads. `message.send`
+and `message.status` are process-only too. `question.enable`
 and `question.disable` are unsupported because they change nothing there. The
 matrix has no decline row: `canDecline` on a listed question says whether that
 question takes `agent question decline`.
@@ -2437,8 +2438,8 @@ It applies model and effort via the session options, not command-line flags.
 The first user prompt includes enabled Agent guidance and identity, profile
 instructions, Project guidance and link rules as user text. This is not a
 system prompt. Additional writable roots and permission profiles are refused.
-Only text turns are supported; requests for permission are rejected. Upgrade
-all readers and writers of a shared Registry before creating an Antigravity
+Permission requests and questions wait for `agent approval answer` and `agent
+question answer`. Upgrade all readers and writers of a shared Registry before creating an Antigravity
 process Agent. Older clients may refuse writes after encountering this record.
 
 The Agent records `projmux.io/profile` and `projmux.io/profile-digest`. The

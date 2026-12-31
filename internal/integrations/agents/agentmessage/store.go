@@ -198,11 +198,10 @@ func (s *Store) putAccepted(envelope coremessage.Envelope, adapter, hold string)
 	if err := envelope.Validate(); err != nil {
 		return Record{}, false, err
 	}
-	if adapter != "codex-inbox" && adapter != "claude-coordination" {
+	if adapter != "codex-inbox" && adapter != "claude-coordination" && adapter != "antigravity-inbox" {
 		return Record{}, false, fmt.Errorf("invalid Agent message adapter %q", adapter)
 	}
-	if (adapter == "codex-inbox") != (envelope.Target.Provider == "codex") ||
-		(adapter == "claude-coordination") != (envelope.Target.Provider == "claude") {
+	if adapter != AdapterFor(envelope.Target.Provider) {
 		return Record{}, false, fmt.Errorf("agent message adapter %q does not match target provider %q", adapter, envelope.Target.Provider)
 	}
 	var out Record
@@ -253,9 +252,16 @@ func (s *Store) putAccepted(envelope coremessage.Envelope, adapter, hold string)
 // adapterForTarget keeps the stored adapter in step with the target provider.
 // A reply used to be pinned to the Codex inbox because that was the only
 // direction explicit replies could take.
-func adapterForTarget(target coremessage.Route) string {
-	if target.Provider == "codex" {
+func adapterForTarget(target coremessage.Route) string { return AdapterFor(target.Provider) }
+
+// AdapterFor names the adapter that delivers to a provider. An earlier build
+// that shares the store reads an antigravity-inbox record as a valid one.
+func AdapterFor(provider string) string {
+	switch provider {
+	case "codex":
 		return "codex-inbox"
+	case "antigravity":
+		return "antigravity-inbox"
 	}
 	return "claude-coordination"
 }
