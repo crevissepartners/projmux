@@ -158,6 +158,7 @@ func TestAntigravityMessagesCLI(t *testing.T) {
 	for _, ref := range held {
 		delivered(ref)
 	}
+	received("held two")
 	raw, err := os.ReadFile(trace)
 	if err != nil || strings.Count(string(raw), `"held one"`) != 1 || strings.Count(string(raw), `"held two"`) != 1 ||
 		strings.Index(string(raw), `"held one"`) > strings.Index(string(raw), `"held two"`) {
@@ -165,7 +166,32 @@ func TestAntigravityMessagesCLI(t *testing.T) {
 	}
 
 	// The result of an asynchronous question arrives as the Agent's own message.
-	out, err := run("question", "ask", agy.ref, "--questions", `[{"question":"Go?","header":"Go","options":[{"label":"Yes","description":"y"},{"label":"No","description":"n"}],"multiSelect":false}]`)
+	// The owner of an earlier build holds the two older locks and could never
+	// deliver it, so nothing may be asked behind one.
+	questions := `[{"question":"Go?","header":"Go","options":[{"label":"Yes","description":"y"},{"label":"No","description":"n"}],"multiSelect":false}]`
+	ask := func() (string, error) { return run("question", "ask", agy.ref, "--questions", questions) }
+	store, err := defaultAgentQuestionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var older []func()
+	for _, lock := range []func() (func(), bool, error){store.CLIAsyncStore().LockOwner, store.CLIAsyncStore().LockCompatibleOwner} {
+		release, owned, err := lock()
+		if err != nil || !owned {
+			t.Fatal(owned, err)
+		}
+		older = append(older, release)
+	}
+	if out, err := ask(); err == nil || !strings.Contains(out, "earlier projmux") {
+		t.Fatal(out, err)
+	}
+	if left, err := store.CLIAsyncStore().List(""); err != nil || len(left) != 0 {
+		t.Fatal(left, err)
+	}
+	for _, release := range older {
+		release()
+	}
+	out, err := ask()
 	if err != nil {
 		t.Fatal(out, err)
 	}

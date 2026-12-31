@@ -473,17 +473,36 @@ func (r CLIAsyncRecord) legacyMessages() ([]string, error) {
 // LockOwner elects one expiry/outbox process per namespace. The kernel releases
 // ownership on exit; the lock inode is retained across all generations.
 func (s *CLIAsyncStore) LockOwner() (func(), bool, error) {
-	return s.lockOwnerFile(".owner")
+	return s.lockOwnerFile(".owner", unix.LOCK_EX)
 }
 
 // LockCompatibleOwner admits one compact-capable owner or takeover candidate.
 // Older owners do not take this lock; the primary .owner lock still exclusively
 // controls dispatch. Keep both lock inodes across generations.
 func (s *CLIAsyncStore) LockCompatibleOwner() (func(), bool, error) {
-	return s.lockOwnerFile(".owner-compact-v1")
+	return s.lockOwnerFile(".owner-compact-v1", unix.LOCK_EX)
 }
 
-func (s *CLIAsyncStore) lockOwnerFile(suffix string) (func(), bool, error) {
+const antigravityOwnerSuffix = ".owner-antigravity-v1"
+
+// LockAntigravityOwner marks the primary owner as one that can deliver to an
+// Antigravity Agent. An owner of an earlier build runs until its last question
+// settles, never takes this lock, and leaves such a result undelivered.
+func (s *CLIAsyncStore) LockAntigravityOwner() (func(), bool, error) {
+	return s.lockOwnerFile(antigravityOwnerSuffix, unix.LOCK_EX)
+}
+
+// AntigravityOwned reports whether a running owner holds that mark. Shared
+// probes never mistake one another for the owner.
+func (s *CLIAsyncStore) AntigravityOwned() (bool, error) {
+	release, free, err := s.lockOwnerFile(antigravityOwnerSuffix, unix.LOCK_SH)
+	if free {
+		release()
+	}
+	return err == nil && !free, err
+}
+
+func (s *CLIAsyncStore) lockOwnerFile(suffix string, mode int) (func(), bool, error) {
 	if e := localstate.EnsurePrivateDir(filepath.Dir(s.Path())); e != nil {
 		return nil, false, e
 	}
@@ -491,7 +510,7 @@ func (s *CLIAsyncStore) lockOwnerFile(suffix string) (func(), bool, error) {
 	if e != nil {
 		return nil, false, e
 	}
-	if e = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); e != nil {
+	if e = unix.Flock(int(f.Fd()), mode|unix.LOCK_NB); e != nil {
 		_ = f.Close()
 		if lockBusy(e) {
 			return nil, false, nil
