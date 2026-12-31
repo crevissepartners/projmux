@@ -89,7 +89,7 @@ func MergeAgentSessions(history []core.AgentSession, current *core.AgentSession)
 
 // CurrentAgentSession builds the current session row of an Agent from the
 // session reference its status stores: the Claude session and transcript path,
-// or the Codex thread. The row has the current source and no affiliation. It is
+// the Codex thread, or the Antigravity conversation. The row has the current source and no affiliation. It is
 // false for an Agent without a UID or a stored reference, or with an empty
 // session id, and for a provider with no session history. It is a pure
 // function, and the result owns its pointers.
@@ -104,6 +104,9 @@ func CurrentAgentSession(agent core.Agent) (core.AgentSession, bool) {
 	}
 	if ref.Codex != nil {
 		internal.Codex = &metadata.CodexSessionRef{ThreadID: ref.Codex.ThreadID}
+	}
+	if ref.Antigravity != nil {
+		internal.Antigravity = &metadata.AntigravitySessionRef{ConversationID: ref.Antigravity.ConversationID, TranscriptPath: ref.Antigravity.TranscriptPath}
 	}
 	row, ok := sessionhistory.RecordFor(agent.Metadata.UID, internal, sessionhistory.SourceCurrent)
 	if !ok {

@@ -226,8 +226,13 @@ func (c *ACP) Prompt(ctx context.Context, session Session, text string, images [
 }
 
 func (c *ACP) Call(ctx context.Context, method string, params, out any) error {
+	return c.call(ctx, method, params, out, func() {})
+}
+
+// call runs replied on the reader, before any frame after the reply.
+func (c *ACP) call(ctx context.Context, method string, params, out any, replied func()) error {
 	ch := make(chan acpFrame, 1)
-	forget, err := c.begin(ctx, method, params, 0, func(f acpFrame) error { ch <- f; return nil })
+	forget, err := c.begin(ctx, method, params, 0, func(f acpFrame) error { replied(); ch <- f; return nil })
 	if err != nil {
 		return err
 	}

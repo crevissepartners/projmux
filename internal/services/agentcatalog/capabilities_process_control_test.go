@@ -205,7 +205,7 @@ func TestAntigravityProcessCapabilities(t *testing.T) {
 		t.Fatal("missing", action)
 	}
 	before := reg.Clone()
-	for _, action := range []string{"stop", "mark-offline", "relaunch", "turn.start", "turn.deliver", "question.list", "question.answer", "message.send", "message.status"} {
+	for _, action := range []string{"stop", "mark-offline", "relaunch", "turn.start", "turn.deliver", "question.list", "question.answer", "message.send", "message.status", "sessions.list"} {
 		check(reg, a, action, true)
 	}
 	for _, action := range []string{"turn.steer", "turn.interrupt", "approval.review", "question.enable", "question.disable"} {
@@ -252,6 +252,7 @@ func TestAntigravityProcessCapabilities(t *testing.T) {
 	offline, _ := reg.Agent(a.Metadata.UID)
 	check(reg, *offline, "turn.start", false)
 	check(reg, *offline, "question.list", true)
+	check(reg, *offline, "sessions.list", true)
 	check(reg, *offline, "question.answer", false)
 	check(reg, *offline, "relaunch", true)
 	check(reg, *offline, "mark-offline", true)

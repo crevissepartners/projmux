@@ -23,7 +23,7 @@ import (
 
 // The fixture uses metadata only: no hooks, provider input, or transcript reads.
 func TestSDKAgentSessionsCLIParityAndReadOnly(t *testing.T) {
-	for _, provider := range []string{"claude", "codex"} {
+	for _, provider := range []string{"claude", "codex", "antigravity"} {
 		t.Run(provider, func(t *testing.T) {
 			h := newSessionRefHarness(t, provider)
 			root := t.TempDir()
@@ -33,6 +33,8 @@ func TestSDKAgentSessionsCLIParityAndReadOnly(t *testing.T) {
 			agent.Status.SessionRef = &metadata.AgentSessionRef{Provider: provider, ObservedAt: sessionRefObservedAt}
 			if provider == "claude" {
 				agent.Status.SessionRef.Claude = &metadata.ClaudeSessionRef{SessionID: "current", TranscriptPath: filepath.Join(root, "never-open")}
+			} else if provider == "antigravity" {
+				agent.Status.SessionRef.Antigravity = &metadata.AntigravitySessionRef{ConversationID: "current"}
 			} else {
 				agent.Status.SessionRef.Codex = &metadata.CodexSessionRef{ThreadID: "current"}
 			}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync/atomic"
 	"time"
@@ -18,6 +19,14 @@ import (
 // Never opt out of permission checks or pass profile content in argv.
 func AntigravityCommand(path, dir string, env []string) Command {
 	return Command{Path: path, Dir: dir, Args: []string{"acp"}, Env: providerEnv(env, envPolicy{})}
+}
+
+// Exec is the command outside a host, for a short read that owns its child.
+func (c Command) Exec() *exec.Cmd {
+	// #nosec G204 -- the caller supplies a resolved executable and argv; no shell.
+	cmd := exec.Command(c.Path, c.Args...)
+	cmd.Dir, cmd.Env = c.Dir, c.Env
+	return cmd
 }
 
 type AntigravityConfig struct {

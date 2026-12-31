@@ -1,5 +1,6 @@
 // Package agentsessions shares the public, read-only session history routes.
 // It reads Registry and append-only history only; it never opens transcripts.
+// ReadConversation alone asks a provider, for one Antigravity conversation.
 package agentsessions
 
 import (
@@ -17,7 +18,7 @@ const ReasonProviderUnsupported = "sessions-provider-unsupported"
 type Failure struct{ Code, Message string }
 
 func (e *Failure) Error() string            { return e.Message }
-func (e *Failure) MetadataUsageError() bool { return true }
+func (e *Failure) MetadataUsageError() bool { return e.Code != ReasonReadFailed }
 
 // Service receives explicit read dependencies. StateDir is evaluated after
 // selection and provider validation, preserving CLI error precedence.
@@ -45,31 +46,12 @@ type ProjectResult struct {
 // Query contains only parsed CLI scopes and labels, never ambient context.
 func (s Service) ListAgent(ctx context.Context, query selector.Query) (AgentResult, error) {
 	const spelling = "agent sessions list"
-	if err := ctx.Err(); err != nil {
-		return AgentResult{}, err
-	}
-	if len(query.Agents) == 0 {
-		return AgentResult{}, &Failure{Code: "selector-invalid", Message: spelling + " requires <agent-ref>"}
-	}
-	registry, err := s.LoadRegistry()
+	agent, err := s.agent(ctx, query, spelling)
 	if err != nil {
 		return AgentResult{}, err
 	}
-	resolution, err := resources.Resolve(registry, metadata.RuntimeObservation{}, nil, metadata.KindAgent, query)
-	if err != nil {
-		return AgentResult{}, err
-	}
-	if err := resources.Enforce(selector.Target{Verb: selector.VerbTopic, Kind: metadata.KindAgent}, query, resolution); err != nil {
-		return AgentResult{}, err
-	}
-	found, ok := registry.Agent(resolution.Matches[0].UID)
-	if !ok {
-		return AgentResult{}, fmt.Errorf("%s: resolved uid %q is no longer in the registry", spelling, resolution.Matches[0].UID)
-	}
-	agent := found.Clone()
-	provider := metadata.NormalizeProvider(agent.Spec.Provider)
-	if provider != "claude" && provider != "codex" {
-		return AgentResult{}, &Failure{Code: ReasonProviderUnsupported, Message: fmt.Sprintf("%s: agent/%s is a %q Agent; session history is recorded only for --provider claude or codex (%s)", spelling, agent.Metadata.Name, agent.Spec.Provider, ReasonProviderUnsupported)}
+	if provider := metadata.NormalizeProvider(agent.Spec.Provider); !sessionhistory.Supported(provider) {
+		return AgentResult{}, &Failure{Code: ReasonProviderUnsupported, Message: fmt.Sprintf("%s: agent/%s is a %q Agent; session history is recorded only for --provider claude, codex or antigravity (%s)", spelling, agent.Metadata.Name, agent.Spec.Provider, ReasonProviderUnsupported)}
 	}
 	stateDir, err := s.stateDir(spelling)
 	if err != nil {
@@ -86,6 +68,32 @@ func (s Service) ListAgent(ctx context.Context, query selector.Query) (AgentResu
 		return AgentResult{}, err
 	}
 	return AgentResult{AgentUID: listed.AgentUID, AgentName: agent.Metadata.Name, Sessions: listed.Sessions, CorruptLines: listed.CorruptLines}, nil
+}
+
+// agent resolves the one explicit Agent of a session read.
+func (s Service) agent(ctx context.Context, query selector.Query, spelling string) (metadata.Agent, error) {
+	if err := ctx.Err(); err != nil {
+		return metadata.Agent{}, err
+	}
+	if len(query.Agents) == 0 {
+		return metadata.Agent{}, &Failure{Code: "selector-invalid", Message: spelling + " requires <agent-ref>"}
+	}
+	registry, err := s.LoadRegistry()
+	if err != nil {
+		return metadata.Agent{}, err
+	}
+	resolution, err := resources.Resolve(registry, metadata.RuntimeObservation{}, nil, metadata.KindAgent, query)
+	if err != nil {
+		return metadata.Agent{}, err
+	}
+	if err := resources.Enforce(selector.Target{Verb: selector.VerbTopic, Kind: metadata.KindAgent}, query, resolution); err != nil {
+		return metadata.Agent{}, err
+	}
+	found, ok := registry.Agent(resolution.Matches[0].UID)
+	if !ok {
+		return metadata.Agent{}, fmt.Errorf("%s: resolved uid %q is no longer in the registry", spelling, resolution.Matches[0].UID)
+	}
+	return found.Clone(), nil
 }
 
 // ListProject accepts exactly one Project ref. A removed Project can be read

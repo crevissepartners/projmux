@@ -271,7 +271,7 @@ func TestAppendFailsWhenTheStateDirIsAFile(t *testing.T) {
 	if err := Append(blocker, observed(t, "agent-1", "A", t0)); err == nil {
 		t.Fatal("Append into a file succeeded")
 	}
-	if err := Append(parent, Record{AgentUID: "agent-1", Provider: "antigravity", SessionID: "x"}); err == nil {
+	if err := Append(parent, Record{AgentUID: "agent-1", Provider: "other", SessionID: "x"}); err == nil {
 		t.Fatal("Append accepted an unsupported provider record")
 	}
 }

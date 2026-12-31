@@ -39,7 +39,7 @@ Root parser bridges outside the route graph are censused from their parser token
 
 Every route declares one allowed-effect record over seven independent resource axes. A pipe separates conditional success outcomes; preflight refusal remains zero-effect. `domain-effect=null` means the route has no typed extension beyond this resource tuple.
 
-The machine-readable manifest contains 274 route-effect records, including hidden plumbing that the public route sections omit.
+The machine-readable manifest contains 275 route-effect records, including hidden plumbing that the public route sections omit.
 
 | Axis | Closed vocabulary |
 | --- | --- |
@@ -156,6 +156,7 @@ projmux agent question list <agent-ref> [--project <ref> | -p <ref>] [--window <
 projmux agent question answer <agent-ref> <question-id> [--option <n>=<label>]... [--index <n>=<k>]... [--text <n>=<text>]... [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]...
 projmux agent question decline <agent-ref> <question-id> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]...
 projmux agent sessions list <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]
+projmux agent sessions read <agent-ref> [--session <conversation-id>] [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]
 projmux agent sessions backfill [--dry-run] [-o json]
 projmux agent sessions project <project-ref> [-o json]
 projmux agent sessions attribute [--dry-run] [-o json]
@@ -182,9 +183,9 @@ Subcommands:
 | [`projmux agent message`](#projmux-agent-message) | Exchange bounded untrusted coordination messages; --source selects a source Agent anchor, not caller authentication (default: active Pane) |
 | [`projmux agent wait`](#projmux-agent-wait) | Wait read-only for one exact Agent's Registry-backed idle observation |
 | [`projmux agent question`](#projmux-agent-question) | Answer one exact Claude, Codex or process Antigravity Agent's current or waiting questions |
-| [`projmux agent sessions`](#projmux-agent-sessions) | List the Claude or Codex conversations an Agent or a Project has moved through, backfill past Claude sessions from delivered message frames, or persist their current Registry affiliation |
+| [`projmux agent sessions`](#projmux-agent-sessions) | List the conversations an Agent or a Project has moved through, read one of an Antigravity Agent, backfill past Claude sessions from delivered message frames, or persist their current Registry affiliation |
 
-Canonical spelling: `projmux agent guidance show`, `projmux agent guidance read`, `projmux agent guidance validate`, `projmux agent guidance set`, `projmux agent guidance reset`, `projmux agent guidance delete`, `projmux agent guidance enable`, `projmux agent guidance disable`, `projmux agent status`, `projmux agent topic`, `projmux agent stop`, `projmux agent mark-offline`, `projmux agent resume`, `projmux agent relaunch`, `projmux agent turn start`, `projmux agent turn steer`, `projmux agent turn deliver`, `projmux agent turn interrupt`, `projmux agent approval review`, `projmux agent approval list`, `projmux agent approval answer`, `projmux agent review`, `projmux agent integrate`, `projmux agent usage`, `projmux agent capabilities`, `projmux agent models`, `projmux agent message send`, `projmux agent message status`, `projmux agent wait`, `projmux agent question enable`, `projmux agent question disable`, `projmux agent question ask`, `projmux agent question list`, `projmux agent question answer`, `projmux agent question decline`, `projmux agent sessions list`, `projmux agent sessions backfill`, `projmux agent sessions project`, `projmux agent sessions attribute`
+Canonical spelling: `projmux agent guidance show`, `projmux agent guidance read`, `projmux agent guidance validate`, `projmux agent guidance set`, `projmux agent guidance reset`, `projmux agent guidance delete`, `projmux agent guidance enable`, `projmux agent guidance disable`, `projmux agent status`, `projmux agent topic`, `projmux agent stop`, `projmux agent mark-offline`, `projmux agent resume`, `projmux agent relaunch`, `projmux agent turn start`, `projmux agent turn steer`, `projmux agent turn deliver`, `projmux agent turn interrupt`, `projmux agent approval review`, `projmux agent approval list`, `projmux agent approval answer`, `projmux agent review`, `projmux agent integrate`, `projmux agent usage`, `projmux agent capabilities`, `projmux agent models`, `projmux agent message send`, `projmux agent message status`, `projmux agent wait`, `projmux agent question enable`, `projmux agent question disable`, `projmux agent question ask`, `projmux agent question list`, `projmux agent question answer`, `projmux agent question decline`, `projmux agent sessions list`, `projmux agent sessions read`, `projmux agent sessions backfill`, `projmux agent sessions project`, `projmux agent sessions attribute`
 
 ### `projmux agent guidance`
 
@@ -1268,7 +1269,7 @@ projmux agent question decline <agent-ref> <question-id> [--project <ref> | -p <
 
 ### `projmux agent sessions`
 
-List the Claude or Codex conversations an Agent or a Project has moved through, backfill past Claude sessions from delivered message frames, or persist their current Registry affiliation
+List the conversations an Agent or a Project has moved through, read one of an Antigravity Agent, backfill past Claude sessions from delivered message frames, or persist their current Registry affiliation
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -1285,6 +1286,7 @@ Allowed effects:
 
 ```
 projmux agent sessions list <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]
+projmux agent sessions read <agent-ref> [--session <conversation-id>] [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]
 projmux agent sessions backfill [--dry-run] [-o json]
 projmux agent sessions project <project-ref> [-o json]
 projmux agent sessions attribute [--dry-run] [-o json]
@@ -1294,16 +1296,17 @@ Subcommands:
 
 | Route | Summary |
 | --- | --- |
-| [`projmux agent sessions list`](#projmux-agent-sessions-list) | List one exact Claude or Codex Agent's recorded and current conversations in time order |
+| [`projmux agent sessions list`](#projmux-agent-sessions-list) | List one exact Agent's recorded and current conversations in time order |
+| [`projmux agent sessions read`](#projmux-agent-sessions-read) | Read one past conversation of an exact Antigravity Agent, by default its current one |
 | [`projmux agent sessions backfill`](#projmux-agent-sessions-backfill) | Append past Claude sessions attributable to exactly one Agent by their delivered message frames as estimated history |
-| [`projmux agent sessions project`](#projmux-agent-sessions-project) | List the Claude and Codex conversations attributed to one exact Project, by recorded affiliation or the current Registry |
-| [`projmux agent sessions attribute`](#projmux-agent-sessions-attribute) | Append the current Registry affiliation of Claude and Codex sessions whose history rows carry no Project, so they stay attributed after their Agent is deleted |
+| [`projmux agent sessions project`](#projmux-agent-sessions-project) | List the conversations attributed to one exact Project, by recorded affiliation or the current Registry |
+| [`projmux agent sessions attribute`](#projmux-agent-sessions-attribute) | Append the current Registry affiliation of sessions whose history rows carry no Project, so they stay attributed after their Agent is deleted |
 
-Canonical spelling: `projmux agent sessions list`, `projmux agent sessions backfill`, `projmux agent sessions project`, `projmux agent sessions attribute`
+Canonical spelling: `projmux agent sessions list`, `projmux agent sessions read`, `projmux agent sessions backfill`, `projmux agent sessions project`, `projmux agent sessions attribute`
 
 #### `projmux agent sessions list`
 
-List one exact Claude or Codex Agent's recorded and current conversations in time order
+List one exact Agent's recorded and current conversations in time order
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -1321,6 +1324,35 @@ Allowed effects:
 ```
 projmux agent sessions list <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]
 ```
+
+Output modes (`-o`): `json`
+
+#### `projmux agent sessions read`
+
+Read one past conversation of an exact Antigravity Agent, by default its current one
+
+Selectorless authority: `explicit-target` — the route or caller must name the exact target.
+
+Allowed effects:
+
+- `identity=unchanged`
+- `address=unchanged`
+- `topology=unchanged`
+- `desired-state=unchanged`
+- `runtime=unchanged`
+- `focus=unchanged`
+- `cardinality=exact-one`
+- `domain-effect=null`
+
+```
+projmux agent sessions read <agent-ref> [--session <conversation-id>] [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]
+```
+
+projmux asks a separate Antigravity process to load the conversation and then ends it. It sends no prompt and uses no model turn; the Agent may be running or stopped.
+
+The JSON projection holds the provider's update objects oldest first, in the shape live provider events carry, and omitted counts older updates left out beyond 16 MiB. Sent images are not replayed.
+
+Refusals are sessions-provider-unsupported (not Antigravity), sessions-session-not-found (not in agent sessions list) and sessions-read-failed (not installed, not signed in, or refused by Antigravity).
 
 Output modes (`-o`): `json`
 
@@ -1349,7 +1381,7 @@ Output modes (`-o`): `json`
 
 #### `projmux agent sessions project`
 
-List the Claude and Codex conversations attributed to one exact Project, by recorded affiliation or the current Registry
+List the conversations attributed to one exact Project, by recorded affiliation or the current Registry
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -1372,7 +1404,7 @@ Output modes (`-o`): `json`
 
 #### `projmux agent sessions attribute`
 
-Append the current Registry affiliation of Claude and Codex sessions whose history rows carry no Project, so they stay attributed after their Agent is deleted
+Append the current Registry affiliation of sessions whose history rows carry no Project, so they stay attributed after their Agent is deleted
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
