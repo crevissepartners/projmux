@@ -1582,6 +1582,10 @@ func TestExternalAgentSessionsConsumer(t *testing.T) {
 			t.Fatalf("session read wrote %s: %v", filepath.Base(path), err)
 		}
 	}
+	_, err = client.ReadAgentConversation(ctx, projmux.ReadAgentConversationRequest{Agent: request.Agent})
+	if !errors.As(err, &refused) || refused.Code != projmux.CodeSessionsProviderUnsupported {
+		t.Fatalf("provider refusal: %v", err)
+	}
 	// A fixture change is setup for a refused read, not an SDK mutation.
 	agent.Spec.Provider = "antigravity"
 	agent.Status.SessionRef = nil
@@ -1592,9 +1596,13 @@ func TestExternalAgentSessionsConsumer(t *testing.T) {
 	if err = os.WriteFile(registryPath, unsupported, 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, err = client.ListAgentSessions(ctx, request)
-	if !errors.As(err, &refused) || refused.Code != projmux.CodeSessionsProviderUnsupported {
-		t.Fatalf("provider refusal: %v", err)
+	// Rows of another provider are not this Agent's conversations.
+	if listed, err := client.ListAgentSessions(ctx, request); err != nil || len(listed.Sessions) != 0 {
+		t.Fatalf("Antigravity sessions: %+v %v", listed, err)
+	}
+	_, err = client.ReadAgentConversation(ctx, projmux.ReadAgentConversationRequest{Agent: request.Agent})
+	if !errors.As(err, &refused) || refused.Code != projmux.CodeSessionsSessionNotFound {
+		t.Fatalf("conversation refusal: %v", err)
 	}
 	unchanged, err := os.ReadFile(registryPath)
 	if err != nil || sha256.Sum256(unchanged) != sha256.Sum256(unsupported) {

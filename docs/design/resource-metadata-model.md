@@ -766,16 +766,16 @@ Agent provider session ref:
   hook whose provider contradicts the Agent's `spec.provider` is refused with
   zero mutations.
 
-Agent session history (Claude and Codex):
+Agent session history (Claude, Codex and Antigravity):
 
 - `status.sessionRef` holds one conversation and is overwritten when an Agent
-  moves to another one. The conversations a Claude or Codex Agent left are kept in
+  moves to another one. The conversations such an Agent left are kept in
   an append-only file outside the Registry,
   `<state>/agent-session-history.jsonl` (next to `deletion-records.jsonl`;
   `${XDG_STATE_HOME:-$HOME/.local/state}/projmux` by default). The Registry
   schema and its version are unchanged.
 - One line is appended each time a committed Registry write binds or replaces
-  a Claude session id or Codex thread id. Re-observing the same conversation,
+  a Claude session id, Codex thread id or Antigravity conversation id. Re-observing the same conversation,
   including a same-thread Codex resume or endpoint handover, appends nothing.
   The writers are a closed set of six functions: `persistAgentSessionRef`
   (hook ingest) and `persistManagedAgentInteractionWithActivationPolicy`
@@ -810,9 +810,9 @@ Agent session history (Claude and Codex):
   SDK `SDKNativeCreation.Observe` treats append failures as silent best effort:
   they produce neither a call failure nor a notice.
 - Each line is `{"agentUID","provider","sessionId","transcriptPath","observedAt","source"}`:
-  `provider` is `claude` or `codex`, `observedAt` is the ref's RFC 3339 UTC observation
-  time, and `transcriptPath` is the path the Claude hook reported (empty for
-  Codex; never read by the
+  `provider` is `claude`, `codex` or `antigravity`, `observedAt` is the ref's RFC 3339 UTC observation
+  time, and `transcriptPath` is the path the Claude or Antigravity hook reported (empty for
+  Codex and for an Antigravity process Agent; never read by the
   writers or by `agent sessions list`). `source` is `observed` for every line
   a writer appends; the read side adds `current` for the Registry's ref; the
   only producer of `estimated` is `agent sessions backfill` (below), whose
@@ -857,7 +857,7 @@ Agent session history (Claude and Codex):
   `projectName` is `""`, and the table names the Project `project/uid:<uid>`.
   A name ref, or a `uid:` ref of another kind or shape, resolves against the
   Registry only and fails as before when it matches nothing.
-  - Input: every `claude` or `codex` line of the history file, plus one
+  - Input: every line of a supported provider in the history file, plus one
     `current` row for each Registry Agent with a supported provider.
   - Attribution, per row: a row with a `projectUID` is attributed with its
     own `projectUID`, `windowUID`, and `agentName`, never re-resolved, with
