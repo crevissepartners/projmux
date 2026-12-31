@@ -161,9 +161,10 @@ test-unit-shard:
 	GO="$(GO)" python3 scripts/unit-shards.py "$(UNIT_SHARD)" --evidence "$(UNIT_EVIDENCE_DIR)"
 
 # Build this checkout and exercise the process fixtures through a copied CLI.
+# PROCESS_CLI_BATCH=<n> runs one batch, as each CI runner does.
 .PHONY: test-process-host-cli
 test-process-host-cli:
-	GO="$(GO)" python3 scripts/test-process-host-cli.py
+	GO="$(GO)" python3 scripts/test-process-host-cli.py $(if $(PROCESS_CLI_BATCH),--batch "$(PROCESS_CLI_BATCH)")
 
 # The experimental small Claude idle helper (Linux only). The first target is a
 # part of the build that Rust is not required for; see the script.

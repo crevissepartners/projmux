@@ -656,7 +656,7 @@ class ProcessCLIBudgetRunnerContractTest(unittest.TestCase):
             replacement.start()
             self.addCleanup(replacement.stop)
 
-    def exercise(self, mutation=None, seconds=10):
+    def exercise(self, mutation=None, seconds=10, only=None):
         import contextlib
         import io
 
@@ -670,6 +670,7 @@ class ProcessCLIBudgetRunnerContractTest(unittest.TestCase):
             def invoke(command, **kwargs):
                 if command[1] == "build" or "-c" in command:
                     calls.append(("compile" if "-c" in command else "build", command))
+                    self.assertNotIn("GOMAXPROCS", kwargs["env"])
                     Path(command[command.index("-o") + 1]).write_bytes(b"fake binary")
                     return subprocess.CompletedProcess(command, 0)
                 names = command[command.index("-run") + 1][2:-2].split("|")
@@ -697,7 +698,7 @@ class ProcessCLIBudgetRunnerContractTest(unittest.TestCase):
                 runner.time, "monotonic", side_effect=lambda: clock[0]), patch.dict(
                 os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), contextlib.redirect_stdout(output):
                 try:
-                    runner.main()
+                    runner.main(only)
                 except (ValueError, subprocess.TimeoutExpired, runner.BatchCleanupError, KeyboardInterrupt) as exc:
                     error = exc
             return calls, output.getvalue(), summary.read_text() if summary.exists() else "", error
@@ -721,6 +722,28 @@ class ProcessCLIBudgetRunnerContractTest(unittest.TestCase):
             self.assertEqual(batch["headroom_seconds"], 410)
         self.assertIn("Process Host CLI", summary)
         self.assertIn("headroom", summary)
+
+    def test_one_batch_runs_and_requires_only_its_own_tests(self):
+        ran = []
+        for only in range(1, self.runner.BATCHES + 1):
+            calls, output, summary, error = self.exercise(only=only)
+            self.assertIsNone(error)
+            self.assertEqual([c[0] for c in calls], ["build", "build", "compile", "test"])
+            report = json.loads(output.split("process CLI summary: ")[1])
+            self.assertEqual([b["batch"] for b in report["batches"]], [only])
+            self.assertEqual(report["selected"], len(calls[-1][1]))
+            self.assertIn("PASS", summary)
+            ran += calls[-1][1]
+        self.assertEqual(sorted(ran), [f"TestFixture{index}" for index in range(7)])
+
+    def test_one_batch_still_rejects_missing_evidence_and_unknown_numbers(self):
+        _, _, summary, error = self.exercise(lambda es, cmd: (es[1:], 0), only=2)
+        self.assertIsInstance(error, ValueError)
+        self.assertIn("FAIL", summary)
+        for only in (0, self.runner.BATCHES + 1):
+            calls, _, _, error = self.exercise(only=only)
+            self.assertIsInstance(error, ValueError)
+            self.assertEqual(calls, [])
 
     def test_rejects_bad_evidence_but_executes_other_batch_once(self):
         mutations = {
@@ -952,20 +975,30 @@ class ProcessCLIBudgetRunnerContractTest(unittest.TestCase):
 
 
 class CIWorkflowContractTest(unittest.TestCase):
-    def test_process_cli_job_runs_the_make_target_and_gates_test(self) -> None:
+    def test_process_cli_jobs_run_every_batch_and_gate_test(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        job = workflow_job(workflow, "process-host-cli")
-        self.assertIn("    name: Process Host CLI Tests", job)
+        job = workflow_job(workflow, "process-host-cli-batch")
+        self.assertIn("    name: Process Host CLI / batch ${{ matrix.batch }}\n", job)
         self.assertIn("    runs-on: ubuntu-latest", job)
-        # Two 180s builds, the 240s precompilation, every batch's 480s bound,
+        # Two 180s builds, the 240s precompilation, one batch's 480s bound,
         # and 360s for setup and cleanup.
+        self.assertIn(f"    timeout-minutes: {(2 * 180 + 240 + 480 + 360) // 60}\n", job)
+        # A batch missing here would leave its tests unrun with every check green.
         batches = ProcessCLIBudgetRunnerContractTest.load_runner().BATCHES
-        self.assertIn(f"    timeout-minutes: {(2 * 180 + 240 + 480 * batches + 360) // 60}\n", job)
+        self.assertIn(f"      fail-fast: false\n      matrix:\n        batch: {list(range(1, batches + 1))}\n\n", job)
         self.assertIn("go-version-file: go.mod", job)
         self.assertNotIn("continue-on-error:", job)
         self.assertNotRegex(job, r"(?m)^\s+if:")
         command = step_script(workflow_step(job, "Exercise process fixtures through the built CLI"))
-        self.assertEqual(command, "make test-process-host-cli")
+        self.assertEqual(command, "make test-process-host-cli PROCESS_CLI_BATCH=${{ matrix.batch }}")
+        gate = workflow_job(workflow, "process-host-cli")
+        self.assertIn("    name: Process Host CLI Tests\n    if: always()\n"
+                      "    needs:\n      - process-host-cli-batch\n    runs-on:", gate)
+        self.assertNotIn("continue-on-error:", gate)
+        self.assertEqual(
+            step_script(workflow_step(gate, "Require every process CLI batch to succeed")).replace("\\\n", " ").split(),
+            ["python3", "scripts/required-gate.py", "--results-json", '"$REQUIRED_RESULTS"',
+             "--required", "process-host-cli-batch"])
         aggregate = workflow_job(workflow, "test")
         self.assertIn("      - process-host-cli\n", aggregate)
         self.assertIn("--required process-host-cli ", aggregate)

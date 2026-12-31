@@ -73,9 +73,10 @@ for a shorter critical path; runner time and wall time must be measured separate
   fixture that needs the variable, in any file of the same package, is a
   consumer too. Missing tests, any Skip (including a subtest),
   and any failure fail the target. Verbose PASS lines and a final count summary
-  prove execution. The Linux `Process Host CLI Tests` job runs this target
-  behind aggregate `Test`, separately from the five required job names. It is
-  not a Local check. `make test` does not run these fixtures (its projection
+  prove execution. On Linux, CI runs each batch of this target on a runner of
+  its own, and the `Process Host CLI Tests` job fails unless every batch
+  succeeded. It is behind aggregate `Test`, separately from the five required
+  job names. It is not a Local check. `make test` does not run these fixtures (its projection
   fixtures, for example, pin the guidance digest a create records), so their
   failures show only in `Test`: read `Test` before merging.
   The runner additionally builds a CLI with the private
@@ -116,12 +117,15 @@ for a shorter critical path; runner time and wall time must be measured separate
   separately; test selection remains discovered from the current sources.
   Build has a 180-second bound and precompilation has a 240-second bound.
   The dynamically discovered, sorted test inventory is dealt one test at a time
-  into six disjoint batches, run sequentially with `-count=1 -cpu=1` and
-  `GOMAXPROCS=1`. Each batch retains its own Go 420-second timeout and Python
-  480-second subprocess bound to preserve Go timeout diagnostics. Both CLI
-  builds and precompilation run once. The job watchdog is 64 minutes: the
-  command bounds total 3480 seconds, leaving 360 seconds for setup and cleanup.
-  Each top-level test must produce exactly one RUN and PASS across the batches;
+  into six disjoint batches, run with `-count=1 -cpu=1` and `GOMAXPROCS=1`; the
+  builds use every processor. The target runs the batches in turn, and
+  `PROCESS_CLI_BATCH=<n>` runs only that one, as each CI runner does. Each
+  batch retains its own Go 420-second timeout and Python 480-second subprocess
+  bound to preserve Go timeout diagnostics. Both CLI
+  builds and precompilation run once per invocation. The watchdog of a batch's
+  job is 24 minutes: the command bounds total 1080 seconds, leaving 360 seconds
+  for setup and cleanup.
+  Each top-level test must produce exactly one RUN and PASS in its batch;
   duplicate, unexpected or missing evidence, any Skip (including a subtest),
   nonzero exit or failure rejects the target. A failed or timed-out batch
   does not prevent each later batch from running once; overall failure is retained.
