@@ -125,7 +125,7 @@ func (c Service) ListWithSource(ctx context.Context, agent coremetadata.Agent) (
 	var asyncRecords []agentquestion.Record
 	var saved savedRead
 	if st != nil {
-		records, asyncRecords = readableHostRecords(st, agent.Metadata.UID, &saved)
+		records, asyncRecords = readableHostRecords(st, agent, &saved)
 		records = append(records, asyncRecords...)
 	}
 	list := c.emptyList(agent)

@@ -10,14 +10,27 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 )
 
+// heldStore is the file an Agent's held questions are saved in. Antigravity
+// forms have their own, which an owner from before them never reads.
+func heldStore(st *agentquestion.Store, agent coremetadata.Agent) *agentquestion.Store {
+	if antigravity(agent) {
+		return st.FormStore()
+	}
+	return st
+}
+
+func antigravity(agent coremetadata.Agent) bool {
+	return coremetadata.NormalizeProvider(agent.Spec.Provider) == "antigravity"
+}
+
 // hostRecords reads an Agent's held and async records. held is returned even
 // when the async read fails.
-func hostRecords(st *agentquestion.Store, agentUID string) (held, async []agentquestion.Record, err error) {
-	held, err = st.List(agentUID)
+func hostRecords(st *agentquestion.Store, agent coremetadata.Agent) (held, async []agentquestion.Record, err error) {
+	held, err = heldStore(st, agent).List(agent.Metadata.UID)
 	if err != nil {
 		return nil, nil, err
 	}
-	async, err = st.AsyncStore().List(agentUID)
+	async, err = st.AsyncStore().List(agent.Metadata.UID)
 	if err != nil {
 		return held, nil, err
 	}
@@ -57,10 +70,10 @@ const (
 
 // readableHostRecords is hostRecords for a read that survives a damaged file:
 // each file is read on its own, and one that cannot be read is noted in r.
-func readableHostRecords(st *agentquestion.Store, agentUID string, r *savedRead) (held, async []agentquestion.Record) {
-	held, err := st.List(agentUID)
+func readableHostRecords(st *agentquestion.Store, agent coremetadata.Agent, r *savedRead) (held, async []agentquestion.Record) {
+	held, err := heldStore(st, agent).List(agent.Metadata.UID)
 	r.note(deliveryHeld, err)
-	async, err = st.AsyncStore().List(agentUID)
+	async, err = st.AsyncStore().List(agent.Metadata.UID)
 	r.note(deliveryAsync, err)
 	return held, async
 }
@@ -91,12 +104,12 @@ func ownedCLI(st *agentquestion.Store, agentUID, id string) (agentquestion.CLIAs
 // ownedSaved reads the Agent's async record of id and, without one, its held
 // record. An async record is read first, so an unreadable held store does not
 // hide it.
-func ownedSaved(st *agentquestion.Store, agentUID, id string) (agentquestion.Record, bool, error) {
-	r, found, err := ownedAsync(st, agentUID, id)
+func ownedSaved(st *agentquestion.Store, agent coremetadata.Agent, id string) (agentquestion.Record, bool, error) {
+	r, found, err := ownedAsync(st, agent.Metadata.UID, id)
 	if err != nil || found {
 		return r, found, err
 	}
-	return ownedHeld(st, agentUID, id)
+	return ownedHeld(st, agent, id)
 }
 
 func ownedAsync(st *agentquestion.Store, agentUID, id string) (agentquestion.Record, bool, error) {
@@ -107,17 +120,18 @@ func ownedAsync(st *agentquestion.Store, agentUID, id string) (agentquestion.Rec
 	return r, true, nil
 }
 
-func ownedHeld(st *agentquestion.Store, agentUID, id string) (agentquestion.Record, bool, error) {
-	r, found, err := st.Get(id)
+func ownedHeld(st *agentquestion.Store, agent coremetadata.Agent, id string) (agentquestion.Record, bool, error) {
+	r, found, err := heldStore(st, agent).Get(id)
 	if err != nil {
 		return agentquestion.Record{}, false, err
 	}
-	return r, found && r.AgentUID == agentUID, nil
+	return r, found && r.AgentUID == agent.Metadata.UID, nil
 }
 
 func (c Service) emptyList(agent coremetadata.Agent) List {
 	list := List{AgentUID: agent.Metadata.UID, AgentName: agent.Metadata.Name, Channel: "off", Policy: "native", Questions: []View{}}
-	if c.Answering != nil && c.Answering() == config.AgentQuestionAnsweringProjmux {
+	// Antigravity forms are always held: nothing else can show them.
+	if antigravity(agent) || c.Answering != nil && c.Answering() == config.AgentQuestionAnsweringProjmux {
 		list.Channel, list.Policy = "on", "projmux"
 	}
 	return list
@@ -179,7 +193,7 @@ func (c Service) Stored(ctx context.Context, agent coremetadata.Agent) (List, er
 		return List{}, fmt.Errorf("agent question list: %w", err)
 	}
 	var saved savedRead
-	records, async := readableHostRecords(st, agent.Metadata.UID, &saved)
+	records, async := readableHostRecords(st, agent, &saved)
 	records = append(records, async...)
 	byID := map[string]agentquestion.CLIAsyncRecord{}
 	cli, err := cliHistory(st, agent.Metadata.UID, byID)
@@ -219,7 +233,7 @@ func (c Service) StoredQuestion(ctx context.Context, agent coremetadata.Agent, i
 	} else {
 		var asyncErr, heldErr error
 		if record, found, asyncErr = ownedAsync(st, agent.Metadata.UID, id); !found {
-			record, found, heldErr = ownedHeld(st, agent.Metadata.UID, id)
+			record, found, heldErr = ownedHeld(st, agent, id)
 		}
 		if err := errors.Join(cliErr, asyncErr, heldErr); !found && err != nil {
 			return View{}, fmt.Errorf("agent question list: %w", err)

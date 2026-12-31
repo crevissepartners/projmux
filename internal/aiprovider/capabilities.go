@@ -113,9 +113,21 @@ func codexAndACPTurnCells() []AgentCapabilityCell {
 func questionCells(precision CompletionPrecision) []AgentCapabilityCell {
 	out := claudeOnly(SupportProviderHook, precision)
 	for i := range out {
-		if out[i].Provider == Codex {
+		if out[i].Provider == Codex || out[i].Provider == Antigravity {
 			out[i].Mode = SupportNativeExact
 			out[i].CompletionPrecision = precision
+		}
+	}
+	return out
+}
+
+// questionSettingCells leaves out Antigravity: its forms are always held, so the
+// per-Agent compatibility commands have never had anything to change there.
+func questionSettingCells() []AgentCapabilityCell {
+	out := questionCells(CompletionRegistryCommit)
+	for i := range out {
+		if out[i].Provider == Antigravity {
+			out[i].Mode, out[i].CompletionPrecision = SupportUnsupported, CompletionNone
 		}
 	}
 	return out
@@ -191,8 +203,8 @@ var agentActions = []AgentAction{
 	{ID: "message.send", Group: "message", Route: "agent message send", Callable: true, Cells: coordination(CompletionBrokerAccepted, Codex, Claude)},
 	{ID: "message.status", Group: "message", Route: "agent message status", Callable: true, Cells: coordination(CompletionDeliveryReceipt, Codex, Claude)},
 	{ID: "wait.idle", Group: "wait", Route: "agent wait", Callable: true, Cells: cells(SupportGenericRegistry, CompletionInteractionIdle)},
-	{ID: "question.enable", Group: "question", Route: "agent question enable", Callable: true, Cells: questionCells(CompletionRegistryCommit)},
-	{ID: "question.disable", Group: "question", Route: "agent question disable", Callable: true, Cells: questionCells(CompletionRegistryCommit)},
+	{ID: "question.enable", Group: "question", Route: "agent question enable", Callable: true, Cells: questionSettingCells()},
+	{ID: "question.disable", Group: "question", Route: "agent question disable", Callable: true, Cells: questionSettingCells()},
 	{ID: "question.list", Group: "question", Route: "agent question list", Callable: true, Cells: questionCells(CompletionRegistryRead)},
 	{ID: "question.answer", Group: "question", Route: "agent question answer", Callable: true, Cells: questionCells(CompletionLocalConfigCommit)},
 	{ID: "sessions.list", Group: "sessions", Route: "agent sessions list", Callable: true, Cells: sessionListCells()},

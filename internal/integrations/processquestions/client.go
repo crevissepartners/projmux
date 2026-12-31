@@ -3,6 +3,7 @@ package processquestions
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"time"
@@ -41,6 +42,15 @@ type DeclineReceiptDispatcher interface {
 	SupportsAsyncQuestionDeclines() bool
 	DeclineExactProcessQuestionReceipt(context.Context, string, string) (AnswerReceipt, error)
 }
+
+// HeldDeclineDispatcher is optional: it declines one held question set through
+// the protocol's own decline, not an async operator notice.
+type HeldDeclineDispatcher interface {
+	DeclineExactProcessQuestion(context.Context, string, string) error
+}
+
+// ErrDeclineUnsupported is a HeldDeclineDispatcher that sent nothing.
+var ErrDeclineUnsupported = errors.New("question decline is not supported")
 
 type DeliveryError struct {
 	Receipt AnswerReceipt
@@ -81,8 +91,11 @@ type observation struct {
 
 func hostSocket(provider, registryPath, pane, generation string) string {
 	suffix := "/host.sock"
-	if provider == "codex" {
+	switch provider {
+	case "codex":
 		suffix = "/codex-host.sock"
+	case "antigravity":
+		suffix = "/agy-host.sock"
 	}
 	return claudeadapter.ActivationLeaseDir(registryPath, pane, generation) + suffix
 }
@@ -163,6 +176,13 @@ func (d Dispatcher) DeclineExactProcessQuestionReceipt(ctx context.Context, uid,
 	}
 	return AnswerReceipt{}, err
 }
+func (d Dispatcher) DeclineExactProcessQuestion(ctx context.Context, uid, id string) error {
+	if id == "" {
+		return agentquestion.ErrNotFound
+	}
+	_, err := d.callAction(ctx, uid, id, nil, "decline", false)
+	return err
+}
 func (d Dispatcher) call(ctx context.Context, uid, id string, selections map[int]agentquestion.Selection, async ...bool) (Result, error) {
 	return d.callAction(ctx, uid, id, selections, "", len(async) > 0 && async[0])
 }
@@ -217,7 +237,7 @@ func (d Dispatcher) callAction(ctx context.Context, uid, id string, selections m
 	}
 	request := &Request{Binding: binding, QuestionID: id, Selections: selections, Action: action}
 	wire := envelope{Questions: request}
-	if agent.Spec.Provider != "codex" && agent.Spec.Provider != "claude" {
+	if agent.Spec.Provider != "codex" && agent.Spec.Provider != "claude" && agent.Spec.Provider != "antigravity" {
 		return Result{}, processhost.ErrStale
 	}
 	if async {
@@ -373,6 +393,9 @@ func SessionMatches(reg coremetadata.Registry, b processhost.Binding, provider, 
 	}
 	if provider == "claude" {
 		return a.Status.SessionRef.Claude != nil && a.Status.SessionRef.Claude.SessionID == session && record.SessionID == session
+	}
+	if provider == "antigravity" {
+		return a.Status.SessionRef.ConversationID() == session && record.SessionID == session
 	}
 	return provider == "codex" && a.Status.SessionRef.Codex != nil && a.Status.SessionRef.Codex.ThreadID == session && record.ThreadID == session
 }

@@ -181,7 +181,7 @@ Subcommands:
 | [`projmux agent models`](#projmux-agent-models) | List model suggestions for Claude (default) or Codex (app-server); other names are still accepted |
 | [`projmux agent message`](#projmux-agent-message) | Exchange bounded untrusted coordination messages; --source selects a source Agent anchor, not caller authentication (default: active Pane) |
 | [`projmux agent wait`](#projmux-agent-wait) | Wait read-only for one exact Agent's Registry-backed idle observation |
-| [`projmux agent question`](#projmux-agent-question) | Answer one exact Claude or Codex Agent's current or waiting questions |
+| [`projmux agent question`](#projmux-agent-question) | Answer one exact Claude, Codex or process Antigravity Agent's current or waiting questions |
 | [`projmux agent sessions`](#projmux-agent-sessions) | List the Claude or Codex conversations an Agent or a Project has moved through, backfill past Claude sessions from delivered message frames, or persist their current Registry affiliation |
 
 Canonical spelling: `projmux agent guidance show`, `projmux agent guidance read`, `projmux agent guidance validate`, `projmux agent guidance set`, `projmux agent guidance reset`, `projmux agent guidance delete`, `projmux agent guidance enable`, `projmux agent guidance disable`, `projmux agent status`, `projmux agent topic`, `projmux agent stop`, `projmux agent mark-offline`, `projmux agent resume`, `projmux agent relaunch`, `projmux agent turn start`, `projmux agent turn steer`, `projmux agent turn deliver`, `projmux agent turn interrupt`, `projmux agent approval review`, `projmux agent approval list`, `projmux agent approval answer`, `projmux agent review`, `projmux agent integrate`, `projmux agent usage`, `projmux agent capabilities`, `projmux agent models`, `projmux agent message send`, `projmux agent message status`, `projmux agent wait`, `projmux agent question enable`, `projmux agent question disable`, `projmux agent question ask`, `projmux agent question list`, `projmux agent question answer`, `projmux agent question decline`, `projmux agent sessions list`, `projmux agent sessions backfill`, `projmux agent sessions project`, `projmux agent sessions attribute`
@@ -1099,7 +1099,7 @@ Output modes (`-o`): `json`
 
 ### `projmux agent question`
 
-Answer one exact Claude or Codex Agent's current or waiting questions
+Answer one exact Claude, Codex or process Antigravity Agent's current or waiting questions
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -1130,9 +1130,9 @@ Subcommands:
 | [`projmux agent question enable`](#projmux-agent-question-enable) | Deprecated compatibility command; questions follow the global setting; no effect |
 | [`projmux agent question disable`](#projmux-agent-question-disable) | Deprecated compatibility command; questions follow the global setting; no effect |
 | [`projmux agent question ask`](#projmux-agent-question-ask) | Record an asynchronous question and return immediately; results arrive as peer messages |
-| [`projmux agent question list`](#projmux-agent-question-list) | List one exact Claude or Codex Agent's waiting and recent questions |
+| [`projmux agent question list`](#projmux-agent-question-list) | List one exact Agent's waiting and recent questions |
 | [`projmux agent question answer`](#projmux-agent-question-answer) | Answer one waiting question by option label, option number, or explicit free text |
-| [`projmux agent question decline`](#projmux-agent-question-decline) | Decline a CLI async or native async Codex question set |
+| [`projmux agent question decline`](#projmux-agent-question-decline) | Decline a CLI async, native async Codex or process Antigravity question set |
 
 Canonical spelling: `projmux agent question enable`, `projmux agent question disable`, `projmux agent question ask`, `projmux agent question list`, `projmux agent question answer`, `projmux agent question decline`
 
@@ -1203,7 +1203,7 @@ Output modes (`-o`): `json`
 
 #### `projmux agent question list`
 
-List one exact Claude or Codex Agent's waiting and recent questions
+List one exact Agent's waiting and recent questions
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -1247,7 +1247,7 @@ projmux agent question answer <agent-ref> <question-id> [--option <n>=<label>]..
 
 #### `projmux agent question decline`
 
-Decline a CLI async or native async Codex question set
+Decline a CLI async, native async Codex or process Antigravity question set
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 

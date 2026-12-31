@@ -78,12 +78,15 @@ func (c *agentCommand) runQuestion(args []string, stdout, stderr io.Writer) erro
 	refuse := func(reason, detail string) error {
 		return usageError(fmt.Sprintf("%s: agent/%s %s (%s); nothing was changed", request.spelling, agent.Metadata.Name, detail, reason))
 	}
-	if err := questions.ValidateProvider(request.spelling, agent); err != nil {
+	if err := questions.ValidateProvider(request.spelling, registry, agent); err != nil {
 		var refusal *questions.Failure
 		if errors.As(err, &refusal) && refusal.Code == questionReasonProviderUnsupported {
 			return usageError(refusal.Error())
 		}
 		return MapMetadataError(err)
+	}
+	if request.action == "ask" && coremetadata.NormalizeProvider(agent.Spec.Provider) == aiModeAntigravity {
+		return refuse(questionReasonProviderUnsupported, "is an Antigravity Agent, which cannot receive the result message yet")
 	}
 	switch request.action {
 	case "enable":
@@ -321,6 +324,9 @@ func writeAgentQuestionList(out io.Writer, result agentQuestionList, now time.Ti
 			}
 			if prompt.MultiSelect {
 				b.WriteString(" (multi-select)")
+			}
+			if prompt.IsOther && !prompt.IsSecret && len(prompt.Options) > 0 {
+				b.WriteString(" (or type an answer with --text)")
 			}
 			b.WriteString("\n")
 			for _, option := range prompt.Options {

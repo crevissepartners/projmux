@@ -596,8 +596,12 @@ current Registry-backed `available`, and
 `completionPrecision` are separate fields. Use `-o json` for the stable machine
 projection.
 
-For Antigravity, `stop`, `mark-offline`, `relaunch` and all four turn actions are process-only.
-A new turn needs an idle ACP session on the current generation.
+For Antigravity, `stop`, `mark-offline`, `relaunch`, the question actions and all four turn actions are process-only.
+A new turn needs an idle ACP session on the current generation. `question.list`
+stays available on a stopped Agent, whose saved history it reads. `question.enable`
+and `question.disable` are unsupported because they change nothing there. The
+matrix has no decline row: `canDecline` on a listed question says whether that
+question takes `agent question decline`.
 Use `agent turn steer <agent-ref> -- <text>` during a running turn or
 `agent turn deliver <agent-ref> -- <text>` to start if idle and steer otherwise.
 A steer receipt (`acceptance=host delivery=unconfirmed`) confirms only a
@@ -770,6 +774,9 @@ the listed one-time answers. `--allow` selects `allow_once`; `--deny` selects
 answer wins. A successful answer means recorded, not that the tool ran.
 An expired or closed request cannot be answered. Interrupting the turn also
 cancels pending requests. Antigravity in tmux does not support these commands.
+
+Its questions use `agent question list`, `answer` and `decline`; see
+[hooks.md](hooks.md). An answer or decline is sent once and never repeated.
 
 `agent topic get|set|clear` and `agent status get|set` resolve exactly one
 Agent, either from an explicit Agent reference or from the Agent-owned active

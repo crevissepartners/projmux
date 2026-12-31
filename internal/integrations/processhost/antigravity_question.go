@@ -8,7 +8,9 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/antigravity"
 )
 
-// AntigravityQuestionDisplay projects only display text. Only the live host may map labels to ACP values.
+// AntigravityQuestionDisplay projects only display text. IsOther already says
+// free text is taken, so the companion field's own words are left out.
+// Only the live host may map labels to ACP values.
 func AntigravityQuestionDisplay(input json.RawMessage) (json.RawMessage, error) {
 	var form antigravity.Form
 	if json.Unmarshal(input, &form) != nil {
@@ -21,9 +23,6 @@ func AntigravityQuestionDisplay(input json.RawMessage) (json.RawMessage, error) 
 			parts = append(parts, form.Message)
 		}
 		parts = append(parts, q.Title, q.Description)
-		if q.Other != nil {
-			parts = append(parts, q.Other.Title, q.Other.Description)
-		}
 		text := strings.TrimSpace(strings.Join(parts, "\n"))
 		if text == "" {
 			text = q.ID

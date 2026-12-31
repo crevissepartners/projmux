@@ -1040,6 +1040,18 @@ changes nothing and names one reason token: `question-not-found`,
 `question-closed`, `question-invalid-answer`, `question-channel-off` (way 1),
 or `question-provider-unsupported`.
 
+For a process Antigravity Agent the same `list` and `answer` commands reach the
+form its `agy acp` session asks. Such a form is always held for the question
+window, whatever way Claude questions are answered, because no other surface
+shows it. `--text` is taken when the prompt has no options or `isOther` is
+true, and stays free text even when it spells an option. `agent question
+decline` answers the whole form with the protocol's own decline. An unanswered
+form is canceled at its deadline, and one whose turn ends is closed as
+`turn-ended`. A form projmux cannot show in full is canceled, never shortened.
+Only the prompts are saved, in `agent-questions/.antigravity/`, not the
+answer. Antigravity in tmux does not support these commands, and `agent
+question ask` does not accept an Antigravity Agent yet.
+
 If nobody answers within the window, the question expires, the popup closes,
 and Claude Code shows its own prompt as usual. The hook reads the window for
 every question and the installed timeout is the fixed ceiling, so a window
@@ -1491,7 +1503,7 @@ Wait receipt, subsequent reads conservatively show unknown. Other terminals can
 use `agent turn start`, `agent turn interrupt` (Claude requires `--via cli`), `agent question`, and
 `agent approval` to operate on its exact Agent UID. Process Claude and Codex always capture
 questions and approvals because they have no provider TUI. Process Antigravity
-captures one-time ACP approvals without a hook. If an owner is killed before
+captures one-time ACP approvals and form questions without a hook. If an owner is killed before
 it closes a waiting record, the record can remain until its deadline. An answer
 can then be saved but cannot reach the terminated provider. Default Agent guidance
 explains this execution location; custom or disabled guidance adds no such text.

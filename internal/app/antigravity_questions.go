@@ -72,6 +72,7 @@ func (c *agyProcessControl) exactQuestions(ctx context.Context, q processQuestio
 		return nil, err
 	}
 	var views []ExactProcessQuestion
+	var unreadable error
 	for _, token := range snap.Pending {
 		if token.Kind != "question" {
 			continue
@@ -83,9 +84,21 @@ func (c *agyProcessControl) exactQuestions(ctx context.Context, q processQuestio
 		if raw := q.agyToken; raw != nil && (raw.Authority != auth || !reflect.DeepEqual(raw.Token.request(), token) || raw.Turn != "" && raw.Turn != token.Turn) {
 			return nil, processhost.ErrStale
 		}
+		// A request can precede the owner's next synchronization. Save it here
+		// first, so a list never shows a form that cannot be answered yet.
+		if err := c.syncForm(ctx, auth, id, token); q.isList() && savedQuestionsUnreadable(err) {
+			unreadable = err
+			continue
+		} else if err != nil {
+			return nil, err
+		}
 		want, ok := c.forms[id]
 		if !ok {
-			return nil, processhost.ErrBusy
+			// It could not be displayed, so synchronization canceled it.
+			if q.isList() {
+				continue
+			}
+			return nil, processhost.ErrStale
 		}
 		saved, found, err := c.questions.Get(id)
 		if err != nil {
@@ -128,7 +141,7 @@ func (c *agyProcessControl) exactQuestions(ctx context.Context, q processQuestio
 		return nil, processhost.ErrStale
 	}
 	sort.Slice(views, func(i, j int) bool { return views[i].QuestionID < views[j].QuestionID })
-	return views, nil
+	return views, unreadable
 }
 
 func agyFormResponse(q processQuestionRequest, prompts []agentquestion.Question, token processhost.Request) (processhost.Response, error) {
