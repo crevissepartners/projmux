@@ -1,5 +1,5 @@
 // Package sessionhistory keeps the append-only record of which provider
-// conversations a Claude or Codex Agent has moved through.
+// conversations a Claude, Codex or Antigravity Agent has moved through.
 //
 // The Registry holds one conversation per Agent: `status.sessionRef` is
 // overwritten when the Agent moves to another conversation (a `/clear`, a
@@ -44,9 +44,15 @@ import (
 const FileName = "agent-session-history.jsonl"
 
 const (
-	ProviderClaude = "claude"
-	ProviderCodex  = "codex"
+	ProviderClaude      = "claude"
+	ProviderCodex       = "codex"
+	ProviderAntigravity = "antigravity"
 )
+
+// Supported reports whether conversations of provider are recorded.
+func Supported(provider string) bool {
+	return provider == ProviderClaude || provider == ProviderCodex || provider == ProviderAntigravity
+}
 
 // Source says where one row came from.
 type Source string
@@ -126,7 +132,7 @@ func frame(record Record) ([]byte, error) {
 
 // validForAppend refuses a row no reader would keep.
 func validForAppend(record Record) error {
-	if (record.Provider != ProviderClaude && record.Provider != ProviderCodex) || strings.TrimSpace(record.AgentUID) == "" || strings.TrimSpace(record.SessionID) == "" {
+	if !Supported(record.Provider) || strings.TrimSpace(record.AgentUID) == "" || strings.TrimSpace(record.SessionID) == "" {
 		return fmt.Errorf("agent session history: refusing an incomplete record for agent %q", record.AgentUID)
 	}
 	return nil
@@ -137,8 +143,8 @@ func Path(stateDir string) string {
 	return filepath.Join(stateDir, FileName)
 }
 
-// RecordFor projects a Claude session or Codex thread ref onto the existing
-// row format. Codex has no transcript path in this contract.
+// RecordFor projects a Claude session, Codex thread or Antigravity conversation
+// ref onto the existing row format. Codex has no transcript path in this contract.
 func RecordFor(agentUID string, ref *coremetadata.AgentSessionRef, source Source) (Record, bool) {
 	agentUID = strings.TrimSpace(agentUID)
 	if agentUID == "" || ref == nil {
@@ -156,6 +162,11 @@ func RecordFor(agentUID string, ref *coremetadata.AgentSessionRef, source Source
 			return Record{}, false
 		}
 		sessionID = strings.TrimSpace(ref.Codex.ThreadID)
+	case ProviderAntigravity:
+		if ref.Antigravity == nil {
+			return Record{}, false
+		}
+		sessionID, transcriptPath = strings.TrimSpace(ref.Antigravity.ConversationID), ref.Antigravity.TranscriptPath
 	default:
 		return Record{}, false
 	}
@@ -507,7 +518,7 @@ type Result struct {
 
 // List is the one read of an Agent's sessions: the history file of stateDir
 // joined with the conversation agent's `status.sessionRef` currently records,
-// through Merge. `projmux agent sessions list` prints exactly these rows. A
+// through Merge. `projmux agent sessions list` prints exactly these rows. An
 // unsupported Agent has no history and no current row.
 func List(stateDir string, agent coremetadata.Agent) (Result, error) {
 	result := Result{AgentUID: agent.Metadata.UID, Sessions: []Record{}}
@@ -522,7 +533,7 @@ func List(stateDir string, agent coremetadata.Agent) (Result, error) {
 	}
 	var history []Record
 	for _, record := range read.Records {
-		if record.Provider == agent.Spec.Provider && (record.Provider == ProviderClaude || record.Provider == ProviderCodex) {
+		if record.Provider == agent.Spec.Provider && Supported(record.Provider) {
 			history = append(history, record)
 		}
 	}

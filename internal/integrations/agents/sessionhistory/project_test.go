@@ -289,7 +289,7 @@ func TestListProjectGroupsASessionByProviderAndSessionID(t *testing.T) {
 		observed(t, "a1", "S-shared", t0.Add(4*time.Minute)),
 	)
 	// A row of an unsupported provider is ignored.
-	if err := appendRaw(state, `{"agentUID":"a1","provider":"antigravity","sessionId":"S-other","observedAt":"2026-09-25T09:00:00Z","source":"observed"}`+"\n"); err != nil {
+	if err := appendRaw(state, `{"agentUID":"a1","provider":"other","sessionId":"S-other","observedAt":"2026-09-25T09:00:00Z","source":"observed"}`+"\n"); err != nil {
 		t.Fatal(err)
 	}
 

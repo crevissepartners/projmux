@@ -136,7 +136,7 @@ func questionSettingCells() []AgentCapabilityCell {
 func sessionListCells() []AgentCapabilityCell {
 	out := claudeOnly(SupportProviderHook, CompletionRegistryRead)
 	for i := range out {
-		if out[i].Provider == Codex {
+		if out[i].Provider != Claude {
 			out[i].Mode = SupportNativeExact
 			out[i].CompletionPrecision = CompletionRegistryRead
 		}

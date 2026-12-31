@@ -160,6 +160,7 @@ var publicRouteArgvOperandRoutes = []string{
 	"agent question list",
 	"agent question answer", "agent question decline",
 	"agent sessions list",
+	"agent sessions read",
 	"agent sessions project",
 	"attention toggle",
 	"attention clear",

@@ -837,6 +837,9 @@ Agent session history (Claude and Codex):
   No other writer sets the key; an `observed` line without it is recorded at
   write time. Merging carries `affiliationBasis` with `projectUID`: it is the
   basis of the row that supplied the kept `projectUID`.
+- `projmux agent sessions read <agent-ref> [--session <id>] [-o json]` reads one
+  listed Antigravity conversation by asking a separate, unprompted Antigravity
+  process to load it. It writes no state.
 - `projmux agent sessions list <agent-ref> [-o json]` and the Go read function
   `sessionhistory.List(stateDir, agent)` return the same rows: history joined
   with the Registry's current ref, one row per `(agentUID, provider, sessionId)` in
@@ -975,8 +978,8 @@ Agent session history (Claude and Codex):
     ```
 - Non-guarantees: no session end time is recorded for observed rows;
   conversations from before this history existed appear only as the `current`
-  row unless `agent sessions backfill` attributes them; Claude and Codex
-  conversation changes are recorded, Antigravity's are not; a line edited or
+  row unless `agent sessions backfill` attributes them; Claude, Codex
+  and Antigravity conversation changes are recorded; a line edited or
   deleted by hand is not recovered; the history is kept after the Agent is deleted; the Registry
   commit and the append are not atomic, so a crash between them loses that one
   line. There is no retention policy. Lines written before the affiliation

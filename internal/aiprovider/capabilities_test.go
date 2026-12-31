@@ -105,7 +105,7 @@ func TestQuestionCapabilitiesAreNativeExceptTheClaudeHook(t *testing.T) {
 	}
 }
 
-func TestSessionListCapabilitiesIncludeCodexAndKeepClaudeHook(t *testing.T) {
+func TestSessionListCapabilitiesAreNativeExceptTheClaudeHook(t *testing.T) {
 	for _, tc := range []struct {
 		provider  ID
 		mode      AgentSupportMode
@@ -113,7 +113,7 @@ func TestSessionListCapabilitiesIncludeCodexAndKeepClaudeHook(t *testing.T) {
 	}{
 		{Codex, SupportNativeExact, CompletionRegistryRead},
 		{Claude, SupportProviderHook, CompletionRegistryRead},
-		{Antigravity, SupportUnsupported, CompletionNone},
+		{Antigravity, SupportNativeExact, CompletionRegistryRead},
 	} {
 		_, cell, ok := LookupAgentCapability("sessions.list", tc.provider)
 		if !ok || cell.Mode != tc.mode || cell.CompletionPrecision != tc.precision {
