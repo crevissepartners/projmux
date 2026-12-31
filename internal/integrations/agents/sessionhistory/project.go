@@ -62,7 +62,7 @@ type ProjectSessionAgent struct {
 
 // ListProject is the one read of a Project's sessions.
 //
-// Input: every claude or codex row of the history file of stateDir, plus one
+// Input: every supported row of the history file of stateDir, plus one
 // `current` row for each Agent of reg with a supported provider. Each row is
 // attributed on its own: a row with a projectUID is attributed with its own
 // projectUID, windowUID, and agentName, never re-resolved, as `registry` when
@@ -92,14 +92,14 @@ func ListProject(stateDir string, reg *coremetadata.Registry, projectUID string)
 
 	rows := make([]Record, 0, len(read.Records))
 	for _, record := range read.Records {
-		if record.Provider == ProviderClaude || record.Provider == ProviderCodex {
+		if Supported(record.Provider) {
 			rows = append(rows, record)
 		}
 	}
 	if reg != nil {
 		for _, agent := range reg.Agents {
 			switch coremetadata.NormalizeProvider(agent.Spec.Provider) {
-			case ProviderClaude, ProviderCodex:
+			case ProviderClaude, ProviderCodex, ProviderAntigravity:
 			default:
 				continue
 			}

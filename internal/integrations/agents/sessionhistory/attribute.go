@@ -139,7 +139,7 @@ func currentRecords(reg *coremetadata.Registry) []Record {
 	var rows []Record
 	for _, agent := range reg.Agents {
 		switch coremetadata.NormalizeProvider(agent.Spec.Provider) {
-		case ProviderClaude, ProviderCodex:
+		case ProviderClaude, ProviderCodex, ProviderAntigravity:
 		default:
 			continue
 		}
@@ -165,7 +165,7 @@ func classifyAttribution(report *AttributeReport, read ReadResult, current []Rec
 	var conversations []*conversation
 	index := map[key]*conversation{}
 	for _, record := range read.Records {
-		if record.Provider != ProviderClaude && record.Provider != ProviderCodex {
+		if !Supported(record.Provider) {
 			continue
 		}
 		k := key{record.AgentUID, record.Provider, record.SessionID}

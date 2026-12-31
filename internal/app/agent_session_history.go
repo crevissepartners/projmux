@@ -80,7 +80,11 @@ func claudeSessionHistoryRecord(working *coremetadata.Registry, agentUID string,
 // historyConversationChanged narrows Codex writes to thread identity changes.
 // RecordAgentSessionRef can also change optional session metadata or endpoint
 // without changing the thread; those updates must not append a duplicate row.
+// An Antigravity ref can likewise gain only its transcript path.
 func historyConversationChanged(changed bool, previous, committed *coremetadata.AgentSessionRef) bool {
+	if changed && committed != nil && committed.Antigravity != nil {
+		return previous.ConversationID() != committed.Antigravity.ConversationID
+	}
 	if !changed || committed == nil || committed.Provider != sessionhistory.ProviderCodex || committed.Codex == nil {
 		return changed
 	}

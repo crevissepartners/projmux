@@ -18,7 +18,7 @@ import (
 )
 
 // agentSessionsActions are the `agent sessions` subcommands in help order.
-var agentSessionsActions = []string{"list", "backfill", "project", "attribute"}
+var agentSessionsActions = []string{"list", "read", "backfill", "project", "attribute"}
 
 // agentSessionsList is the `agent sessions list -o json` projection. Each
 // session row carries the sessionhistory.Record keys verbatim.
@@ -29,13 +29,16 @@ type agentSessionsList struct {
 	CorruptLines int                     `json:"corruptLines"`
 }
 
-// runSessions lists the Claude or Codex conversations one Agent has moved through: the
+// runSessions lists the conversations one Agent has moved through: the
 // append-only session history joined with the conversation its
 // `status.sessionRef` records now (sessionhistory.List). It is read-only.
-// `backfill`, `project`, and `attribute` dispatch to their own routes.
+// `read`, `backfill`, `project`, and `attribute` dispatch to their own routes.
 func (c *agentCommand) runSessions(args []string, stdout, stderr io.Writer) error {
 	if len(args) > 0 && args[0] == "backfill" {
 		return c.runSessionsBackfill(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "read" {
+		return c.runSessionsRead(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "attribute" {
 		return c.runSessionsAttribute(args[1:], stdout, stderr)

@@ -15,7 +15,10 @@ import (
 // one digest, so any change to the public command contract has to be made on
 // purpose.
 //
-// The baseline last moved when `agent mark-offline` joined the Agent domain: one
+// The baseline last moved when `agent sessions read` joined the sessions group:
+// one row with a json projection that reads one past Antigravity conversation;
+// the other session summaries stopped naming providers. Before that, it moved
+// when `agent mark-offline` joined the Agent domain: one
 // row with a receipt projection that marks a process Agent whose host died
 // Offline without starting its provider. Previously, guidance read documented
 // Project oversize recovery metadata. Before that, profile parse and preview
@@ -123,7 +126,7 @@ func TestCanonicalCommandGraphProjectionMatchesBaseline(t *testing.T) {
 	// Antigravity. Includes the skill list, show, preview, set and delete rows,
 	// and the config agent-idle-sleep row. It has no agent message qualify row:
 	// that command served only the removed reply-only Claude mode.
-	const want = "6217266a80acb9fb54eef2b73dab1166f73e10bc6d716ec55a6b46bc1781ca55"
+	const want = "3284b0c246dae18736c293499b4cf063fab802565fa8ce74469a1b87113d2bd0"
 	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(baseline.String()))); got != want {
 		t.Fatalf("canonical command projection digest = %s, want %s\n%s", got, want, baseline.String())
 	}

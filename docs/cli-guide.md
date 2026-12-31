@@ -599,7 +599,9 @@ projection.
 For Antigravity, `stop`, `mark-offline`, `relaunch`, the question actions and all four turn actions are process-only.
 A new turn needs an idle ACP session on the current generation. `question.list`
 stays available on a stopped Agent, whose saved history it reads. `message.send`
-and `message.status` are process-only too. `question.enable`
+and `message.status` are process-only too. `usage` is unsupported: Antigravity
+publishes its account quota only as text. The tokens of a process session are in
+its live events. `question.enable`
 and `question.disable` are unsupported because they change nothing there. The
 matrix has no decline row: `canDecline` on a listed question says whether that
 question takes `agent question decline`.
@@ -1719,17 +1721,12 @@ These percent-only rows never synthesize token counts. A malformed limits block
 fails that adapter refresh so the prior complete Claude slice remains visible;
 a valid aggregate-only response replaces and removes obsolete named rows.
 
-Antigravity emits official account rows labelled
-`quota/<upstream bucket ID>`. Conversation-local context remains private
-hook/notify diagnostic metadata and legacy cached context rows are suppressed
-from text and JSON output. `--window quota` selects named account rows; opaque
-IDs such as `weekly` are not aliases for the fixed `weekly` window. Used
-percent is `100 * (1 - remaining_fraction)`. `--window context` remains
-accepted for compatibility and returns no Usage rows.
-`reset_time` and optional `reset_in_seconds` are preserved independently,
-including the distinction between absent and explicit zero. Invalid,
-disabled, missing, or empty quota data degrades without reinterpreting the
-private conversation context diagnostic.
+Antigravity has no account rows: it publishes its remaining quota only as text,
+and projmux does not parse that. Conversation-local context stays private
+hook/notify diagnostic metadata, and cached context rows of earlier releases are
+suppressed from text and JSON output. `--window quota` selects named account
+rows; opaque IDs such as `weekly` are not aliases for the fixed `weekly` window.
+`--window context` remains accepted for compatibility and returns no Usage rows.
 
 ## resources
 

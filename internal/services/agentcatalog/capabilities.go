@@ -189,6 +189,8 @@ func ActionEligibility(registry coremetadata.Registry, agent coremetadata.Agent,
 		case "stop", "mark-offline", "relaunch", "turn.start", "turn.steer", "turn.deliver", "turn.interrupt",
 			"question.list", "question.answer", "message.send", "message.status":
 			return antigravityProcessEligibility(registry, agent, action)
+		case "sessions.list":
+			return true, "recorded conversations need no live Agent"
 		}
 	}
 	if strings.HasPrefix(action, "integrate.") || strings.HasPrefix(action, "app-server.") || action == "usage" {

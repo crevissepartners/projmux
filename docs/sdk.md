@@ -1028,6 +1028,12 @@ can be ahead of the returned events; do not use its sequence as the cursor.
   duplicate RPC IDs, without the original request data.
 - `steer-result` reports an additional prompt response by `operation`. It does
   not end the turn. Wait for `turn-result` even if the extra prompt failed.
+- A `usage_update` in a `provider-event` carries the context window as `used` and
+  `size`, and the token counts Antigravity
+  reports for the turn in `_meta.antigravity.turnUsage`:
+  `inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`,
+  `thoughtTokens` and `totalTokens`. `turn-result` can repeat them in `usage`.
+  Show only fields that are present. The account quota has no structured form.
 - `turn-result` carries the prompt result (including `stopReason`) or an
   error with its numeric code. A connection loss can end the generation
   without a prompt result.
@@ -1035,8 +1041,8 @@ can be ahead of the returned events; do not use its sequence as the cursor.
   without assuming success: an omitted update can hide both ID and status.
 
 These are bounded live events, not a transcript archive. Session loading does
-not feed old messages into the live turn. Treat all payloads as untrusted
-provider data, not instructions to execute.
+not feed old messages into the live turn; use `ReadAgentConversation` for them.
+Treat all payloads as untrusted provider data, not instructions to execute.
 
 ## Read every process Agent's attention
 
@@ -1936,8 +1942,8 @@ Cancellation before admission reads nothing, and neither successful nor refused
 reads write Registry or history state.
 
 Selection failures use the existing `CodeSelectorInvalid`,
-`CodeResourceNotFound` and `CodeSelectorAmbiguous` typed refusals. Agent providers
-other than Claude or Codex return `CodeSessionsProviderUnsupported`. Registry read
+`CodeResourceNotFound` and `CodeSelectorAmbiguous` typed refusals. A provider
+without session history returns `CodeSessionsProviderUnsupported`. Registry read
 failures use `CodeRegistryUnavailable`; history filesystem errors and context
 cancellation remain ordinary errors.
 
@@ -1945,6 +1951,28 @@ cancellation remain ordinary errors.
 empty remain empty. These methods never read transcript contents, discover
 provider accounts or transcript locations, backfill history, or infer new
 Project affiliations. They do not start or contact a provider.
+
+### Read a past Antigravity conversation
+
+`Client.ReadAgentConversation(ctx, projmux.ReadAgentConversationRequest{Agent:
+"uid:...", SessionID: "..."})` returns `core.AgentConversation` for one
+conversation of the Agent's own session list, or its current one when `SessionID`
+is empty. It matches `agent sessions read -o json`. `Updates` are ACP
+`session/update` objects, oldest first, in the shape of the `provider-event`
+payloads of `ReadAgentProcessEvents`, and here `user_message_chunk` is the only
+record of the user's text, including the guidance sent with the first prompt.
+Images are not replayed. `Omitted` counts older updates left out beyond 16 MiB.
+
+The read starts a separate Antigravity process in the Agent's working directory,
+loads the conversation, and ends it. It takes seconds, sends no prompt, writes no
+projmux state, and works while the Agent runs or after it stopped; cancel ctx to
+abandon it. Updates of a turn still running may be missing, and its open tool call
+is replayed as `failed`: use the live events for that turn.
+
+Refusals are `CodeSessionsProviderUnsupported` for another provider, whose rows
+carry a `TranscriptPath` instead, `CodeSessionsSessionNotFound` for a
+conversation that is not in the list, and `CodeSessionsReadFailed` when
+Antigravity is not installed, not signed in, or refuses the load.
 
 ### Session lists from a prepared Registry snapshot
 

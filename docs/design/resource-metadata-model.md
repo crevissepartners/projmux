@@ -766,16 +766,16 @@ Agent provider session ref:
   hook whose provider contradicts the Agent's `spec.provider` is refused with
   zero mutations.
 
-Agent session history (Claude and Codex):
+Agent session history (Claude, Codex and Antigravity):
 
 - `status.sessionRef` holds one conversation and is overwritten when an Agent
-  moves to another one. The conversations a Claude or Codex Agent left are kept in
+  moves to another one. The conversations such an Agent left are kept in
   an append-only file outside the Registry,
   `<state>/agent-session-history.jsonl` (next to `deletion-records.jsonl`;
   `${XDG_STATE_HOME:-$HOME/.local/state}/projmux` by default). The Registry
   schema and its version are unchanged.
 - One line is appended each time a committed Registry write binds or replaces
-  a Claude session id or Codex thread id. Re-observing the same conversation,
+  a Claude session id, Codex thread id or Antigravity conversation id. Re-observing the same conversation,
   including a same-thread Codex resume or endpoint handover, appends nothing.
   The writers are a closed set of six functions: `persistAgentSessionRef`
   (hook ingest) and `persistManagedAgentInteractionWithActivationPolicy`
@@ -810,9 +810,9 @@ Agent session history (Claude and Codex):
   SDK `SDKNativeCreation.Observe` treats append failures as silent best effort:
   they produce neither a call failure nor a notice.
 - Each line is `{"agentUID","provider","sessionId","transcriptPath","observedAt","source"}`:
-  `provider` is `claude` or `codex`, `observedAt` is the ref's RFC 3339 UTC observation
-  time, and `transcriptPath` is the path the Claude hook reported (empty for
-  Codex; never read by the
+  `provider` is `claude`, `codex` or `antigravity`, `observedAt` is the ref's RFC 3339 UTC observation
+  time, and `transcriptPath` is the path the Claude or Antigravity hook reported (empty for
+  Codex and for an Antigravity process Agent; never read by the
   writers or by `agent sessions list`). `source` is `observed` for every line
   a writer appends; the read side adds `current` for the Registry's ref; the
   only producer of `estimated` is `agent sessions backfill` (below), whose
@@ -837,6 +837,9 @@ Agent session history (Claude and Codex):
   No other writer sets the key; an `observed` line without it is recorded at
   write time. Merging carries `affiliationBasis` with `projectUID`: it is the
   basis of the row that supplied the kept `projectUID`.
+- `projmux agent sessions read <agent-ref> [--session <id>] [-o json]` reads one
+  listed Antigravity conversation by asking a separate, unprompted Antigravity
+  process to load it. It writes no state.
 - `projmux agent sessions list <agent-ref> [-o json]` and the Go read function
   `sessionhistory.List(stateDir, agent)` return the same rows: history joined
   with the Registry's current ref, one row per `(agentUID, provider, sessionId)` in
@@ -854,7 +857,7 @@ Agent session history (Claude and Codex):
   `projectName` is `""`, and the table names the Project `project/uid:<uid>`.
   A name ref, or a `uid:` ref of another kind or shape, resolves against the
   Registry only and fails as before when it matches nothing.
-  - Input: every `claude` or `codex` line of the history file, plus one
+  - Input: every line of a supported provider in the history file, plus one
     `current` row for each Registry Agent with a supported provider.
   - Attribution, per row: a row with a `projectUID` is attributed with its
     own `projectUID`, `windowUID`, and `agentName`, never re-resolved, with
@@ -975,8 +978,8 @@ Agent session history (Claude and Codex):
     ```
 - Non-guarantees: no session end time is recorded for observed rows;
   conversations from before this history existed appear only as the `current`
-  row unless `agent sessions backfill` attributes them; Claude and Codex
-  conversation changes are recorded, Antigravity's are not; a line edited or
+  row unless `agent sessions backfill` attributes them; Claude, Codex
+  and Antigravity conversation changes are recorded; a line edited or
   deleted by hand is not recovered; the history is kept after the Agent is deleted; the Registry
   commit and the append are not atomic, so a crash between them loses that one
   line. There is no retention policy. Lines written before the affiliation
