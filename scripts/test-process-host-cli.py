@@ -2,6 +2,7 @@
 """Run process fixtures against a fresh copied CLI, refusing missing evidence."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -85,7 +86,7 @@ EXCLUDED_FILES = {
 # a new or renamed test lands in a batch without a hand-kept list. A few tests
 # take a minute or more and every new name moves the deal, so the count leaves
 # room for an uneven one: a slow CI machine must stay under the 315s warning.
-# The job watchdog in ci.yml covers every batch's 480s bound; change both.
+# CI gives every batch its own runner; the matrix in ci.yml lists them all.
 BATCHES = 6
 
 
@@ -395,7 +396,10 @@ def isolated_env(root: Path, go: str) -> dict[str, str]:
     return env
 
 
-def main() -> None:
+def main(only: int | None = None) -> None:
+    """Run every batch in turn, or only the given one (counted from 1)."""
+    if only is not None and not 1 <= only <= BATCHES:
+        raise ValueError(f"no such process CLI batch: {only}; there are {BATCHES}")
     started = time.monotonic()
     expected = selected_tests(ROOT)
     go = os.environ.get("GO", "go")
@@ -404,10 +408,12 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="pc-") as temporary:
         root = Path(temporary)
         env = isolated_env(root, go)
+        # One processor is a condition of the tests, not of the builds.
+        build_env = {key: value for key, value in env.items() if key != "GOMAXPROCS"}
         built, copy = root / "built-projmux", root / "projmux"
         build_started = time.monotonic()
         subprocess.run([go, "build", "-buildvcs=false", "-o", str(built), "./cmd/projmux"],
-                       cwd=ROOT, env=env, check=True, timeout=180)
+                       cwd=ROOT, env=build_env, check=True, timeout=180)
         shutil.copy2(built, copy)
         build_seconds = time.monotonic() - build_started
         env["PMX_TEST_CLI"] = str(copy)
@@ -415,7 +421,7 @@ def main() -> None:
         regression_started = time.monotonic()
         subprocess.run([go, "build", "-buildvcs=false", "-tags=projmux_process_cli_regression",
                         "-o", str(regression_copy), "./cmd/projmux"],
-                       cwd=ROOT, env=env, check=True, timeout=180)
+                       cwd=ROOT, env=build_env, check=True, timeout=180)
         regression_build_seconds = time.monotonic() - regression_started
         env["PMX_TEST_CLAUDE_REGRESSION_CLI"] = str(regression_copy)
         print(f"tagged regression CLI sha256={hashlib.sha256(regression_copy.read_bytes()).hexdigest()}", flush=True)
@@ -424,7 +430,7 @@ def main() -> None:
         compile_started = time.monotonic()
         print("process CLI precompile started", flush=True)
         subprocess.run([go, "test", "-c", "-o", str(test_binary), "./internal/app"],
-                       cwd=ROOT, env=env, check=True, stdout=subprocess.PIPE,
+                       cwd=ROOT, env=build_env, check=True, stdout=subprocess.PIPE,
                        stderr=subprocess.PIPE, timeout=240)
         compile_seconds = time.monotonic() - compile_started
         print("process CLI precompile: " + json.dumps({
@@ -435,11 +441,13 @@ def main() -> None:
         if len(flattened) != len(set(flattened)) or sorted(flattened) != expected:
             raise ValueError("process CLI batch inventory mismatch")
         print("process CLI inventory: " + json.dumps({
-            "selected": expected, "batches": batches}), flush=True)
+            "selected": expected, "batches": batches, "only": only}), flush=True)
+        if only is not None:
+            expected = batches[only - 1]
         reports, all_events, timeouts = [], [], []
         cleanup_failure = None
         for index, names in enumerate(batches, 1):
-            if not names:
+            if not names or only not in (None, index):
                 continue
             selector = "^(" + "|".join(names) + ")$"
             test_started = time.monotonic()
@@ -518,4 +526,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--batch", type=int, help=f"run only this batch, 1 to {BATCHES}")
+    main(parser.parse_args().batch)

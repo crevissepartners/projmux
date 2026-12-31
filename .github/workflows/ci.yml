@@ -377,10 +377,17 @@ jobs:
           path: .bin/unit-evidence/comparison.json
           if-no-files-found: error
 
-  process-host-cli:
-    name: Process Host CLI Tests
+  # One runner per batch of scripts/test-process-host-cli.py. The batches wait
+  # on real processes far more than they compute, so in turn on one runner they
+  # took twice as long as any other job.
+  process-host-cli-batch:
+    name: Process Host CLI / batch ${{ matrix.batch }}
     runs-on: ubuntu-latest
-    timeout-minutes: 64
+    timeout-minutes: 24
+    strategy:
+      fail-fast: false
+      matrix:
+        batch: [1, 2, 3, 4, 5, 6]
 
     steps:
       - name: Checkout
@@ -393,7 +400,27 @@ jobs:
           cache: true
 
       - name: Exercise process fixtures through the built CLI
-        run: make test-process-host-cli
+        run: make test-process-host-cli PROCESS_CLI_BATCH=${{ matrix.batch }}
+
+  # Keep the stable context: this job fails unless every batch succeeded.
+  process-host-cli:
+    name: Process Host CLI Tests
+    if: always()
+    needs:
+      - process-host-cli-batch
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout aggregate policy
+        uses: actions/checkout@v6
+
+      - name: Require every process CLI batch to succeed
+        env:
+          REQUIRED_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 scripts/required-gate.py \
+            --results-json "$REQUIRED_RESULTS" \
+            --required process-host-cli-batch
 
   idle-helper:
     name: Small Idle Helper (Rust)
