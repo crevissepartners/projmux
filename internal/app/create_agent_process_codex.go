@@ -88,13 +88,17 @@ type processCreateControl struct {
 
 func (c *createCommand) newProcessCreateControl(result processAgentCreateResult) (processCreateControl, error) {
 	if result.Provider == aiModeAntigravity {
-		if h, ok := result.Handle.(*processhost.AntigravityHandle); ok && h.PermissionsEnabled() {
+		if h, ok := result.Handle.(*processhost.AntigravityHandle); ok && (h.PermissionsEnabled() || h.QuestionsEnabled()) {
 			paths, err := c.processCreatePaths()
 			if err != nil {
 				return processCreateControl{}, err
 			}
 			paths.StateDir = filepath.Dir(filepath.Dir(result.registryPath))
 			control := &agyProcessControl{handle: h, binding: result.Binding, store: agentapproval.NewStore(paths.StateDir), window: c.processCreateApprovalWindow(paths), now: time.Now}
+			if h.QuestionsEnabled() {
+				control.questions = agentquestion.NewAntigravityStore(paths.StateDir)
+				control.questionWindow = c.processCreateQuestionWindow(paths)
+			}
 			attention := newProcessAttentionStore(paths.StateDir)
 			if err = attention.activate(result.Binding, result.Provider, result.endedAttention...); err != nil {
 				return processCreateControl{}, err

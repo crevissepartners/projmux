@@ -8,19 +8,23 @@ import (
 	"time"
 
 	"github.com/crevissepartners/projmux/internal/integrations/agents/agentapproval"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/agentquestion"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
 // The owner is the only bridge from a saved operator decision to ACP.
 // Never reconstruct the live control token from the saved display.
 type agyProcessControl struct {
-	mu      sync.Mutex
-	handle  *processhost.AntigravityHandle
-	binding processhost.Binding
-	store   *agentapproval.Store
-	window  time.Duration
-	now     func() time.Time
-	records map[string]agentapproval.Record
+	mu             sync.Mutex
+	handle         *processhost.AntigravityHandle
+	binding        processhost.Binding
+	store          *agentapproval.Store
+	window         time.Duration
+	now            func() time.Time
+	records        map[string]agentapproval.Record
+	questions      *agentquestion.Store
+	questionWindow time.Duration
+	forms          map[string]agentquestion.Record
 }
 
 func (c *agyProcessControl) syncControls(ctx context.Context) error {
@@ -28,11 +32,15 @@ func (c *agyProcessControl) syncControls(ctx context.Context) error {
 	defer c.mu.Unlock()
 	snap, err := c.handle.Observe(c.binding)
 	if err != nil {
+		if processRunEnded(err) {
+			_ = c.closeForms(nil)
+		}
 		return err
 	}
 	auth := processhost.Authority{Binding: c.binding, Connection: snap.Connection, Session: snap.Session}
 	if err = c.handle.ValidateAuthority(ctx, auth); err != nil {
 		if processRunEnded(err) {
+			_ = c.closeForms(nil)
 			for id := range c.records {
 				_ = closeSavedApproval(c.store, id)
 			}
@@ -45,6 +53,15 @@ func (c *agyProcessControl) syncControls(ctx context.Context) error {
 	var retry savedControlsRetry
 	pending := make(map[string]bool, len(snap.Pending))
 	for _, r := range snap.Pending {
+		if r.Kind == "question" && c.questions != nil {
+			id := processControlID(c.binding, r)
+			pending[id] = true
+			err := c.syncForm(ctx, auth, id, r)
+			if !processRunEnded(err) {
+				retry.add(err)
+			}
+			continue
+		}
 		if r.Kind != "permission" {
 			continue
 		}
@@ -69,6 +86,7 @@ func (c *agyProcessControl) syncControls(ctx context.Context) error {
 			delete(c.records, id)
 		}
 	}
+	retry.add(c.closeForms(pending))
 	return retry.err()
 }
 
