@@ -42,6 +42,21 @@ original command for each row and exercises incomplete child results against
 the aggregate's actual script. More runners trade repeated setup/compilation
 for a shorter critical path; runner time and wall time must be measured separately.
 
+## CI on main
+
+`ci.yml` tests pull requests and the daily schedule. A push to `main` starts
+`main-ci.yml` instead. It asks whether a pull request run of `ci.yml` already
+passed the same git tree, and finishes at once when one did. Otherwise, also
+when it cannot find out, it calls `ci.yml` and every job runs under `CI /`.
+
+The proof is an artifact named `tested-tree-<tree>`, which `Test` uploads after
+its gate passes. `scripts/tested-tree.py` accepts it only from a finished,
+successful pull request run of this repository. A pull request that was behind
+`main` when it merged has another tree, so it is tested again.
+
+A skipped run saves no caches for `main`, so after a change to `go.sum` or a
+pinned tool other branches start cold until the daily run.
+
 ## Targets
 
 - `make test` runs the fast Go unit suite. Apart from the real-tmux tests

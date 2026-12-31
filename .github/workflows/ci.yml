@@ -1,9 +1,9 @@
 name: CI
 
+# Pushes to main come through main-ci.yml, which calls this workflow unless a
+# pull request already passed the same tree.
 on:
-  push:
-    branches:
-      - main
+  workflow_call:
   pull_request:
   schedule:
     - cron: "17 3 * * *"
@@ -931,3 +931,21 @@ jobs:
             --required integration \
             --required e2e-linux \
             --required e2e-suite
+
+      # main-ci.yml looks for this name. An artifact only counts there once the
+      # whole run has succeeded.
+      - name: Name the tested tree
+        id: tested-tree
+        if: github.event_name == 'pull_request'
+        run: |
+          git rev-parse 'HEAD^{tree}' > tested-tree.txt
+          echo "tree=$(cat tested-tree.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Record the tested tree
+        if: github.event_name == 'pull_request' && github.server_url == 'https://github.com'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tested-tree-${{ steps.tested-tree.outputs.tree }}
+          path: tested-tree.txt
+          if-no-files-found: error
+          overwrite: true

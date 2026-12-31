@@ -1,0 +1,49 @@
+name: Main CI
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+# A newer push cancels an older one here, when it starts. Left to ci.yml's own
+# group, an older push with a slow lookup would reach it last and cancel the
+# newer run. ci.yml builds that group from this workflow's name, so this one
+# must differ or the two would cancel each other.
+concurrency:
+  group: push-to-main
+  cancel-in-progress: true
+
+jobs:
+  # A squash merge of an up-to-date pull request leaves main with the very tree
+  # that pull request's CI passed. Testing it again proves nothing new. Anything
+  # that is not proven, including a failure of this job, runs the whole suite.
+  tested-tree:
+    name: Already tested tree
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tested: ${{ steps.lookup.outputs.tested }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Look for a pull request run that passed this tree
+        id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/tested-tree.py --repo "$GITHUB_REPOSITORY" --tree "$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+  ci:
+    name: CI
+    needs:
+      - tested-tree
+    if: ${{ !cancelled() && needs.tested-tree.outputs.tested != 'true' }}
+    uses: ./.github/workflows/ci.yml
