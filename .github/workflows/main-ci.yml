@@ -8,8 +8,13 @@ on:
 permissions:
   contents: read
 
-# No concurrency group here: ci.yml builds its group from this workflow's name,
-# so a group of the same name would make the two cancel each other.
+# A newer push cancels an older one here, when it starts. Left to ci.yml's own
+# group, an older push with a slow lookup would reach it last and cancel the
+# newer run. ci.yml builds that group from this workflow's name, so this one
+# must differ or the two would cancel each other.
+concurrency:
+  group: push-to-main
+  cancel-in-progress: true
 
 jobs:
   # A squash merge of an up-to-date pull request leaves main with the very tree

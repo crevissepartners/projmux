@@ -214,7 +214,8 @@ UPLOAD_STEP_STATUS = {
     "Upload contract evidence": "always()",
     "Preserve failing attempt evidence": "failure()",
     "Preserve passing attempt evidence": "success()",
-    "Record the tested tree": "success()",
+    # Only a pull request run counts; without a status function it needs success.
+    "Record the tested tree": "github.event_name == 'pull_request'",
 }
 
 
@@ -1717,8 +1718,11 @@ class CIWorkflowContractTest(unittest.TestCase):
             'on:\n  workflow_call:\n  pull_request:\n  schedule:\n    - cron: "17 3 * * *"',
         )
         self.assertIn("\non:\n  push:\n    branches:\n      - main\n\n", main)
-        # ci.yml's group uses the caller's name, so a group here could cancel it.
-        self.assertNotIn("concurrency:", main)
+        # Newer pushes cancel older ones before the lookup, never after it, and
+        # the group differs from the one ci.yml derives from the caller's name.
+        self.assertIn(
+            "\nconcurrency:\n  group: push-to-main\n  cancel-in-progress: true\n", main
+        )
         # The lookup may fail in any way; the suite then still runs.
         self.assertIn("    continue-on-error: true\n", workflow_job(main, "tested-tree"))
         self.assertIn(
