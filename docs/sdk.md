@@ -1886,6 +1886,8 @@ and mutations revalidate the actual provider authority at execution time.
 For Antigravity, `stop`, `mark-offline`, `relaunch`, the question actions and all four turn actions require a
 process Pane. Turn identity is the operation tracked by the ACP host, not a
 Codex thread. Availability does not probe session loading or process liveness.
+`question.list` stays available on a stopped Agent; `question.enable` and
+`question.disable` are unsupported.
 
 `CurrentModel` and `CurrentEffort` are the model and effort the Agent records,
 the CLI's `currentModel` and `currentEffort`; they can differ from

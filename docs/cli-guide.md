@@ -597,7 +597,11 @@ current Registry-backed `available`, and
 projection.
 
 For Antigravity, `stop`, `mark-offline`, `relaunch`, the question actions and all four turn actions are process-only.
-A new turn needs an idle ACP session on the current generation.
+A new turn needs an idle ACP session on the current generation. `question.list`
+stays available on a stopped Agent, whose saved history it reads. `question.enable`
+and `question.disable` are unsupported because they change nothing there. The
+matrix has no decline row: `canDecline` on a listed question says whether that
+question takes `agent question decline`.
 Use `agent turn steer <agent-ref> -- <text>` during a running turn or
 `agent turn deliver <agent-ref> -- <text>` to start if idle and steer otherwise.
 A steer receipt (`acceptance=host delivery=unconfirmed`) confirms only a

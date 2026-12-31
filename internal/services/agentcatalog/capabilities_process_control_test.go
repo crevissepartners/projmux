@@ -205,10 +205,10 @@ func TestAntigravityProcessCapabilities(t *testing.T) {
 		t.Fatal("missing", action)
 	}
 	before := reg.Clone()
-	for _, action := range []string{"stop", "mark-offline", "relaunch", "turn.start", "turn.deliver"} {
+	for _, action := range []string{"stop", "mark-offline", "relaunch", "turn.start", "turn.deliver", "question.list", "question.answer"} {
 		check(reg, a, action, true)
 	}
-	for _, action := range []string{"turn.steer", "turn.interrupt", "approval.review", "message.send"} {
+	for _, action := range []string{"turn.steer", "turn.interrupt", "approval.review", "message.send", "question.enable", "question.disable"} {
 		check(reg, a, action, false)
 	}
 	if !reflect.DeepEqual(before, reg) {
@@ -237,6 +237,8 @@ func TestAntigravityProcessCapabilities(t *testing.T) {
 			check(r, a, "turn.interrupt", state == "busy")
 			check(r, a, "turn.steer", state == "busy")
 			check(r, a, "turn.deliver", state == "busy")
+			check(r, a, "question.list", state == "busy")
+			check(r, a, "question.answer", state == "busy")
 			if state == "tmux" || state == "owner" {
 				for _, action := range []string{"stop", "mark-offline", "relaunch"} {
 					check(r, a, action, false)
@@ -249,6 +251,8 @@ func TestAntigravityProcessCapabilities(t *testing.T) {
 	}
 	offline, _ := reg.Agent(a.Metadata.UID)
 	check(reg, *offline, "turn.start", false)
+	check(reg, *offline, "question.list", true)
+	check(reg, *offline, "question.answer", false)
 	check(reg, *offline, "relaunch", true)
 	check(reg, *offline, "mark-offline", true)
 }

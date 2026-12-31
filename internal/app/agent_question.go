@@ -325,6 +325,9 @@ func writeAgentQuestionList(out io.Writer, result agentQuestionList, now time.Ti
 			if prompt.MultiSelect {
 				b.WriteString(" (multi-select)")
 			}
+			if prompt.IsOther && !prompt.IsSecret && len(prompt.Options) > 0 {
+				b.WriteString(" (or type an answer with --text)")
+			}
 			b.WriteString("\n")
 			for _, option := range prompt.Options {
 				fmt.Fprintf(&b, "     %d) %s", option.Number, option.Label)

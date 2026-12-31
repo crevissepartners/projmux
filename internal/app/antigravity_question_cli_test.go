@@ -97,7 +97,7 @@ func TestAntigravityQuestionsCLIAndSDK(t *testing.T) {
 			t.Fatal(out, err)
 		}
 		out, err = run("list", first.ref)
-		if err != nil || !strings.Contains(out, "2) Red") || strings.Contains(out, "Claude") {
+		if err != nil || !strings.Contains(out, "2) Red") || !strings.Contains(out, "--text") || strings.Contains(out, "Claude") {
 			t.Fatal(out, err)
 		}
 		if out, err := run("answer", first.ref, item.ID, "--option", "1=r"); err == nil || !strings.Contains(out, "invalid") {

@@ -88,8 +88,12 @@ func TestQuestionCapabilitiesAreNativeExceptTheClaudeHook(t *testing.T) {
 			}
 			wantMode, wantPrecision := SupportUnsupported, CompletionNone
 			switch provider {
-			case Codex, Antigravity:
+			case Codex:
 				wantMode, wantPrecision = SupportNativeExact, tc.precision
+			case Antigravity:
+				if tc.action == "question.list" || tc.action == "question.answer" {
+					wantMode, wantPrecision = SupportNativeExact, tc.precision
+				}
 			case Claude:
 				wantMode, wantPrecision = SupportProviderHook, tc.precision
 			}

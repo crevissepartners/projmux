@@ -187,7 +187,7 @@ func ActionEligibility(registry coremetadata.Registry, agent coremetadata.Agent,
 	if agent.Spec.Provider == string(aiprovider.Antigravity) {
 		switch action {
 		case "stop", "mark-offline", "relaunch", "turn.start", "turn.steer", "turn.deliver", "turn.interrupt",
-			"question.enable", "question.disable", "question.list", "question.answer":
+			"question.list", "question.answer":
 			return antigravityProcessEligibility(registry, agent, action)
 		}
 	}
@@ -258,6 +258,9 @@ func antigravityProcessEligibility(reg coremetadata.Registry, a coremetadata.Age
 	b := record.Binding
 	if record.Provider != a.Spec.Provider || b.AgentUID != a.Metadata.UID || b.PaneUID != pane.Metadata.UID {
 		return false, "process session binding does not match the Agent"
+	}
+	if action == "question.list" && a.Status.Phase != coremetadata.PhaseRunning {
+		return true, "saved question history needs no current process generation"
 	}
 	offline := a.Status.Phase == coremetadata.PhaseOffline && pane.Status.Activation.IsZero()
 	waited := offline && coremetadata.MatchesProcessWait(b, pane.Status.LastTermination) && coremetadata.SameProcessWait(pane.Status.LastTermination, a.Status.LastTermination)
