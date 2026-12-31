@@ -113,7 +113,7 @@ func codexAndACPTurnCells() []AgentCapabilityCell {
 func questionCells(precision CompletionPrecision) []AgentCapabilityCell {
 	out := claudeOnly(SupportProviderHook, precision)
 	for i := range out {
-		if out[i].Provider == Codex {
+		if out[i].Provider == Codex || out[i].Provider == Antigravity {
 			out[i].Mode = SupportNativeExact
 			out[i].CompletionPrecision = precision
 		}

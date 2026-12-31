@@ -71,7 +71,7 @@ func TestAgentCapabilityCatalogPinsCurrentGroupsAndDeferredVocabulary(t *testing
 	}
 }
 
-func TestQuestionCapabilitiesIncludeCodexAndKeepClaudeHook(t *testing.T) {
+func TestQuestionCapabilitiesAreNativeExceptTheClaudeHook(t *testing.T) {
 	for _, tc := range []struct {
 		action    string
 		precision CompletionPrecision
@@ -88,7 +88,7 @@ func TestQuestionCapabilitiesIncludeCodexAndKeepClaudeHook(t *testing.T) {
 			}
 			wantMode, wantPrecision := SupportUnsupported, CompletionNone
 			switch provider {
-			case Codex:
+			case Codex, Antigravity:
 				wantMode, wantPrecision = SupportNativeExact, tc.precision
 			case Claude:
 				wantMode, wantPrecision = SupportProviderHook, tc.precision

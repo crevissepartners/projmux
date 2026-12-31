@@ -119,11 +119,11 @@ func TestCanonicalCommandGraphProjectionMatchesBaseline(t *testing.T) {
 			route.Spelling, route.Summary, strings.Join(route.Sources, ","),
 			outputModesString(route.Outputs), fieldProjectionsString(route.Fields))
 	}
-	// The approval, relaunch and interrupt summaries include process Antigravity.
-	// Includes the skill list, show, preview, set and delete rows, and the
-	// config agent-idle-sleep row. It has no agent message qualify row: that
-	// command served only the removed reply-only Claude mode.
-	const want = "6777a8df5a5d27dd5b0e2cd39cb3899e540701c4e5c90511a369a75eb49f1528"
+	// The approval, question, relaunch and interrupt summaries include process
+	// Antigravity. Includes the skill list, show, preview, set and delete rows,
+	// and the config agent-idle-sleep row. It has no agent message qualify row:
+	// that command served only the removed reply-only Claude mode.
+	const want = "6217266a80acb9fb54eef2b73dab1166f73e10bc6d716ec55a6b46bc1781ca55"
 	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(baseline.String()))); got != want {
 		t.Fatalf("canonical command projection digest = %s, want %s\n%s", got, want, baseline.String())
 	}

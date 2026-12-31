@@ -13,9 +13,16 @@ var (
 	ErrOptionUnavailable = errors.New("agy ACP session option unavailable")
 )
 
-// ClientCapabilities stays empty until the owner can service additional
-// requests. In particular, do not offer filesystem or terminal access.
-type ClientCapabilities struct{}
+// ClientCapabilities names only the requests the owner can service. In
+// particular, do not offer filesystem or terminal access.
+type ClientCapabilities struct {
+	Elicitation *ElicitationCapability `json:"elicitation,omitempty"`
+}
+
+// ElicitationCapability offers in-band forms, never URL elicitation.
+type ElicitationCapability struct {
+	Form struct{} `json:"form"`
+}
 
 type Initialization struct {
 	Version      int `json:"protocolVersion"`
@@ -43,6 +50,8 @@ func (c *ACP) Initialize(ctx context.Context, capabilities ClientCapabilities) (
 
 type SessionConfig struct {
 	Directory, LoadID, Model, Effort, Instructions string
+	// Questions offers form elicitation. Set it only when an owner answers.
+	Questions bool
 }
 
 type Session struct {
@@ -88,7 +97,11 @@ func (c *ACP) Open(ctx context.Context, cfg SessionConfig) (Session, error) {
 	if cfg.LoadID != "" && !IsUUIDLike(cfg.LoadID) {
 		return Session{}, ErrInvalidResumeID
 	}
-	server, err := c.Initialize(ctx, ClientCapabilities{})
+	var capabilities ClientCapabilities
+	if cfg.Questions {
+		capabilities.Elicitation = &ElicitationCapability{}
+	}
+	server, err := c.Initialize(ctx, capabilities)
 	if err != nil {
 		return Session{}, err
 	}

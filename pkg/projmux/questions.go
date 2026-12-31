@@ -93,7 +93,7 @@ func (c *Client) questionAgent(ctx context.Context, ref, spelling, field string)
 	if err != nil {
 		return metadata.Agent{}, resourceRefusal(selectorInputError(err, field))
 	}
-	if err = questions.ValidateProvider(spelling, agent); err != nil {
+	if err = questions.ValidateProvider(spelling, reg, agent); err != nil {
 		return metadata.Agent{}, questionRefusal(err)
 	}
 	return agent, nil
@@ -234,8 +234,9 @@ func (c *Client) AnswerQuestion(ctx context.Context, input AnswerQuestionRequest
 	return core.QuestionAnswerResult{QuestionID: result.QuestionID, AgentUID: result.AgentUID, AgentName: result.AgentName, Delivery: result.Delivery, Outcome: result.Outcome}, questionRefusal(err)
 }
 
-// DeclineQuestion explicitly declines the whole current async question set.
-// Submitted means the operator notice was submitted, not read by the model.
+// DeclineQuestion explicitly declines the whole current question set: a Codex
+// async one with an operator notice, an Antigravity form with its own decline.
+// Submitted means the host wrote it, not that the model read it.
 // A delivery marked unknown is locked and must never be resent.
 func (c *Client) DeclineQuestion(ctx context.Context, agentRef, questionID string) (core.QuestionDeclineResult, error) {
 	agent, err := c.questionAgent(ctx, agentRef, "agent question decline", "DeclineQuestion agentRef")
@@ -261,6 +262,17 @@ func questionRefusal(err error) error {
 		}
 		return &Refusal{Code: Code(failure.Code), message: message, cause: err}
 	}
+	return err
+}
+
+// DeclineExactProcessQuestion sends a held decline through the same optional
+// interface; a dispatcher without it is refused before any input.
+func (d publicQuestionDispatcher) DeclineExactProcessQuestion(ctx context.Context, uid, id string) error {
+	capability, ok := d.QuestionDispatcher.(QuestionDeclineReceiptDispatcher)
+	if !ok {
+		return processquestions.ErrDeclineUnsupported
+	}
+	_, err := capability.DeclineQuestionReceipt(ctx, uid, id)
 	return err
 }
 

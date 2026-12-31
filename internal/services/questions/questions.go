@@ -53,12 +53,17 @@ func (e *Failure) MetadataUsageError() bool { return true }
 func Refuse(spelling string, agent coremetadata.Agent, reason, detail string) error {
 	return &Failure{Code: reason, Message: fmt.Sprintf("%s: agent/%s %s (%s); nothing was changed", spelling, agent.Metadata.Name, detail, reason)}
 }
-func ValidateProvider(spelling string, agent coremetadata.Agent) error {
-	provider := coremetadata.NormalizeProvider(agent.Spec.Provider)
-	if provider != "claude" && provider != "codex" {
-		return Refuse(spelling, agent, ReasonProviderUnsupported, fmt.Sprintf("is a %q Agent; the question channel applies only to Claude and Codex", agent.Spec.Provider))
+func ValidateProvider(spelling string, reg coremetadata.Registry, agent coremetadata.Agent) error {
+	switch coremetadata.NormalizeProvider(agent.Spec.Provider) {
+	case "claude", "codex":
+		return nil
+	case "antigravity":
+		if pane, ok := reg.Pane(agent.Status.PaneRef); !ok || pane.Metadata.OwnerUID() != agent.Metadata.UID || pane.Spec.Runtime.EffectiveKind() != coremetadata.RuntimeProcess {
+			return Refuse(spelling, agent, ReasonProviderUnsupported, "requires an owned process Pane for Antigravity questions")
+		}
+		return nil
 	}
-	return nil
+	return Refuse(spelling, agent, ReasonProviderUnsupported, fmt.Sprintf("is a %q Agent; the question channel applies only to Claude, Codex and process Antigravity", agent.Spec.Provider))
 }
 
 const (
@@ -152,7 +157,7 @@ func (c Service) List(ctx context.Context, agent coremetadata.Agent) (List, erro
 	}
 	cliRecords := map[string]agentquestion.CLIAsyncRecord{}
 	readRecords := func() ([]agentquestion.Record, error) {
-		held, async, err := hostRecords(store, agent.Metadata.UID)
+		held, async, err := hostRecords(store, agent)
 		if err != nil {
 			return nil, err
 		}
@@ -250,11 +255,14 @@ func (c Service) projectRecords(result *List, agent coremetadata.Agent, process 
 			view.CanAnswer = slices.ContainsFunc(result.ExactQuestions, func(exact processquestions.ExactQuestion) bool {
 				return exact.QuestionID == record.ID && exact.CanAnswer
 			})
+			view.CanDecline = slices.ContainsFunc(result.ExactQuestions, func(exact processquestions.ExactQuestion) bool {
+				return exact.QuestionID == record.ID && exact.CanDecline
+			})
 		}
 		for i, question := range questions {
 			// Claude always takes free text, as its popup and BuildAnswers do;
-			// Codex takes it only when the question sets isOther.
-			prompt := Prompt{Number: i + 1, ID: question.ID, Header: question.Header, Question: question.Question, MultiSelect: question.MultiSelect, IsOther: record.Provider != "codex" || question.IsOther, IsSecret: question.IsSecret}
+			// Codex and Antigravity take it only when the question sets isOther.
+			prompt := Prompt{Number: i + 1, ID: question.ID, Header: question.Header, Question: question.Question, MultiSelect: question.MultiSelect, IsOther: (record.Provider != "codex" && record.Provider != "antigravity") || question.IsOther, IsSecret: question.IsSecret}
 			for j, option := range question.Options {
 				prompt.Options = append(prompt.Options, Option{Number: j + 1, Label: option.Label, Description: option.Description})
 			}
@@ -339,6 +347,9 @@ func (c Service) Decline(ctx context.Context, request Request, agent coremetadat
 		for _, view := range views {
 			if view.QuestionID != request.QuestionID {
 				continue
+			}
+			if view.Delivery == "held-question" && antigravity(agent) {
+				return c.declineHeld(ctx, agent, view, result)
 			}
 			if view.Delivery != "async" || agent.Spec.Provider != "codex" {
 				return failure("question-decline-unsupported", nil)
@@ -425,7 +436,7 @@ func (c Service) Decline(ctx context.Context, request Request, agent coremetadat
 	if err != nil {
 		return result, err
 	}
-	history, found, err := ownedSaved(st, agent.Metadata.UID, request.QuestionID)
+	history, found, err := ownedSaved(st, agent, request.QuestionID)
 	if err != nil {
 		return result, err
 	}
@@ -455,10 +466,50 @@ func (c Service) Decline(ctx context.Context, request Request, agent coremetadat
 		}
 		return failure("question-stale", processhost.ErrStale)
 	}
+	if found && antigravity(agent) {
+		result.Delivery = "held-question"
+		if reason, detail := RecordRefusal(history); reason != "" {
+			return failure(reason, errors.New(detail))
+		}
+		return failure("question-stale", processhost.ErrStale)
+	}
 	if found {
 		return failure("question-decline-unsupported", nil)
 	}
 	return failure(questionReasonNotFound, agentquestion.ErrNotFound)
+}
+
+// declineHeld sends the protocol's own decline for one held question set. The
+// host checks identity, the deadline and the single claim; it is never resent.
+func (c Service) declineHeld(ctx context.Context, agent coremetadata.Agent, view processquestions.ExactQuestion, result DeclineResult) (DeclineResult, error) {
+	result.Delivery = view.Delivery
+	failure := func(code string, cause error) (DeclineResult, error) {
+		message := code
+		if cause != nil {
+			message += ": " + cause.Error()
+		}
+		return result, &Failure{Code: code, Message: message, Cause: cause}
+	}
+	if reason, _ := StateRefusal(view.State); reason != "" {
+		return failure(reason, nil)
+	}
+	capability, supported := c.Dispatcher.(processquestions.HeldDeclineDispatcher)
+	if !supported || !view.CanDecline {
+		return failure("question-decline-unsupported", nil)
+	}
+	err := capability.DeclineExactProcessQuestion(ctx, agent.Metadata.UID, view.QuestionID)
+	if errors.Is(err, processquestions.ErrDeclineUnsupported) {
+		return failure("question-decline-unsupported", nil)
+	}
+	if errors.Is(err, processhost.ErrStale) {
+		return failure("question-stale", err)
+	}
+	if err != nil {
+		result.Outcome = "unknown"
+		return failure("question-delivery-unknown", err)
+	}
+	result.Outcome = "submitted"
+	return result, nil
 }
 
 func (c Service) Answer(ctx context.Context, request Request, agent coremetadata.Agent) (AnswerResult, error) {
@@ -747,6 +798,9 @@ func RecordRefusal(record agentquestion.Record) (string, string) {
 		return questionReasonAnsweredElsewhere, "was already answered in Codex's own input surface"
 	}
 	reason, detail := StateRefusal(record.State)
+	if record.Provider == "antigravity" && record.State == agentquestion.StateExpired {
+		detail = "expired; the form was canceled"
+	}
 	if asking := ClosedAsking(record); reason == questionReasonClosed && asking != "" {
 		detail = fmt.Sprintf("%s (%s); %s", detail, record.Disposition, asking)
 	}
@@ -767,6 +821,9 @@ func ClosedAsking(record agentquestion.Record) string {
 	provider, surface := "Claude Code", "its own prompt"
 	if record.Provider == "codex" {
 		provider, surface = "Codex", "its own input surface"
+	}
+	if record.Provider == "antigravity" {
+		provider = "Antigravity"
 	}
 	if asks {
 		return provider + " still asks it in " + surface

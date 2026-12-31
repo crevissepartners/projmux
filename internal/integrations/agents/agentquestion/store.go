@@ -240,10 +240,19 @@ func NewStore(stateDir string) *Store {
 
 // NewAntigravityStore keeps direct-only forms out of files read by older
 // owners. The display uses question IDs, not provider option values.
-func NewAntigravityStore(stateDir string) *Store {
-	s := NewStoreAt(filepath.Join(stateDir, storeDirName, ".antigravity", storeFileName))
-	s.formNamespace = true
-	return s
+func NewAntigravityStore(stateDir string) *Store { return NewStore(stateDir).FormStore() }
+
+// FormStore is the Antigravity form namespace beside s.
+func (s *Store) FormStore() *Store {
+	if s == nil {
+		return nil
+	}
+	out := *s
+	if !out.formNamespace && out.path != "" {
+		out.path = filepath.Join(filepath.Dir(out.path), ".antigravity", storeFileName)
+	}
+	out.formNamespace = true
+	return &out
 }
 
 // NewStoreAt opens the store at an exact file path.

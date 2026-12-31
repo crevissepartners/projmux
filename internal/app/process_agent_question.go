@@ -46,6 +46,10 @@ func (d ProcessQuestionDispatcher) DeclineExactProcessQuestionReceipt(ctx contex
 	return (processquestions.Dispatcher{RegistryPath: d.RegistryPath}).DeclineExactProcessQuestionReceipt(ctx, uid, id)
 }
 
+func (d ProcessQuestionDispatcher) DeclineExactProcessQuestion(ctx context.Context, uid, id string) error {
+	return (processquestions.Dispatcher{RegistryPath: d.RegistryPath}).DeclineExactProcessQuestion(ctx, uid, id)
+}
+
 // Callbacks are local to the owning host and keyed by the complete immutable
 // binding. They carry no frontend authority and are removed with its socket.
 var processQuestionCallbacks sync.Map // processhost.Binding -> func(context.Context, processQuestionRequest) ([]ExactProcessQuestion,error)

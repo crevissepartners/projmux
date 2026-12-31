@@ -1022,7 +1022,8 @@ can be ahead of the returned events; do not use its sequence as the cursor.
   change status without repeating the title. Handle missing earlier data
   after a gap or an omitted payload; a later update can still arrive.
 - `control-pending`, `control-answered` and `control-expired` mark permission
-  transitions. Use `ListApprovals` for saved request IDs, not event tokens.
+  and question transitions. Use `ListApprovals` and `ListQuestions` for saved
+  request IDs, not event tokens.
   `permission-rejected` carries a fixed `reason` for oversized requests and
   duplicate RPC IDs, without the original request data.
 - `steer-result` reports an additional prompt response by `operation`. It does
@@ -1045,7 +1046,7 @@ reads the process attention store file once, loads the Registry once when the
 store is not empty, and never touches an owner socket.
 
 For Antigravity, each pending permission produces a critical notification
-without tool input. A stream gap reports an error without ending a running
+without tool input, and each pending question one without its text. A stream gap reports an error without ending a running
 turn. The primary result determines completion after all steering replies:
 `end_turn` and `cancelled` give a completion notice; refusals, limits and
 RPC failures give an error notice.
@@ -1596,6 +1597,12 @@ An implementation can additionally implement `QuestionReceiptDispatcher` to
 return async answer receipts; implementations without it cannot submit async
 answers. Blocking Codex, Claude, and legacy question contracts remain unchanged.
 
+A process Antigravity form is a `held-question` that is answered with the same
+call. `DeclineQuestion` sends the protocol's own decline for the whole form and
+returns `Delivery: "held-question"`, `Outcome: "submitted"`; readback is
+`closed` / `answered-direct`. A repeat is refused with `CodeQuestionClosed`,
+and `Outcome: "unknown"` must not be resent.
+
 For a current async set with `CanDecline: true`, call
 `client.DeclineQuestion(ctx, agentRef, questionID)`. It returns a distinct
 `core.QuestionDeclineResult`; its `Outcome: "submitted"` means an operator
@@ -1876,7 +1883,7 @@ eligible. Tmux authority checks are unchanged. This remains
 Registry evidence, not a live execution guarantee: `LiveVerified` stays false,
 and mutations revalidate the actual provider authority at execution time.
 
-For Antigravity, `stop`, `mark-offline`, `relaunch` and all four turn actions require a
+For Antigravity, `stop`, `mark-offline`, `relaunch`, the question actions and all four turn actions require a
 process Pane. Turn identity is the operation tracked by the ACP host, not a
 Codex thread. Availability does not probe session loading or process liveness.
 

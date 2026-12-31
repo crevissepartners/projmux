@@ -111,7 +111,7 @@ its exact Agent reference:
 | --- | --- |
 | Send a turn as the operator | `projmux agent turn start <agent-ref> -- <text>` |
 | Interrupt the current turn | `projmux agent turn interrupt <agent-ref> --via cli` (Claude) or `projmux agent turn interrupt <agent-ref>` (Codex or Antigravity) |
-| Answer a question | `projmux agent question list <agent-ref>`, then `projmux agent question answer <agent-ref> <question-id> --option <n>=<label>` |
+| Answer a question | `projmux agent question list <agent-ref>`, then `projmux agent question answer <agent-ref> <question-id> --option <n>=<label>`; for Antigravity, `projmux agent question decline <agent-ref> <question-id>` skips it |
 | Answer a permission request | `projmux agent approval list <agent-ref>`, then `projmux agent approval answer <agent-ref> <request-id> --allow` or `--deny` |
 | Coordinate from another Agent | `projmux agent message send <agent-ref> --source <agent-ref> -- <text>` |
 | Change Antigravity process settings | `projmux agent relaunch <agent-ref> --model <model> --detach` (requires ACP session loading; guidance accompanies the next prompt) |

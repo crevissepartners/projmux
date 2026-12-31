@@ -54,5 +54,5 @@ func antigravityConfig(flags resourceCreateFlags, uid string) processhost.Antigr
 		}
 		rest = identity
 	}
-	return processhost.AntigravityConfig{Permissions: true, Model: flags.model, Effort: flags.effort, Instructions: guidance.DeveloperInstructions(rest)}
+	return processhost.AntigravityConfig{Permissions: true, Questions: true, Model: flags.model, Effort: flags.effort, Instructions: guidance.DeveloperInstructions(rest)}
 }

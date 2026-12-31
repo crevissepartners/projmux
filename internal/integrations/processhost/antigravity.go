@@ -24,7 +24,7 @@ type AntigravityConfig struct {
 	Model, Effort, Instructions string
 	// Enable only when an owner can present and answer requests.
 	Permissions bool
-	Questions   bool // Internal only; not yet advertised to the child.
+	Questions   bool
 }
 
 func (cfg AntigravityConfig) clone() adapterConfig { return cfg }
@@ -176,7 +176,7 @@ func (a *agyAdapter) initialize(ctx context.Context) (err error) {
 	p := a.p
 	ctx, cancel := context.WithTimeout(ctx, p.host.limits.Startup)
 	defer cancel()
-	cfg := antigravity.SessionConfig{Directory: p.launch.Command.Dir, Model: a.config.Model, Effort: a.config.Effort, Instructions: a.config.Instructions}
+	cfg := antigravity.SessionConfig{Directory: p.launch.Command.Dir, Model: a.config.Model, Effort: a.config.Effort, Instructions: a.config.Instructions, Questions: a.config.Questions}
 	if record := p.launch.resume; record != nil {
 		cfg.LoadID = record.Session
 	}
