@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
@@ -152,4 +153,40 @@ func (s lifecycleActorSources) observe(registry *coremetadata.Registry) Deletion
 	}
 	return mutationruntime.CommandActorSources{PID: os.Getpid(), LookupEnv: s.lookupEnv, Ancestors: s.ancestors,
 		Identities: s.identities, Runner: s.runner}.Observe(context.Background(), registry)
+}
+
+// recordMessageWake writes the one `settled` line of a wake that a message
+// caused, dated at the start of its provider. The actor is the message's source,
+// and nothing of the message's text is kept.
+func (claim *deferredProcessClaim) recordMessageWake(message coremessage.Envelope, started time.Time, result processAgentResumeResult) {
+	c := claim.command
+	if c.store == nil || c.store.stateDir == nil {
+		return
+	}
+	actor := DeletionActor{AgentUID: message.Source.AgentUID, PaneUID: message.Source.PaneUID, Basis: intmetadata.AgentLifecycleBasisMessageSource}
+	if message.Operator() {
+		actor = DeletionActor{Basis: intmetadata.AgentLifecycleBasisMessageOperator}
+	}
+	record := intmetadata.AgentLifecycleRecord{
+		SchemaVersion: intmetadata.AgentLifecycleRecordSchemaVersion,
+		At:            started,
+		Phase:         intmetadata.AgentLifecycleSettled,
+		Operation:     intmetadata.AgentLifecycleResume,
+		Via:           intmetadata.AgentLifecycleViaMessage,
+		Actor:         actor,
+		Agent:         intmetadata.AgentLifecycleTarget{UID: claim.record.Agent},
+		Before:        intmetadata.AgentLifecycleRun{PaneUID: claim.record.Binding.PaneUID, Generation: claim.record.Binding.Generation},
+		After:         &intmetadata.AgentLifecycleRun{PaneUID: result.Binding.Pane, Generation: result.Binding.Generation},
+		Result:        intmetadata.AgentLifecycleSucceeded,
+	}
+	// A missing operation id is reported by the writer.
+	record.OperationID, _ = newCreateOperationID()
+	if c.loadRegistry != nil {
+		if registry, err := c.loadRegistry(); err == nil {
+			if agent, ok := registry.Agent(claim.record.Agent); ok {
+				record.Agent.Name = agent.Metadata.Name
+			}
+		}
+	}
+	intmetadata.RecordAgentLifecycle(c.store.stateDir, record, claim.stderr)
 }

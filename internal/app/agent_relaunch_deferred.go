@@ -90,6 +90,7 @@ func (c *agentCommand) startDeferredRelaunch(ctx context.Context, cancel context
 	writeAgentFirstInputNotice(stderr, !request.json)
 	writeRelaunchLifecycleNotices(stderr, request)
 	processStartStdinEOF(ctx, cancel)
+	claim.stderr = stderr
 	owned, err := claim.WaitPeer(ctx)
 	if err != nil {
 		if owned.Handle == nil && errors.Is(err, context.Canceled) {

@@ -514,12 +514,14 @@ Termination evidence transport:
   `reason` on both when there is one ([reasons](#reasons)).
   `phase` is `requested`, written before the operation changes anything, or
   `settled`; the two share `operationID`. `operation` is `stop`, `resume`, or
-  `relaunch` (a persona restart is a `relaunch`), `via` is `cli` or, for a stop
-  projmux made by itself, `automatic`, `result` is
+  `relaunch` (a persona restart is a `relaunch`), `via` is `cli`, `automatic`
+  for a stop projmux made by itself, or `message` for a resume a message caused,
+  `result` is
   `succeeded` or `failed`, and `generation` is empty for a tmux Pane. `actor`
   is the deletion record's judgment, made only in the process the command was
   typed into: a `--detach` owner records nothing of the command (it does
-  record its own [idle sleep](#reasons)). Its `display-message` is
+  record its own [idle sleep](#reasons) and the
+  [message wakes](#message-wakes) of its Agent). Its `display-message` is
   given two seconds, after which the pane chain is `anchor-query-failed` and the
   command goes on. `before` is what the Registry holds when the command is
   read, so a deleted headless Pane that the command writes back is empty there.
@@ -544,8 +546,8 @@ Termination evidence transport:
   nothing about the command: stderr gets one `agent lifecycle not recorded:
   <token>` line, with the deletion record's tokens. Stops and resumes asked
   through the public library (`StopProject` included), a stop made from the
-  sidebar, picker, or sessions UI, and a message that wakes an Agent are not
-  recorded here.
+  sidebar, picker, or sessions UI, and a turn input (not a message) that wakes
+  an Agent are not recorded here.
 - `stop project` records each headless Agent it is about to stop: a `requested`
   and a `settled` line with `operation` `stop`, `via` `cli`, and `reason`
   `stop-project`. The caller is judged once for the command and every line
@@ -561,6 +563,20 @@ Termination evidence transport:
   neither stops nor delays the sleep; an owner process has no terminal, so its
   diagnostic line may be seen by nobody. A sleep that was considered and not
   made writes nothing.
+- <a id="message-wakes"></a>When a message wakes an Agent that waits for one,
+  asleep or after `--wait-for-peer`, its owner writes one `settled` line once
+  it has taken the started provider over, dated at that start: `operation` `resume`, `via` `message`, `result`
+  `succeeded`, no `reason`, and no `requested` line. `before` is the generation
+  that had ended and `after` the one the message started. `actor` is the source
+  route the message was accepted with and its `basis` is `message-source`;
+  operator input has no source Agent, so its uids are empty and its `basis` is
+  `message-operator`. When several messages wait, the actor is the sender of the
+  one that started the wake, which after a failed wake can be a later one than
+  the message delivered first. The text and the ref of the message are not
+  recorded. A failed wake, one whose provider does not start or is
+  stopped again before the owner has taken it over, writes nothing, and a record that cannot be
+  written changes nothing about the wake. A release that predates this value
+  reads the line with `via` as written.
 - <a id="reasons"></a>Reasons: `agent stop`, `agent resume`, `agent relaunch`,
   and `delete agent` take an optional `--reason <text>`: one line of UTF-8, 1 to
   200 bytes after the surrounding space is trimmed, without control characters.

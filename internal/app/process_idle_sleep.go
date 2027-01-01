@@ -349,7 +349,7 @@ func (a *processAsleep) claim(ctx context.Context, parked map[string]bool) (*def
 	if err != nil {
 		return nil, err
 	}
-	claim.slept, claim.parked = true, parked
+	claim.slept, claim.parked, claim.stderr = true, parked, a.stderr
 	// Messages accepted while the provider stopped are held, in their order,
 	// before a waiting sender can take the lock.
 	if err := claim.holdUnsubmitted(); err != nil {

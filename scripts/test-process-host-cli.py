@@ -23,6 +23,7 @@ FILES = (
     "agent_host_record_cli_test.go",
     "agent_lifecycle_record_cli_test.go",
     "agent_lifecycle_guidance_cli_test.go",
+    "agent_message_wake_record_cli_test.go",
     "agent_relaunch_default_host_cli_test.go",
     "agent_relaunch_profile_digest_cli_test.go",
     "agent_relaunch_host_lost_cli_test.go",

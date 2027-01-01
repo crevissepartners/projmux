@@ -2349,7 +2349,7 @@ needs neither their paths nor their formats.
 | --- | --- | --- |
 | `Client.ReadDeletionRecords(ctx, request)` | `core.DeletionRecords`: deletions that were asked for and automatic Agent removals | the Agent is among `Targets` or `Affected` |
 | `Client.ReadTerminationRecords(ctx, request)` | `core.TerminationRecords`: post-exit evidence, `core.TerminationEvidence` | `AgentUID` of the evidence is it |
-| `Client.ReadAgentLifecycleRecords(ctx, request)` | `core.AgentLifecycleRecords`: CLI stop, resume and relaunch, `stop project`, and idle sleep | `Agent.UID` is it |
+| `Client.ReadAgentLifecycleRecords(ctx, request)` | `core.AgentLifecycleRecords`: CLI stop, resume and relaunch, `stop project`, idle sleep, and message wakes | `Agent.UID` is it |
 
 `request` is `core.ReadRecordsRequest{AgentUID: "agent-…"}`; an empty
 `AgentUID` returns every row. The actor of a row is never matched.
@@ -2385,6 +2385,10 @@ What the rows do not say:
   and an empty one means only that none was given.
 - An empty actor does not mean that a human asked. `Actor.Basis` says what was
   read, and the records are provenance, not authentication.
+- A resume that a message caused has `Via` `message`, one `settled` line and no
+  `Reason`. Its `Actor` is the Agent that sent the message (`Basis`
+  `message-source`), or has empty uids for operator input (`Basis`
+  `message-operator`). The message itself is not in the row.
 - A `requested` lifecycle line can stay without a `settled` one, for instance
   when the command was killed. `settled` means the start or the stop is over,
   not that the Agent ended.

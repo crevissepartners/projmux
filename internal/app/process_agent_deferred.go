@@ -78,7 +78,7 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 		// Only a message that no failed wake has met starts one. The oldest held
 		// message still goes first.
 		var oldest *messagestore.Record
-		fresh := false
+		var fresh *messagestore.Record
 		for i, record := range held {
 			if !record.Envelope.Deadline.After(claim.command.messageClock()) {
 				if _, _, err = claim.command.messageStore.Status(record.Envelope.MessageRef, claim.command.messageClock()); err != nil {
@@ -96,11 +96,11 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 				oldest = &held[i]
 			}
 			if !claim.parked[record.Envelope.MessageRef] {
-				fresh = true
+				fresh = &held[i]
 				break
 			}
 		}
-		if fresh {
+		if fresh != nil {
 			text, err := deferredPeerText(*oldest)
 			if err != nil {
 				return processAgentResumeResult{}, err
@@ -110,7 +110,9 @@ func (claim *deferredProcessClaim) WaitPeer(ctx context.Context) (processAgentRe
 			if result, handled, err := claim.resumeDeferredInput(ctx); handled || err != nil {
 				return result, err
 			}
+			claim.waker = &fresh.Envelope
 			result, err := claim.Resume(ctx, processResumeFirstFrame{Kind: "peer", Text: text})
+			claim.waker = nil
 			// The oldest one ended since it was chosen: nothing was tried, and the
 			// next round chooses again.
 			if !errors.Is(err, errOldestHeldChanged) {
@@ -302,7 +304,24 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 	if claim.lifetime != nil {
 		ctx = claim.lifetime
 	}
-	return claim.handover(ctx, first, result)
+	return claim.takeOver(ctx, first, result)
+}
+
+// takeOver hands the started provider over and then records the message that
+// woke it. A handover that stops the provider is a failed wake, so it records
+// nothing.
+func (claim *deferredProcessClaim) takeOver(ctx context.Context, first *messagestore.Record, result processAgentResumeResult) (processAgentResumeResult, error) {
+	started := time.Now().UTC()
+	result, err := claim.handover(ctx, first, result)
+	if err != nil || first == nil {
+		return result, err
+	}
+	waker := claim.waker
+	if waker == nil {
+		waker = &first.Envelope
+	}
+	claim.recordMessageWake(*waker, started, result)
+	return result, nil
 }
 
 // handover takes over a provider whose init proved the original conversation.

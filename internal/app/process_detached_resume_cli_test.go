@@ -659,6 +659,9 @@ if at('crash-at-eof'): os._exit(7)
 	}
 	// The woken generation is watched again.
 	asleep(fmt.Sprintf("after cycle %d", cycles))
+	if !failedWakes {
+		assertMessageWakesRecorded(t, f, first.ref, source.ref, cycles)
+	}
 	// carried is what the provider was given that holds text, in order.
 	carried := func(text string) (found []string) {
 		t.Helper()
@@ -1089,11 +1092,25 @@ func (w failedWake) sleepsAgain(full bool) {
 		})
 	}
 
+	// wokenBySource requires one recorded wake, by the message that started it
+	// and not by the oldest one, which a failed wake left first in line.
+	var wakes int
+	wokenBySource := func() {
+		w.t.Helper()
+		if got := messageWakeActors(w.t, w.f); len(got) != wakes+1 || got[wakes] != w.source {
+			w.t.Fatalf("recorded wakes by %v, want one more than %d, by %s", got, wakes, w.source)
+		}
+	}
+
 	// Messages wake it: each new one tries once and tells a person once.
+	// The first is the Agent's own, so a later wake has another sender.
 	told := w.notices()
+	wakes = len(messageWakeActors(w.t, w.f))
 	w.crash(true)
 	before := w.claim()
-	w.send("kept-m-c")
+	own := w
+	own.source = w.ref
+	own.send("kept-m-c")
 	w.sleptAgain("first message", before, "kept-m-c")
 	if !full {
 		w.crash(false)
@@ -1102,6 +1119,7 @@ func (w failedWake) sleepsAgain(full bool) {
 		delivered("kept-m-c", "kept-m-b")
 		ordered("kept-m-", "kept-m-c", "kept-m-b")
 		sleeping("after the messages", before.Binding.Generation)
+		wokenBySource()
 		if got := w.notices(); got != told+1 {
 			w.t.Fatalf("%d notices for one failed wake", got-told)
 		}
@@ -1123,6 +1141,7 @@ func (w failedWake) sleepsAgain(full bool) {
 	delivered("kept-m-c", "kept-m-b", "kept-m-a")
 	ordered("kept-m-", "kept-m-c", "kept-m-b", "kept-m-a")
 	sleeping("after the messages", before.Binding.Generation)
+	wokenBySource()
 
 	// A person's input wakes it: a refused one is not run later, and the next
 	// one goes ahead of what is held.
