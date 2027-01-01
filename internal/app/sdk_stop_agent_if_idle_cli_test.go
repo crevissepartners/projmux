@@ -17,6 +17,7 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	"github.com/crevissepartners/projmux/internal/services/agentmessages"
 	"github.com/crevissepartners/projmux/pkg/projmux"
 	"github.com/crevissepartners/projmux/pkg/projmux/core"
 )
@@ -252,6 +253,107 @@ func TestSDKStopAgentIfIdleActualCLI(t *testing.T) {
 	}
 }
 
+// lateAcceptStore accepts a message only once ready returns, so that a send which
+// found its target awake is accepted during the sleep.
+type lateAcceptStore struct {
+	*messagestore.Store
+	ready    func() error
+	accepted chan<- struct{}
+}
+
+func (s lateAcceptStore) PutAccepted(envelope coremessage.Envelope, adapter string) (messagestore.Record, bool, error) {
+	if err := s.ready(); err != nil {
+		return messagestore.Record{}, false, err
+	}
+	defer close(s.accepted)
+	return s.Store.PutAccepted(envelope, adapter)
+}
+
+// A message accepted while the provider goes to sleep, before anything waits to
+// wake it, is not lost to a conditional stop: the stop is refused and the
+// message wakes the Agent.
+func TestSDKStopAgentIfIdleKeepsAMessageThatWakesActualCLI(t *testing.T) {
+	product := os.Getenv("PMX_TEST_CLAUDE_REGRESSION_CLI")
+	if product == "" {
+		if os.Getenv("PMX_TEST_CLI") != "" {
+			t.Fatal("missing tagged regression CLI; refusing ordinary CLI fallback")
+		}
+		t.Skip("set PMX_TEST_CLAUDE_REGRESSION_CLI to the tagged copied CLI")
+	}
+	t.Setenv("PMX_TEST_CLI", product)
+	for _, provider := range []string{aiModeClaude, aiModeCodex} {
+		t.Run(provider, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			s := newStopIfIdleCLI(t, ctx, provider)
+			// The provider lingers after the end of its input, which a sleep closes.
+			name := "provider.py"
+			if provider == aiModeCodex {
+				name = "codex-provider.py"
+			}
+			script, ended := filepath.Join(s.root, name), filepath.Join(s.root, "input-ended")
+			raw, err := os.ReadFile(script)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lingering := "import signal\nsignal.signal(signal.SIGTERM,signal.SIG_IGN)\n" + string(raw) +
+				"\nopen(os.path.join(os.environ['HOME'],'input-ended'),'w').close()\n__import__('time').sleep(1.5)\n"
+			if err = os.WriteFile(script, []byte(lingering), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PMX_TEST_AGENT_IDLE_SLEEP", "1s")
+			s.resume()
+			s.rest()
+
+			stateDir := filepath.Dir(filepath.Dir(s.store.Path()))
+			store := messagestore.NewStore(stateDir)
+			poll := func(condition func() bool) error {
+				for !condition() {
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case <-time.After(2 * time.Millisecond):
+					}
+				}
+				return nil
+			}
+			accepted, sent := make(chan struct{}), make(chan error, 1)
+			sender := agentmessages.New(agentmessages.Options{RegistryPath: s.store.Path(), StateDir: stateDir, LoadRegistry: s.store.LoadReadOnly})
+			sender.Store = lateAcceptStore{Store: store, accepted: accepted, ready: func() error {
+				return poll(func() bool { _, err := os.Stat(ended); return err == nil })
+			}}
+			go func() {
+				_, err := sender.Send(ctx, agentmessages.SendRequest{Source: s.ref, Target: s.ref, Text: "wake up", MessageRef: "wake", TTL: time.Minute})
+				sent <- err
+			}()
+			select {
+			case <-accepted:
+			case err := <-sent:
+				t.Fatalf("not accepted: %v", err)
+			}
+
+			result, err := s.stop()
+			var refusal *projmux.Refusal
+			if !errors.As(err, &refusal) || refusal.Code != projmux.CodeStopAgentNotIdle || result.Stopped ||
+				!reflect.DeepEqual(result.Blockers, []core.AgentIdleBlocker{{Kind: core.AgentIdleBlockerMessage, Count: 1}}) {
+				t.Fatalf("stop with a message that wakes: %+v %v", result, err)
+			}
+			if err = <-sent; err != nil {
+				t.Fatalf("the message was lost: %v", err)
+			}
+			if err = poll(func() bool {
+				record, _, err := store.Get("wake")
+				if err == nil && record.Delivery.State.Terminal() && record.Delivery.State != coremessage.StateDelivered {
+					t.Fatalf("the message was lost: %+v", record.Delivery)
+				}
+				return err == nil && record.Delivery.State == coremessage.StateDelivered
+			}); err != nil {
+				t.Fatalf("the message was not delivered: %v", err)
+			}
+		})
+	}
+}
+
 // The owner takes a send under way, and every message not yet delivered, for
 // work, and holds off new sends until it has decided.
 func TestStopIdleProcessCountsMessagesUnderTheDispatchLock(t *testing.T) {
@@ -261,7 +363,7 @@ func TestStopIdleProcessCountsMessagesUnderTheDispatchLock(t *testing.T) {
 	awake := func(processhost.Binding) (processhost.Snapshot, error) { return processhost.Snapshot{}, nil }
 	held := func() (got []int) {
 		t.Helper()
-		if err := stopIdleProcess(registryPath, binding, awake, func(held func() int) error { got = append(got, held()); return nil }); err != nil {
+		if err := stopIdleProcess(registryPath, binding, awake, func(held processhost.WaitingMessages) error { got = append(got, held(false)); return nil }); err != nil {
 			t.Fatal(err)
 		}
 		return got
@@ -269,7 +371,7 @@ func TestStopIdleProcessCountsMessagesUnderTheDispatchLock(t *testing.T) {
 	if got := held(); !reflect.DeepEqual(got, []int{0}) {
 		t.Fatalf("nothing waits: %v", got)
 	}
-	if err := stopIdleProcess(registryPath, binding, awake, func(func() int) error {
+	if err := stopIdleProcess(registryPath, binding, awake, func(processhost.WaitingMessages) error {
 		if unlock, err := store.LockTargetDispatch(binding.Agent, 0); !errors.Is(err, messagestore.ErrBusy) {
 			unlock()
 			t.Error("a send could begin during the decision")
@@ -291,14 +393,14 @@ func TestStopIdleProcessCountsMessagesUnderTheDispatchLock(t *testing.T) {
 	// from it, so the count is that of the moment it is asked for.
 	own := coremessage.Route{AgentUID: binding.Agent, PaneUID: binding.Pane, ActivationGeneration: binding.Generation, Provider: "claude", Incarnation: "own"}
 	peer := coremessage.Route{AgentUID: "peer", PaneUID: "peer-pane", ActivationGeneration: "peer-generation", Provider: "codex", Incarnation: "peer"}
-	if err := stopIdleProcess(registryPath, binding, awake, func(held func() int) error {
-		got := []int{held()}
+	if err := stopIdleProcess(registryPath, binding, awake, func(held processhost.WaitingMessages) error {
+		got := []int{held(false)}
 		for ref, route := range map[string][2]coremessage.Route{"to": {peer, own}, "from": {own, peer}} {
 			now := time.Now().UTC()
 			if _, _, err := store.PutAccepted(coremessage.Envelope{Version: coremessage.Version, MessageRef: ref, ConversationRef: ref, Source: route[0], Target: route[1], Authority: coremessage.PeerAuthority(), Payload: ref, AcceptedAt: now, Deadline: now.Add(time.Hour)}, messagestore.AdapterFor(route[1].Provider)); err != nil {
 				t.Fatal(err)
 			}
-			got = append(got, held())
+			got = append(got, held(false))
 		}
 		if !reflect.DeepEqual(got, []int{0, 1, 2}) {
 			t.Errorf("accepted during the decision: %v", got)

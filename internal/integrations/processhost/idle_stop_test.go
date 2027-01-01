@@ -25,7 +25,7 @@ func notIdle(t *testing.T, err error) []SleepBlocker {
 	return refused.Report.Blockers
 }
 
-func waiting(count int) func() int { return func() int { return count } }
+func waiting(count int) WaitingMessages { return func(bool) int { return count } }
 
 func TestClaudeStopNowIfIdleNeedsNoQuietTime(t *testing.T) {
 	f := newIdleFixture(t)
@@ -105,7 +105,8 @@ func TestClaudeStopNowIfIdleAcceptsCronAndSettingsOnly(t *testing.T) {
 	}
 }
 
-// A provider going to sleep has no turn to cut: its stop only has to be known.
+// A provider going to sleep has no turn to cut, but a message that waits wakes
+// it again: the stop must not take that away.
 func TestClaudeStopNowIfIdleJoinsAStopForSleep(t *testing.T) {
 	f := newIdleFixture(t)
 	f.result()
@@ -113,8 +114,24 @@ func TestClaudeStopNowIfIdleJoinsAStopForSleep(t *testing.T) {
 	if !f.stopIfIdle(0) {
 		t.Fatal("not put to sleep")
 	}
+	refuse := func() { t.Error("a refused stop was decided") }
+	if got := notIdle(t, f.p.StopNowIfIdle(binding(), waiting(1), nil, refuse)); !reflect.DeepEqual(got, blockerList(BlockerMessage)) {
+		t.Fatalf("a message waits: %+v", got)
+	}
+	if got := notIdle(t, f.p.StopNowIfIdle(binding(), waiting(-1), AcceptableBlockers, refuse)); !reflect.DeepEqual(got, blockerList(BlockerUnknown)) {
+		t.Fatalf("messages cannot be read: %+v", got)
+	}
+	if !f.p.sleeping || f.p.state != "stopping" {
+		t.Fatalf("a refused stop changed the sleep: %v %s", f.p.sleeping, f.p.state)
+	}
+	// Whoever could not take the lock that the sleep holds is told of the sleep.
 	decided := false
-	if err := f.p.StopNowIfIdle(binding(), waiting(1), nil, func() { decided = true }); err != nil || !decided {
+	if err := f.p.StopNowIfIdle(binding(), func(asleep bool) int {
+		if asleep {
+			return 0
+		}
+		return 1
+	}, nil, func() { decided = true }); err != nil || !decided {
 		t.Fatalf("decided=%v err=%v", decided, err)
 	}
 }
@@ -135,7 +152,7 @@ func TestClaudeStopNowIfIdleCountsAMessageAcceptedBeforeTheTurnEnds(t *testing.T
 	var messages atomic.Int32
 	stopped := make(chan error, 1)
 	go func() {
-		stopped <- f.p.StopNowIfIdle(binding(), func() int {
+		stopped <- f.p.StopNowIfIdle(binding(), func(bool) int {
 			if f.p.mu.TryLock() {
 				f.p.mu.Unlock()
 				t.Error("counted outside the lock of the decision")
@@ -281,7 +298,7 @@ func TestCodexStopNowIfIdleCountsAMessageAcceptedDuringTheCheck(t *testing.T) {
 	var messages atomic.Int32
 	stopped := make(chan error, 1)
 	go func() {
-		stopped <- c.StopNowIfIdle(context.Background(), binding(), func() int { return int(messages.Load()) }, nil, func() {})
+		stopped <- c.StopNowIfIdle(context.Background(), binding(), func(bool) int { return int(messages.Load()) }, nil, func() {})
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for countMethod(codexWire(t, log), "thread/goal/get") == 0 {
@@ -293,5 +310,25 @@ func TestCodexStopNowIfIdleCountsAMessageAcceptedDuringTheCheck(t *testing.T) {
 	messages.Store(1)
 	if got := notIdle(t, <-stopped); !reflect.DeepEqual(got, blockerList(BlockerMessage)) {
 		t.Fatalf("blockers %+v", got)
+	}
+}
+
+// The Codex form of a stop that meets a sleep. The app-server is not asked.
+func TestCodexStopNowIfIdleJoinsAStopForSleepUnlessAMessageWaits(t *testing.T) {
+	c, _, log := codexStart(t, testHost(t, nil), "codex-idle-quiet")
+	c.handle.mu.Lock()
+	c.handle.sleeping, c.handle.state = true, "stopping"
+	c.handle.mu.Unlock()
+	if got := notIdle(t, codexStopNow(t, c, 1)); !reflect.DeepEqual(got, blockerList(BlockerMessage)) {
+		t.Fatalf("a message waits: %+v", got)
+	}
+	if snapshot, err := c.Observe(binding()); err != nil || !snapshot.GoingToSleep() {
+		t.Fatalf("a refused stop changed the sleep: %+v %v", snapshot, err)
+	}
+	if err := codexStopNow(t, c, 0); err != nil {
+		t.Fatal(err)
+	}
+	if n := countMethod(codexWire(t, log), "thread/goal/get"); n != 0 {
+		t.Fatalf("asked %d times", n)
 	}
 }

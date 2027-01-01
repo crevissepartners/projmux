@@ -387,8 +387,8 @@ func (c *CodexHandle) StopIfIdle(ctx context.Context, binding Binding, held int,
 
 // checkIdle judges what keeps the provider awake, asking the app-server only
 // when nothing it reported does. decide, when set, sees a report that both
-// reads completed while p.mu and provider control are still held. held and accept
-// are as in StopNowIfIdle.
+// reads completed while p.mu and provider control are still held. held is
+// called as WaitingMessages is, and accept is as in StopNowIfIdle.
 func (a *codexAdapter) checkIdle(ctx context.Context, held func() int, accept []string, decide func(IdleReport)) IdleReport {
 	p := a.p
 	p.mu.Lock()

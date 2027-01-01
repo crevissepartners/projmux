@@ -39,39 +39,54 @@ func (r IdleReport) accepting(accept []string) IdleReport {
 	return r
 }
 
+// WaitingMessages counts the messages waiting for the Agent outside the host, as
+// held of IdleReport does. It is called under the lock a conditional stop is
+// decided under: counted earlier, a message accepted during a turn that then
+// ends would be missed. So it must be quick and must not call the host. asleep
+// tells that the provider is going to sleep.
+type WaitingMessages func(asleep bool) int
+
 // StopNowIfIdle stops this Claude provider for good if nothing but the blockers
 // in accept keeps it awake, however recently it worked. The judgment and the
 // closing of admission share one lock, so a turn is either seen here or refused
-// as it is during any stop. A provider going to sleep is idle already. stopping
-// runs once it is decided, before the provider is told. Work is a *NotIdleError,
-// and nothing was changed.
-//
-// held counts as in IdleReport, and is called under that lock: counted earlier,
-// a message accepted during a turn that then ends would be missed. It must be
-// quick and must not call the host.
-func (p *Handle) StopNowIfIdle(binding Binding, held func() int, accept []string, stopping func()) error {
+// as it is during any stop. A provider going to sleep is idle unless a message
+// waits to wake it. stopping runs once it is decided, before the provider is
+// told. Work is a *NotIdleError, and nothing was changed.
+func (p *Handle) StopNowIfIdle(binding Binding, waiting WaitingMessages, accept []string, stopping func()) error {
 	if binding != p.launch.Binding || p.adapter != nil {
 		return ErrStale
 	}
 	durable, durableRead := durableCrons(p.launch.Command.Dir)
 	p.mu.Lock()
-	report := p.idleReportLocked(held(), durable, durableRead).accepting(accept)
+	report, asleep := p.sleepReportLocked(waiting)
+	if !asleep {
+		report = p.idleReportLocked(waiting(false), durable, durableRead).accepting(accept)
+	}
 	stop := p.closeIfIdleLocked(report)
 	p.mu.Unlock()
-	if !stop {
-		return &NotIdleError{Report: report}
+	return p.finishIdleStop(report, stop, stopping)
+}
+
+// sleepReportLocked judges a provider whose sleep is decided, "ready" until the
+// stop for it begins: it was idle, so only a message can still need it. ok is
+// false for any other.
+func (p *Handle) sleepReportLocked(waiting WaitingMessages) (report IdleReport, ok bool) {
+	if !p.sleeping || p.state != "stopping" && p.state != "ready" {
+		return report, false
 	}
-	stopping()
-	p.stopWithIntent(true)
-	return nil
+	switch held := waiting(true); {
+	case held < 0:
+		report.Blockers = []SleepBlocker{{Kind: BlockerUnknown, Count: 1}}
+		report.Reason = IdleReasonMessages
+	case held > 0:
+		report.Blockers = []SleepBlocker{{Kind: BlockerMessage, Count: held}}
+	}
+	return report, true
 }
 
 // closeIfIdleLocked closes admission as a stop does, without the promise to wake
 // that a stop for sleep makes to whoever is refused.
 func (p *Handle) closeIfIdleLocked(report IdleReport) bool {
-	if p.sleeping && p.state == "stopping" {
-		return true
-	}
 	if len(report.Blockers) > 0 {
 		return false
 	}
@@ -80,26 +95,41 @@ func (p *Handle) closeIfIdleLocked(report IdleReport) bool {
 	return true
 }
 
-// StopNowIfIdle is the Codex form of Handle.StopNowIfIdle. It holds provider
-// control from the first read of the app-server until admission is closed.
-func (c *CodexHandle) StopNowIfIdle(ctx context.Context, binding Binding, held func() int, accept []string, stopping func()) error {
-	p := c.handle
-	if binding != p.launch.Binding {
-		return ErrStale
-	}
-	p.mu.Lock()
-	stop := p.sleeping && p.state == "stopping"
-	p.mu.Unlock()
-	var report IdleReport
-	if !stop {
-		report = p.adapter.(*codexAdapter).checkIdle(ctx, held, accept, func(report IdleReport) {
-			stop = p.closeIfIdleLocked(report)
-		})
-	}
+func (p *Handle) finishIdleStop(report IdleReport, stop bool, stopping func()) error {
 	if !stop {
 		return &NotIdleError{Report: report}
 	}
 	stopping()
 	p.stopWithIntent(true)
 	return nil
+}
+
+// StopNowIfIdle is the Codex form of Handle.StopNowIfIdle. It holds provider
+// control from the first read of the app-server until admission is closed.
+func (c *CodexHandle) StopNowIfIdle(ctx context.Context, binding Binding, waiting WaitingMessages, accept []string, stopping func()) error {
+	p := c.handle
+	if binding != p.launch.Binding {
+		return ErrStale
+	}
+	var report IdleReport
+	stop := false
+	asleep := func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		sleep, ok := p.sleepReportLocked(waiting)
+		if ok {
+			report, stop = sleep, p.closeIfIdleLocked(sleep)
+		}
+		return ok
+	}
+	if !asleep() {
+		report = p.adapter.(*codexAdapter).checkIdle(ctx, func() int { return waiting(false) }, accept, func(report IdleReport) {
+			stop = p.closeIfIdleLocked(report)
+		})
+		// It may have begun to sleep before the check held provider control.
+		if !stop {
+			asleep()
+		}
+	}
+	return p.finishIdleStop(report, stop, stopping)
 }
