@@ -166,10 +166,9 @@ starting a conversation or spending tokens:
   `TMUX`, `TMUX_PANE` and `PROJMUX_*` variables, and is ended after 15 seconds.
 - When `agy` is not installed, signed out, too old, too slow, or reports no
   usable weekly bucket, the saved Antigravity rows are removed: an unreadable
-  limit shows as absent. Rows a later collection read meanwhile stay. This is
-  unlike a failed Claude or Codex collection, which keeps the last known rows.
-  Recorded history stays. The warning names the kind of failure and never
-  carries `agy` output.
+  limit shows as absent. This is unlike a failed Claude or Codex collection,
+  which keeps the last known rows. Recorded history stays. The warning names
+  the kind of failure and never carries `agy` output.
 
 Throttle: 5 minutes (`ThrottleHinter`), because one run takes a few seconds.
 There is no `BackoffStater`.
@@ -187,6 +186,8 @@ JSON document keyed by adapter, recording:
   `window=quota`, and `NamedQuota` is populated only when an upstream typed
   named-quota contract supplies the metadata
 - per-adapter `last_collect` timestamp (drives the throttle)
+- per-adapter `rows_from`: when the collection that last set or removed the
+  rows started. One that started earlier and ends later leaves them alone.
 - per-adapter `Backoff{Until, Consecutive}` (drives the cooldown)
 
 Adapters of one refresh run at the same time, so a slow one does not use up

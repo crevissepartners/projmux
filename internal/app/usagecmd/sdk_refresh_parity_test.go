@@ -82,6 +82,7 @@ func storedRefresh(t *testing.T, usageDir string) (usage.State, []string, []usag
 	}
 	slices.Sort(collected)
 	state.LastCollect = nil
+	state.RowsFrom = nil
 	points, err := store.ReadHistory(usage.HistoryFilter{Now: time.Now().Add(time.Second)})
 	if err != nil {
 		t.Fatal(err)
