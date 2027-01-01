@@ -34,8 +34,8 @@ type ProcessHostObservation struct {
 	Actions  []string `json:",omitempty"`
 	Turn     bool     `json:",omitempty"`
 	// TurnID names the running turn, which the Registry records only later, so
-	// that an interrupt can address it. An owner that predates the field leaves
-	// it out while Turn is set.
+	// that an interrupt or a joining input can address it. An owner that
+	// predates the field leaves it out while Turn is set.
 	TurnID       string `json:",omitempty"`
 	Pending      int    `json:",omitempty"`
 	OwnerMode    string `json:",omitempty"`

@@ -33,7 +33,8 @@ type processTurnEnvelope struct{ Foreground *processTurnRequest }
 
 // CallProcessTurn writes at most one turn frame to the exact owned host. It
 // neither starts a child-free claim nor retries uncertain transport outcomes.
-// An interrupt names the turn the owner reports running, read just before.
+// An interrupt, and an input that joins an Antigravity turn, name the turn the
+// owner reports running, read just before.
 func CallProcessTurn(ctx context.Context, registryPath string, load func() (metadata.Registry, error), reg metadata.Registry, a metadata.Agent, req TurnRequest) (TurnResult, error) {
 	out := TurnResult{AgentUID: a.Metadata.UID, PaneUID: a.Status.PaneRef, Process: true, Mode: req.Action}
 	if err := ctx.Err(); err != nil {
@@ -90,12 +91,22 @@ func CallProcessTurn(ctx context.Context, registryPath string, load func() (meta
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if req.Action == "interrupt" {
-		if turn := runningProcessTurn(ctx, socket, identity, activation.HostProcess, request.Foreground.Authority.Binding); turn != "" {
-			request.Foreground.Turn = turn
-		}
+	if req.Action == "interrupt" || provider == "antigravity" && (req.Action == "steer" || req.Action == "deliver") {
+		turn := runningProcessTurn(ctx, socket, identity, activation.HostProcess, request.Foreground.Authority.Binding)
 		if err = ctx.Err(); err != nil {
 			return out, err
+		}
+		if turn != "" && turn != request.Foreground.Turn {
+			request.Foreground.Turn = turn
+			// The frame changed, so it is judged and built again before the write.
+			if media != nil {
+				media, err = imageRequest(request, req.Images)
+			} else {
+				err = processTurnFrameFits(request)
+			}
+			if err != nil {
+				return out, err
+			}
 		}
 	}
 	var response ProcessTurnResponse
@@ -114,7 +125,7 @@ func CallProcessTurn(ctx context.Context, registryPath string, load func() (meta
 		out.OutcomeUnknown = true
 		return out, fmt.Errorf("process-host-unavailable: %w", err)
 	}
-	out, err = ProjectProcessTurn(out, req, response, session)
+	out, err = ProjectProcessTurn(out, req, response, session, request.Foreground.Turn)
 	// The command and the SDK print this refusal, so its next step is made here.
 	if req.Action == "steer" && errors.Is(err, processhost.ErrBusy) {
 		err = fmt.Errorf("%w; next: `projmux agent turn start uid:%s -- <text>`", err, a.Metadata.UID)
@@ -122,8 +133,8 @@ func CallProcessTurn(ctx context.Context, registryPath string, load func() (meta
 	return out, err
 }
 
-// processTurnReadLimit bounds the owner read before an interrupt, so that an
-// owner that does not answer it still leaves time for the interrupt itself.
+// processTurnReadLimit bounds the owner read before a turn frame, so that an
+// owner that does not answer it still leaves time for the frame itself.
 const processTurnReadLimit = 2 * time.Second
 
 // runningProcessTurn asks the exact owner which turn runs now. The owner
@@ -147,7 +158,9 @@ func runningProcessTurn(ctx context.Context, socket string, identity localipc.So
 	return reply.Observation.TurnID
 }
 
-func ProjectProcessTurn(out TurnResult, req TurnRequest, response ProcessTurnResponse, session *metadata.ProcessSessionRecord) (TurnResult, error) {
+// ProjectProcessTurn reads the owner's response to a frame that named the turn
+// named, empty when it named none.
+func ProjectProcessTurn(out TurnResult, req TurnRequest, response ProcessTurnResponse, session *metadata.ProcessSessionRecord, named string) (TurnResult, error) {
 	if err := ProcessTurnAcceptance(response); err != nil {
 		// An all-false response can follow a provider write whose reply was lost.
 		// Closed also does not witness whether admission preceded provider exit.
@@ -164,11 +177,11 @@ func ProjectProcessTurn(out TurnResult, req TurnRequest, response ProcessTurnRes
 		}
 		acceptance := "provider"
 		if session.Provider == "antigravity" {
-			expected := session.TurnID
+			expected := named
 			if expected == "" {
 				expected = out.Operation
 			}
-			if !r.WriteAttempted || r.TurnID != expected || (session.TurnID == "") != (r.Mode == processhost.UserTurnStart) || response.Join != nil {
+			if !r.WriteAttempted || r.TurnID != expected || (named == "") != (r.Mode == processhost.UserTurnStart) || response.Join != nil {
 				out.OutcomeUnknown = true
 				return out, processhost.ErrStale
 			}

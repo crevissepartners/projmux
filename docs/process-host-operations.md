@@ -382,9 +382,10 @@ stdin EOF ends the owner lifetime, `detached` when the launcher supplies only
 explicit stop or signal lifetime), and `Coordination` (the Claude coordination
 version the owner's build speaks). An answer without these fields comes from an
 owner that predates them and is read as protocol 0; an answer without
-`Coordination` alone leaves that version unknown. `agent turn interrupt` names
-the turn in `TurnID`, so it reaches a turn that has just started; when the owner
-reports none it names the turn the Registry records. Public creation with
+`Coordination` alone leaves that version unknown. `agent turn interrupt`, and
+`agent turn steer` and `deliver` to Antigravity, name the turn in `TurnID`, so
+they reach a turn that has just started; when the owner reports none they name
+the turn the Registry records. Public creation with
 `--detach` reports `OwnerMode=detached`; ordinary create, resume, deferred
 claim, and relaunch retain foreground lifetimes unless explicit `--detach` is
 selected.
