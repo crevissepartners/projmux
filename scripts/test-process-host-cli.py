@@ -40,6 +40,7 @@ FILES = (
     "sdk_relaunch_prepared_pin_cli_test.go",
     "sdk_labels_kept_test.go",
     "sdk_resume_host_lost_policy_cli_test.go",
+    "sdk_stop_agent_if_idle_cli_test.go",
     "process_codex_host_upgrade_cli_test.go",
     "process_detached_relaunch_cli_test.go",
     "project_stop_process_cli_test.go",

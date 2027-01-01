@@ -278,6 +278,7 @@ Client.setStatusbarResources	Internal orchestration for public Client.SetStatusb
 Client.settleAgentProcess	Public v0 process observation SDK closure for external frontends (ReadAgentProcess and ReadAgentProcessEvents); the binary does not import pkg/projmux, covered by TestPublicProcessObserverGenerationGapAndTerminal, TestPublicProcessObserverCancelDoesNotStop, TestPublicProcessFailureCodesAndCauses and TestPublicProcessObserverSettlesAndBoundsReads.
 Client.skillService	Public v0 skill read SDK entrypoint or its adapter; retained for external consumers and exercised by CLI/SDK parity, typed refusals, field coverage and boundary tests.
 Client.startDeferredTurn	Public v0 StartTurn hand-over of a first input to a waiting claim (core.TurnRequest.AllowDeferredFirstInput); the binary does not import pkg/projmux, covered by TestSDKStartTurnDeferred.
+Client.stopAgent	Public v0 process Stop execution closure shared by StopAgent and StopAgentIfIdle; covered by TestSDKStopAgentIfIdleActualCLI and the external consumer test.
 Client.stopProjectWithRunner	Public v0 Project stop implementation reached through the external SDK; verified by exact target guards, CLI parity and cancellation tests.
 Client.turn	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
 Client.usageCodexEnvironment	Captured Codex environment of the public Client.RefreshUsage; the binary does not import pkg/projmux, covered by TestRefreshUsageUsesCapturedEnvironment.
