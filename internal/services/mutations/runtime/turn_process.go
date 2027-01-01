@@ -34,7 +34,8 @@ type processTurnEnvelope struct{ Foreground *processTurnRequest }
 // CallProcessTurn writes at most one turn frame to the exact owned host. It
 // neither starts a child-free claim nor retries uncertain transport outcomes.
 // An interrupt, and an input that joins an Antigravity turn, name the turn the
-// owner reports running, read just before.
+// owner reports running, read just before. A deliver names no turn when that
+// Antigravity owner reports that it runs none.
 func CallProcessTurn(ctx context.Context, registryPath string, load func() (metadata.Registry, error), reg metadata.Registry, a metadata.Agent, req TurnRequest) (TurnResult, error) {
 	out := TurnResult{AgentUID: a.Metadata.UID, PaneUID: a.Status.PaneRef, Process: true, Mode: req.Action}
 	if err := ctx.Err(); err != nil {
@@ -92,11 +93,11 @@ func CallProcessTurn(ctx context.Context, registryPath string, load func() (meta
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if req.Action == "interrupt" || provider == "antigravity" && (req.Action == "steer" || req.Action == "deliver") {
-		turn := runningProcessTurn(ctx, socket, identity, activation.HostProcess, request.Foreground.Authority.Binding)
+		turn, idle := runningProcessTurn(ctx, socket, identity, activation.HostProcess, request.Foreground.Authority.Binding)
 		if err = ctx.Err(); err != nil {
 			return out, err
 		}
-		if turn != "" && turn != request.Foreground.Turn {
+		if (turn != "" || idle && req.Action == "deliver") && turn != request.Foreground.Turn {
 			request.Foreground.Turn = turn
 			// The frame changed, so it is judged and built again before the write.
 			if media != nil {
@@ -139,23 +140,27 @@ const processTurnReadLimit = 2 * time.Second
 
 // runningProcessTurn asks the exact owner which turn runs now. The owner
 // records a turn in the Registry some time after it starts, so until then the
-// Registry names no turn or the one before. Empty means the owner runs no
-// turn, predates the field, or did not answer: the caller keeps the recorded
-// turn, and the owner still refuses any turn but its own.
-func runningProcessTurn(ctx context.Context, socket string, identity localipc.SocketIdentity, host metadata.ProcessIdentity, b processhost.Binding) string {
+// Registry names no turn or the one before, and it can name a turn that ended.
+// idle means the owner answered that it runs no turn. Neither a turn nor idle
+// means the owner predates the fields or did not answer: the caller keeps the
+// recorded turn, and the owner still refuses any turn but its own.
+func runningProcessTurn(ctx context.Context, socket string, identity localipc.SocketIdentity, host metadata.ProcessIdentity, b processhost.Binding) (turn string, idle bool) {
 	ctx, cancel := context.WithTimeout(ctx, processTurnReadLimit)
 	defer cancel()
 	var reply struct {
 		Accepted    bool
 		Observation struct {
-			Binding processhost.Binding
-			TurnID  string
+			Binding  processhost.Binding
+			Protocol int
+			Turn     bool
+			TurnID   string
 		}
 	}
 	if err := localipc.ReadOwnedJSON(ctx, socket, identity, host, struct{ Observe processhost.Binding }{b}, &reply); err != nil || !reply.Accepted || reply.Observation.Binding != b {
-		return ""
+		return "", false
 	}
-	return reply.Observation.TurnID
+	view := reply.Observation
+	return view.TurnID, view.Protocol >= 1 && !view.Turn && view.TurnID == ""
 }
 
 // ProjectProcessTurn reads the owner's response to a frame that named the turn

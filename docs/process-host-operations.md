@@ -385,7 +385,9 @@ owner that predates them and is read as protocol 0; an answer without
 `Coordination` alone leaves that version unknown. `agent turn interrupt`, and
 `agent turn steer` and `deliver` to Antigravity, name the turn in `TurnID`, so
 they reach a turn that has just started; when the owner reports none they name
-the turn the Registry records. Public creation with
+the turn the Registry records. Only `deliver` to an Antigravity owner that
+answers that it runs no turn names none, so it starts a turn even while the
+Registry still records the one that ended. Public creation with
 `--detach` reports `OwnerMode=detached`; ordinary create, resume, deferred
 claim, and relaunch retain foreground lifetimes unless explicit `--detach` is
 selected.
