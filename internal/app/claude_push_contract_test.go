@@ -190,8 +190,8 @@ func TestHeterogeneousDialogueLifecycleUpgradeFenceMatrix(t *testing.T) {
 		old := current
 		old.Incarnation = "incarnation-old"
 		envelope := coremessage.Envelope{Version: coremessage.Version, MessageRef: "reply-incarnation-fence",
-			ConversationRef: "conversation-incarnation-fence", ReplyTo: "message-lifecycle",
-			Source: exactEnvelope.BrokerEnvelope.Target, Target: current, Authority: coremessage.PeerAuthority(),
+			ConversationRef: "conversation-incarnation-fence",
+			Source:          exactEnvelope.BrokerEnvelope.Target, Target: current, Authority: coremessage.PeerAuthority(),
 			Payload: "reply", AcceptedAt: now, Deadline: now.Add(time.Minute)}
 		if _, _, err := store.PutAccepted(envelope, "codex-inbox"); err != nil {
 			t.Fatal(err)
