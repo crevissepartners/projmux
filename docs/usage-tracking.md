@@ -160,14 +160,16 @@ starting a conversation or spending tokens:
   `reset_time`. An account can have more than one weekly bucket. Buckets of
   another window are skipped silently.
 - A weekly bucket without an id, a fraction from 0 to 1, or a readable reset
-  time is dropped and reported. No value is filled in for it.
+  time is dropped and reported, and the other buckets are still read. No value
+  is filled in for it.
 - `agy` is looked up on `PATH` and runs in the home directory, without the
   `TMUX`, `TMUX_PANE` and `PROJMUX_*` variables, and is ended after 15 seconds.
 - When `agy` is not installed, signed out, too old, too slow, or reports no
   usable weekly bucket, the saved Antigravity rows are removed: an unreadable
-  limit shows as absent, unlike a failed Claude or Codex collection, which
-  keeps the last known rows. Recorded history stays. The warning names the
-  kind of failure and never carries `agy` output.
+  limit shows as absent. Rows a later collection read meanwhile stay. This is
+  unlike a failed Claude or Codex collection, which keeps the last known rows.
+  Recorded history stays. The warning names the kind of failure and never
+  carries `agy` output.
 
 Throttle: 5 minutes (`ThrottleHinter`), because one run takes a few seconds.
 There is no `BackoffStater`.

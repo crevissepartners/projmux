@@ -88,6 +88,9 @@ func personaAppNewFixture(t *testing.T, binary, home, optionsSocket string, phas
 	t.Setenv("XDG_STATE_HOME", filepath.Dir(state))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Dir(config))
 	root := t.TempDir()
+	// An app server left running writes into state while TempDir removes it.
+	// Cleanups run last first, so this stops the server before that removal.
+	t.Cleanup(func() { personaAppKillServers(t) })
 	client, err := projmux.NewClient(projmux.Options{StateDir: state, ConfigDir: config, HomeDir: home, DefaultShell: "/bin/sh", SocketPath: optionsSocket, ProjmuxExecutable: binary})
 	if err != nil {
 		t.Fatal(err)

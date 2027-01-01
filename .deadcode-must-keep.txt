@@ -506,6 +506,7 @@ NewSDKCreate	Public v0 shell Window/Pane creation SDK entrypoint or its external
 NewState	Recent-window state constructor retained as the test seam over the live normalizeEntries MRU contract.
 NewStoreWithMutationLockPolicy	Internal fixed-policy journal constructor; Append, Read and ReadOnly use the same closed inventory, verified by round-trip and rejection tests.
 NewWithConfig	Credential and endpoint injection constructor retained as the only seam that exercises the live Claude usage adapter without real credentials.
+NewWithEnvironment	Captured-environment Antigravity usage adapter of the public Client.RefreshUsage; the binary does not import pkg/projmux, covered by TestRefreshUsageIfDueCollectsAntigravityWeekly.
 NewWithRoot	Rollout-root injection constructor retained as the only seam that pins the live rollout parser without probing the installed Codex.
 NextPane	Direction-bound entry point of cyclePane retained as the test seam for the preview cursor semantics Store.CyclePaneSelection ships.
 NextWindow	Direction-bound entry point of cycleWindow retained as the test seam for the preview cursor semantics Store.CycleWindowSelection ships.

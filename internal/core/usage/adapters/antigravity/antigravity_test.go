@@ -73,6 +73,40 @@ func TestCollectKeepsEveryGroupAndReportsBrokenRows(t *testing.T) {
 	}
 }
 
+// A part that does not decode costs only itself, and a bucket of another window
+// costs nothing.
+func TestCollectSurvivesUnreadableNeighbours(t *testing.T) {
+	for name, tc := range map[string]struct{ extra, warning string }{
+		"daily fraction is text":  {`{"id":"a","window":"daily","remaining_fraction":"half"}`, ""},
+		"weekly fraction is text": {`{"id":"a","window":"weekly","remaining_fraction":"secret-text"}`, "row 1: unreadable fields"},
+		"window is a number":      {`{"id":"a","window":7}`, "row 1: unreadable window"},
+		"bucket is a string":      {`"secret-text"`, "row 1: unreadable window"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := fakeAgy(t, answering(sampleWeekly+","+tc.extra)).Collect(context.Background())
+			if len(got) != 1 || got[0].Bucket != "sample-weekly" {
+				t.Fatalf("rows = %+v, %v", got, err)
+			}
+			if tc.warning == "" && err != nil || tc.warning != "" && (!errors.Is(err, usage.ErrRowsSkipped) || !strings.Contains(err.Error(), tc.warning) || strings.Contains(err.Error(), "secret-text")) {
+				t.Fatalf("err = %v, want %q", err, tc.warning)
+			}
+		})
+	}
+	got, err := fakeAgy(t, `echo '{"command":{"data":{"groups":[{"buckets":"secret-text"},{"buckets":[`+sampleWeekly+`]}]}}}'`).Collect(context.Background())
+	if len(got) != 1 || !errors.Is(err, usage.ErrRowsSkipped) || strings.Contains(err.Error(), "secret-text") {
+		t.Fatalf("beside an unreadable group: %+v, %v", got, err)
+	}
+}
+
+func TestPercentKeepsUpstreamPrecision(t *testing.T) {
+	for fraction, want := range map[float64]float64{0.5411448: 45.88552, 0.05411448: 94.588552, 0: 100, 1: 0, 0.9: 10} {
+		row, problem := bucket{ID: "a", RemainingFraction: &fraction, ResetTime: "2030-01-08T00:00:00Z"}.snapshot()
+		if problem != "" || row.Pct != want {
+			t.Errorf("fraction %v = %v %q, want %v", fraction, row.Pct, problem, want)
+		}
+	}
+}
+
 // Every way of not learning the quota returns no row, clears the saved ones,
 // and does not repeat what agy printed.
 func TestCollectInventsNothing(t *testing.T) {

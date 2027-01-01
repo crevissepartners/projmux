@@ -169,19 +169,18 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 	return b.data.Write(p)
 }
 
+// answer keeps groups and buckets raw, so one that does not decode costs only
+// itself.
 type answer struct {
 	Command struct {
 		Data struct {
-			Groups []struct {
-				Buckets []bucket `json:"buckets"`
-			} `json:"groups"`
+			Groups []json.RawMessage `json:"groups"`
 		} `json:"data"`
 	} `json:"command"`
 }
 
 type bucket struct {
 	ID                string   `json:"id"`
-	Window            string   `json:"window"`
 	RemainingFraction *float64 `json:"remaining_fraction"`
 	ResetTime         string   `json:"reset_time"`
 }
@@ -197,22 +196,26 @@ func parse(output []byte) ([]usage.Snapshot, error) {
 		index   int
 	)
 	seen := map[string]bool{}
-	for _, group := range decoded.Command.Data.Groups {
-		for _, b := range group.Buckets {
-			index++
-			if b.Window != string(usage.WindowWeekly) {
-				continue
-			}
-			row, problem := b.snapshot()
-			if problem == "" && seen[b.ID] {
+	for i, raw := range decoded.Command.Data.Groups {
+		var group struct {
+			Buckets []json.RawMessage `json:"buckets"`
+		}
+		if json.Unmarshal(raw, &group) != nil {
+			skipped = append(skipped, fmt.Sprintf("group %d: unreadable", i))
+			continue
+		}
+		for _, raw := range group.Buckets {
+			row, weekly, problem := readBucket(raw)
+			if problem == "" && weekly && seen[row.Bucket] {
 				problem = "repeated id"
 			}
 			if problem != "" {
-				skipped = append(skipped, fmt.Sprintf("row %d: %s", index-1, problem))
-				continue
+				skipped = append(skipped, fmt.Sprintf("row %d: %s", index, problem))
+			} else if weekly {
+				seen[row.Bucket] = true
+				rows = append(rows, row)
 			}
-			seen[b.ID] = true
-			rows = append(rows, row)
+			index++
 		}
 	}
 	warning := usage.RowSkipWarning(skipped)
@@ -223,6 +226,26 @@ func parse(output []byte) ([]usage.Snapshot, error) {
 		return nil, unreadError(warning.Error())
 	}
 	return nil, errNoWeekly
+}
+
+// readBucket decodes the window first: the other fields matter only for a
+// weekly bucket.
+func readBucket(raw json.RawMessage) (row usage.Snapshot, weekly bool, problem string) {
+	var kind struct {
+		Window string `json:"window"`
+	}
+	if json.Unmarshal(raw, &kind) != nil {
+		return usage.Snapshot{}, false, "unreadable window"
+	}
+	if kind.Window != string(usage.WindowWeekly) {
+		return usage.Snapshot{}, false, ""
+	}
+	var b bucket
+	if json.Unmarshal(raw, &b) != nil {
+		return usage.Snapshot{}, true, "unreadable fields"
+	}
+	row, problem = b.snapshot()
+	return row, true, problem
 }
 
 // snapshot returns the bucket's row, or the field that keeps it from being one.
@@ -249,7 +272,7 @@ func (b bucket) snapshot() (usage.Snapshot, string) {
 		Window: usage.WindowWeekly,
 		Bucket: b.ID,
 		// Rounding drops only the noise of the subtraction.
-		Pct:      math.Round((1-remaining)*1e7) / 1e5,
+		Pct:      math.Round((1-remaining)*1e11) / 1e9,
 		ResetsAt: reset.UTC(),
 	}, ""
 }

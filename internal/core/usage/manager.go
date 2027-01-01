@@ -368,7 +368,8 @@ func (m *Manager) walkAdapter(ctx context.Context, adapter Adapter, backoff Back
 //     the models it touched.
 //   - Adapter errored or returned zero snapshots → PRESERVE the rows for
 //     that model, marked with the error's stale reason when it has one.
-//   - Adapter error wraps ErrClearRows → DROP the rows for that model.
+//   - Adapter error wraps ErrClearRows → DROP the rows for that model,
+//     except those another walk read after this one started at now.
 //
 // Rows, backoff and last_collect of adapters outside this walk are left
 // exactly as state holds them.
@@ -384,7 +385,10 @@ func mergeWalk(state *State, results []adapterWalk, now time.Time) []Snapshot {
 	clearedModels := map[string]bool{}
 	staleByModel := map[string]SnapshotReason{}
 	for _, result := range results {
-		state.LastCollect[result.name] = now
+		// Another walk may have claimed this adapter later and finished first.
+		if now.After(state.LastCollect[result.name]) {
+			state.LastCollect[result.name] = now
+		}
 		if result.hasBackoff {
 			state.Backoff[result.name] = result.backoff
 		}
@@ -409,7 +413,7 @@ func mergeWalk(state *State, results []adapterWalk, now time.Time) []Snapshot {
 	// This is the load-bearing fix for the 429 regression: a Claude failure
 	// must not erase the Claude rows.
 	for _, row := range state.Snapshots {
-		if freshModels[row.Model] || clearedModels[row.Model] {
+		if freshModels[row.Model] || clearedModels[row.Model] && !row.UpdatedAt.After(now) {
 			continue
 		}
 		if reason := staleByModel[row.Model]; reason != "" {

@@ -14,8 +14,8 @@ import (
 	"github.com/crevissepartners/projmux/internal/testutil/execfile"
 )
 
-// fakeProviderBinaries puts recording `codex` and `claude` stand-ins at the
-// front of PATH and returns the file their invocations are appended to.
+// fakeProviderBinaries puts recording `codex`, `claude` and `agy` stand-ins at
+// the front of PATH and returns the file their invocations are appended to.
 //
 // Each stand-in writes one line — its own name followed by its argv — and
 // exits 1, so a route that reaches for a provider still runs its real code up
@@ -25,7 +25,7 @@ func fakeProviderBinaries(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	record := filepath.Join(dir, "invocations.log")
-	for _, name := range []string{"codex", "claude"} {
+	for _, name := range []string{"codex", "claude", "agy"} {
 		script := "#!/bin/sh\nprintf '%s' '" + name + "' >> '" + record + "'\n" +
 			"for arg in \"$@\"; do printf ' %s' \"$arg\" >> '" + record + "'; done\n" +
 			"printf '\\n' >> '" + record + "'\nexit 1\n"

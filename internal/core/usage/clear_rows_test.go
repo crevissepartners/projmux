@@ -92,3 +92,36 @@ func TestCollectWalksAdaptersTogether(t *testing.T) {
 		t.Fatalf("rows = %+v, %v", rows, err)
 	}
 }
+
+// A collection that started first and fails last must not remove what a later
+// one read meanwhile, nor move last_collect back.
+func TestCollectClearRowsKeepsANewerReading(t *testing.T) {
+	start := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	store := NewStore(t.TempDir())
+	manager := func(at time.Time, collect func(context.Context) ([]Snapshot, error)) *Manager {
+		registry := NewRegistry()
+		if err := registry.Register(funcAdapter{"sample", collect}); err != nil {
+			t.Fatal(err)
+		}
+		return NewManager(registry, store, func() time.Time { return at })
+	}
+	later := start.Add(2 * time.Second)
+	slow := manager(start, func(ctx context.Context) ([]Snapshot, error) {
+		if _, err := manager(later, func(context.Context) ([]Snapshot, error) {
+			return []Snapshot{{Model: "sample", Window: WindowWeekly, Pct: 46}}, nil
+		}).Collect(ctx); err != nil {
+			t.Error(err)
+		}
+		return nil, ErrClearRows
+	})
+	if _, err := slow.Collect(context.Background()); !errors.Is(err, ErrClearRows) {
+		t.Fatalf("err = %v", err)
+	}
+	state, err := store.LoadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Snapshots) != 1 || state.Snapshots[0].Pct != 46 || !state.LastCollect["sample"].Equal(later) {
+		t.Fatalf("state = %+v", state)
+	}
+}
