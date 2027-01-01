@@ -925,6 +925,44 @@ public resume or delete recovery; uncertain retirement is not automatically
 retried. Claim lock admission honors caller cancellation and deadlines, including
 when another birth or claim release holds the guard.
 
+### Stop a process Agent only while it is idle
+
+`Client.StopAgentIfIdle(ctx, core.StopAgentIfIdleRequest{Ref: "uid:..."})` is
+`StopAgent` for an Agent that has nothing to do. Looking first and stopping
+afterwards cuts a turn that starts in between. Here the Agent's owner looks and
+stops in one step: a turn that began before keeps the Agent running, and one sent
+after is refused. A turn the provider opens by itself counts once the provider
+reports it. Supported for Claude and Codex process Agents.
+
+| Outcome | What it means |
+| --- | --- |
+| no error, `Stopped` | The Agent was idle and is stopped, with the same evidence as `StopAgent` |
+| `stop-agent-not-idle` | The Agent had work. Nothing was changed, and `Blockers` names the work by kind and count |
+| `stop-agent-if-idle-unsupported` | The owner does not know this request: an Antigravity owner, or one started by an older projmux, which a relaunch replaces. It was not stopped |
+| anything else | As in `StopAgent`, including outcomes that leave open whether the provider stopped |
+
+Idle is the judgment behind `SleepBlockers` of `describe agent`, without a quiet
+time: [the blockers](process-host-operations.md#reading-its-state) are
+`turn`, `request`, `message`, `background`, `wakeup`, `cron`, `settings` and
+`unknown`. What cannot be read is `unknown` and keeps the Agent;
+`BlockerReason` can say why. A sleeping Agent, or one waiting for its first input,
+is idle unless input for it waits, which is a `message`.
+
+`cron` and `settings` never end by themselves, so an Agent that has them would
+never be stopped. `Accept` may name these two, and no other, to stop in spite of
+them. What the stop then loses:
+
+- `cron`: no scheduled job of Claude fires while the Agent is stopped, and a
+  one-shot job whose time passes then is lost. Claude brings a conversation's jobs
+  back only when that conversation is resumed. Jobs in the working directory's
+  `.claude/scheduled_tasks.json` stay in that file.
+- `settings`: a model or permission mode of Claude, or a sandbox or approval
+  policy of Codex, that was changed while the Agent ran. The next start uses the
+  Agent's recorded settings.
+
+The request only stops. To restart, plan the relaunch with `DryRun`, call
+`StopAgentIfIdle`, then `RelaunchAgent`.
+
 ### Stop an observed process Agent
 
 `Client.StopObservedProcessAgent(ctx, binding)` takes all seven fields of the

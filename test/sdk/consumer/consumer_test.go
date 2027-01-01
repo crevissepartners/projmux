@@ -532,6 +532,14 @@ func TestExternalStopAgentConsumer(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.Code != projmux.CodeSelectorInvalid {
 		t.Fatalf("typed Stop refusal: %v", err)
 	}
+	idle, err := c.StopAgentIfIdle(ctx, core.StopAgentIfIdleRequest{Ref: "uid:agent", Accept: []core.AgentIdleBlockerKind{core.AgentIdleBlockerCron, core.AgentIdleBlockerSettings}})
+	if !errors.Is(err, context.Canceled) || idle.Stopped || len(idle.Blockers) != 0 {
+		t.Fatalf("cancelled conditional Stop %+v %v", idle, err)
+	}
+	_, err = c.StopAgentIfIdle(context.Background(), core.StopAgentIfIdleRequest{Ref: "uid:agent", Accept: []core.AgentIdleBlockerKind{core.AgentIdleBlockerTurn}})
+	if !errors.As(err, &refusal) || refusal.Code != projmux.CodeRuntimeRequestInvalid || refusal.Field != "StopAgentIfIdleRequest.Accept" {
+		t.Fatalf("accepted a turn: %v", err)
+	}
 	if _, err = os.Stat(state); !os.IsNotExist(err) {
 		t.Fatalf("preflight created state: %v", err)
 	}

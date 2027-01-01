@@ -90,7 +90,7 @@ func mustProcessDeleteAdmission(a ProcessDeleteAdmission) string {
 	return string(b)
 }
 func CallProcessAgentDeleteStop(ctx context.Context, path string, reg coremetadata.Registry, agent coremetadata.Agent, a ProcessDeleteAdmission) error {
-	err := callProcessAgentStopAction(ctx, path, reg, agent, "delete-stop", mustProcessDeleteAdmission(a), false)
+	err := callProcessAgentStopAction(ctx, path, reg, agent, processStopRequest{Action: "delete-stop", Prompt: mustProcessDeleteAdmission(a)})
 	if errors.Is(err, processhost.ErrClosed) {
 		return nil
 	}

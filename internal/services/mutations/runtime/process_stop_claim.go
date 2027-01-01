@@ -95,6 +95,12 @@ func (s *ProcessAgentStopper) stopDetachedClaim(ctx, admission context.Context, 
 		}
 		return true, release()
 	}
+	if s.IfIdle != nil {
+		if err := s.claimIdle(agent.Metadata.UID, record); err != nil {
+			unlock()
+			return true, err
+		}
+	}
 	apply := func() error {
 		if err := admission.Err(); err != nil {
 			return err

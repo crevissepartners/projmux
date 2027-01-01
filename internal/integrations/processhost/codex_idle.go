@@ -330,7 +330,7 @@ func (c *CodexHandle) IdleReport(ctx context.Context, binding Binding, held int)
 	if binding != c.handle.launch.Binding {
 		return IdleReport{}, ErrStale
 	}
-	return c.handle.adapter.(*codexAdapter).checkIdle(ctx, held, nil), nil
+	return c.handle.adapter.(*codexAdapter).checkIdle(ctx, func() int { return held }, nil, nil), nil
 }
 
 // IdleNotified is IdleReport from what the provider already reported: the
@@ -374,7 +374,7 @@ func (c *CodexHandle) StopIfIdle(ctx context.Context, binding Binding, held int,
 		return report, false, nil
 	}
 	stop := false
-	report = a.checkIdle(ctx, held, func(report IdleReport) {
+	report = a.checkIdle(ctx, func() int { return held }, nil, func(report IdleReport) {
 		if due(report) {
 			p.sleeping, stop = true, true
 		}
@@ -387,11 +387,12 @@ func (c *CodexHandle) StopIfIdle(ctx context.Context, binding Binding, held int,
 
 // checkIdle judges what keeps the provider awake, asking the app-server only
 // when nothing it reported does. decide, when set, sees a report that both
-// reads completed while p.mu and provider control are still held.
-func (a *codexAdapter) checkIdle(ctx context.Context, held int, decide func(IdleReport)) IdleReport {
+// reads completed while p.mu and provider control are still held. held is
+// called as WaitingMessages is, and accept is as in StopNowIfIdle.
+func (a *codexAdapter) checkIdle(ctx context.Context, held func() int, accept []string, decide func(IdleReport)) IdleReport {
 	p := a.p
 	p.mu.Lock()
-	report := a.idleReportLocked(held, false)
+	report := a.idleReportLocked(held(), false).accepting(accept)
 	seen, thread := a.idle.activity, p.session
 	p.mu.Unlock()
 	if len(report.Blockers) > 0 {
@@ -415,7 +416,7 @@ func (a *codexAdapter) checkIdle(ctx context.Context, held int, decide func(Idle
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	report = a.idleReportLocked(held, true)
+	report = a.idleReportLocked(held(), true).accepting(accept)
 	switch {
 	case failed != "":
 		return unknown(report, failed)

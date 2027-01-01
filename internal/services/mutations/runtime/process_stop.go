@@ -51,7 +51,10 @@ type ProcessAgentStopper struct {
 	RetirementContext context.Context
 	Load              func() (coremetadata.Registry, error)
 	ReadIdentity      ProcessIdentityReader
-	CallStop          func(context.Context, coremetadata.Registry, coremetadata.Agent) error
+	// IfIdle, when set, stops the Agent only while it is idle. Work is a
+	// *processhost.NotIdleError and leaves it running.
+	IfIdle   *ProcessIdleStop
+	CallStop func(context.Context, coremetadata.Registry, coremetadata.Agent) error
 }
 
 func (s *ProcessAgentStopper) identityReader() ProcessIdentityReader {
@@ -64,10 +67,14 @@ func (s *ProcessAgentStopper) stop(ctx context.Context, reg coremetadata.Registr
 	if s.CallStop != nil {
 		return s.CallStop(ctx, reg, agent)
 	}
+	if s.IfIdle != nil {
+		// Its goal needs no pause: an Agent with an active one is not idle.
+		return callProcessAgentStopAction(ctx, s.RegistryPath, reg, agent, processStopRequest{Action: "stop-if-idle", Accept: s.IfIdle.Accept})
+	}
 	if explicit {
 		return CallProcessAgentStop(ctx, s.RegistryPath, reg, agent)
 	}
-	return callProcessAgentStopAction(ctx, s.RegistryPath, reg, agent, "stop", "", false)
+	return callProcessAgentStopAction(ctx, s.RegistryPath, reg, agent, processStopRequest{Action: "stop"})
 }
 func ProcessIdentityAbsent(recorded coremetadata.ProcessIdentity, read ProcessIdentityReader) bool {
 	if !recorded.Valid() || int64(recorded.OwnerUID) != int64(os.Getuid()) {
@@ -187,6 +194,10 @@ func (s *ProcessAgentStopper) stopWithin(ctx context.Context, timeout time.Durat
 			return err
 		}
 		if err := s.stop(ctx, reg, agent, explicit); err != nil {
+			// The owner answered that it stopped nothing.
+			if s.IfIdle != nil && (errors.Is(err, processhost.ErrBusy) || errors.Is(err, ErrProcessStopUnsupported)) {
+				return err
+			}
 			// An owner going to sleep refuses a Stop once its provider ended and
 			// closes its control socket with its Wait. Once that Wait is
 			// recorded, stop what it left instead.

@@ -34,6 +34,8 @@ type processForegroundRequest struct {
 	// move, and a delete stop the provider without it and keep its goal. An
 	// owner built before the field ignores it.
 	PauseGoal bool `json:",omitempty"`
+	// Accept names the blockers a stop-if-idle may stop in spite of.
+	Accept []string `json:",omitempty"`
 }
 
 // processQuestionRequest is a question-only private operation. The opaque ID
@@ -91,6 +93,8 @@ type processForegroundResult struct {
 	Join          *processTurnJoin `json:",omitempty"`
 	DeleteRefusal string           `json:",omitempty"`
 	BusyReason    string           `json:",omitempty"`
+	// NotIdle stands beside Busy when a stop-if-idle stopped nothing.
+	NotIdle *processhost.IdleReport `json:",omitempty"`
 	// Events answers an events read, which only a client that saw the
 	// owner's Reads sends.
 	Events *runtimeservice.ProcessHostEvents `json:",omitempty"`
@@ -114,8 +118,8 @@ var errProcessHostUnsupportedAction = errors.New("process-host-unsupported-actio
 // The foreground actions each provider host implements, sorted. The same list
 // is reported in observation and decides the unsupported-action refusal.
 var (
-	claudeForegroundActions = []string{"delete-stop", "interrupt", "respond", "stop", "turn"}
-	codexForegroundActions  = []string{"approval", "delete-stop", "interrupt", "message", "peer-message", "question", "stop", "turn", "user-deliver", "user-steer", "validate"}
+	claudeForegroundActions = []string{"delete-stop", "interrupt", "respond", "stop", processStopIfIdle, "turn"}
+	codexForegroundActions  = []string{"approval", "delete-stop", "interrupt", "message", "peer-message", "question", "stop", processStopIfIdle, "turn", "user-deliver", "user-steer", "validate"}
 )
 
 func processForegroundSupported(actions []string, action string) error {
@@ -211,6 +215,10 @@ func controlProcessForeground(ctx context.Context, peer coremetadata.ProcessIden
 	}
 	if errors.Is(err, processhost.ErrInvalidAnswer) {
 		return processForegroundResult{InvalidAnswer: true}
+	}
+	var notIdle *processhost.NotIdleError
+	if errors.As(err, &notIdle) {
+		return processForegroundResult{Busy: true, NotIdle: &notIdle.Report}
 	}
 	return processForegroundResult{Accepted: err == nil, Unjudged: errors.Is(err, processhost.ErrNotJudged), Stale: errors.Is(err, processhost.ErrStale), Busy: errors.Is(err, processhost.ErrBusy), Closed: errors.Is(err, processhost.ErrClosed), Unsupported: errors.Is(err, errProcessHostUnsupportedAction)}
 }
