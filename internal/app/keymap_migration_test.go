@@ -278,8 +278,8 @@ func TestReadOnlyRoutesNeverRewriteTheKeymap(t *testing.T) {
 	// Pin the installer so the update preview is deterministic and never probes
 	// the real install layout.
 	t.Setenv("PROJMUX_INSTALLER", "npm")
-	// `agent usage` is the one route here that execs a provider: the Codex
-	// usage adapter probes `codex app-server proxy` and `daemon version`, then
+	// `agent usage` is the one route here that execs providers: Antigravity's
+	// reads come from `agy usage --json`, and the Codex usage adapter probes `codex app-server proxy` and `daemon version`, then
 	// runs `codex app-server daemon start`. With the real codex on PATH that
 	// installed a release under this HOME and left its managed daemon running
 	// after the test, so the route gets recording stand-ins instead.

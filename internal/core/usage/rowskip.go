@@ -88,6 +88,11 @@ func AdapterErrors(err error) []*AdapterError {
 // were lost" from "the whole collect failed" without parsing the message.
 var ErrRowsSkipped = errors.New("usage rows skipped")
 
+// ErrClearRows marks a whole-collection failure after which the adapter's saved
+// rows must go. Without it a failed collection keeps the last known rows; an
+// adapter wraps it when an unreadable value must show as absent.
+var ErrClearRows = errors.New("usage rows cleared")
+
 // maxSkipReasons bounds how many per-row reasons a warning renders. Upstream
 // controls the row count, so an unbounded join would let a hostile or broken
 // payload dictate the length of a line printed to the user's terminal and of

@@ -37,6 +37,7 @@ type snapshotFile struct {
 	Version     int                     `json:"version"`
 	LastCollect map[string]time.Time    `json:"last_collect,omitempty"`
 	Backoff     map[string]BackoffState `json:"backoff,omitempty"`
+	RowsFrom    map[string]time.Time    `json:"rows_from,omitempty"`
 	Snapshots   []Snapshot              `json:"snapshots"`
 }
 
@@ -47,6 +48,7 @@ type snapshotFileWire struct {
 	Version     int                     `json:"version"`
 	LastCollect json.RawMessage         `json:"last_collect,omitempty"`
 	Backoff     map[string]BackoffState `json:"backoff,omitempty"`
+	RowsFrom    map[string]time.Time    `json:"rows_from,omitempty"`
 	Snapshots   []Snapshot              `json:"snapshots"`
 }
 
@@ -79,6 +81,10 @@ type State struct {
 	Snapshots   []Snapshot
 	LastCollect map[string]time.Time
 	Backoff     map[string]BackoffState
+	// RowsFrom is the start time of the collection that last set or removed
+	// each adapter's rows. A collection that started earlier and ends later
+	// must not change them.
+	RowsFrom map[string]time.Time
 }
 
 // LoadAll reads the persisted snapshots. A missing file reads as empty
@@ -123,6 +129,7 @@ func (s *Store) LoadState() (State, error) {
 	state := State{
 		LastCollect: map[string]time.Time{},
 		Backoff:     map[string]BackoffState{},
+		RowsFrom:    w.RowsFrom,
 	}
 	if len(w.LastCollect) > 0 {
 		// Try map form first; fall back to string (legacy v2). A bare
@@ -199,6 +206,7 @@ func (s *Store) SaveState(state State) error {
 		Version:     2,
 		LastCollect: last,
 		Backoff:     backoff,
+		RowsFrom:    state.RowsFrom,
 		Snapshots:   sorted,
 	}
 	data, err := json.MarshalIndent(payload, "", "  ")

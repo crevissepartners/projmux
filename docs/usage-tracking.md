@@ -1,26 +1,25 @@
 # Usage tracking
 
 `projmux agent usage` and `projmux internal status usage` report authoritative fixed-window
-utilisation for Claude/Codex.
+utilisation for Claude/Codex/Antigravity.
 `--model all`, the tmux
 HUD, and the statusbar usage popup use Settings > AI Settings > Enabled
-agents as the source of truth, so disabled Claude/Codex providers are
+agents as the source of truth, so disabled providers are
 not refreshed or rendered on ambient/all surfaces. Explicit read-only
 requests such as `projmux agent usage --model claude` or `--model codex`
 still collect and render that provider even when it is disabled.
 
-Claude and Codex adapters read the upstream's own account view. projmux does
+Every adapter reads the upstream's own account view. projmux does
 not infer quota, cadence, reset timestamps, or account limits from screen
 scraping, tokens, history, OAuth/cache files, or binary strings.
 
-Antigravity has no usage adapter: Antigravity offers no official usage event,
-and projmux no longer reads its statusLine. `--model antigravity` is still
-accepted; it prints no rows and the `Antigravity usage unsupported` note (exit
-status 0), and an enabled Antigravity shows the same note on `--model all` and
-in the statusbar popup. Rows an older Antigravity adapter left in
-`snapshots.json` are never printed or projected, and leftover
-`usage/antigravity-*.json` sidecars and Antigravity statusbar visibility files
-are neither read nor deleted.
+Antigravity rows appear in `agent usage`, its history and the statusbar usage
+popup. The ambient HUD has no Antigravity window, so the status line and its
+Settings are unchanged. projmux does not read the Antigravity statusLine.
+Rows an older Antigravity adapter left in `snapshots.json` are replaced or
+removed by the first collection, and leftover `usage/antigravity-*.json`
+sidecars and Antigravity statusbar visibility files are neither read nor
+deleted.
 
 Claude keeps the canonical aggregate `five_hour` and `seven_day` rows and also
 preserves structurally valid typed `limits[]` rows as named account quotas for
@@ -144,6 +143,36 @@ omit both reason fields. The full CLI table, CLI JSON, and SDK saved usage
 expose the same codes in the existing fallback/stale fields; the compact HUD
 continues to show only its existing provenance/stale indication.
 
+### Antigravity (`internal/core/usage/adapters/antigravity`)
+
+Runs `agy usage --json`, seen in agy 1.6.7. It prints the account quota without
+starting a conversation or spending tokens:
+
+```json
+{"command": {"data": {"groups": [{"buckets": [{
+  "id": "gemini-weekly", "window": "weekly",
+  "remaining_fraction": 0.75, "reset_time": "2030-01-08T00:00:00Z"
+}]}]}}}
+```
+
+- Each `weekly` bucket becomes one `weekly` row. `bucket` is the upstream `id`,
+  the percentage is `(1 - remaining_fraction) * 100`, and the reset is
+  `reset_time`. An account can have more than one weekly bucket. Buckets of
+  another window are skipped silently.
+- A weekly bucket without an id, a fraction from 0 to 1, or a readable reset
+  time is dropped and reported, and the other buckets are still read. No value
+  is filled in for it.
+- `agy` is looked up on `PATH` and runs in the home directory, without the
+  `TMUX`, `TMUX_PANE` and `PROJMUX_*` variables, and is ended after 15 seconds.
+- When `agy` is not installed, signed out, too old, too slow, or reports no
+  usable weekly bucket, the saved Antigravity rows are removed: an unreadable
+  limit shows as absent. This is unlike a failed Claude or Codex collection,
+  which keeps the last known rows. Recorded history stays. The warning names
+  the kind of failure and never carries `agy` output.
+
+Throttle: 5 minutes (`ThrottleHinter`), because one run takes a few seconds.
+There is no `BackoffStater`.
+
 ## Snapshot store
 
 ```
@@ -157,7 +186,12 @@ JSON document keyed by adapter, recording:
   `window=quota`, and `NamedQuota` is populated only when an upstream typed
   named-quota contract supplies the metadata
 - per-adapter `last_collect` timestamp (drives the throttle)
+- per-adapter `rows_from`: when the collection that last set or removed the
+  rows started. One that started earlier and ends later leaves them alone.
 - per-adapter `Backoff{Until, Consecutive}` (drives the cooldown)
+
+Adapters of one refresh run at the same time, so a slow one does not use up
+another one's time.
 
 A persistent `.snapshots.json.lock` next to the file serializes every
 read-modify-write across the processes on one machine. The lock is never held
@@ -182,7 +216,7 @@ Each JSON line has `name`, numeric `value`, and UTC `observed_at`, plus optional
 
 | Name | Unit | Labels | Source |
 | --- | --- | --- | --- |
-| `usage.percent` | percent | provider, window, optional bucket | Fresh Claude/Codex quota result |
+| `usage.percent` | percent | provider, window, optional bucket | Fresh Claude/Codex/Antigravity quota result |
 | `system.cpu.percent` | percent | none | Existing live-resources CPU delta sampler; warm-up/unsupported samples are omitted |
 | `system.memory.percent` | percent | none | Existing live-resources memory sampler |
 | `system.fs.available_bytes` | bytes | none | Filesystem containing the state directory, using available blocks |
@@ -228,7 +262,8 @@ remains saved and the failure is returned and recorded as
 `history-write-failed` in diagnostics. The next existing collection retries.
 
 Adapter failures merge over the prior slice rather than replacing it,
-so a 429 keeps the last known good rows visible. A *partial* collect — some
+so a 429 keeps the last known good rows visible. Antigravity is the exception:
+its failure removes its own rows. A *partial* collect — some
 rows dropped, some kept — still counts as a successful refresh for the models
 it touched, so the surviving rows replace the prior slice rather than
 preserving it. Force-redirect the
@@ -240,7 +275,7 @@ across machines (Dropbox, iCloud Drive).
 ### `projmux agent usage`
 
 ```
-projmux agent usage [--model codex|claude|all] [--window 5h|weekly|context|quota|all]
+projmux agent usage [--model codex|claude|antigravity|all] [--window 5h|weekly|context|quota|all]
               [--json] [--force|-f]
 ```
 
@@ -269,7 +304,8 @@ claude is in backoff, try again in 30m (use --force to bypass)
 
 When no AI agents are enabled, all-model table output contains no
 provider rows and prints a short Settings hint. `--json` returns an
-empty array. Explicit `--model claude` and `--model codex` bypass the
+empty array. Explicit `--model claude`, `--model codex` and
+`--model antigravity` bypass the
 enabled-agent filter for read-only inspection and collect/render only the
 requested adapter. Legacy cached `window=context` rows are suppressed in text and JSON output. `--window quota` selects only
 account buckets; `--window weekly` never matches an opaque quota bucket named
@@ -295,11 +331,11 @@ agents are enabled, the status segment emits nothing.
 The HUD first derives an ambient projection separate from lossless account
 snapshots. The explicit HUD capability map admits only Claude/Codex `5h` and
 `weekly`. Context, named quota buckets, and cached rows from providers without
-a capability (such as the removed Antigravity adapter) do not participate in
+a capability (Antigravity) do not participate in
 status width. Claude `limits[]` named/model rows are also
 excluded; only its aggregate official `5h` and `weekly` rows reach the HUD.
-The Settings provider list consumes `aiprovider.UsageSupported()` order, but a
-window toggle exists only when this same projection seam declares it. A future
+The Settings provider list consumes `aiprovider.UsageSupported()` order without
+the providers that have no HUD window, and a window toggle exists only when this same projection seam declares it. A future
 provider or an opaque bucket cannot manufacture a window row.
 For native Codex multi-bucket rows, the exact `codex` bucket wins the HUD
 projection, then the legacy empty bucket, then lexical bucket order. The HUD
@@ -411,7 +447,7 @@ When a collection fails, the failure is visible in three places:
    not be read), or `response-invalid` (a 200 body that did not parse). The
    class comes from the adapter's typed error, never from its message text. A
    failure without a class stays `collect-failed`, and so does every whole
-   Codex failure. Status codes, paths, upstream bodies, and
+   Codex or Antigravity failure. Status codes, paths, upstream bodies, and
    credentials never reach the row. Codex rollout fallback records
    `source=rollout` plus its closed fallback reason; retained data records
    `source=last-known-good` plus its closed stale reason. A refresh that timed

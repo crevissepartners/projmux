@@ -100,7 +100,7 @@ func TestRefreshUsageHidesCredentialValues(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(cache.LastCollect) != 2 || strings.Contains(string(encoded), secret) {
+		if len(cache.LastCollect) != 3 || strings.Contains(string(encoded), secret) {
 			t.Fatalf("force=%v result %s", force, encoded)
 		}
 	}

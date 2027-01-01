@@ -19,7 +19,8 @@ type HUDWindowCapability struct {
 }
 
 // HUDProviderCapability is the Settings/render contract for one provider.
-// Providers are returned in aiprovider.UsageSupported declared order.
+// Providers are returned in aiprovider.UsageSupported declared order. A
+// usage-supported provider without a HUD window (Antigravity) is left out.
 type HUDProviderCapability struct {
 	ID          aiprovider.ID
 	Model       string
@@ -52,6 +53,8 @@ func HUDProviderCapabilities() []HUDProviderCapability {
 				{Window: usage.Window5h, Key: "5h", Label: "5h", DefaultVisibility: config.StatusbarVisibilityOff},
 				{Window: usage.WindowWeekly, Key: "weekly", Label: "Weekly", DefaultVisibility: config.StatusbarVisibilityOn},
 			}
+		default:
+			continue
 		}
 		out = append(out, capability)
 	}

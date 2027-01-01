@@ -78,7 +78,7 @@ func TestAntigravitySessionsCLIAndSDK(t *testing.T) {
 	}
 	owner.shutdown(t)
 	check()
-	if err := os.Remove(filepath.Join(f.root, "agy")); err != nil {
+	if err := os.WriteFile(filepath.Join(f.root, "agy"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	var refusal *projmux.Refusal

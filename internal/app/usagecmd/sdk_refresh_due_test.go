@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crevissepartners/projmux/internal/config"
 	"github.com/crevissepartners/projmux/internal/core/usage"
 	codexadapter "github.com/crevissepartners/projmux/internal/core/usage/adapters/codex"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
@@ -158,10 +157,7 @@ func TestRefreshUsageIfDueEqualsBackgroundRefresh(t *testing.T) {
 			}
 		}, failures: fail("projmux", "state-lock-timeout"), rows: 1},
 		{name: "no usage provider enabled", setup: func(t *testing.T, s dueSide) {
-			path := filepath.Join(s.root, ".config", "projmux", config.AIEnabledAgentsFileName)
-			if err := config.SaveAIEnabledAgentsFile(path, []config.AIAgentProvider{config.AIAgentAntigravity}); err != nil {
-				t.Fatal(err)
-			}
+			enableRefreshProviders(t, s.root)
 		}},
 	}
 	for _, test := range cases {

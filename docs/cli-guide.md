@@ -599,8 +599,8 @@ projection.
 For Antigravity, `stop`, `mark-offline`, `relaunch`, the question actions and all four turn actions are process-only.
 A new turn needs an idle ACP session on the current generation. `question.list`
 stays available on a stopped Agent, whose saved history it reads. `message.send`
-and `message.status` are process-only too. `usage` is unsupported: Antigravity
-publishes its account quota only as text. The tokens of a process session are in
+and `message.status` are process-only too. `usage` reads the
+account's weekly limit; the tokens of a process session are in
 its live events. `question.enable`
 and `question.disable` are unsupported because they change nothing there. The
 matrix has no decline row: `canDecline` on a listed question says whether that
@@ -1700,14 +1700,14 @@ Authoritative AI account usage. See [usage-tracking.md](usage-tracking.md)
 for adapter detail.
 
 ```
-projmux agent usage [--model codex|claude|all] [--window 5h|weekly|context|quota|all]
+projmux agent usage [--model codex|claude|antigravity|all] [--window 5h|weekly|context|quota|all]
                     [--json] [--force|-f]
 ```
 
 Renders a tab-aligned `MODEL WINDOW PCT RESETS_AT RESET_IN STALE` table; appends a
 backoff note when an adapter is in 429 cooldown. `--force` clears any
-active backoff and bypasses the per-adapter throttle floor (Claude `5m`,
-Codex shares the global `30s`). `--json` emits the snapshot array; when
+active backoff and bypasses the per-adapter throttle floor (Claude and
+Antigravity `5m`, Codex shares the global `30s`). `--json` emits the snapshot array; when
 backoff is active the wrapper `{snapshots, backoff}` object is emitted
 instead.
 
@@ -1721,8 +1721,10 @@ These percent-only rows never synthesize token counts. A malformed limits block
 fails that adapter refresh so the prior complete Claude slice remains visible;
 a valid aggregate-only response replaces and removes obsolete named rows.
 
-Antigravity has no account rows: it publishes its remaining quota only as text,
-and projmux does not parse that. Conversation-local context stays private
+Antigravity shows one `weekly/<upstream id>` row per weekly limit, read with
+`agy usage --json`. When `agy` is missing, signed out or cannot be read, there
+is no Antigravity row; the other providers are not affected.
+Conversation-local context stays private
 hook/notify diagnostic metadata, and cached context rows of earlier releases are
 suppressed from text and JSON output. `--window quota` selects named account
 rows; opaque IDs such as `weekly` are not aliases for the fixed `weekly` window.
@@ -2732,8 +2734,8 @@ also include `artifactDirectoryPath`, `modelName`, `invocationNum`,
 Antigravity notify metadata uses `agent=antigravity`. Antigravity ingest stores
 `conversationId` as pane thread metadata for matching and as Agent resume
 metadata. Resume uses `agy --conversation <uuid>` when that id is present and
-UUID-shaped and is refused otherwise. projmux records no Antigravity usage,
-context, or quota. Transcript contents are not read.
+UUID-shaped and is refused otherwise. The hooks record no usage,
+context, or quota; `agent usage` reads the weekly limit on its own. Transcript contents are not read.
 
 The canonical `internal agent-hook ingest bell --pane <pane_id>` route is the
 narrow tmux-bell fallback ingest path.

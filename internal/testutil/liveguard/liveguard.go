@@ -76,7 +76,7 @@ const (
 
 	registryFailLine = "FAIL: a test reached the default projmux Registry; inject a Registry path"
 	otherFailLine    = "FAIL: a test wrote to a default per-user location; inject a path"
-	providerFailLine = "FAIL: a test ran the real codex or claude from PATH; give the test its own stand-in (fakeProviderBinaries) or inject the provider seam"
+	providerFailLine = "FAIL: a test ran a real provider CLI (codex, claude or agy) from PATH; give the test its own stand-in (fakeProviderBinaries) or inject the provider seam"
 )
 
 // inheritedEnv names the variables through which a process inherits a live
@@ -452,8 +452,11 @@ func guardPinToolchainEnv() {
 	}
 }
 
-// guardInstallProviderStandIns writes fail-closed codex and claude stand-ins
-// into dir. Each appends one record to the log beside it and exits 1. The
+// guardedProviders are the provider commands the guard stands in for.
+var guardedProviders = []string{"codex", "claude", "agy"}
+
+// guardInstallProviderStandIns writes one fail-closed stand-in per guarded
+// provider into dir. Each appends one record to the log beside it and exits 1. The
 // record is the argv on its first line, then tab-indented lines naming where
 // the run came from: its pid, the owner pid that made this root, whether the
 // owner is among its ancestors, and each ancestor's pid, parent pid, and
@@ -467,7 +470,7 @@ func guardInstallProviderStandIns(dir string) error {
 		return fmt.Errorf("create stand-in dir: %w", err)
 	}
 	record := filepath.Join(dir, providerRecordName)
-	for _, name := range []string{"codex", "claude"} {
+	for _, name := range guardedProviders {
 		// The minimal record, argv with the stand-in's pid, ppid, owner and parent
 		// test, is written first by the shell's own printf, before any external
 		// command or command substitution: a provider context cancelled while ps
@@ -507,7 +510,7 @@ func guardInstallProviderStandIns(dir string) error {
 //
 //   - it exports the name in testParentEnv, which a command chain that keeps
 //     the caller's environment (a daemon the CLI starts) hands to the stand-in;
-//   - it puts a marked wrapper for codex and claude on PATH, in the place of
+//   - it puts a marked wrapper for each guarded provider on PATH, in the place of
 //     the guard's own entry so a fake provider the test already put ahead of
 //     the guard keeps winning. A headless
 //     provider the product starts keeps only an allowlist of the inherited
@@ -610,8 +613,8 @@ func guardShellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
-// guardMarkWrapperDir writes a directory under providerDir whose codex and
-// claude set testParentEnv to name and exec the shared stand-in beside it.
+// guardMarkWrapperDir writes a directory under providerDir whose provider
+// commands set testParentEnv to name and exec the shared stand-in beside it.
 func guardMarkWrapperDir(providerDir, name string) (string, error) {
 	marks := filepath.Join(providerDir, "marks")
 	if err := os.MkdirAll(marks, 0o700); err != nil {
@@ -621,7 +624,7 @@ func guardMarkWrapperDir(providerDir, name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("create mark dir: %w", err)
 	}
-	for _, command := range []string{"codex", "claude"} {
+	for _, command := range guardedProviders {
 		if err := os.WriteFile(filepath.Join(dir, command), []byte(guardWrapperScript(providerDir, command, name)), 0o755); err != nil { // #nosec G306 -- the wrapper must be executable.
 			return "", fmt.Errorf("write %s wrapper: %w", command, err)
 		}
@@ -763,7 +766,7 @@ func RequireActive(t testing.TB) {
 	if activeProviderDir == "" {
 		t.Fatal("TestMain did not run the package behind liveguard.RunTests: no provider stand-ins")
 	}
-	for _, name := range []string{"codex", "claude"} {
+	for _, name := range guardedProviders {
 		resolved, err := exec.LookPath(name)
 		if err != nil {
 			t.Errorf("look up %s: %v", name, err)

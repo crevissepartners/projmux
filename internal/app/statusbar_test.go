@@ -810,7 +810,7 @@ func TestStatusbarDefaultUsageStateFiltersDisabledProviders(t *testing.T) {
 	}
 }
 
-func TestStatusbarDefaultUsageStateIgnoresCachedAntigravityRows(t *testing.T) {
+func TestStatusbarDefaultUsageStateShowsAntigravityWeekly(t *testing.T) {
 	home := t.TempDir()
 	configHome := filepath.Join(home, "xdg-config")
 	stateHome := filepath.Join(home, "xdg-state")
@@ -827,8 +827,7 @@ func TestStatusbarDefaultUsageStateIgnoresCachedAntigravityRows(t *testing.T) {
 	if err := coreusage.NewStore(filepath.Join(paths.StateDir, "usage")).SaveState(coreusage.State{
 		Snapshots: []coreusage.Snapshot{
 			{Model: "antigravity", Window: coreusage.WindowContext, Pct: 42, UpdatedAt: now},
-			{Model: "antigravity", Window: coreusage.WindowQuota, Bucket: "gemini-weekly", Pct: 57, UpdatedAt: now},
-			{Model: "antigravity", Window: coreusage.WindowWeekly, Pct: 58, UpdatedAt: now},
+			{Model: "antigravity", Window: coreusage.WindowWeekly, Bucket: "sample-weekly", Pct: 58, ResetsAt: now.Add(time.Hour), UpdatedAt: now},
 		},
 	}); err != nil {
 		t.Fatalf("seed usage state: %v", err)
@@ -840,21 +839,13 @@ func TestStatusbarDefaultUsageStateIgnoresCachedAntigravityRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("defaultUsageState: %v", err)
 	}
-	if len(state.Unsupported) != 1 || state.Unsupported[0].Model != "antigravity" {
-		t.Fatalf("Unsupported = %#v, want Antigravity usage unsupported", state.Unsupported)
-	}
-	if len(state.Snapshots) != 0 {
-		t.Fatalf("Snapshots = %#v, want cached Antigravity rows ignored", state.Snapshots)
+	if len(state.Unsupported) != 0 || len(state.Snapshots) != 1 {
+		t.Fatalf("state = %#v, want one supported row", state)
 	}
 
 	popup := statusbarUsagePopup(state, now, "/usr/local/bin/projmux")
-	for _, leaked := range []string{"42%", "57%", "58%", "gemini-weekly"} {
-		if strings.Contains(popup.Command, leaked) {
-			t.Fatalf("popup command = %q, cached Antigravity row leaked (%s)", popup.Command, leaked)
-		}
-	}
-	if toast := statusbarUsageToast(state); toast != "usage: antigravity unsupported" {
-		t.Fatalf("toast = %q, want only the unsupported note", toast)
+	if !strings.Contains(popup.Command, "58%") || !strings.Contains(popup.Command, "sample-weekly") || strings.Contains(popup.Command, "42%") {
+		t.Fatalf("popup command = %q, want the weekly row without the context row", popup.Command)
 	}
 }
 

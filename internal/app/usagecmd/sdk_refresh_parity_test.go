@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/config"
 	"github.com/crevissepartners/projmux/internal/core/usage"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
 	"github.com/crevissepartners/projmux/pkg/projmux"
@@ -20,6 +21,7 @@ import (
 // refreshFixture is one private HOME whose providers answer without a network:
 // Claude's credentials carry no access token, so its adapter stops before any
 // request, and Codex is absent from PATH, so it reads the fixture rollout.
+// Antigravity is not enabled.
 func refreshFixture(t *testing.T, until time.Time) (root, usageDir string) {
 	t.Helper()
 	root = t.TempDir()
@@ -35,6 +37,7 @@ func refreshFixture(t *testing.T, until time.Time) (root, usageDir string) {
 	write(filepath.Join(root, ".claude", ".credentials.json"), `{"claudeAiOauth":{"accessToken":""}}`)
 	write(filepath.Join(root, ".codex", "sessions", "2026", "01", "01", "rollout-fixture.jsonl"),
 		`{"payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":12,"window_minutes":300,"resets_at":1900000000},"secondary":{"used_percent":34,"window_minutes":10080,"resets_at":1900500000}}}}`+"\n")
+	enableRefreshProviders(t, root, config.AIAgentClaude, config.AIAgentCodex)
 	usageDir = filepath.Join(root, ".local", "state", "projmux", "usage")
 	seed := usage.State{
 		Snapshots: []usage.Snapshot{{Model: "claude", Window: usage.WindowWeekly, Pct: 40, UpdatedAt: until.Add(-2 * time.Hour)}},
@@ -44,6 +47,13 @@ func refreshFixture(t *testing.T, until time.Time) (root, usageDir string) {
 		t.Fatal(err)
 	}
 	return root, usageDir
+}
+
+func enableRefreshProviders(t *testing.T, root string, providers ...config.AIAgentProvider) {
+	t.Helper()
+	if err := config.SaveAIEnabledAgentsFile(filepath.Join(root, ".config", "projmux", config.AIEnabledAgentsFileName), providers); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func useRefreshHome(t *testing.T, root string) {
@@ -72,6 +82,7 @@ func storedRefresh(t *testing.T, usageDir string) (usage.State, []string, []usag
 	}
 	slices.Sort(collected)
 	state.LastCollect = nil
+	state.RowsFrom = nil
 	points, err := store.ReadHistory(usage.HistoryFilter{Now: time.Now().Add(time.Second)})
 	if err != nil {
 		t.Fatal(err)

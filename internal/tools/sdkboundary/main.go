@@ -133,6 +133,7 @@ func allowedImplementation(p packageData) bool {
 		module + "/internal/core/aibadge",
 		module + "/internal/services/usage",
 		module + "/internal/services/usagecollect",
+		module + "/internal/core/usage/adapters/antigravity",
 		module + "/internal/core/usage/adapters/claude",
 		module + "/internal/core/usage/adapters/codex",
 		module + "/internal/systemstatus",

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -51,6 +52,7 @@ func (m *Manager) SetDebug(debug func(format string, args ...any)) {
 //   - Adapter errors or returns zero snapshots → PRESERVE prior rows for
 //     that model. The user keeps seeing last-known values until the next
 //     successful collect.
+//   - Adapter error wraps ErrClearRows → DROP prior rows for that model.
 //
 // Adapters that implement BackoffStater have their persisted state
 // loaded before Collect and saved after (success OR failure) so a 429
@@ -163,7 +165,8 @@ func (m *Manager) ApplySnapshots(model string, snapshots []Snapshot) ([]Snapshot
 //     concurrent caller that takes the lock next sees the claim and treats
 //     those adapters as not due, so each adapter is collected once per
 //     throttle window.
-//  2. Walk the claimed adapters with the lock released.
+//  2. Walk the claimed adapters with the lock released, all at once, so a
+//     slow adapter does not use up another one's time.
 //  3. Commit, under the lock: re-read the state and merge only this walk's
 //     results (rows, backoff, last_collect) into it, so a commit another
 //     process made meanwhile (ApplySnapshots, another walk) survives.
@@ -241,10 +244,14 @@ func (m *Manager) collect(ctx context.Context, perAdapterFloor time.Duration, fo
 		return false, nil, nil
 	}
 
-	results := make([]adapterWalk, 0, len(claimed))
-	for _, adapter := range claimed {
-		results = append(results, m.walkAdapter(ctx, adapter, backoffIn[adapter.Name()], force, now))
+	results := make([]adapterWalk, len(claimed))
+	var walks sync.WaitGroup
+	for i, adapter := range claimed {
+		walks.Go(func() {
+			results[i] = m.walkAdapter(ctx, adapter, backoffIn[adapter.Name()], force, now)
+		})
 	}
+	walks.Wait()
 
 	var errs []error
 	for _, result := range results {
@@ -255,7 +262,7 @@ func (m *Manager) collect(ctx context.Context, perAdapterFloor time.Duration, fo
 	var merged []Snapshot
 	commitErr := m.store.withStateLock(func() error {
 		state := loadStateForMerge(m.store)
-		merged = mergeWalk(&state, results, now)
+		merged = mergeWalk(&state, results, now, m.now().UTC())
 		if err := m.store.SaveState(state); err != nil {
 			return fmt.Errorf("save snapshots: %w", err)
 		}
@@ -266,7 +273,7 @@ func (m *Manager) collect(ctx context.Context, perAdapterFloor time.Duration, fo
 		if merged == nil {
 			// The commit never read the state, so answer the caller from the
 			// view the claim read. Nothing of this walk was persisted.
-			merged = mergeWalk(&claimView, results, now)
+			merged = mergeWalk(&claimView, results, now, m.now().UTC())
 		}
 	}
 	if commitErr == nil {
@@ -354,32 +361,53 @@ func (m *Manager) walkAdapter(ctx context.Context, adapter Adapter, backoff Back
 }
 
 // mergeWalk folds one walk's results into state and returns the merged
-// snapshot rows, which it also stores in state.Snapshots.
+// snapshot rows, which it also stores in state.Snapshots. The walk started at
+// now and ended at ended.
 //
 // Merge semantics, evaluated per adapter of this walk:
 //   - Adapter returned a non-empty snapshot slice → REPLACE all rows for
 //     the models it touched.
 //   - Adapter errored or returned zero snapshots → PRESERVE the rows for
 //     that model, marked with the error's stale reason when it has one.
+//   - Adapter error wraps ErrClearRows → DROP the rows for that model.
+//   - Another walk that started after now already set or dropped the rows →
+//     leave them, whatever this walk returned.
 //
 // Rows, backoff and last_collect of adapters outside this walk are left
 // exactly as state holds them.
-func mergeWalk(state *State, results []adapterWalk, now time.Time) []Snapshot {
+func mergeWalk(state *State, results []adapterWalk, now, ended time.Time) []Snapshot {
+	// A time past ended comes from a clock that was set back, not from a walk.
+	startedLater := func(t time.Time) bool { return t.After(now) && !t.After(ended) }
 	if state.LastCollect == nil {
 		state.LastCollect = map[string]time.Time{}
 	}
 	if state.Backoff == nil {
 		state.Backoff = map[string]BackoffState{}
 	}
+	if state.RowsFrom == nil {
+		state.RowsFrom = map[string]time.Time{}
+	}
 	merged := make([]Snapshot, 0, len(state.Snapshots))
 	freshModels := map[string]bool{}
+	clearedModels := map[string]bool{}
 	staleByModel := map[string]SnapshotReason{}
 	for _, result := range results {
-		state.LastCollect[result.name] = now
+		// Another walk may have claimed this adapter later and finished first.
+		if !startedLater(state.LastCollect[result.name]) {
+			state.LastCollect[result.name] = now
+		}
 		if result.hasBackoff {
 			state.Backoff[result.name] = result.backoff
 		}
+		if startedLater(state.RowsFrom[result.name]) {
+			continue
+		}
+		cleared := len(result.snaps) == 0 && errors.Is(result.err, ErrClearRows)
+		if cleared || len(result.snaps) > 0 {
+			state.RowsFrom[result.name] = now
+		}
 		if result.err != nil && len(result.snaps) == 0 {
+			clearedModels[result.name] = cleared
 			if reason := SnapshotStaleReason(result.err); reason != "" {
 				staleByModel[result.name] = reason
 			}
@@ -399,7 +427,7 @@ func mergeWalk(state *State, results []adapterWalk, now time.Time) []Snapshot {
 	// This is the load-bearing fix for the 429 regression: a Claude failure
 	// must not erase the Claude rows.
 	for _, row := range state.Snapshots {
-		if freshModels[row.Model] {
+		if freshModels[row.Model] || clearedModels[row.Model] {
 			continue
 		}
 		if reason := staleByModel[row.Model]; reason != "" {

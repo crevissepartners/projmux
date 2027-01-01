@@ -1,13 +1,13 @@
 ## Usage snapshots
 
 `projmux agent usage` and `projmux internal status usage` share a single `Manager`
-that walks two registered adapters (Claude, Codex) and persists the
+that walks three registered adapters (Claude, Codex, Antigravity) and persists the
 result to `<state>/projmux/usage/snapshots.json` (or
 `PROJMUX_USAGE_STATE_DIR`). The cache file is the authoritative source
 for the HUD render path so the tmux status interval never blocks on a
 network call.
 
-- **Per-adapter throttle** — Claude reports a 5-minute hint via the
+- **Per-adapter throttle** — Claude and Antigravity report a 5-minute hint via the
   `ThrottleHinter` interface; Codex falls through to the global
   `30s` floor used by `internal status usage`. `MaybeCollect` only invokes an
   adapter when `now - last_collect >= throttle`. `--force` bypasses the
@@ -22,7 +22,8 @@ network call.
   call regardless of streak.
 - **Failure preservation** — adapter failures do not erase prior
   rows. The Manager merges new snapshots over the on-disk slice, so a
-  transient 429 keeps the last known good numbers visible.
+  transient 429 keeps the last known good numbers visible. An adapter error
+  that wraps `ErrClearRows` (Antigravity) removes that adapter's rows instead.
 - **Codex native source selection** — the Codex adapter alone owns one
   invocation's source decision. It normalizes native
   `account/rateLimits/read` plus bounded sparse update events into snapshots;

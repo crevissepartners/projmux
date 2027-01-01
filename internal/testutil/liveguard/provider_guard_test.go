@@ -35,7 +35,7 @@ func exitIfProviderGuardChild() {
 				fmt.Fprintf(os.Stderr, "stand-ins were created while opted in (stat err %v)\n", err)
 				return 1
 			}
-			for _, name := range []string{"codex", "claude"} {
+			for _, name := range guardedProviders {
 				if resolved, err := exec.LookPath(name); err == nil && isGuardStandInDir(filepath.Dir(resolved)) {
 					fmt.Fprintf(os.Stderr, "%s resolved to a guard stand-in %s while opted in\n", name, resolved)
 					return 1
@@ -53,10 +53,10 @@ func isGuardStandInDir(dir string) bool {
 	return filepath.Base(dir) == providerDirName && strings.HasPrefix(filepath.Base(filepath.Dir(dir)), rootPrefix)
 }
 
-// TestProviderGuardStandsInForCodexAndClaude pins that TestMain runs this
-// package behind the guard: both CLIs resolve to its stand-ins under the
+// TestProviderGuardStandsInForEveryProvider pins that TestMain runs this
+// package behind the guard: every provider CLI resolves to its stand-ins under the
 // private root.
-func TestProviderGuardStandsInForCodexAndClaude(t *testing.T) {
+func TestProviderGuardStandsInForEveryProvider(t *testing.T) {
 	dir := activeProviderDir
 	if dir == "" {
 		t.Fatal("TestMain did not run the package behind liveguard.RunTests")
@@ -64,7 +64,7 @@ func TestProviderGuardStandsInForCodexAndClaude(t *testing.T) {
 	if want := filepath.Join(activeRoot, providerDirName); dir != want {
 		t.Errorf("stand-in dir = %q, want %q under the private root", dir, want)
 	}
-	for _, name := range []string{"codex", "claude"} {
+	for _, name := range guardedProviders {
 		resolved, err := exec.LookPath(name)
 		if err != nil {
 			t.Errorf("look up %s: %v", name, err)

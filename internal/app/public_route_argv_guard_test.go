@@ -797,7 +797,7 @@ func TestPublicRouteArgvGuardSynopsisOperandDetector(t *testing.T) {
 		{"projmux create notification --text <s> --target <SESSION[:WINDOW[.PANE]]> [--socket <s>]", "create notification", false},
 		{"projmux prune agent --older-than <duration> [--no-session-ref] [--no-pane] [--exclude <agent-ref>]... [--yes]", "prune agent", false},
 		{"projmux create window [--project <ref> | -p <ref>] [--provider shell|<provider>] [-o <mode>] [-- <payload>]", "create window", false},
-		{"projmux agent usage [--model <codex|claude|all>] [--window <name>] [--json] [--force]", "agent usage", false},
+		{"projmux agent usage [--model <codex|claude|antigravity|all>] [--window <name>] [--json] [--force]", "agent usage", false},
 		{"projmux runtime sessions [--ui=popup|sidebar]", "runtime sessions", false},
 		{"projmux welcome [--popup [--force]]", "welcome", false},
 		{"projmux pin project list|add|remove|toggle|clear|migrate", "pin project", false},
@@ -1169,7 +1169,7 @@ func TestPublicRouteArgvGuardValueSetDetector(t *testing.T) {
 		{"projmux create notification --text <s> --target <SESSION[:WINDOW[.PANE]]> [--socket <s>] [--severity info|warn|critical] [--source <source>]", "create notification", []string{"--severity=info|warn|critical"}},
 		{"projmux create pane [--name <name>] [--label key=value]... [--placement right|down] [--cwd-from project|pane] [-o <mode>] [-- <payload>]", "create pane", []string{"--placement=right|down", "--cwd-from=project|pane"}},
 		// Placeholders, open sets, and payload are not closed value sets.
-		{"projmux agent usage [--model <codex|claude|all>] [--window <name>] [--json] [--force]", "agent usage", nil},
+		{"projmux agent usage [--model <codex|claude|antigravity|all>] [--window <name>] [--json] [--force]", "agent usage", nil},
 		{"projmux config agent-questions [--answering <claude|projmux>] [--window <seconds|unlimited>]", "config agent-questions", nil},
 		{"projmux config agent-approvals [--answering <claude|projmux>] [--window <seconds>]", "config agent-approvals", nil},
 		{"projmux reconcile registry [--dry-run] [--source <name|absolute-path>] [-o json]", "reconcile registry", nil},

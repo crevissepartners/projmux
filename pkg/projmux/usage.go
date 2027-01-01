@@ -10,6 +10,7 @@ import (
 
 	"github.com/crevissepartners/projmux/internal/config"
 	"github.com/crevissepartners/projmux/internal/core/usage"
+	antigravityadapter "github.com/crevissepartners/projmux/internal/core/usage/adapters/antigravity"
 	claudeadapter "github.com/crevissepartners/projmux/internal/core/usage/adapters/claude"
 	codexadapter "github.com/crevissepartners/projmux/internal/core/usage/adapters/codex"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
@@ -164,7 +165,10 @@ func usageRefreshFailures(refreshErr error, snapshots []usage.Snapshot) []core.U
 func (c *Client) usageRegistry(models []string) (*usage.Registry, error) {
 	return usagecollect.Registry(models,
 		func() usage.Adapter { return claudeadapter.NewForHome(c.discoveryHome) },
-		func() usage.Adapter { return codexadapter.NewReadOnlyWithEnvironment(c.usageCodexEnvironment()) })
+		func() usage.Adapter { return codexadapter.NewReadOnlyWithEnvironment(c.usageCodexEnvironment()) },
+		func() usage.Adapter {
+			return antigravityadapter.NewWithEnvironment(c.discoveryHome, c.agentEnvironment["PATH"])
+		})
 }
 
 // newUsageJournal resolves one recorder on first use, so one Client journals a
