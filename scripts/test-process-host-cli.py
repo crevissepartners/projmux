@@ -47,6 +47,7 @@ FILES = (
     "process_codex_goal_cli_test.go",
     "process_codex_steer_cli_test.go",
     "turn_interrupt_just_started_cli_test.go",
+    "turn_input_just_started_cli_test.go",
     "agent_relaunch_deferred_test.go",
     "agent_relaunch_process_claude_test.go",
     "agent_relaunch_host_test.go",

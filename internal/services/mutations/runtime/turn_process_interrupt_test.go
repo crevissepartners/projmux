@@ -1,8 +1,11 @@
 package runtime
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -11,10 +14,11 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 )
 
-// An interrupt names the turn the owner reports. Without such a report, as from
-// an owner that predates TurnID, it names the recorded turn as before. Either
-// way one interrupt is sent, and no other action reads the owner first.
-func TestInterruptNamesTheOwnersTurn(t *testing.T) {
+// An interrupt, and an input that joins an Antigravity turn, name the turn the
+// owner reports. Without such a report, as from
+// an owner that predates TurnID, they name the recorded turn as before. Either
+// way one frame is sent, and no other action reads the owner first.
+func TestTurnFrameNamesTheOwnersTurn(t *testing.T) {
 	host, _, err := localipc.Process(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
@@ -29,19 +33,27 @@ func TestInterruptNamesTheOwnersTurn(t *testing.T) {
 		return map[string]any{"Accepted": true, "Observation": fields}
 	}
 	for _, tc := range []struct {
-		name, action, recorded string
-		answer                 map[string]any
-		want                   string
-		reads                  int
+		name, provider, action, recorded string
+		answer                           map[string]any
+		want                             string
+		reads                            int
 	}{
-		{"not recorded yet", "interrupt", "", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-2", 1},
-		{"previous turn recorded", "interrupt", "turn-1", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-2", 1},
-		{"older owner", "interrupt", "turn-1", observed(binding, map[string]any{"Turn": true}), "turn-1", 1},
-		{"idle owner", "interrupt", "turn-1", observed(binding, map[string]any{}), "turn-1", 1},
-		{"other binding", "interrupt", "turn-1", observed(other, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-1", 1},
-		{"refused read", "interrupt", "turn-1", map[string]any{"Stale": true}, "turn-1", 1},
-		{"no answer", "interrupt", "turn-1", nil, "turn-1", 1},
-		{"start", "start", "turn-1", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-1", 0},
+		{"not recorded yet", "claude", "interrupt", "", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-2", 1},
+		{"previous turn recorded", "claude", "interrupt", "turn-1", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-2", 1},
+		{"older owner", "claude", "interrupt", "turn-1", observed(binding, map[string]any{"Turn": true}), "turn-1", 1},
+		{"idle owner", "claude", "interrupt", "turn-1", observed(binding, map[string]any{}), "turn-1", 1},
+		{"other binding", "claude", "interrupt", "turn-1", observed(other, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-1", 1},
+		{"refused read", "claude", "interrupt", "turn-1", map[string]any{"Stale": true}, "turn-1", 1},
+		{"no answer", "claude", "interrupt", "turn-1", nil, "turn-1", 1},
+		{"start", "claude", "start", "turn-1", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-1", 0},
+		{"steer not recorded yet", "antigravity", "steer", "", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-2", 1},
+		{"deliver not recorded yet", "antigravity", "deliver", "", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-2", 1},
+		{"steer with previous turn recorded", "antigravity", "steer", "turn-1", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-2", 1},
+		{"deliver with previous turn recorded", "antigravity", "deliver", "turn-1", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-2", 1},
+		{"steer to older owner", "antigravity", "steer", "turn-1", observed(binding, map[string]any{"Turn": true}), "turn-1", 1},
+		{"deliver with no answer", "antigravity", "deliver", "turn-1", nil, "turn-1", 1},
+		{"antigravity start", "antigravity", "start", "turn-1", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-1", 0},
+		{"codex steer", "codex", "steer", "turn-1", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-1", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := claude.ActivationLeaseDir(registryPath, b.PaneUID, b.Generation)
@@ -49,7 +61,7 @@ func TestInterruptNamesTheOwnersTurn(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(dir) })
-			listener, err := localipc.Listen(dir + "/host.sock")
+			listener, err := localipc.Listen(dir + map[string]string{"claude": "/host.sock", "codex": "/codex-host.sock", "antigravity": "/agy-host.sock"}[tc.provider])
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -69,7 +81,11 @@ func TestInterruptNamesTheOwnersTurn(t *testing.T) {
 					if localipc.ReadJSON(conn, &request) == nil {
 						if request.Foreground != nil {
 							turns = append(turns, request.Foreground.Turn)
-							_ = localipc.WriteJSON(conn, map[string]any{"Accepted": true})
+							answer := map[string]any{"Accepted": true}
+							if tc.action == "steer" || tc.action == "deliver" {
+								answer["UserDelivery"] = processhost.UserTurnDelivery{WriteAttempted: true, Mode: processhost.UserTurnSteer, Operation: request.Foreground.Operation, TurnID: request.Foreground.Turn}
+							}
+							_ = localipc.WriteJSON(conn, answer)
 						} else if request.Observe != nil && *request.Observe == binding {
 							reads++
 							if tc.answer != nil {
@@ -81,7 +97,11 @@ func TestInterruptNamesTheOwnersTurn(t *testing.T) {
 				}
 			}()
 			activation := metadata.ProcessActivation{Binding: b, HostProcess: host, Child: metadata.ProcessIdentity{PID: 2, OwnerUID: host.OwnerUID, Start: "child"}}
-			agent := metadata.Agent{Metadata: metadata.ObjectMeta{UID: "agent", OwnerRef: &metadata.OwnerRef{Kind: metadata.KindWindow, UID: "window"}}, Spec: metadata.AgentSpec{Provider: "claude"}, Status: metadata.AgentStatus{PaneRef: "pane", Phase: metadata.PhaseRunning}}
+			agent := metadata.Agent{Metadata: metadata.ObjectMeta{UID: "agent", OwnerRef: &metadata.OwnerRef{Kind: metadata.KindWindow, UID: "window"}}, Spec: metadata.AgentSpec{Provider: tc.provider}, Status: metadata.AgentStatus{PaneRef: "pane", Phase: metadata.PhaseRunning}}
+			session := &metadata.ProcessSessionRecord{Provider: tc.provider, Binding: b, SessionID: "session", TurnID: tc.recorded}
+			if tc.provider == "codex" {
+				session.SessionID, session.ThreadID = "", "thread"
+			}
 			reg := metadata.Registry{
 				Projects: []metadata.Project{{Metadata: metadata.ObjectMeta{UID: "project"}}},
 				Windows:  []metadata.Window{{Metadata: metadata.ObjectMeta{UID: "window", OwnerRef: &metadata.OwnerRef{Kind: metadata.KindProject, UID: "project"}}}},
@@ -91,13 +111,33 @@ func TestInterruptNamesTheOwnersTurn(t *testing.T) {
 					Spec:     metadata.PaneSpec{Role: metadata.PaneRoleAgent, Runtime: metadata.PaneRuntimeSpec{Kind: metadata.RuntimeProcess}},
 					Status: metadata.PaneStatus{
 						Activation:     metadata.PaneActivation{Kind: metadata.RuntimeProcess, Generation: "generation", AgentUID: "agent", OperationID: "operation", Process: &activation},
-						ProcessSession: &metadata.ProcessSessionRecord{Provider: "claude", Binding: b, SessionID: "session", TurnID: tc.recorded},
+						ProcessSession: session,
 					},
 				}},
 			}
-			out, err := CallProcessTurn(t.Context(), registryPath, func() (metadata.Registry, error) { return reg, nil }, reg, agent, TurnRequest{Action: tc.action, Text: "text"})
+			call := func(text string) (TurnResult, error) {
+				return CallProcessTurn(t.Context(), registryPath, func() (metadata.Registry, error) { return reg, nil }, reg, agent, TurnRequest{Action: tc.action, Text: text})
+			}
+			out, err := call("text")
+			var long TurnResult
+			var longErr error
+			if tc.recorded == "" && tc.provider == "antigravity" {
+				// This text fits the frame that names the recorded turn, but not
+				// the one that names the owner's.
+				n := sort.Search(localipc.MaxFrameBytes, func(n int) bool {
+					return CheckProcessTurnInput(reg, agent, tc.action, strings.Repeat("a", n)) != nil
+				})
+				long, longErr = call(strings.Repeat("a", n-1))
+			}
 			_ = listener.Close()
 			<-served
+			if tc.recorded == "" && tc.provider == "antigravity" {
+				var failure *TurnFailure
+				if !errors.As(longErr, &failure) || failure.Code != ProcessTurnInputTooLarge || long.Accepted || long.OutcomeUnknown {
+					t.Fatalf("input over the frame: %+v %v", long, longErr)
+				}
+				reads--
+			}
 			if err != nil || !out.Accepted {
 				t.Fatalf("%+v %v", out, err)
 			}
