@@ -2,7 +2,10 @@ package app
 
 import (
 	"context"
+	"errors"
 	"maps"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +13,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
+	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
 // relaunchInputFixture is a retired Claude Agent whose relaunch is run in its
@@ -150,6 +154,45 @@ func TestDeferredRelaunchCarriesInputAcceptedBeforeItsCommit(t *testing.T) {
 				t.Fatal("the input was handed over twice", twice)
 			}
 		})
+	}
+}
+
+// An input is refused on arrival when its record could not take the digest of
+// the launch a relaunch commits; the longest accepted one is still handed over,
+// and neither stops the relaunch.
+func TestDeferredRelaunchCommitsOverTheLongestInput(t *testing.T) {
+	f := newRelaunchInputFixture(t)
+	claim := f.claim()
+	offer := func(size int) error {
+		unlock, err := lockDeferredClaim(claim.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		// JSON writes "<" as six bytes, so the record meets its bound before the
+		// text does.
+		escaped := size / 6
+		_, _, err = f.c.acceptDeferredUserTurn(f.opts.Agent.UID, strings.Repeat("<", escaped)+strings.Repeat("x", size-6*escaped))
+		return err
+	}
+	size := 65536
+	for ; size > 0; size-- {
+		err := offer(size)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, mutationruntime.ErrDeferredStateBound) {
+			t.Fatal("refusal", err)
+		}
+	}
+	want := f.input().Text
+	f.commit(claim, "new-model")
+	if taken, err := claim.takeDeferredInput(context.Background()); err != nil || taken == nil || taken.Text != want || len(want) == 0 {
+		t.Fatalf("the longest input was not handed over: %v", err)
+	}
+	info, err := os.Stat(f.c.deferredStatePath("deferred-inputs", f.opts.Agent.UID))
+	if err != nil || info.Size() != 65536 {
+		t.Fatalf("the record does not reach its bound: %v %v", info, err)
 	}
 }
 

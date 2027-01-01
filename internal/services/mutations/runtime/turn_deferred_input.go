@@ -2,10 +2,13 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -22,6 +25,9 @@ const DeferredUserDeadline = 30 * time.Second
 
 // DeferredUserInputMaxBytes bounds the text of one first input.
 const DeferredUserInputMaxBytes = 32768
+
+// deferredStateMaxBytes bounds one private sidecar.
+const deferredStateMaxBytes = 65536
 
 const deferredUserPoll = 20 * time.Millisecond
 
@@ -82,7 +88,7 @@ func WriteDeferredState(path string, value any) error {
 	if err != nil {
 		return err
 	}
-	if len(data) > 65536 || path == "" {
+	if len(data) > deferredStateMaxBytes || path == "" {
 		return ErrDeferredStateBound
 	}
 	if err = localstate.EnsurePrivateDir(filepath.Dir(path)); err != nil {
@@ -171,7 +177,26 @@ func (a DeferredUserAdmission) Accept(uid, text string, claim DeferredClaimRecor
 		return nil, err
 	}
 	input := &DeferredUserInput{Version: 1, Operation: operation, Nonce: claim.Nonce, Binding: claim.Binding, Session: claim.Conversation(), Recipe: DeferredLaunchDigest(launch), Process: claim.Process, Phase: "pending", Text: text, Deadline: a.Now().Add(DeferredUserDeadline)}
+	if err = input.fitsUntilSubmitted(); err != nil {
+		return nil, err
+	}
 	return input, WriteDeferredInput(a.RegistryPath, input)
+}
+
+// fitsUntilSubmitted refuses an input whose record would outgrow its bound
+// before the claimant submits it: a relaunch can still move it to a launch with
+// a digest, and taking it marks it inflight.
+func (input *DeferredUserInput) fitsUntilSubmitted() error {
+	grown := *input
+	grown.Recipe, grown.Phase = strings.Repeat("0", hex.EncodedLen(sha256.Size)), "inflight"
+	data, err := json.Marshal(grown)
+	if err != nil {
+		return err
+	}
+	if len(data) > deferredStateMaxBytes {
+		return ErrDeferredStateBound
+	}
+	return nil
 }
 
 // AwaitDeferredInput polls until the recorded input settles. ended reports
