@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.2](https://github.com/crevissepartners/projmux/compare/v0.20.1...v0.20.2) (2027-01-01)
+
+
+### Features
+
+* **usage:** collect the Antigravity weekly limit from agy usage ([#2010](https://github.com/crevissepartners/projmux/issues/2010)) ([4c0c43c](https://github.com/crevissepartners/projmux/commit/4c0c43ce169713605291201933d2528f469d99d1))
+
 ## [0.20.1](https://github.com/crevissepartners/projmux/compare/v0.20.0...v0.20.1) (2026-12-31)
 
 
