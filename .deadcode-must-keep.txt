@@ -188,6 +188,7 @@ Client.SetStatusbarResources	Public v0 synchronous statusbar resources save/prep
 Client.StartTurn	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
 Client.SteerTurn	Public v0 exact turn SDK entrypoint or its external-only execution closure; default socket/process fixtures, context, no-replay and external consumer tests cover this path.
 Client.StopAgent	Public v0 process Stop API; exercised by exact-generation retirement, cancellation, explicit roots and external consumer tests.
+Client.StopAgentIfIdle	Public v0 conditional process Stop API for SDK callers, not used by the CLI binary; covered by TestSDKStopAgentIfIdleActualCLI and the external consumer test.
 Client.StopObservedProcessAgent	Public v0 exact observed process Stop entrypoint for SDK callers, not used by the CLI binary; covered by observed Stop snapshot, barrier, and retirement fixtures.
 Client.StopProject	Public v0 Project stop SDK entrypoint; SDK/CLI parity, exact socket/PID/UID guards and external consumer tests.
 Client.SubscribeNotificationChanges	Public v0 notification queue change subscription for external frontends; the binary does not import pkg/projmux, covered by TestSDKSubscribeNotificationChangesReceivesCLIPublish, TestSDKNotificationChangeSocketEqualsCLI and TestSDKNotificationEventsRefusal.

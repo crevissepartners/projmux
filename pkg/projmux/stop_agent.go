@@ -26,14 +26,20 @@ const (
 // explicit Client paths, never a CLI subprocess. Cancellation prevents admission;
 // after admission, bounded retirement completes independently of caller cancellation.
 func (c *Client) StopAgent(ctx context.Context, req core.StopAgentRequest) (core.StopAgentResult, error) {
+	return c.stopAgent(ctx, req, "StopAgentRequest", nil)
+}
+
+// stopAgent stops the Agent req names, only while it is idle when ifIdle is set.
+// field is the public request type in refusals.
+func (c *Client) stopAgent(ctx context.Context, req core.StopAgentRequest, field string, ifIdle *mutationruntime.ProcessIdleStop) (core.StopAgentResult, error) {
 	var result core.StopAgentResult
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
 	if strings.TrimSpace(req.Ref) == "" {
-		return result, &Refusal{Code: CodeSelectorInvalid, message: "StopAgentRequest.Ref must name one Agent"}
+		return result, &Refusal{Code: CodeSelectorInvalid, message: field + ".Ref must name one Agent"}
 	}
-	query, err := mutationQuery(core.KindAgent, req.Ref, req.Project, req.Window, "StopAgentRequest")
+	query, err := mutationQuery(core.KindAgent, req.Ref, req.Project, req.Window, field)
 	if err != nil {
 		return result, resourceRefusal(err)
 	}
@@ -75,7 +81,7 @@ func (c *Client) StopAgent(ctx context.Context, req core.StopAgentRequest) (core
 	// Registry that decodes but fails validation must not keep the provider
 	// running. Writes still validate.
 	load := func() (metadata.Registry, error) { return resources.Load(c.paths) }
-	stopper := mutationruntime.ProcessAgentStopper{RegistryPath: registryPath, Load: load, Update: store.NewStore(registryPath).UpdateConvergentContext}
+	stopper := mutationruntime.ProcessAgentStopper{RegistryPath: registryPath, Load: load, Update: store.NewStore(registryPath).UpdateConvergentContext, IfIdle: ifIdle}
 	err = stopper.StopExplicit(ctx, reg, agent.Clone(), pane.Clone())
 	if copyErr := unregisterCopy(stopper.Termination, &result.Termination); copyErr != nil {
 		return result, errors.Join(err, copyErr)

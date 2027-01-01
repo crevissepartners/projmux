@@ -20,12 +20,14 @@ var ErrProcessStopUnsupported = errors.New("process-host-unsupported-action")
 type processStopRequest struct {
 	Authority                       processhost.Authority
 	Action, Operation, Prompt, Turn string
-	PauseGoal                       bool `json:",omitempty"`
+	PauseGoal                       bool     `json:",omitempty"`
+	Accept                          []string `json:",omitempty"`
 }
 type processStopEnvelope struct{ Foreground *processStopRequest }
 type processStopResponse struct {
 	Accepted, Stale, Busy, Closed, Unsupported bool
 	DeleteRefusal                              string
+	NotIdle                                    *processhost.IdleReport
 }
 
 // processBindingOwnedBy reports whether the Binding names exactly this Agent
@@ -38,9 +40,9 @@ func processBindingOwnedBy(b coremetadata.ProcessBinding, agent coremetadata.Age
 // CallProcessAgentStop asks the owner for a person's explicit stop, which also
 // pauses the provider's active goal. Internal cleanup must not use it.
 func CallProcessAgentStop(ctx context.Context, registryPath string, reg coremetadata.Registry, agent coremetadata.Agent) error {
-	return callProcessAgentStopAction(ctx, registryPath, reg, agent, "stop", "", true)
+	return callProcessAgentStopAction(ctx, registryPath, reg, agent, processStopRequest{Action: "stop", PauseGoal: true})
 }
-func callProcessAgentStopAction(ctx context.Context, registryPath string, reg coremetadata.Registry, agent coremetadata.Agent, action, prompt string, pauseGoal bool) error {
+func callProcessAgentStopAction(ctx context.Context, registryPath string, reg coremetadata.Registry, agent coremetadata.Agent, request processStopRequest) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -78,9 +80,10 @@ func callProcessAgentStopAction(ctx context.Context, registryPath string, reg co
 	if provider == "codex" {
 		sessionID = session.ThreadID
 	}
-	request := processStopEnvelope{Foreground: &processStopRequest{Authority: processhost.Authority{Binding: binding, Connection: b.OperationID, Session: sessionID}, Action: action, Prompt: prompt, Operation: "op-" + hex.EncodeToString(nonce[:]), Turn: session.TurnID, PauseGoal: pauseGoal}}
+	request.Authority = processhost.Authority{Binding: binding, Connection: b.OperationID, Session: sessionID}
+	request.Operation, request.Turn = "op-"+hex.EncodeToString(nonce[:]), session.TurnID
 	var result processStopResponse
-	err = localipc.ExchangeOwnedJSON(ctx, socket, identity, activation.HostProcess, request, &result)
+	err = localipc.ExchangeOwnedJSON(ctx, socket, identity, activation.HostProcess, processStopEnvelope{Foreground: &request}, &result)
 	if errors.Is(err, localipc.ErrSocketReplaced) {
 		err = processhost.ErrStale
 	}
@@ -92,6 +95,8 @@ func callProcessAgentStopAction(ctx context.Context, registryPath string, reg co
 		return &mutations.Failure{Code: mutations.CodeAgentProtected, Cause: errors.New(result.DeleteRefusal)}
 	case result.Accepted:
 		return nil
+	case result.NotIdle != nil:
+		return &processhost.NotIdleError{Report: *result.NotIdle}
 	case result.Busy:
 		return processhost.ErrBusy
 	case result.Closed:

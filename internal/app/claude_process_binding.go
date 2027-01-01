@@ -297,7 +297,7 @@ func (s *claudeProcessService) exchange(ctx context.Context, conn *net.UnixConn)
 		}
 		r := *request.Foreground
 		current := s.currentForeground
-		if r.Action == "stop" || r.Action == "delete-stop" {
+		if processStopAction(r.Action) {
 			current = func(ctx context.Context, a processhost.Authority) error {
 				return s.currentStoppableBinding(ctx, a.Binding)
 			}
@@ -305,6 +305,9 @@ func (s *claudeProcessService) exchange(ctx context.Context, conn *net.UnixConn)
 		var admission processhost.TurnAdmission
 		var applyErr error
 		result := controlProcessForeground(bounded, peer, r, current, func() error {
+			if r.Action == processStopIfIdle {
+				return s.stopIfIdle(r)
+			}
 			applyErr = admitProcessDeleteStop(s.registryPath, r, func() error {
 				if r.Action == "stop" || r.Action == "delete-stop" {
 					s.stopRecorder.record(diagnostics.OwnerStopControl)

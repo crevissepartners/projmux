@@ -481,7 +481,7 @@ func (e *codexProcessEndpoint) exchangeForeground(ctx context.Context, conn *net
 		}
 		// This generation going to sleep is busy by name, not replaced. A
 		// Stop still reaches its owner, before a claim does.
-		stops := r.Action == "stop" || r.Action == "delete-stop"
+		stops := processStopAction(r.Action)
 		if err := e.goingToSleep(ctx); err != nil {
 			if stops {
 				return nil
@@ -519,6 +519,8 @@ func (e *codexProcessEndpoint) exchangeForeground(ctx context.Context, conn *net
 			return err
 		case "validate":
 			return nil
+		case processStopIfIdle:
+			return e.stopIfIdle(ctx, r)
 		case "message", "peer-message":
 			messages := e.messages.Load()
 			if messages == nil || r.MessageRef == "" {
