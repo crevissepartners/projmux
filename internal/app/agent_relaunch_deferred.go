@@ -149,6 +149,9 @@ func (c *agentCommand) commitDeferredRelaunch(ctx context.Context, claim *deferr
 	if err = c.reconcileDeferredLaunch(ctx, record, c.processResumeHostLost); err != nil {
 		return err
 	}
+	if err = c.carryDeferredInput(claim); err != nil {
+		return err
+	}
 	return c.reclaimDeferredInput(claim.record)
 }
 

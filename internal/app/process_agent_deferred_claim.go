@@ -30,6 +30,9 @@ type deferredProcessClaim struct {
 	options      processAgentResumeOptions
 	record       deferredClaimRecord
 	path         string
+	// inherited names, in memory only, the first input a dead claimant left and
+	// this claim took over.
+	inherited string
 	// slept marks, in memory only, a claim an idle owner put itself to sleep
 	// behind: it also holds late records of its retired route.
 	slept bool
@@ -202,6 +205,12 @@ func (c *agentCommand) claimDeferredProcess(ctx context.Context, options process
 	}
 	if err = c.reclaimDeferredInput(claim.record); err != nil {
 		return nil, errors.Join(err, removeDeferredState(path))
+	}
+	// Nothing was accepted for this claim yet: the guard is still held.
+	if input, e := c.readDeferredInput(claim.record.Agent); e != nil {
+		return nil, errors.Join(e, removeDeferredState(path))
+	} else if input != nil && input.Phase == "pending" {
+		claim.inherited = input.Operation
 	}
 	return claim, nil
 }
