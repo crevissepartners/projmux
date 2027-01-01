@@ -375,16 +375,19 @@ command detached with `&` or `setsid` is not visible.
 The owner answers observation with control protocol 1. Next to its process
 identities and state it reports `Protocol` (`1`), `Revision` (the same commit,
 empty when unknown), `Actions` (the requests it implements), `Turn` (whether a
-provider turn is running), `Pending` (the number of unanswered questions and
-approvals, never their content), `OwnerMode` (`foreground` when stdin EOF ends
-the owner lifetime, `detached` when the launcher supplies only explicit stop or
-signal lifetime), and
-`Coordination` (the Claude coordination version the owner's build speaks). An
-answer without these fields comes from an owner that predates them and is read
-as protocol 0; an answer without `Coordination` alone leaves that version
-unknown. Public creation with `--detach` reports `OwnerMode=detached`; ordinary
-create, resume, deferred claim, and relaunch retain foreground lifetimes unless
-explicit `--detach` is selected.
+provider turn is running), `TurnID` (that turn's identifier, which the owner
+knows before the Registry records it), `Pending` (the number of unanswered
+questions and approvals, never their content), `OwnerMode` (`foreground` when
+stdin EOF ends the owner lifetime, `detached` when the launcher supplies only
+explicit stop or signal lifetime), and `Coordination` (the Claude coordination
+version the owner's build speaks). An answer without these fields comes from an
+owner that predates them and is read as protocol 0; an answer without
+`Coordination` alone leaves that version unknown. `agent turn interrupt` names
+the turn in `TurnID`, so it reaches a turn that has just started; when the owner
+reports none it names the turn the Registry records. Public creation with
+`--detach` reports `OwnerMode=detached`; ordinary create, resume, deferred
+claim, and relaunch retain foreground lifetimes unless explicit `--detach` is
+selected.
 
 `Status` in `describe` and `get` is `live` while the owner answers and
 `offline` after the owner recorded the provider's exit. When the owner cannot

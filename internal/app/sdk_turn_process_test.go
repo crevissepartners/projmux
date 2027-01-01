@@ -68,21 +68,8 @@ func TestSDKProcessTurnDefaultTransportCLIParityTwoRoots(t *testing.T) {
 			t.Fatal("explicit start changed legacy host operation receipt")
 		}
 
-		// With this fixture's absent semantic sink, both callers reject the empty
-		// Registry turn before an interrupt reaches the provider.
-		wireBefore := len(f.pollWire(t))
-		var premature bytes.Buffer
-		if err := cmd.runTurnInterrupt([]string{"interrupt", ref}, &premature); !errors.Is(err, processhost.ErrStale) {
-			t.Fatalf("CLI fixture stale %v", err)
-		}
-		if _, err := sdk.InterruptTurn(context.Background(), core.TurnRequest{Ref: ref}); err == nil {
-			t.Fatal("SDK accepted missing Registry turn")
-		}
-		if len(f.pollWire(t)) != wireBefore {
-			t.Fatal("missing Registry turn wrote interrupt")
-		}
 		// This transport fixture has no semantic sink. Publish the observed exact
-		// turn as the production sink does before testing Registry-pinned interrupt.
+		// turn as the production sink does.
 		if _, err = f.store.Update(func(reg *coremetadata.Registry) error {
 			p, _ := reg.Pane(f.endpoint.binding.Pane)
 			p.Status.ProcessSession.TurnID = providerTurn

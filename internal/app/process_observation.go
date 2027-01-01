@@ -24,7 +24,7 @@ func newProcessHostObservation(binding processhost.Binding, host, child coremeta
 	return processHostObservation{
 		Binding: binding, Host: host, Child: child, Provider: snap.Provider, State: snap.State, Exit: snap.Exit,
 		Protocol: processHostProtocol, Revision: processHostRevision(), Actions: slices.Clone(actions),
-		Turn: snap.Turn != "", Pending: len(snap.Pending),
+		Turn: snap.Turn != "", TurnID: snap.Turn, Pending: len(snap.Pending),
 		Coordination: claudeCoordinationVersion,
 		Reads:        advertisedProcessHostReads(),
 		Compaction:   snap.Compaction,

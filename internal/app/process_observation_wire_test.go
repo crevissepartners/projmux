@@ -27,7 +27,7 @@ func TestProcessObservationRequestWireMatchesHostEnvelope(t *testing.T) {
 		}
 	}
 	// The response decode reads the same Observation the host writes.
-	view := processHostObservation{Binding: binding, Provider: aiModeCodex, State: "ready", Protocol: processHostProtocol, Revision: "r", Actions: []string{"stop"}, Turn: true, Pending: 2, OwnerMode: "detached", Coordination: 3}
+	view := processHostObservation{Binding: binding, Provider: aiModeCodex, State: "ready", Protocol: processHostProtocol, Revision: "r", Actions: []string{"stop"}, Turn: true, TurnID: "turn-1", Pending: 2, OwnerMode: "detached", Coordination: 3}
 	raw, err := json.Marshal(processForegroundResult{Accepted: true, Observation: &view})
 	if err != nil {
 		t.Fatal(err)
