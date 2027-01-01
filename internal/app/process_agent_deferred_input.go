@@ -49,6 +49,23 @@ func (c *agentCommand) reclaimDeferredInput(claim deferredClaimRecord) error {
 	return c.writeDeferredInput(input)
 }
 
+// A relaunch claims first and commits its launch after that, so the claim can
+// accept an input in between. That input was sent to this relaunch: it follows
+// the launch the claim commits. One a dead claimant left keeps its old recipe,
+// which reclaimDeferredInput then judges. Guard is held by the commit.
+func (c *agentCommand) carryDeferredInput(claim *deferredProcessClaim) error {
+	input, err := c.readDeferredInput(claim.record.Agent)
+	if err != nil || input == nil || input.Phase != "pending" || input.Operation == claim.inherited || !input.Matches(claim.record, claim.launchDigest) {
+		return err
+	}
+	launch, err := c.readDeferredLaunch(claim.record.Agent)
+	if err != nil {
+		return err
+	}
+	input.Recipe = deferredLaunchDigest(launch)
+	return c.writeDeferredInput(input)
+}
+
 func (c *agentCommand) closeDeferredInput(claim deferredClaimRecord) error {
 	input, err := c.readDeferredInput(claim.Agent)
 	if err != nil || input == nil || input.Phase != "pending" || input.Nonce != claim.Nonce {
