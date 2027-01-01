@@ -283,6 +283,7 @@ func runDetachedClaimOwner(life context.Context, cancel context.CancelFunc, time
 	}
 	timer.Stop()
 	_ = conn.Close()
+	claim.stderr = log
 	result, err := claim.WaitPeer(life)
 	if err != nil {
 		if result.Handle == nil && (life.Err() != nil || deferredStopEnded(err)) {

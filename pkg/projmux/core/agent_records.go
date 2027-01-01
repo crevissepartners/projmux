@@ -59,7 +59,8 @@ type DeletionRecordTarget struct {
 
 // AgentLifecycleRecord is one of the two lines of an operation, which share
 // OperationID. Phase is requested or settled; a requested line can stay without
-// a settled one. After and Result are on the settled line only.
+// a settled one. After and Result are on the settled line only. A resume that a
+// message caused has Via message, a settled line alone, and the sender as Actor.
 type AgentLifecycleRecord struct {
 	SchemaVersion                      int
 	At                                 time.Time

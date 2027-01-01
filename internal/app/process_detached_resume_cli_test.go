@@ -659,6 +659,9 @@ if at('crash-at-eof'): os._exit(7)
 	}
 	// The woken generation is watched again.
 	asleep(fmt.Sprintf("after cycle %d", cycles))
+	if !failedWakes {
+		assertMessageWakesRecorded(t, f, first.ref, source.ref, cycles)
+	}
 	// carried is what the provider was given that holds text, in order.
 	carried := func(text string) (found []string) {
 		t.Helper()

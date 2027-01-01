@@ -33,6 +33,13 @@ const (
 	AgentLifecycleViaCLI = "cli"
 	// AgentLifecycleViaAutomatic is projmux acting by itself; no one asked.
 	AgentLifecycleViaAutomatic = "automatic"
+	// AgentLifecycleViaMessage is a resume that a message to the Agent caused.
+	AgentLifecycleViaMessage = "message"
+
+	// The bases of the actor of a resume via message: the source route of the
+	// Agent message, or operator input, which has no source Agent.
+	AgentLifecycleBasisMessageSource   = "message-source"
+	AgentLifecycleBasisMessageOperator = "message-operator"
 
 	AgentLifecycleSucceeded = "succeeded"
 	AgentLifecycleFailed    = "failed"

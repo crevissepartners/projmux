@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
+	"io"
 	"os"
 	"sync"
 	"time"
@@ -42,6 +43,11 @@ type deferredProcessClaim struct {
 	// woke is set once a wake began, and tried names what was held then.
 	woke  bool
 	tried map[string]bool
+	// waker is the message that starts the wake under way, which can be a later
+	// one than the oldest held message that is sent first.
+	waker *coremessage.Envelope
+	// stderr takes the line of a wake record that cannot be written.
+	stderr io.Writer
 	// carryWait is how long an owner waits before it first tries again to
 	// address the holds of a stopped wake; zero is the product's wait. Only a
 	// test shortens it.
