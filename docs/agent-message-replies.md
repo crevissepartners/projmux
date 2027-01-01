@@ -194,8 +194,9 @@ answered.
 
 The 256-record, 2 MiB store limits and 24-hour terminal retention remain unchanged.
 
-If admission still fails, the store is full of messages not yet delivered. The
-error begins with
+Admission still fails when what is left is waiting for delivery or belongs to
+the exchange being answered, and for a recovery attempt, which makes no room.
+The error begins with
 `agent message store is at capacity` and adds `target=<Agent UID> records=<count>`
 for the largest target among the records admission cannot reclaim. Ties use
 Agent UID order. The capacity error identity and reply refusal tokens are

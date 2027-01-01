@@ -245,3 +245,58 @@ func TestProtectedCapacityCoversTheByteLimit(t *testing.T) {
 		}
 	}
 }
+
+// A Codex reply is accepted as any other message, after its original and its
+// own ref were read without the lock. When both are reclaimed in between, the
+// replay must not be taken for a new reply.
+func TestReplyReplayIsNotAcceptedOnceItsOriginalIsReclaimed(t *testing.T) {
+	t.Parallel()
+	for _, deferred := range []bool{false, true} {
+		records := protectedRecords(t, maxRecords-1, 8)
+		original := records[0].Envelope
+		reply := replyEnvelope(original, "message-codex-reply", "answer", original.Target, original.Source, storeTestNow, original.Deadline)
+		store := deliveredCapacityStore(t, records)
+		put := store.PutAccepted
+		if deferred {
+			put = store.PutDeferred
+		}
+		// Admitting the reply to a full store keeps the original it answers.
+		if _, _, err := store.PutAccepted(storeEnvelope(1), "codex-inbox"); err != nil {
+			t.Fatal(err)
+		}
+		if _, created, err := put(reply, "claude-coordination"); err != nil || !created {
+			t.Fatalf("deferred=%t first reply: created=%t err=%v", deferred, created, err)
+		}
+		if refs := storedRefs(t, store); !refs[original.MessageRef] || refs[records[1].Envelope.MessageRef] {
+			t.Fatal("making room for a reply did not keep its original")
+		}
+		if _, _, err := store.Apply(reply.MessageRef, coremessage.Event{Kind: coremessage.EventDeliver, MessageRef: reply.MessageRef,
+			ConversationRef: reply.ConversationRef, Target: reply.Target, Reason: "delivered", ObservedAt: storeTestNow}); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; storedRefs(t, store)[reply.MessageRef]; i++ {
+			if _, _, err := store.PutAccepted(storeEnvelope(3000+i), "codex-inbox"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, created, err := put(reply, "claude-coordination"); !errors.Is(err, ErrNotFound) || created {
+			t.Fatalf("deferred=%t replay after reclaim: created=%t err=%v", deferred, created, err)
+		}
+	}
+}
+
+// The size limit makes room only for what the store would really exceed.
+func TestByteLimitReclaimsNothingWhileTheRecordFits(t *testing.T) {
+	t.Parallel()
+	records := protectedRecords(t, 4, 4)
+	size := storeByteFrame + 2*outcomeByteRoom
+	for _, record := range records {
+		size += encodedRecordBytes(record)
+	}
+	if _, reclaimed := pruneRecords(records, storeTestNow, maxStoreBytes-size, nil); len(reclaimed) != 0 {
+		t.Fatalf("reclaimed %d records that fit", len(reclaimed))
+	}
+	if _, reclaimed := pruneRecords(protectedRecords(t, 4, 4), storeTestNow, maxStoreBytes-size+2*outcomeByteRoom, nil); len(reclaimed) != 1 {
+		t.Fatalf("reclaimed %d records, want the one in the way", len(reclaimed))
+	}
+}

@@ -47,9 +47,10 @@ const (
 	// neither does a helper of an earlier build for a protected store, so a
 	// store held at exactly maxRecords would refuse both for good.
 	capacityHeadroom = 16
-	// recordByteRoom is the encoded size admission keeps free for the record it
-	// is about to add: a payload at its limit, escaped, and its routes.
-	recordByteRoom = 64 << 10
+	// outcomeByteRoom is the encoded size a waiting record may still gain when
+	// its outcome is written, and storeByteFrame what surrounds the records.
+	outcomeByteRoom = 512
+	storeByteFrame  = 64
 	// defaultLockWait bounds how long the broker view queues behind another
 	// holder. A holder keeps the lock for a couple of fsyncs, and message
 	// deadlines are minutes, so this absorbs contention without blocking.
@@ -250,11 +251,12 @@ func (s *Store) putAccepted(envelope coremessage.Envelope, adapter, hold string)
 			out = existing
 			return nil
 		}
-		now := s.clock()
-		kept, reclaimed := pruneRecords(state.Records, now, s.agentExists)
-		state.Records = kept
-		if len(state.Records) >= maxRecords {
-			return capacityError(state.Records)
+		// The caller read the original, and this ref as new, before this lock. If
+		// both were reclaimed since, accepting would deliver the same reply again.
+		if envelope.ReplyTo != "" && !slices.ContainsFunc(state.Records, func(record Record) bool {
+			return record.Envelope.MessageRef == envelope.ReplyTo
+		}) {
+			return fmt.Errorf("original %s: %w", envelope.ReplyTo, ErrNotFound)
 		}
 		delivery, changed := coremessage.Reduce(coremessage.Delivery{}, envelope, coremessage.Event{
 			Kind: coremessage.EventAccept, MessageRef: envelope.MessageRef, ConversationRef: envelope.ConversationRef,
@@ -268,6 +270,12 @@ func (s *Store) putAccepted(envelope coremessage.Envelope, adapter, hold string)
 			delivery, _ = coremessage.Reduce(delivery, envelope, coremessage.Event{Kind: coremessage.EventHold, MessageRef: envelope.MessageRef, ConversationRef: envelope.ConversationRef, Target: envelope.Target, Reason: hold, ObservedAt: envelope.AcceptedAt})
 		}
 		out = Record{Envelope: envelope, Delivery: delivery, Adapter: adapter}
+		now := s.clock()
+		kept, reclaimed := pruneRecords(state.Records, now, encodedRecordBytes(out), s.agentExists, envelope.ReplyTo)
+		state.Records = kept
+		if len(state.Records) >= maxRecords {
+			return capacityError(state.Records)
+		}
 		state.Records = append(state.Records, out)
 		if err := s.writeLocked(state, newHistoryRecords(reclaimed, now)); err != nil {
 			return err
@@ -391,18 +399,6 @@ func (s *Store) PutReply(originalRef, messageRef, payload string, source, target
 		if err := coremessage.ValidateReply(original.Envelope, envelope); err != nil {
 			return err
 		}
-		// A first attempt is a new acceptance rather than recovery, so it makes
-		// room under the same rule an accepted message does, pinning the original
-		// and every attempt already stored against it. Recovery never removes or
-		// resets an old attempt to make room.
-		now := s.clock()
-		var reclaimed []reclaimedRecord
-		if !attempted {
-			state.Records, reclaimed = pruneRecords(state.Records, now, s.agentExists, originalRef)
-		}
-		if len(state.Records) >= maxRecords {
-			return capacityError(state.Records)
-		}
 		delivery, changed := coremessage.Reduce(coremessage.Delivery{}, envelope, coremessage.Event{Kind: coremessage.EventAccept,
 			MessageRef: envelope.MessageRef, ConversationRef: envelope.ConversationRef, Target: envelope.Target, ObservedAt: envelope.AcceptedAt})
 		if !changed {
@@ -410,6 +406,18 @@ func (s *Store) PutReply(originalRef, messageRef, payload string, source, target
 				"the accept event is not admissible for this reply envelope")
 		}
 		out = Record{Envelope: envelope, Delivery: delivery, Adapter: adapterForTarget(envelope.Target)}
+		// A first attempt is a new acceptance rather than recovery, so it makes
+		// room under the same rule an accepted message does, pinning the original
+		// and every attempt already stored against it. Recovery never removes or
+		// resets an old attempt to make room.
+		now := s.clock()
+		var reclaimed []reclaimedRecord
+		if !attempted {
+			state.Records, reclaimed = pruneRecords(state.Records, now, encodedRecordBytes(out), s.agentExists, originalRef)
+		}
+		if len(state.Records) >= maxRecords {
+			return capacityError(state.Records)
+		}
 		state.Records = append(state.Records, out)
 		if err := s.writeLocked(state, newHistoryRecords(reclaimed, now)); err != nil {
 			return err
@@ -894,9 +902,10 @@ func syncDir(dir string) error {
 // deadline has passed, with the same deadline event Status and Claim use,
 // observed at now; those records then follow the terminal rules below.
 //
+// incoming is the encoded size of the record about to be added.
 // agentExists may be nil. It is asked only at capacity; a message whose target
 // Agent is gone has nobody left to answer it and gets no reply protection.
-func pruneRecords(records []Record, now time.Time, agentExists func() func(string) bool, pinned ...string) ([]Record, []reclaimedRecord) {
+func pruneRecords(records []Record, now time.Time, incoming int, agentExists func() func(string) bool, pinned ...string) ([]Record, []reclaimedRecord) {
 	for i := range records {
 		if records[i].Delivery.State.Terminal() || records[i].Envelope.Deadline.After(now) {
 			continue
@@ -913,10 +922,13 @@ func pruneRecords(records []Record, now time.Time, agentExists func() func(strin
 	groups := replyRecordGroups(records)
 	cutoff := now.Add(-terminalRetention)
 	removed := make(map[int]string)
-	remaining, size := len(records), 0
+	remaining, size := len(records), storeByteFrame+incoming+outcomeByteRoom
 	sizes := make([]int, len(records))
 	for i := range records {
 		sizes[i] = encodedRecordBytes(records[i])
+		if !records[i].Delivery.State.Terminal() {
+			sizes[i] += outcomeByteRoom
+		}
 		size += sizes[i]
 	}
 	remove := func(i int, reason string) {
@@ -925,7 +937,7 @@ func pruneRecords(records []Record, now time.Time, agentExists func() func(strin
 		size -= sizes[i]
 	}
 	full := func(headroom int) bool {
-		return remaining >= maxRecords-headroom || size > maxStoreBytes-recordByteRoom
+		return remaining >= maxRecords-headroom || size > maxStoreBytes
 	}
 	for _, group := range groups {
 		old := true

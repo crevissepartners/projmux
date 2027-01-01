@@ -85,7 +85,7 @@ func TestDeliveredCapacityPolicyNewestByAcceptedAtPerTarget(t *testing.T) {
 	for len(records) < maxRecords {
 		records = append(records, capacityAcceptedRecord(t, storeEnvelope(1000+len(records)), "codex-inbox"))
 	}
-	kept, reclaimed := pruneRecords(records, storeTestNow, nil)
+	kept, reclaimed := pruneRecords(records, storeTestNow, 0, nil)
 	if len(kept) != 255 || len(reclaimed) != 1 || reclaimed[0].Record.Envelope.MessageRef != "message-000" {
 		t.Fatalf("latest per-target protection: kept=%d reclaimed=%+v", len(kept), reclaimed)
 	}
@@ -129,7 +129,7 @@ func TestDeliveredCapacityPolicyAttemptsStayWithOriginal(t *testing.T) {
 			for len(records) < maxRecords {
 				records = append(records, capacityAcceptedRecord(t, storeEnvelope(1000+len(records)), "codex-inbox"))
 			}
-			kept, reclaimed := pruneRecords(records, storeTestNow, nil)
+			kept, reclaimed := pruneRecords(records, storeTestNow, 0, nil)
 			hasOriginal, hasAttempt := false, false
 			for _, r := range kept {
 				hasOriginal = hasOriginal || r.Envelope.MessageRef == original.MessageRef
@@ -175,7 +175,7 @@ func TestDeliveredCapacityPolicyPinsAndProtectedOriginalKeepAttempts(t *testing.
 			if mode == "pinned-attempt" {
 				pins = []string{attempt.MessageRef}
 			}
-			kept, _ := pruneRecords(records, storeTestNow, nil, pins...)
+			kept, _ := pruneRecords(records, storeTestNow, 0, nil, pins...)
 			found := map[string]bool{}
 			for _, r := range kept {
 				found[r.Envelope.MessageRef] = true
@@ -195,7 +195,7 @@ func TestDeliveredCapacityPolicyCodexStillReclaimsOldestDelivered(t *testing.T) 
 	for len(records) < maxRecords {
 		records = append(records, capacityAcceptedRecord(t, storeEnvelope(1000+len(records)), "codex-inbox"))
 	}
-	kept, reclaimed := pruneRecords(records, storeTestNow, nil)
+	kept, reclaimed := pruneRecords(records, storeTestNow, 0, nil)
 	if len(kept) != 255 || len(reclaimed) != 1 || reclaimed[0].Record.Envelope.MessageRef != "message-000" {
 		t.Fatalf("Codex delivered protection changed: kept=%d reclaimed=%+v", len(kept), reclaimed)
 	}
