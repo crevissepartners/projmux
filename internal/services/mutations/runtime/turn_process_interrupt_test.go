@@ -15,9 +15,10 @@ import (
 )
 
 // An interrupt, and an input that joins an Antigravity turn, name the turn the
-// owner reports. Without such a report, as from
-// an owner that predates TurnID, they name the recorded turn as before. Either
-// way one frame is sent, and no other action reads the owner first.
+// owner reports. A deliver names no turn when an Antigravity owner reports that
+// it runs none. Without such a report, as from an owner that predates the
+// fields, they name the recorded turn as before. Either way one frame is sent,
+// and no other action reads the owner first.
 func TestTurnFrameNamesTheOwnersTurn(t *testing.T) {
 	host, _, err := localipc.Process(os.Getpid())
 	if err != nil {
@@ -52,6 +53,12 @@ func TestTurnFrameNamesTheOwnersTurn(t *testing.T) {
 		{"deliver with previous turn recorded", "antigravity", "deliver", "turn-1", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-2", 1},
 		{"steer to older owner", "antigravity", "steer", "turn-1", observed(binding, map[string]any{"Turn": true}), "turn-1", 1},
 		{"deliver with no answer", "antigravity", "deliver", "turn-1", nil, "turn-1", 1},
+		{"deliver to idle owner", "antigravity", "deliver", "turn-1", observed(binding, map[string]any{"Protocol": 1}), "", 1},
+		{"deliver to older owner", "antigravity", "deliver", "turn-1", observed(binding, map[string]any{"Protocol": 1, "Turn": true}), "turn-1", 1},
+		{"deliver to protocol-0 owner", "antigravity", "deliver", "turn-1", observed(binding, map[string]any{}), "turn-1", 1},
+		{"deliver with other idle binding", "antigravity", "deliver", "turn-1", observed(other, map[string]any{"Protocol": 1}), "turn-1", 1},
+		{"steer to idle owner", "antigravity", "steer", "turn-1", observed(binding, map[string]any{"Protocol": 1}), "turn-1", 1},
+		{"interrupt to idle owner", "antigravity", "interrupt", "turn-1", observed(binding, map[string]any{"Protocol": 1}), "turn-1", 1},
 		{"antigravity start", "antigravity", "start", "turn-1", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-1", 0},
 		{"codex steer", "codex", "steer", "turn-1", observed(binding, map[string]any{"Turn": true, "TurnID": "turn-2"}), "turn-1", 0},
 	} {
@@ -83,7 +90,11 @@ func TestTurnFrameNamesTheOwnersTurn(t *testing.T) {
 							turns = append(turns, request.Foreground.Turn)
 							answer := map[string]any{"Accepted": true}
 							if tc.action == "steer" || tc.action == "deliver" {
-								answer["UserDelivery"] = processhost.UserTurnDelivery{WriteAttempted: true, Mode: processhost.UserTurnSteer, Operation: request.Foreground.Operation, TurnID: request.Foreground.Turn}
+								delivery := processhost.UserTurnDelivery{WriteAttempted: true, Mode: processhost.UserTurnSteer, Operation: request.Foreground.Operation, TurnID: request.Foreground.Turn}
+								if delivery.TurnID == "" {
+									delivery.Mode, delivery.TurnID = processhost.UserTurnStart, delivery.Operation
+								}
+								answer["UserDelivery"] = delivery
 							}
 							_ = localipc.WriteJSON(conn, answer)
 						} else if request.Observe != nil && *request.Observe == binding {
