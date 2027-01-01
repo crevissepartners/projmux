@@ -156,9 +156,9 @@ func (s lifecycleActorSources) observe(registry *coremetadata.Registry) Deletion
 }
 
 // recordMessageWake writes the one `settled` line of a wake that a message
-// caused: the start is complete, and the actor is the message's source. Nothing
-// of the message's text is kept.
-func (claim *deferredProcessClaim) recordMessageWake(message coremessage.Envelope, result processAgentResumeResult) {
+// caused, dated at the start of its provider. The actor is the message's source,
+// and nothing of the message's text is kept.
+func (claim *deferredProcessClaim) recordMessageWake(message coremessage.Envelope, started time.Time, result processAgentResumeResult) {
 	c := claim.command
 	if c.store == nil || c.store.stateDir == nil {
 		return
@@ -169,7 +169,7 @@ func (claim *deferredProcessClaim) recordMessageWake(message coremessage.Envelop
 	}
 	record := intmetadata.AgentLifecycleRecord{
 		SchemaVersion: intmetadata.AgentLifecycleRecordSchemaVersion,
-		At:            time.Now().UTC(),
+		At:            started,
 		Phase:         intmetadata.AgentLifecycleSettled,
 		Operation:     intmetadata.AgentLifecycleResume,
 		Via:           intmetadata.AgentLifecycleViaMessage,

@@ -565,7 +565,7 @@ Termination evidence transport:
   made writes nothing.
 - <a id="message-wakes"></a>When a message wakes an Agent that waits for one,
   asleep or after `--wait-for-peer`, its owner writes one `settled` line once
-  the provider has started: `operation` `resume`, `via` `message`, `result`
+  it has taken the started provider over, dated at that start: `operation` `resume`, `via` `message`, `result`
   `succeeded`, no `reason`, and no `requested` line. `before` is the generation
   that had ended and `after` the one the message started. `actor` is the source
   route the message was accepted with and its `basis` is `message-source`;
@@ -573,7 +573,8 @@ Termination evidence transport:
   `message-operator`. When several messages wait, the actor is the sender of the
   one that started the wake, which after a failed wake can be a later one than
   the message delivered first. The text and the ref of the message are not
-  recorded. A wake whose start fails writes nothing, and a record that cannot be
+  recorded. A failed wake, one whose provider does not start or is
+  stopped again before the owner has taken it over, writes nothing, and a record that cannot be
   written changes nothing about the wake. A release that predates this value
   reads the line with `via` as written.
 - <a id="reasons"></a>Reasons: `agent stop`, `agent resume`, `agent relaunch`,

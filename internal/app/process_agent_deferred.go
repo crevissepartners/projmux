@@ -304,14 +304,24 @@ func (claim *deferredProcessClaim) resume(ctx context.Context, frame processResu
 	if claim.lifetime != nil {
 		ctx = claim.lifetime
 	}
-	if first != nil {
-		waker := claim.waker
-		if waker == nil {
-			waker = &first.Envelope
-		}
-		claim.recordMessageWake(*waker, result)
+	return claim.takeOver(ctx, first, result)
+}
+
+// takeOver hands the started provider over and then records the message that
+// woke it. A handover that stops the provider is a failed wake, so it records
+// nothing.
+func (claim *deferredProcessClaim) takeOver(ctx context.Context, first *messagestore.Record, result processAgentResumeResult) (processAgentResumeResult, error) {
+	started := time.Now().UTC()
+	result, err := claim.handover(ctx, first, result)
+	if err != nil || first == nil {
+		return result, err
 	}
-	return claim.handover(ctx, first, result)
+	waker := claim.waker
+	if waker == nil {
+		waker = &first.Envelope
+	}
+	claim.recordMessageWake(*waker, started, result)
+	return result, nil
 }
 
 // handover takes over a provider whose init proved the original conversation.

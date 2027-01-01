@@ -53,6 +53,17 @@ func assertMessageWakesRecorded(t *testing.T, f processCreateCLI, target, source
 	}
 }
 
+// messageWakeActors names the sender of each recorded message wake, in order.
+func messageWakeActors(t *testing.T, f processCreateCLI) (actors []string) {
+	t.Helper()
+	for _, line := range readLifecycleCLILines(t, filepath.Join(filepath.Dir(filepath.Dir(f.store.Path())), "agent-lifecycle-records.jsonl")) {
+		if line.Via == "message" {
+			actors = append(actors, "uid:"+line.Actor.AgentUID)
+		}
+	}
+	return actors
+}
+
 // An Agent that waits for a message names its sender once woken. The resume and
 // the stop around the wake keep the lines they had.
 func TestMessageWakeRecordsItsSenderCLI(t *testing.T) {
@@ -99,10 +110,10 @@ func TestRecordMessageWakeActor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.claim.recordMessageWake(f.first.Envelope, f.result)
+	f.claim.recordMessageWake(f.first.Envelope, time.Now(), f.result)
 	operator := f.first.Envelope
 	operator.Origin, operator.Source = origin, coremessage.Route{}
-	f.claim.recordMessageWake(operator, f.result)
+	f.claim.recordMessageWake(operator, time.Now(), f.result)
 	lines := readLifecycleCLILines(t, path)
 	if len(lines) != 2 {
 		t.Fatalf("lines = %+v", lines)
@@ -116,8 +127,41 @@ func TestRecordMessageWakeActor(t *testing.T) {
 	var stderr strings.Builder
 	f.claim.stderr = &stderr
 	f.c.store.stateDir = func() (string, error) { return "", os.ErrPermission }
-	f.claim.recordMessageWake(operator, f.result)
+	f.claim.recordMessageWake(operator, time.Now(), f.result)
 	if got := stderr.String(); got != "agent lifecycle not recorded: state-dir-unavailable\n" {
 		t.Fatalf("stderr = %q", got)
+	}
+}
+
+// A wake is recorded once its handover is done, and a handover that stops the
+// provider again leaves no line.
+func TestMessageWakeIsRecordedOnlyAfterItsHandover(t *testing.T) {
+	for _, tc := range []struct {
+		provider, step string
+		lines          int
+	}{
+		{aiModeClaude, "", 1},
+		{aiModeClaude, "deliver", 1},
+		{aiModeClaude, "synchronization", 0},
+		{aiModeCodex, "deliver", 0},
+		{aiModeCodex, "synchronization", 0},
+	} {
+		t.Run(tc.provider+"/"+tc.step, func(t *testing.T) {
+			t.Parallel()
+			f := newHandoverFixture(t, tc.provider)
+			f.woken()
+			f.c.store = &resourceStore{}
+			path := filepath.Join(filepath.Dir(bindDeletionRecords(t, f.c.store)), "agent-lifecycle-records.jsonl")
+			if tc.step != "" {
+				f.failAt(tc.step, os.ErrPermission)
+			}
+			if tc.provider != aiModeClaude {
+				f.result.Handle = nil
+			}
+			_, err := f.claim.takeOver(context.Background(), &f.first, f.result)
+			if lines := readLifecycleCLILines(t, path); len(lines) != tc.lines || (err == nil) != (tc.lines == 1) {
+				t.Fatalf("lines = %+v err = %v", lines, err)
+			}
+		})
 	}
 }
