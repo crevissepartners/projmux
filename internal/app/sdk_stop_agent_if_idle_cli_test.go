@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	messagestore "github.com/crevissepartners/projmux/internal/integrations/agents/agentmessage"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
@@ -260,7 +261,7 @@ func TestStopIdleProcessCountsMessagesUnderTheDispatchLock(t *testing.T) {
 	awake := func(processhost.Binding) (processhost.Snapshot, error) { return processhost.Snapshot{}, nil }
 	held := func() (got []int) {
 		t.Helper()
-		if err := stopIdleProcess(registryPath, binding, awake, func(held int) error { got = append(got, held); return nil }); err != nil {
+		if err := stopIdleProcess(registryPath, binding, awake, func(held func() int) error { got = append(got, held()); return nil }); err != nil {
 			t.Fatal(err)
 		}
 		return got
@@ -268,7 +269,7 @@ func TestStopIdleProcessCountsMessagesUnderTheDispatchLock(t *testing.T) {
 	if got := held(); !reflect.DeepEqual(got, []int{0}) {
 		t.Fatalf("nothing waits: %v", got)
 	}
-	if err := stopIdleProcess(registryPath, binding, awake, func(int) error {
+	if err := stopIdleProcess(registryPath, binding, awake, func(func() int) error {
 		if unlock, err := store.LockTargetDispatch(binding.Agent, 0); !errors.Is(err, messagestore.ErrBusy) {
 			unlock()
 			t.Error("a send could begin during the decision")
@@ -281,8 +282,29 @@ func TestStopIdleProcessCountsMessagesUnderTheDispatchLock(t *testing.T) {
 	if err != nil {
 		t.Fatal("the lock was kept", err)
 	}
-	defer unlock()
 	if got := held(); !reflect.DeepEqual(got, []int{1}) {
 		t.Fatalf("a send under way: %v", got)
+	}
+	unlock()
+
+	// The dispatch lock keeps no message from being accepted, to the Agent or
+	// from it, so the count is that of the moment it is asked for.
+	own := coremessage.Route{AgentUID: binding.Agent, PaneUID: binding.Pane, ActivationGeneration: binding.Generation, Provider: "claude", Incarnation: "own"}
+	peer := coremessage.Route{AgentUID: "peer", PaneUID: "peer-pane", ActivationGeneration: "peer-generation", Provider: "codex", Incarnation: "peer"}
+	if err := stopIdleProcess(registryPath, binding, awake, func(held func() int) error {
+		got := []int{held()}
+		for ref, route := range map[string][2]coremessage.Route{"to": {peer, own}, "from": {own, peer}} {
+			now := time.Now().UTC()
+			if _, _, err := store.PutAccepted(coremessage.Envelope{Version: coremessage.Version, MessageRef: ref, ConversationRef: ref, Source: route[0], Target: route[1], Authority: coremessage.PeerAuthority(), Payload: ref, AcceptedAt: now, Deadline: now.Add(time.Hour)}, messagestore.AdapterFor(route[1].Provider)); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, held())
+		}
+		if !reflect.DeepEqual(got, []int{0, 1, 2}) {
+			t.Errorf("accepted during the decision: %v", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

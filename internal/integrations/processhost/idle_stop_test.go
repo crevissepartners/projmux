@@ -3,10 +3,15 @@ package processhost
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // notIdle returns what a refused conditional stop names, and fails on any other
@@ -20,11 +25,13 @@ func notIdle(t *testing.T, err error) []SleepBlocker {
 	return refused.Report.Blockers
 }
 
+func waiting(count int) func() int { return func() int { return count } }
+
 func TestClaudeStopNowIfIdleNeedsNoQuietTime(t *testing.T) {
 	f := newIdleFixture(t)
 	f.result()
 	decided := 0
-	if err := f.p.StopNowIfIdle(binding(), 0, nil, func() {
+	if err := f.p.StopNowIfIdle(binding(), waiting(0), nil, func() {
 		decided++
 		if f.p.state != "stopping" || f.p.ownerStopped {
 			t.Errorf("decided at state=%s ownerStopped=%v", f.p.state, f.p.ownerStopped)
@@ -40,7 +47,7 @@ func TestClaudeStopNowIfIdleNeedsNoQuietTime(t *testing.T) {
 	if _, err := f.p.UserInput(context.Background(), f.authority(), "op", "text"); !errors.Is(err, ErrClosed) {
 		t.Fatalf("input after the stop = %v", err)
 	}
-	if err := f.p.StopNowIfIdle(Binding{}, 0, nil, nil); !errors.Is(err, ErrStale) {
+	if err := f.p.StopNowIfIdle(Binding{}, waiting(0), nil, nil); !errors.Is(err, ErrStale) {
 		t.Fatalf("another binding = %v", err)
 	}
 }
@@ -65,7 +72,7 @@ func TestClaudeStopNowIfIdleNamesWhatItKeeps(t *testing.T) {
 		}
 		// Only what never ends by itself can be accepted.
 		every := []string{BlockerTurn, BlockerRequest, BlockerMessage, BlockerBackground, BlockerWakeup, BlockerCron, BlockerSettings, BlockerUnknown}
-		if got := notIdle(t, f.p.StopNowIfIdle(binding(), tc.held, every, refuse)); !reflect.DeepEqual(got, tc.want) {
+		if got := notIdle(t, f.p.StopNowIfIdle(binding(), waiting(tc.held), every, refuse)); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: blockers %+v", name, got)
 		}
 		if f.p.state != "ready" || f.p.ownerStopped {
@@ -80,7 +87,7 @@ func TestClaudeStopNowIfIdleAcceptsCronAndSettingsOnly(t *testing.T) {
 	f.result()
 	f.p.idle.crons = map[string]claudeCron{"job": {recurring: true, next: f.now.Add(time.Hour)}}
 	f.p.idle.model = "other"
-	stop := func(accept ...string) error { return f.p.StopNowIfIdle(binding(), 0, accept, func() {}) }
+	stop := func(accept ...string) error { return f.p.StopNowIfIdle(binding(), waiting(0), accept, func() {}) }
 	for _, tc := range []struct {
 		accept []string
 		want   []SleepBlocker
@@ -107,8 +114,49 @@ func TestClaudeStopNowIfIdleJoinsAStopForSleep(t *testing.T) {
 		t.Fatal("not put to sleep")
 	}
 	decided := false
-	if err := f.p.StopNowIfIdle(binding(), 1, nil, func() { decided = true }); err != nil || !decided {
+	if err := f.p.StopNowIfIdle(binding(), waiting(1), nil, func() { decided = true }); err != nil || !decided {
 		t.Fatalf("decided=%v err=%v", decided, err)
+	}
+}
+
+// A message accepted while the turn is open, which then ends, all after the stop
+// began: the Agent never rested, so it is not stopped.
+func TestClaudeStopNowIfIdleCountsAMessageAcceptedBeforeTheTurnEnds(t *testing.T) {
+	f := newIdleFixture(t)
+	f.p.turn = "turn"
+	// The stop waits in its read of the schedule file until it is written.
+	schedules := filepath.Join(f.p.launch.Command.Dir, filepath.FromSlash(scheduledTasksFile))
+	if err := os.MkdirAll(filepath.Dir(schedules), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(schedules, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var messages atomic.Int32
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- f.p.StopNowIfIdle(binding(), func() int {
+			if f.p.mu.TryLock() {
+				f.p.mu.Unlock()
+				t.Error("counted outside the lock of the decision")
+			}
+			return int(messages.Load())
+		}, nil, func() {})
+	}()
+	pipe, err := os.OpenFile(schedules, os.O_WRONLY, 0) // returns once the stop reads
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages.Store(1)
+	f.result()
+	if _, err = pipe.WriteString(`{"tasks":[]}`); err != nil {
+		t.Fatal(err)
+	}
+	if err = pipe.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := notIdle(t, <-stopped); !reflect.DeepEqual(got, blockerList(BlockerMessage)) || f.p.state != "ready" {
+		t.Fatalf("blockers %+v, state %s", got, f.p.state)
 	}
 }
 
@@ -134,7 +182,7 @@ func TestClaudeStopNowIfIdleAndInputNeverBothHappen(t *testing.T) {
 		})
 		wait.Go(func() {
 			<-start
-			stopErr = f.p.StopNowIfIdle(binding(), 0, nil, func() {})
+			stopErr = f.p.StopNowIfIdle(binding(), waiting(0), nil, func() {})
 		})
 		close(start)
 		wait.Wait()
@@ -162,7 +210,7 @@ func codexStopNow(t *testing.T, c *CodexHandle, held int, accept ...string) erro
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return c.StopNowIfIdle(ctx, binding(), held, accept, func() {})
+	return c.StopNowIfIdle(ctx, binding(), waiting(held), accept, func() {})
 }
 
 func TestCodexStopNowIfIdleStopsOnlyAnIdleProvider(t *testing.T) {
@@ -208,7 +256,7 @@ func TestCodexStopNowIfIdleStopsOnlyAnIdleProvider(t *testing.T) {
 func TestCodexStopNowIfIdleRefusesATurnSentDuringTheCheck(t *testing.T) {
 	c, _, log := codexStart(t, testHost(t, nil), "codex-idle-slow")
 	stopped := make(chan error, 1)
-	go func() { stopped <- c.StopNowIfIdle(context.Background(), binding(), 0, nil, func() {}) }()
+	go func() { stopped <- c.StopNowIfIdle(context.Background(), binding(), waiting(0), nil, func() {}) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for countMethod(codexWire(t, log), "thread/goal/get") == 0 {
 		if time.Now().After(deadline) {
@@ -224,5 +272,26 @@ func TestCodexStopNowIfIdleRefusesATurnSentDuringTheCheck(t *testing.T) {
 	}
 	if n := countMethod(codexWire(t, log), "turn/start"); n != 0 {
 		t.Fatalf("written %d times", n)
+	}
+}
+
+// A message accepted while the last reads are out is counted.
+func TestCodexStopNowIfIdleCountsAMessageAcceptedDuringTheCheck(t *testing.T) {
+	c, _, log := codexStart(t, testHost(t, nil), "codex-idle-slow")
+	var messages atomic.Int32
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- c.StopNowIfIdle(context.Background(), binding(), func() int { return int(messages.Load()) }, nil, func() {})
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for countMethod(codexWire(t, log), "thread/goal/get") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the goal was never read")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	messages.Store(1)
+	if got := notIdle(t, <-stopped); !reflect.DeepEqual(got, blockerList(BlockerMessage)) {
+		t.Fatalf("blockers %+v", got)
 	}
 }

@@ -43,15 +43,19 @@ func (r IdleReport) accepting(accept []string) IdleReport {
 // in accept keeps it awake, however recently it worked. The judgment and the
 // closing of admission share one lock, so a turn is either seen here or refused
 // as it is during any stop. A provider going to sleep is idle already. stopping
-// runs once it is decided, before the provider is told. held is as in
-// IdleReport. Work is a *NotIdleError, and nothing was changed.
-func (p *Handle) StopNowIfIdle(binding Binding, held int, accept []string, stopping func()) error {
+// runs once it is decided, before the provider is told. Work is a *NotIdleError,
+// and nothing was changed.
+//
+// held counts as in IdleReport, and is called under that lock: counted earlier,
+// a message accepted during a turn that then ends would be missed. It must be
+// quick and must not call the host.
+func (p *Handle) StopNowIfIdle(binding Binding, held func() int, accept []string, stopping func()) error {
 	if binding != p.launch.Binding || p.adapter != nil {
 		return ErrStale
 	}
 	durable, durableRead := durableCrons(p.launch.Command.Dir)
 	p.mu.Lock()
-	report := p.idleReportLocked(held, durable, durableRead).accepting(accept)
+	report := p.idleReportLocked(held(), durable, durableRead).accepting(accept)
 	stop := p.closeIfIdleLocked(report)
 	p.mu.Unlock()
 	if !stop {
@@ -78,7 +82,7 @@ func (p *Handle) closeIfIdleLocked(report IdleReport) bool {
 
 // StopNowIfIdle is the Codex form of Handle.StopNowIfIdle. It holds provider
 // control from the first read of the app-server until admission is closed.
-func (c *CodexHandle) StopNowIfIdle(ctx context.Context, binding Binding, held int, accept []string, stopping func()) error {
+func (c *CodexHandle) StopNowIfIdle(ctx context.Context, binding Binding, held func() int, accept []string, stopping func()) error {
 	p := c.handle
 	if binding != p.launch.Binding {
 		return ErrStale
