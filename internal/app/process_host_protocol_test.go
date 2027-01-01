@@ -116,15 +116,16 @@ func TestProcessHostObservationReportsControlProtocolV1(t *testing.T) {
 			if !slices.Equal(view.Actions, h.actions) || !slices.IsSorted(view.Actions) {
 				t.Fatalf("actions = %v, want %v", view.Actions, h.actions)
 			}
-			if !view.Turn || view.Pending != h.pending || view.OwnerMode != "foreground" {
+			if !view.Turn || view.TurnID != h.snap.Turn || view.Pending != h.pending || view.OwnerMode != "foreground" {
 				t.Fatalf("turn/pending/owner mode: %+v", view)
 			}
 			raw, err := json.Marshal(processForegroundResult{Accepted: true, Observation: &view})
 			if err != nil {
 				t.Fatal(err)
 			}
-			// The count crosses; the pending requests and turn identity do not.
-			for _, leaked := range []string{"Color?", "fixture-tool", h.snap.Turn, h.snap.Session} {
+			// The count and the running turn cross; the pending requests and the
+			// conversation do not.
+			for _, leaked := range []string{"Color?", "fixture-tool", h.snap.Session} {
 				if leaked != "" && bytes.Contains(raw, []byte(leaked)) {
 					t.Fatalf("observation carried %q: %s", leaked, raw)
 				}

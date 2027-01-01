@@ -31,8 +31,9 @@ type processTurnRequest struct {
 }
 type processTurnEnvelope struct{ Foreground *processTurnRequest }
 
-// CallProcessTurn writes at most one frame to the exact owned host. It neither
-// starts a child-free claim nor retries uncertain transport outcomes.
+// CallProcessTurn writes at most one turn frame to the exact owned host. It
+// neither starts a child-free claim nor retries uncertain transport outcomes.
+// An interrupt names the turn the owner reports running, read just before.
 func CallProcessTurn(ctx context.Context, registryPath string, load func() (metadata.Registry, error), reg metadata.Registry, a metadata.Agent, req TurnRequest) (TurnResult, error) {
 	out := TurnResult{AgentUID: a.Metadata.UID, PaneUID: a.Status.PaneRef, Process: true, Mode: req.Action}
 	if err := ctx.Err(); err != nil {
@@ -89,6 +90,14 @@ func CallProcessTurn(ctx context.Context, registryPath string, load func() (meta
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if req.Action == "interrupt" {
+		if turn := runningProcessTurn(ctx, socket, identity, activation.HostProcess, request.Foreground.Authority.Binding); turn != "" {
+			request.Foreground.Turn = turn
+		}
+		if err = ctx.Err(); err != nil {
+			return out, err
+		}
+	}
 	var response ProcessTurnResponse
 	if media != nil {
 		err = localipc.ExchangeOwnedStream(ctx, socket, identity, activation.HostProcess, media, &response)
@@ -112,6 +121,32 @@ func CallProcessTurn(ctx context.Context, registryPath string, load func() (meta
 	}
 	return out, err
 }
+
+// processTurnReadLimit bounds the owner read before an interrupt, so that an
+// owner that does not answer it still leaves time for the interrupt itself.
+const processTurnReadLimit = 2 * time.Second
+
+// runningProcessTurn asks the exact owner which turn runs now. The owner
+// records a turn in the Registry some time after it starts, so until then the
+// Registry names no turn or the one before. Empty means the owner runs no
+// turn, predates the field, or did not answer: the caller keeps the recorded
+// turn, and the owner still refuses any turn but its own.
+func runningProcessTurn(ctx context.Context, socket string, identity localipc.SocketIdentity, host metadata.ProcessIdentity, b processhost.Binding) string {
+	ctx, cancel := context.WithTimeout(ctx, processTurnReadLimit)
+	defer cancel()
+	var reply struct {
+		Accepted    bool
+		Observation struct {
+			Binding processhost.Binding
+			TurnID  string
+		}
+	}
+	if err := localipc.ReadOwnedJSON(ctx, socket, identity, host, struct{ Observe processhost.Binding }{b}, &reply); err != nil || !reply.Accepted || reply.Observation.Binding != b {
+		return ""
+	}
+	return reply.Observation.TurnID
+}
+
 func ProjectProcessTurn(out TurnResult, req TurnRequest, response ProcessTurnResponse, session *metadata.ProcessSessionRecord) (TurnResult, error) {
 	if err := ProcessTurnAcceptance(response); err != nil {
 		// An all-false response can follow a provider write whose reply was lost.

@@ -29,13 +29,17 @@ type ProcessHostObservation struct {
 	// never crosses. An answer without Protocol is a protocol-0 owner.
 	// Coordination is the owner build's claudeCoordinationVersion; an owner
 	// that leaves it out predates the field and its version is unknown.
-	Protocol     int      `json:",omitempty"`
-	Revision     string   `json:",omitempty"`
-	Actions      []string `json:",omitempty"`
-	Turn         bool     `json:",omitempty"`
-	Pending      int      `json:",omitempty"`
-	OwnerMode    string   `json:",omitempty"`
-	Coordination int      `json:",omitempty"`
+	Protocol int      `json:",omitempty"`
+	Revision string   `json:",omitempty"`
+	Actions  []string `json:",omitempty"`
+	Turn     bool     `json:",omitempty"`
+	// TurnID names the running turn, which the Registry records only later, so
+	// that an interrupt can address it. An owner that predates the field leaves
+	// it out while Turn is set.
+	TurnID       string `json:",omitempty"`
+	Pending      int    `json:",omitempty"`
+	OwnerMode    string `json:",omitempty"`
+	Coordination int    `json:",omitempty"`
 	// Reads are the read requests the owner serves, separate from Actions;
 	// an owner that leaves them out serves none (ProcessHostReads).
 	Reads []string `json:",omitempty"`
