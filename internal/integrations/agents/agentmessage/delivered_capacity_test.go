@@ -85,7 +85,7 @@ func TestDeliveredCapacityPolicyNewestByAcceptedAtPerTarget(t *testing.T) {
 	for len(records) < maxRecords {
 		records = append(records, capacityAcceptedRecord(t, storeEnvelope(1000+len(records)), "codex-inbox"))
 	}
-	kept, reclaimed := pruneRecords(records, storeTestNow)
+	kept, reclaimed := pruneRecords(records, storeTestNow, nil)
 	if len(kept) != 255 || len(reclaimed) != 1 || reclaimed[0].Record.Envelope.MessageRef != "message-000" {
 		t.Fatalf("latest per-target protection: kept=%d reclaimed=%+v", len(kept), reclaimed)
 	}
@@ -129,19 +129,20 @@ func TestDeliveredCapacityPolicyAttemptsStayWithOriginal(t *testing.T) {
 			for len(records) < maxRecords {
 				records = append(records, capacityAcceptedRecord(t, storeEnvelope(1000+len(records)), "codex-inbox"))
 			}
-			kept, reclaimed := pruneRecords(records, storeTestNow)
+			kept, reclaimed := pruneRecords(records, storeTestNow, nil)
 			hasOriginal, hasAttempt := false, false
 			for _, r := range kept {
 				hasOriginal = hasOriginal || r.Envelope.MessageRef == original.MessageRef
 				hasAttempt = hasAttempt || r.Envelope.MessageRef == attempt.MessageRef
 			}
-			if hasOriginal != hasAttempt {
-				t.Fatalf("split original/attempt: original=%t attempt=%t", hasOriginal, hasAttempt)
+			if hasOriginal && !hasAttempt {
+				t.Fatal("original left without the attempt made against it")
 			}
 			if state == "pending" || state == "delivered" {
-				// Pending attempts cannot be silently evicted; independently protected delivered attempts stay protected.
-				if !hasOriginal || len(reclaimed) != 0 {
-					t.Fatalf("protected group lost: original=%t reclaimed=%d", hasOriginal, len(reclaimed))
+				// The attempt keeps its group from the ordinary reclaim, so the store
+				// gives up protection: originals go oldest first, the attempt stays.
+				if hasOriginal || !hasAttempt || len(reclaimed) != capacityHeadroom+1 {
+					t.Fatalf("protected group: original=%t attempt=%t reclaimed=%d", hasOriginal, hasAttempt, len(reclaimed))
 				}
 			} else if hasOriginal || len(reclaimed) != 2 {
 				t.Fatalf("unprotected terminal group not reclaimed together: original=%t reclaimed=%d", hasOriginal, len(reclaimed))
@@ -174,12 +175,13 @@ func TestDeliveredCapacityPolicyPinsAndProtectedOriginalKeepAttempts(t *testing.
 			if mode == "pinned-attempt" {
 				pins = []string{attempt.MessageRef}
 			}
-			kept, _ := pruneRecords(records, storeTestNow, pins...)
+			kept, _ := pruneRecords(records, storeTestNow, nil, pins...)
 			found := map[string]bool{}
 			for _, r := range kept {
 				found[r.Envelope.MessageRef] = true
 			}
-			if !found[original.MessageRef] || !found[attempt.MessageRef] {
+			// A pinned attempt does not hold an original that needs no attempt beside it.
+			if !found[attempt.MessageRef] || (!found[original.MessageRef] && mode != "pinned-attempt") {
 				t.Fatalf("protected group split or lost: original=%t attempt=%t", found[original.MessageRef], found[attempt.MessageRef])
 			}
 		})
@@ -193,7 +195,7 @@ func TestDeliveredCapacityPolicyCodexStillReclaimsOldestDelivered(t *testing.T) 
 	for len(records) < maxRecords {
 		records = append(records, capacityAcceptedRecord(t, storeEnvelope(1000+len(records)), "codex-inbox"))
 	}
-	kept, reclaimed := pruneRecords(records, storeTestNow)
+	kept, reclaimed := pruneRecords(records, storeTestNow, nil)
 	if len(kept) != 255 || len(reclaimed) != 1 || reclaimed[0].Record.Envelope.MessageRef != "message-000" {
 		t.Fatalf("Codex delivered protection changed: kept=%d reclaimed=%+v", len(kept), reclaimed)
 	}

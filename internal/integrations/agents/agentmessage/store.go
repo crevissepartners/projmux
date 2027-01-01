@@ -17,6 +17,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
+	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	localstate "github.com/crevissepartners/projmux/internal/state"
 )
 
@@ -40,6 +42,14 @@ const (
 	maxStoreBytes              = 2 << 20
 	terminalRetention          = 24 * time.Hour
 	maxReplyProtectedPerTarget = 64
+	// capacityHeadroom is how many free records admission leaves once it has to
+	// give up reply protection. A recovery attempt never makes room itself, and
+	// neither does a helper of an earlier build for a protected store, so a
+	// store held at exactly maxRecords would refuse both for good.
+	capacityHeadroom = 16
+	// recordByteRoom is the encoded size admission keeps free for the record it
+	// is about to add: a payload at its limit, escaped, and its routes.
+	recordByteRoom = 64 << 10
 	// defaultLockWait bounds how long the broker view queues behind another
 	// holder. A holder keeps the lock for a couple of fsyncs, and message
 	// deadlines are minutes, so this absorbs contention without blocking.
@@ -121,10 +131,29 @@ type Store struct {
 	nonblocking     bool
 	lockWait        time.Duration
 	historyMaxBytes int
+	// agentExists returns a lookup of the Agents that still exist, or nil when
+	// that is not known. Admission asks only when it has to make room.
+	agentExists func() func(uid string) bool
 }
 
 func NewStore(stateDir string) *Store {
-	return NewStoreAt(filepath.Join(stateDir, storeDirName, storeFileName))
+	store := NewStoreAt(filepath.Join(stateDir, storeDirName, storeFileName))
+	store.agentExists = func() func(string) bool { return registeredAgents(stateDir) }
+	return store
+}
+
+// registeredAgents looks Agents up in the Registry beside the store. A Registry
+// that cannot be read, or that names no Agent, proves no deletion.
+func registeredAgents(stateDir string) func(string) bool {
+	registry, err := intmetadata.NewStore(intmetadata.PathFor(stateDir)).LoadDegradedReadOnly()
+	if err != nil || len(registry.Agents) == 0 {
+		return nil
+	}
+	uids := make(map[string]bool, len(registry.Agents))
+	for _, agent := range registry.Agents {
+		uids[agent.Metadata.UID] = true
+	}
+	return func(uid string) bool { return uids[uid] }
 }
 
 // NewNonblockingStore is the helper's reply-commit view of the same durable
@@ -222,7 +251,7 @@ func (s *Store) putAccepted(envelope coremessage.Envelope, adapter, hold string)
 			return nil
 		}
 		now := s.clock()
-		kept, reclaimed := pruneRecords(state.Records, now)
+		kept, reclaimed := pruneRecords(state.Records, now, s.agentExists)
 		state.Records = kept
 		if len(state.Records) >= maxRecords {
 			return capacityError(state.Records)
@@ -369,7 +398,7 @@ func (s *Store) PutReply(originalRef, messageRef, payload string, source, target
 		now := s.clock()
 		var reclaimed []reclaimedRecord
 		if !attempted {
-			state.Records, reclaimed = pruneRecords(state.Records, now, originalRef)
+			state.Records, reclaimed = pruneRecords(state.Records, now, s.agentExists, originalRef)
 		}
 		if len(state.Records) >= maxRecords {
 			return capacityError(state.Records)
@@ -864,7 +893,10 @@ func syncDir(dir string) error {
 // Before any reclaim decision it expires every non-terminal record whose
 // deadline has passed, with the same deadline event Status and Claim use,
 // observed at now; those records then follow the terminal rules below.
-func pruneRecords(records []Record, now time.Time, pinned ...string) ([]Record, []reclaimedRecord) {
+//
+// agentExists may be nil. It is asked only at capacity; a message whose target
+// Agent is gone has nobody left to answer it and gets no reply protection.
+func pruneRecords(records []Record, now time.Time, agentExists func() func(string) bool, pinned ...string) ([]Record, []reclaimedRecord) {
 	for i := range records {
 		if records[i].Delivery.State.Terminal() || records[i].Envelope.Deadline.After(now) {
 			continue
@@ -877,11 +909,24 @@ func pruneRecords(records []Record, now time.Time, pinned ...string) ([]Record, 
 	// Reclaim the whole connected group or keep it: removing only an attempt
 	// could authorize a duplicate reply after reload. A non-terminal or pinned
 	// member, including an independently reply-protected attempt, keeps its group.
-	protected := replyProtectedRecords(records, now, pinned...)
+	protected := replyProtectedRecords(records, now, nil, pinned...)
 	groups := replyRecordGroups(records)
 	cutoff := now.Add(-terminalRetention)
 	removed := make(map[int]string)
-	remaining := len(records)
+	remaining, size := len(records), 0
+	sizes := make([]int, len(records))
+	for i := range records {
+		sizes[i] = encodedRecordBytes(records[i])
+		size += sizes[i]
+	}
+	remove := func(i int, reason string) {
+		removed[i] = reason
+		remaining--
+		size -= sizes[i]
+	}
+	full := func(headroom int) bool {
+		return remaining >= maxRecords-headroom || size > maxStoreBytes-recordByteRoom
+	}
 	for _, group := range groups {
 		old := true
 		for _, i := range group {
@@ -894,9 +939,13 @@ func pruneRecords(records []Record, now time.Time, pinned ...string) ([]Record, 
 		}
 		if old {
 			for _, i := range group {
-				removed[i] = reclaimRetention
+				remove(i, reclaimRetention)
 			}
-			remaining -= len(group)
+		}
+	}
+	if full(0) && agentExists != nil {
+		if exists := agentExists(); exists != nil {
+			protected = replyProtectedRecords(records, now, exists, pinned...)
 		}
 	}
 	// At capacity, visit groups by their oldest terminal member's AcceptedAt.
@@ -915,7 +964,7 @@ func pruneRecords(records []Record, now time.Time, pinned ...string) ([]Record, 
 		return oldest(groups[i]).Before(oldest(groups[j]))
 	})
 	for _, group := range groups {
-		if remaining < maxRecords {
+		if !full(0) {
 			break
 		}
 		eligible := true
@@ -927,10 +976,13 @@ func pruneRecords(records []Record, now time.Time, pinned ...string) ([]Record, 
 		}
 		if eligible {
 			for _, i := range group {
-				removed[i] = reclaimCapacity
+				remove(i, reclaimCapacity)
 			}
-			remaining -= len(group)
 		}
+	}
+	if full(0) {
+		reclaimDelivered(records, removed, pinned, func() bool { return full(capacityHeadroom) },
+			func(i int) { remove(i, reclaimCapacity) })
 	}
 	var reclaimed []reclaimedRecord
 	out := records[:0]
@@ -944,10 +996,62 @@ func pruneRecords(records []Record, now time.Time, pinned ...string) ([]Record, 
 	return out, reclaimed
 }
 
+// reclaimDelivered gives up reply protection, oldest record first, while more
+// reports that room is still needed: protection is bounded per target, so
+// enough targets together can protect the whole store, and a finished message
+// must never refuse a new one. Only terminal, unpinned records go.
+//
+// A record goes only after the original it answers, so an original never stays
+// behind without an attempt made against it and cannot authorize a second
+// reply. An original that went is unknown to the store, which refuses a reply
+// to it. Going one record at a time, rather than by group, keeps the newest
+// messages of a long conversation answerable.
+func reclaimDelivered(records []Record, removed map[int]string, pinned []string, more func() bool, remove func(int)) {
+	byRef := make(map[string]int, len(records))
+	order := make([]int, len(records))
+	for i, record := range records {
+		byRef[record.Envelope.MessageRef] = i
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		return records[order[i]].Envelope.AcceptedAt.Before(records[order[j]].Envelope.AcceptedAt)
+	})
+	// An attempt can carry an earlier time than its original when the clock
+	// stepped back, so passes repeat until one finds nothing.
+	for progressed := true; progressed; {
+		progressed = false
+		for _, i := range order {
+			if !more() {
+				return
+			}
+			if removed[i] != "" || !records[i].Delivery.State.Terminal() || slices.Contains(pinned, records[i].Envelope.MessageRef) {
+				continue
+			}
+			if original, stored := byRef[records[i].Envelope.ReplyTo]; stored && removed[original] == "" {
+				continue
+			}
+			remove(i)
+			progressed = true
+		}
+	}
+}
+
+// encodedRecordBytes is what one record adds to the store file. A record that
+// does not encode counts nothing here and fails the write itself.
+func encodedRecordBytes(record Record) int {
+	data, err := json.Marshal(record)
+	if err != nil {
+		return 0
+	}
+	return len(data) + 1
+}
+
 // replyProtectedRecords bounds Claude delivered-message reply correlation by
 // target Agent, independent of route generation. Self messages have no peer
-// to answer. Equal acceptance times use the immutable ref for a stable choice.
-func replyProtectedRecords(records []Record, now time.Time, pinned ...string) map[string]bool {
+// to answer, and neither has a target that exists reports as gone; a nil exists
+// means that is not known. Equal acceptance times use the immutable ref for a
+// stable choice.
+func replyProtectedRecords(records []Record, now time.Time, exists func(string) bool, pinned ...string) map[string]bool {
 	protected := make(map[string]bool)
 	for _, ref := range pinned {
 		if ref != "" {
@@ -958,6 +1062,7 @@ func replyProtectedRecords(records []Record, now time.Time, pinned ...string) ma
 	for _, record := range records {
 		envelope := record.Envelope
 		if envelope.Target.Provider == "claude" && envelope.Source.AgentUID != envelope.Target.AgentUID &&
+			(exists == nil || exists(envelope.Target.AgentUID)) &&
 			envelope.Deadline.After(now) && record.Delivery.State == coremessage.StateDelivered {
 			candidates = append(candidates, record)
 		}

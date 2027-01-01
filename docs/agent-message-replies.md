@@ -168,8 +168,10 @@ resets them.
 
 For each target Agent, only the latest 64 Claude delivered records by
 `acceptedAt`, with a future deadline and a different source Agent, receive
-reply protection. Self-addressed messages, including question results, receive
-no reply protection. Older records remain available until the ordinary
+reply protection. A message whose target Agent is no longer in the Registry
+receives none; a Registry that cannot be read proves no deletion.
+Self-addressed messages, including question results, receive no reply
+protection. Older records remain available until the ordinary
 terminal retention or capacity rule reclaims them. Once reclaimed, an older
 message can no longer be answered with `--reply-to`; send a new message instead.
 Codex delivered-record protection is unchanged.
@@ -177,10 +179,23 @@ Codex delivered-record protection is unchanged.
 A pinned original or attempt, a reply-protected member, or a non-terminal
 member keeps its original/attempt group available. When an unprotected terminal
 original is reclaimed, its stored attempts move to history with it; an attempt
-is never reclaimed while its original remains. The 256-record, 2 MiB store
-limits and 24-hour terminal retention remain unchanged.
+is never reclaimed while its original remains.
 
-If admission still fails, the error begins with
+Protection orders what goes first; it never refuses a new message. Many targets
+together can protect the whole store, so when the ordinary rule cannot make
+room, the store gives up protection and reclaims terminal records oldest first,
+each after the original it answers, until 16 records are free beside the new
+one. The newest messages of a long exchange therefore stay answerable. A reply
+to a message that gave up its place is refused with
+`broker-reply-original-not-found`, or `agent message not found` from the send
+itself, and stores nothing, so a second reply cannot be delivered. A message
+not yet delivered is never reclaimed, and neither is the original being
+answered.
+
+The 256-record, 2 MiB store limits and 24-hour terminal retention remain unchanged.
+
+If admission still fails, the store is full of messages not yet delivered. The
+error begins with
 `agent message store is at capacity` and adds `target=<Agent UID> records=<count>`
 for the largest target among the records admission cannot reclaim. Ties use
 Agent UID order. The capacity error identity and reply refusal tokens are
@@ -207,9 +222,9 @@ policy here.
 
 The store is a bounded hot inbox. When it accepts a new message, or a first
 explicit reply attempt, it first reclaims records that went terminal more than
-24 hours ago, and then, if it is still at its record limit, the oldest
-unprotected terminal record. Before either step it expires any accepted or
-held record whose deadline has passed, exactly as a status read would, so such
+24 hours ago, and then, if it is still at its record or size limit, the oldest
+unprotected terminal records, and last the oldest protected ones. Before any of
+these steps it expires any accepted or held record whose deadline has passed, exactly as a status read would, so such
 a record becomes terminal at that moment and follows the same reclaim rules;
 its 24 hours count from that expiry, not from its deadline. Reclaiming is not
 deleting: every reclaimed record is appended to

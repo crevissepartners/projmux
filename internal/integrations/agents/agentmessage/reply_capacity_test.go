@@ -152,7 +152,7 @@ func TestPruneRecordsPinsTheOriginalAndEveryAttemptOnIt(t *testing.T) {
 			capacityTerminalRecord(t, unrelated, "codex-inbox", coremessage.EventDeliver, "delivered"),
 		}
 	}
-	kept, reclaimed := pruneRecords(build(), storeTestNow, original.MessageRef)
+	kept, reclaimed := pruneRecords(build(), storeTestNow, nil, original.MessageRef)
 	if len(kept) != 2 || kept[0].Envelope.MessageRef != original.MessageRef || kept[1].Envelope.MessageRef != attempt.MessageRef {
 		t.Fatalf("pinned original and its attempt were not kept: %+v", kept)
 	}
@@ -160,7 +160,7 @@ func TestPruneRecordsPinsTheOriginalAndEveryAttemptOnIt(t *testing.T) {
 		reclaimed[0].Reason != reclaimRetention {
 		t.Fatalf("reclaimed = %+v, want only the unrelated record", reclaimed)
 	}
-	if kept, reclaimed := pruneRecords(build(), storeTestNow); len(kept) != 0 || len(reclaimed) != 3 {
+	if kept, reclaimed := pruneRecords(build(), storeTestNow, nil); len(kept) != 0 || len(reclaimed) != 3 {
 		t.Fatalf("without the pin the same records are not all reclaimable: kept=%d reclaimed=%d", len(kept), len(reclaimed))
 	}
 }
