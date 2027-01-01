@@ -197,13 +197,18 @@ func TestStoreExplicitReplyConcurrentAttemptsAndCapacityPreserveReceipts(t *test
 	for i := 2; i <= maxRecords; i++ {
 		_, _, _ = store.PutAccepted(storeEnvelope(i), "codex-inbox")
 	}
+	// Every other record is still waiting, so the finished exchange makes the
+	// room. It goes whole: nothing is left that a second reply could answer.
 	for _, ref := range []string{original.MessageRef, "failed", ref} {
-		if _, found, err := store.Get(ref); err != nil || !found {
-			t.Fatal("capacity pruned active reply correlation")
+		if _, found, err := store.Get(ref); err != nil || found {
+			t.Fatalf("%s found=%t err=%v, want the finished exchange reclaimed", ref, found, err)
 		}
 	}
+	if lines := readHistoryLines(t, store.historyPath()); len(lines) != 3 {
+		t.Fatalf("history lines = %d, want the original and both attempts", len(lines))
+	}
 	if _, _, err := store.PutReply(original.MessageRef, "duplicate", "corrected", original.Target, original.Source,
-		original.AcceptedAt, original.Deadline); err == nil {
-		t.Fatal("capacity reopened delivered reply")
+		original.AcceptedAt, original.Deadline); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("capacity reopened delivered reply: %v", err)
 	}
 }

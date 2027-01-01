@@ -446,7 +446,7 @@ func TestPruneRecordsReportsWhatItReclaimed(t *testing.T) {
 	live.Deadline = storeTestNow.Add(time.Hour)
 	delivery, _ := coremessage.Reduce(coremessage.Delivery{}, live, coremessage.Event{Kind: coremessage.EventAccept,
 		MessageRef: live.MessageRef, ConversationRef: live.ConversationRef, Target: live.Target, ObservedAt: live.AcceptedAt})
-	kept, reclaimed := pruneRecords([]Record{stale, {Envelope: live, Delivery: delivery, Adapter: "codex-inbox"}}, storeTestNow)
+	kept, reclaimed := pruneRecords([]Record{stale, {Envelope: live, Delivery: delivery, Adapter: "codex-inbox"}}, storeTestNow, 0, nil)
 	if len(kept) != 1 || kept[0].Envelope.MessageRef != live.MessageRef {
 		t.Fatalf("kept = %+v, want only the live record", kept)
 	}

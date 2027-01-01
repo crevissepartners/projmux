@@ -130,7 +130,7 @@ func TestPruneLeavesUnexpiredNonTerminalRecordsAlone(t *testing.T) {
 		}
 	}
 	want := build()
-	kept, reclaimed := pruneRecords(build(), storeTestNow)
+	kept, reclaimed := pruneRecords(build(), storeTestNow, 0, nil)
 	if len(reclaimed) != 0 || !reflect.DeepEqual(kept, want) {
 		t.Fatalf("prune changed unexpired records:\n kept %+v\n want %+v\n reclaimed %+v", kept, want, reclaimed)
 	}
