@@ -1328,10 +1328,10 @@ when it is running inside tmux.
 
 Parent visibility gates only the effective projection. Turning the overall HUD
 or a provider off does not rewrite its provider/window leaf files; turning the
-parent back on restores the saved child selection. Provider rows follow the
-usage-supported provider catalog. Window rows come only from the explicit HUD
+parent back on restores the saved child selection. Provider rows are the
+usage-supported providers that have a HUD window. Window rows come only from the explicit HUD
 capability map, so opaque quota buckets never create settings. Antigravity has
-no usage source; `statusbar-visibility-agent-usage-*-antigravity*` files left by
+no HUD window; `statusbar-visibility-agent-usage-*-antigravity*` files left by
 older releases are ignored and never deleted.
 
 Visibility does not enable or disable either producer. Hiding Notifications HUD

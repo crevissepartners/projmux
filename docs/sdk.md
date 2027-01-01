@@ -774,14 +774,16 @@ reads, so a caller that shares the CLI's overridden directory passes it as
 `RefreshUsage` collects from the providers enabled for the Client, writes the
 snapshots, backoff and `usage.percent` history as the CLI does, and returns what
 `GetUsage` reads afterwards. This can make network requests, run `codex`
-subprocesses, and rewrite Claude's credentials file after a token refresh.
+and `agy` subprocesses, and rewrite Claude's credentials file after a token refresh.
 
 - It collects with the status line's authority, not `agent usage`'s: it never
   starts a Codex daemon. Without a running app-server, Codex usage comes from
   the newest rollout instead of the native account lane.
 - Claude credentials and Codex rollouts are read below the Client's `HomeDir`.
   Codex subprocesses get only the `PATH`, `CODEX_HOME` and `HomeDir` captured by
-  `NewClient`.
+  `NewClient`. `agy usage --json`, which reads the Antigravity weekly limit,
+  gets only that `PATH` and `HomeDir`. When it cannot be read, the saved
+  Antigravity rows are removed.
 - Claude HTTP requests follow the calling process's standard Go proxy
   environment (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`), not an environment
   captured by `NewClient`.

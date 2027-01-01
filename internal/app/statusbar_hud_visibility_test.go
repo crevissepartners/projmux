@@ -134,7 +134,7 @@ func TestAgentUsageSettingsCapabilityOrderRowsAndLocaleProjection(t *testing.T) 
 	if positions[0] >= positions[1] {
 		t.Fatalf("provider order = %v, want UsageSupported declared order", positions)
 	}
-	// Antigravity has no usage source, so Settings offers no usage row or
+	// The HUD has no Antigravity window, so Settings offers no usage row or
 	// visibility leaf for it.
 	if entryLabelIndex(rows, "Antigravity") >= 0 || hasEntryValue(rows, "appearance:status-bar:agent-usage-provider:antigravity") {
 		t.Fatalf("usage HUD rows = %#v, want no Antigravity row", rows)

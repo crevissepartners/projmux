@@ -52,6 +52,22 @@ still requires an explicit `PROJMUX_INSTALLER=github-release`.
 
 ## Behavior Changes
 
+### Antigravity weekly limit in agent usage
+
+`projmux agent usage`, its `--history`, the statusbar usage popup and the SDK
+usage reads now include the Antigravity weekly limit, read with
+`agy usage --json`. It replaces the `usage unsupported` note, and
+`agent capabilities` reports Antigravity usage as supported.
+
+- With Antigravity enabled, a refresh runs `agy`, at most once every 5 minutes
+  from the status line. An explicit `agent usage` runs it each time and takes a
+  few seconds.
+- When `agy` is missing, signed out or cannot be read there is no Antigravity
+  row, and `agent usage` prints one warning. The SDK's `RefreshUsageIfDue`
+  reports it in `Failures` with provider `antigravity`. Disable Antigravity in
+  Settings > AI Settings > Enabled agents to stop the reads.
+- The status line HUD and its Settings have no Antigravity window.
+
 ### Closed Project startup setting removed
 
 The closed-Project startup screen is now shown for every registered Project
@@ -98,16 +114,16 @@ projmux no longer installs, reads, or judges the Antigravity `statusLine` in
 - Until that removal runs, a leftover bridge calling
   `internal agent-hook ingest antigravity-hook --event Statusline` exits 0 with
   empty stdout and changes nothing.
-- Antigravity usage display (`agent usage`, the statusbar HUD and popup, and
-  the Settings usage rows), the Antigravity approval-required notification,
-  and the mid-turn busy detail are gone until Antigravity offers official
-  events for them. `agent usage --model antigravity` is still accepted and
-  prints the `usage unsupported` note; `agent capabilities` reports Antigravity
-  usage as unsupported. Working state still follows the official
+- The statusLine-fed Antigravity usage display (the statusbar HUD and its
+  Settings usage rows), the Antigravity approval-required notification, and the
+  mid-turn busy detail are gone. The weekly limit came back from another
+  source; see
+  [Antigravity weekly limit in agent usage](#antigravity-weekly-limit-in-agent-usage).
+  Working state still follows the official
   `PreInvocation`/`Stop` hooks.
 - Leftover `${XDG_CONFIG_HOME:-$HOME/.config}/projmux/statusbar-visibility-*antigravity*`
-  files, `<state>/usage/antigravity-*.json` sidecars, and cached Antigravity
-  rows in `snapshots.json` are ignored, not deleted. Doctor JSON no longer has
+  files, `<state>/usage/antigravity-*.json` sidecars are
+  ignored, not deleted. Doctor JSON no longer has
   `statusline_config_path`, and the diagnostic is named `Antigravity hooks`.
 
 ### Project snapshots removed

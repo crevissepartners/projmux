@@ -12,9 +12,9 @@ import (
 
 // Registry registers the adapter of every model that names a usage-supported
 // provider. models must be lower case and free of duplicates; the others are
-// ignored. claude and codex construct the caller's adapter of that provider and
+// ignored. claude, codex and antigravity construct the caller's adapter of that provider and
 // are only called for a provider in models.
-func Registry(models []string, claude, codex func() usage.Adapter) (*usage.Registry, error) {
+func Registry(models []string, claude, codex, antigravity func() usage.Adapter) (*usage.Registry, error) {
 	registry := usage.NewRegistry()
 	for _, model := range models {
 		provider, ok := aiprovider.Lookup(model)
@@ -29,6 +29,10 @@ func Registry(models []string, claude, codex func() usage.Adapter) (*usage.Regis
 		case aiprovider.Codex:
 			if err := registry.Register(codex()); err != nil {
 				return nil, fmt.Errorf("usage: register codex adapter: %w", err)
+			}
+		case aiprovider.Antigravity:
+			if err := registry.Register(antigravity()); err != nil {
+				return nil, fmt.Errorf("usage: register antigravity adapter: %w", err)
 			}
 		}
 	}

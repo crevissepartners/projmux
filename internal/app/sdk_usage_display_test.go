@@ -54,6 +54,7 @@ func TestUsageDisplaySDKCLIParity(t *testing.T) {
 		{Model: "claude", Window: usage.WindowQuota, Bucket: "group", UpdatedAt: now, NamedQuota: &usage.NamedQuota{IsActive: true}},
 		{Model: "claude", Window: usage.WindowQuota, Bucket: "inactive", Pct: 5, UpdatedAt: now, NamedQuota: &usage.NamedQuota{}},
 		{Model: "claude", Window: usage.WindowContext, Pct: 70, UpdatedAt: now},
+		{Model: "antigravity", Window: usage.WindowWeekly, Bucket: "sample-weekly", Pct: 46, ResetsAt: resets, UpdatedAt: now},
 	}, LastCollect: map[string]time.Time{"claude": now.Add(-time.Hour), "codex": now.Add(-2 * time.Minute)}}
 	if err := store.SaveState(state); err != nil {
 		t.Fatal(err)
@@ -109,13 +110,11 @@ func TestUsageDisplaySDKCLIParity(t *testing.T) {
 			t.Fatalf("popup window %d = %q, SDK %q", i, cliRows[i].window, row.WindowLabel)
 		}
 	}
-	if len(got.Unsupported) == 0 || len(got.Unsupported) != len(unsupported) {
+	if len(got.Unsupported) != 0 || len(unsupported) != 0 {
 		t.Fatalf("unsupported = %+v, CLI %+v", got.Unsupported, unsupported)
 	}
-	for _, provider := range got.Unsupported {
-		if !strings.Contains(popup, provider.Label) {
-			t.Fatalf("popup lacks unsupported label %q:\n%s", provider.Label, popup)
-		}
+	if !strings.Contains(popup, "sample-weekly") {
+		t.Fatalf("popup lacks the Antigravity weekly row:\n%s", popup)
 	}
 	if !got.LastSync.Equal(bar.LastSync) || got.LastSyncSource != bar.LastSyncSource || got.LastSyncSource != core.UsageSyncSourceLastCollect || !got.SyncStale || !got.CacheModTime.Equal(mtime) {
 		t.Fatalf("sync = %v %q %v, CLI %v %q", got.LastSync, got.LastSyncSource, got.SyncStale, bar.LastSync, bar.LastSyncSource)

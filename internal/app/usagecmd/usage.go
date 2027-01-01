@@ -23,6 +23,7 @@ import (
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/usage"
+	antigravityadapter "github.com/crevissepartners/projmux/internal/core/usage/adapters/antigravity"
 	claudeadapter "github.com/crevissepartners/projmux/internal/core/usage/adapters/claude"
 	codexadapter "github.com/crevissepartners/projmux/internal/core/usage/adapters/codex"
 	"github.com/crevissepartners/projmux/internal/diagnostics"
@@ -220,7 +221,7 @@ func (c *Command) Run(args []string, stdout, stderr io.Writer) error {
 	// rendering mode while retaining lossless named account quota buckets.
 	// The model scope filter applies to explicit models too: a provider
 	// without a usage adapter has an empty scope, so rows it left in the
-	// cache (e.g. Antigravity) are never printed.
+	// cache are never printed.
 	filtered := filterSnapshots(accountUsageSnapshots(snaps), *model, *window)
 	filtered = filterSnapshotsByModels(filtered, modelScope)
 	filtered = usage.SortedSnapshots(filtered)
@@ -449,7 +450,8 @@ func (c *Command) defaultManager(modelScope []string, readOnly bool) (*usage.Man
 				return codexadapter.NewReadOnly()
 			}
 			return codexadapter.New()
-		})
+		},
+		func() usage.Adapter { return antigravityadapter.New() })
 	if err != nil {
 		return nil, err
 	}

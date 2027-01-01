@@ -1017,7 +1017,9 @@ func TestUsageStatusScopesToEnabledCodexOnly(t *testing.T) {
 	}
 }
 
-func TestUsageStatusIgnoresCachedAntigravityRows(t *testing.T) {
+// The status line refreshes Antigravity for the other usage views and its
+// history, but draws none of its rows.
+func TestUsageStatusCollectsButNeverDrawsAntigravity(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC)
@@ -1058,8 +1060,8 @@ func TestUsageStatusIgnoresCachedAntigravityRows(t *testing.T) {
 			t.Fatalf("status leaked %q: %q", excluded, out)
 		}
 	}
-	if agyAd.collectCalls != 0 {
-		t.Fatalf("antigravity collect calls = %d, want 0", agyAd.collectCalls)
+	if agyAd.collectCalls != 1 {
+		t.Fatalf("antigravity collect calls = %d, want 1", agyAd.collectCalls)
 	}
 }
 
@@ -1123,80 +1125,6 @@ func TestUsageRunSuppressesContextAndKeepsNamedQuota(t *testing.T) {
 	}
 	if claudeAd.collectCalls != 1 {
 		t.Fatalf("claude collect calls = %d, want 1", claudeAd.collectCalls)
-	}
-}
-
-// TestUsageRunAntigravityIsUnsupportedAndIgnoresCachedRows pins G-6b:
-// `--model antigravity` is still accepted, prints no row and the unsupported
-// note, exits 0, and never prints the rows an older adapter left in
-// snapshots.json — neither for the explicit model nor for `--model all`.
-func TestUsageRunAntigravityIsUnsupportedAndIgnoresCachedRows(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC)
-	cached := []usage.Snapshot{
-		{Model: "antigravity", Window: usage.WindowContext, Pct: 77, UpdatedAt: now},
-		{Model: "antigravity", Window: usage.WindowQuota, Bucket: "gemini-weekly", Pct: 31, UpdatedAt: now},
-		{Model: "antigravity", Window: usage.WindowWeekly, Pct: 32, UpdatedAt: now},
-		{Model: "claude", Window: usage.Window5h, Pct: 12, UpdatedAt: now},
-	}
-	for _, tc := range []struct {
-		name       string
-		args       []string
-		enabled    []config.AIAgentProvider
-		wantClaude bool
-		wantNote   bool
-	}{
-		{name: "explicit", args: []string{"--model", "antigravity"}, enabled: []config.AIAgentProvider{config.AIAgentClaude}, wantNote: true},
-		{name: "explicit uppercase", args: []string{"--model", "Antigravity"}, enabled: []config.AIAgentProvider{config.AIAgentAntigravity}, wantNote: true},
-		{name: "explicit json", args: []string{"--model", "antigravity", "--json"}, enabled: []config.AIAgentProvider{config.AIAgentAntigravity}},
-		{name: "explicit quota window", args: []string{"--model", "antigravity", "--window", "quota"}, enabled: []config.AIAgentProvider{config.AIAgentAntigravity}, wantNote: true},
-		{name: "all", args: []string{"--model", "all"}, enabled: []config.AIAgentProvider{config.AIAgentAntigravity, config.AIAgentClaude}, wantClaude: true, wantNote: true},
-		{name: "all json", args: []string{"--json"}, enabled: []config.AIAgentProvider{config.AIAgentAntigravity, config.AIAgentClaude}, wantClaude: true},
-		{name: "all antigravity only", args: nil, enabled: []config.AIAgentProvider{config.AIAgentAntigravity}, wantNote: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			store := usage.NewStore(t.TempDir())
-			if err := store.SaveState(usage.State{Snapshots: cached}); err != nil {
-				t.Fatal(err)
-			}
-			agyAd := &stubAdapter{name: "antigravity", snaps: cached[:3]}
-			claudeAd := &stubAdapter{name: "claude", snaps: cached[3:]}
-			c := New(func() time.Time { return now })
-			enabled := tc.enabled
-			c.enabledAgentsFn = func() ([]config.AIAgentProvider, error) { return enabled, nil }
-			c.managerFn = scopedUsageManagerFactory(t, store, now, map[string]*stubAdapter{
-				"antigravity": agyAd,
-				"claude":      claudeAd,
-			})
-
-			stdout := &bytes.Buffer{}
-			stderr := &bytes.Buffer{}
-			if err := c.Run(tc.args, stdout, stderr); err != nil {
-				t.Fatalf("Run(%v) error = %v stderr=%s", tc.args, err, stderr.String())
-			}
-			output := stdout.String()
-			for _, leaked := range []string{"77%", "31%", "32%", "gemini-weekly", `"antigravity"`} {
-				if strings.Contains(output, leaked) {
-					t.Fatalf("output = %q, cached Antigravity row leaked (%s)", output, leaked)
-				}
-			}
-			for line := range strings.SplitSeq(output, "\n") {
-				if strings.HasPrefix(line, "antigravity") {
-					t.Fatalf("output = %q, printed an antigravity row", output)
-				}
-			}
-			if got := strings.Contains(output, "Antigravity usage unsupported: no supported usage adapter"); got != tc.wantNote {
-				t.Fatalf("output = %q, unsupported note present = %t, want %t", output, got, tc.wantNote)
-			}
-			if got := strings.Contains(output, "claude"); got != tc.wantClaude {
-				t.Fatalf("output = %q, claude row present = %t, want %t", output, got, tc.wantClaude)
-			}
-			if agyAd.collectCalls != 0 {
-				t.Fatalf("antigravity collect calls = %d, want 0", agyAd.collectCalls)
-			}
-		})
 	}
 }
 
@@ -2229,9 +2157,6 @@ func TestHUDProviderCapabilityMatrixFollowsUsageCatalogAndRejectsFabrication(t *
 	t.Parallel()
 
 	capabilities := HUDProviderCapabilities()
-	if got, want := len(capabilities), len(aiprovider.UsageSupported()); got != want {
-		t.Fatalf("capability providers = %d, want every usage-supported provider (%d)", got, want)
-	}
 	want := []struct {
 		id         aiprovider.ID
 		windows    []string

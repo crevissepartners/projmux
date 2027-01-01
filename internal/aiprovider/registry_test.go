@@ -14,7 +14,7 @@ func TestProviderRegistryOrdersSurfaces(t *testing.T) {
 	if got, want := providerIDs(PickerEligible()), []ID{Codex, Claude, Antigravity}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("PickerEligible() = %#v, want %#v", got, want)
 	}
-	if got, want := providerIDs(UsageSupported()), []ID{Claude, Codex}; !reflect.DeepEqual(got, want) {
+	if got, want := providerIDs(UsageSupported()), []ID{Claude, Codex, Antigravity}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("UsageSupported() = %#v, want %#v", got, want)
 	}
 	if got, want := providerIDs(HookDiagnosticSupported()), []ID{Claude, Codex, Antigravity}; !reflect.DeepEqual(got, want) {
@@ -58,11 +58,8 @@ func TestProviderRegistryMetadataForCurrentAgents(t *testing.T) {
 	if !ok {
 		t.Fatalf("Lookup(antigravity) missing")
 	}
-	// Antigravity participates in managed hook integration and hook
-	// diagnostics surfaces. It has no usage source: the statusLine bridge that
-	// fed one was removed.
-	if antigravity.UsageSupported || antigravity.UsageModel != "" {
-		t.Fatalf("Antigravity metadata = %#v, want no usage support", antigravity)
+	if !antigravity.UsageSupported || antigravity.UsageModel != "antigravity" {
+		t.Fatalf("Antigravity metadata = %#v, want usage support", antigravity)
 	}
 	if !antigravity.Integrate.Supported || antigravity.Integrate.Command != "projmux agent integrate antigravity" {
 		t.Fatalf("Antigravity metadata = %#v, want managed integration support", antigravity)

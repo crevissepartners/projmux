@@ -2,6 +2,7 @@ package usage
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/crevissepartners/projmux/internal/aiprovider"
@@ -10,8 +11,8 @@ import (
 )
 
 // TestHUDProviderCapabilitiesTable pins the moved capability authority: the
-// usage-supported provider order, each window's key and default (Codex 5h
-// off) and fresh slices on every call.
+// usage-supported provider order without Antigravity, which has no HUD window,
+// each window's key and default (Codex 5h off) and fresh slices on every call.
 func TestHUDProviderCapabilitiesTable(t *testing.T) {
 	type window struct {
 		Window usage.Window
@@ -24,9 +25,9 @@ func TestHUDProviderCapabilitiesTable(t *testing.T) {
 		aiprovider.Codex:  {{usage.Window5h, "5h", "5h", config.StatusbarVisibilityOff}, {usage.WindowWeekly, "weekly", "Weekly", config.StatusbarVisibilityOn}},
 	}
 	got := HUDProviderCapabilities()
-	supported := aiprovider.UsageSupported()
+	supported := slices.DeleteFunc(aiprovider.UsageSupported(), func(p aiprovider.Metadata) bool { return p.ID == aiprovider.Antigravity })
 	if len(got) != len(supported) {
-		t.Fatalf("capabilities = %d, want %d usage-supported providers", len(got), len(supported))
+		t.Fatalf("capabilities = %d, want %d HUD providers", len(got), len(supported))
 	}
 	for i, capability := range got {
 		provider := supported[i]

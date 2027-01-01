@@ -31,7 +31,7 @@ row 1  [#S]  #{pane_current_path}  <git>  CPU 12%  MEM 41%   %H:%M
   Usage HUD` independently. Agent Usage HUD is a View whose `Visible` parent
   contains Claude/Codex provider Views; each provider has its own
   `Visible` plus explicit supported windows (`5h`, `Weekly`). Antigravity has
-  no usage source and no row. Every leaf defaults on except Codex `5h`, which
+  no HUD window and no row. Every leaf defaults on except Codex `5h`, which
   defaults off; saving it as on explicitly restores that window. Parent off
   preserves saved children, and returning it on restores them. When only one HUD is visible, its
   sole range receives the full `#{client_width}` budget and the absent range and
@@ -358,9 +358,9 @@ the cached usage state in-process and aligns model/window rows with
 right-aligned numeric values, dims unavailable values, keeps stale sync/age
 metadata muted, and colors only threshold values: amber at 80% and red at 95%.
 Named `quota/<exact upstream bucket ID>` rows display an absolute reset when
-provided and otherwise the exact optional relative reset seconds; cached
-Antigravity rows from the removed adapter are not shown, and an enabled
-Antigravity appears only as an `usage unsupported` row. Opaque bucket IDs are escaped for terminal/tmux safety and are never assigned a
+provided and otherwise the exact optional relative reset seconds; Antigravity
+appears as its `weekly/<upstream ID>` rows, and not at all while its limit
+cannot be read. Opaque bucket IDs are escaped for terminal/tmux safety and are never assigned a
 `5h`/`weekly` cadence. Claude retains aggregate `5h`/`weekly` rows alongside
 typed named/model `limits[]` rows in this popup: model-scoped rows display the
 exact upstream group plus model display identity with a bounded terminal-safe

@@ -920,7 +920,7 @@ var routes = []Route{
 			"projmux agent guidance delete {--project <ref> | -p <ref>} --if-match <revision> [-o json]",
 			"projmux agent guidance enable [fragment.md]",
 			"projmux agent guidance disable [fragment.md]",
-			"projmux agent usage [--model <codex|claude|all>] [--window <name>] [--json] [--force]",
+			"projmux agent usage [--model <codex|claude|antigravity|all>] [--window <name>] [--json] [--force]",
 			"projmux agent capabilities [<agent-ref> | --provider <codex|claude|antigravity>] [-o json] [--json]",
 			"projmux agent models [--provider <claude|codex>] [-o json]",
 			"projmux agent message send <agent-ref> [--source <agent-ref>] [--message-ref <ref>] [--reply-to <ref>] [--ttl <duration>] -- <text>", "projmux agent message send <agent-ref> --operator [--ttl <duration>] [--wait <duration>] -- <text>",
@@ -1108,7 +1108,7 @@ var routes = []Route{
 				Name:       "usage",
 				Invocation: InvocationFanOut,
 				Summary:    "Read provider account usage quota snapshots",
-				Usage:      []string{"projmux agent usage [--model <codex|claude|all>] [--window <name>] [--json] [--force]", "projmux agent usage --history [--json] [--model <provider>] [--window <name>] [--metric <name>]"},
+				Usage:      []string{"projmux agent usage [--model <codex|claude|antigravity|all>] [--window <name>] [--json] [--force]", "projmux agent usage --history [--json] [--model <provider>] [--window <name>] [--metric <name>]"},
 				Canonical:  []string{"agent usage"},
 			},
 			{
