@@ -244,6 +244,17 @@ func TestAntigravityDeliverStartsTurnWhileTheRegistryNamesTheEndedOne(t *testing
 					t.Errorf("the provider read %s %d times, want %d: %s", text, got, want, raw)
 				}
 			}
+			if images != nil {
+				sent := 0
+				for line := range bytes.Lines(raw) {
+					if bytes.Contains(line, []byte(text+`"`)) && bytes.Contains(line, []byte(`"R0lGODlh"`)) {
+						sent++
+					}
+				}
+				if sent != 1 {
+					t.Errorf("the provider read the image with its text %d times, want 1: %s", sent, raw)
+				}
+			}
 		})
 	}
 }
