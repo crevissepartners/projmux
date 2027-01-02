@@ -35,6 +35,26 @@ func fakeACP(t *testing.T) (*ACP, net.Conn, func() acpFrame) {
 	}
 }
 
+func TestACPStrayReply(t *testing.T) {
+	for _, skip := range []bool{true, false} {
+		c, s, _ := fakeACP(t)
+		c.StrayReplies = skip
+		done := make(chan error, 1)
+		go func() { done <- c.Run(func(ACPEvent) error { return errors.New("event") }) }()
+		if _, err := io.WriteString(s, `{"jsonrpc":"2.0","id":"skills-reload","result":{}}`+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		if skip {
+			if _, err := io.WriteString(s, `{"jsonrpc":"2.0","method":"next"}`+"\n"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := <-done; errors.Is(err, errProtocol) == skip {
+			t.Errorf("skip %t: %v", skip, err)
+		}
+	}
+}
+
 func TestACPInterleaved(t *testing.T) {
 	c, s, read := fakeACP(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

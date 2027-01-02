@@ -92,7 +92,7 @@ func RestoreDeletedProcessPane(ctx context.Context, registryPath, agentUID strin
 // Pane was deleted and cannot be restored.
 func DeletedProcessPaneRefusal(reg m.Registry, agentUID string) error {
 	hint := ""
-	if agent, ok := reg.Agent(agentUID); ok && agent.Status.SessionRef.ConversationID() != "" &&
+	if agent, ok := reg.Agent(agentUID); ok && (AgentInputFields{}).RequireTmuxProvider("", agent.Spec.Provider) == nil && agent.Status.SessionRef.ConversationID() != "" &&
 		(agent.Status.Phase == m.PhaseOffline || agent.Status.Phase == m.PhaseFailed) {
 		hint = fmt.Sprintf("; to start it in tmux instead: projmux agent relaunch uid:%s --host tmux", agentUID)
 	}

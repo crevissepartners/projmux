@@ -56,7 +56,7 @@ func TestGrokOpen(t *testing.T) {
 			}
 			got := <-done
 			if tc.text != "" {
-				if got.err == nil || !strings.Contains(got.err.Error(), tc.text) || strings.Contains(got.err.Error(), "private") || (tc.want != nil && !errors.Is(got.err, tc.want)) {
+				if got.err == nil || !strings.Contains(got.err.Error(), tc.text) || strings.Contains(got.err.Error(), "private") || strings.Contains(got.err.Error(), "agy") || (tc.want != nil && !errors.Is(got.err, tc.want)) {
 					t.Fatalf("err = %v", got.err)
 				}
 				return

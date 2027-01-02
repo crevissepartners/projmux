@@ -206,6 +206,7 @@ func (a *agyAdapter) attach(stream io.ReadWriteCloser) {
 	}
 	a.stream = stream
 	a.client = antigravity.NewACP(stream, a.p.host.limits.FrameBytes)
+	a.client.StrayReplies = a.config.grok()
 }
 
 func (a *agyAdapter) initialize(ctx context.Context) (err error) {

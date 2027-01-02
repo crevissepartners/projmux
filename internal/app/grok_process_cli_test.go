@@ -21,8 +21,9 @@ import (
 )
 
 // grokFixture follows Grok CLI 1.0.122: option names, rules in _meta, a
-// sign-in error on session requests, extension notices, a subagent's own
-// session on the same stream, and a cancel answered by the prompt itself.
+// sign-in error on session requests, extension notices, a reply to a request
+// nobody made, a subagent's own session on the same stream, and a cancel
+// answered by the prompt itself.
 const grokFixture = `#!/usr/bin/env python3
 import json,os,sys
 assert sys.argv[1:]==['agent','--no-leader','stdio']
@@ -61,6 +62,7 @@ for line in sys.stdin:
   continue
  elif method=='session/prompt':
   assert p['sessionId']==sid
+  emit(id='skills-reload',result=dict(result=dict(reloaded=1)))
   text=p['prompt'][0]['text']
   update(child,sessionUpdate='agent_message_chunk',content=dict(type='text',text='subagent words'))
   update(sid,sessionUpdate='tool_call',toolCallId='t1',title='List files',status='in_progress')
@@ -137,7 +139,7 @@ func TestGrokTurnCLI(t *testing.T) {
 	}
 	t.Setenv("XAI_API_KEY", "made-up")
 	t.Setenv("GROK_TELEMETRY_TRACE_UPLOAD", "false")
-	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeGrok, "--profile", "none", "--model", "grok-4.6", "--effort", "low", "--instructions", "tone", "--", "hold"))
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", providerGrok, "--profile", "none", "--model", "grok-4.6", "--effort", "low", "--instructions", "tone", "--", "hold"))
 	wait := func(active bool) coremetadata.ProcessSessionRecord {
 		t.Helper()
 		return awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool {
@@ -152,6 +154,9 @@ func TestGrokTurnCLI(t *testing.T) {
 	opened := grokFrames(t, f, "session/new")
 	if len(opened) != 1 || !strings.Contains(grokRules(opened[0]), "answer in one line") || !strings.Contains(grokRules(opened[0]), first.ref) {
 		t.Fatalf("instructions missing from the new session: %v", opened)
+	}
+	if rules := grokRules(opened[0]); strings.Contains(rules, "agent message send") || strings.Contains(rules, "AskUserQuestion") || !strings.Contains(rules, "projmux create agent") {
+		t.Errorf("guidance names commands Grok lacks: %s", rules)
 	}
 	if got := fmt.Sprint(grokFrames(t, f, "session/set_config_option")); !strings.Contains(got, "configId:model") || !strings.Contains(got, "value:grok-4.6") || !strings.Contains(got, "configId:reasoning_effort") || !strings.Contains(got, "value:low") {
 		t.Fatalf("settings: %s", got)
@@ -219,7 +224,7 @@ func TestGrokTurnCLI(t *testing.T) {
 	first.shutdown(t)
 	reg := mustRegistry(t, f)
 	agent, ok := reg.Agent(strings.TrimPrefix(first.ref, "uid:"))
-	if !ok || agent.Spec.Provider != aiModeGrok || agent.Status.SessionRef == nil || agent.Status.SessionRef.Grok == nil || agent.Status.SessionRef.Grok.ConversationID != record.SessionID {
+	if !ok || agent.Spec.Provider != providerGrok || agent.Status.SessionRef == nil || agent.Status.SessionRef.Grok == nil || agent.Status.SessionRef.Grok.ConversationID != record.SessionID {
 		t.Fatalf("recorded conversation: %+v", agent)
 	}
 }
@@ -232,7 +237,7 @@ func TestGrokRelaunchCLI(t *testing.T) {
 	if _, err := persona.NewDefaultStore(paths).Write("revised", []byte("updated instructions")); err != nil {
 		t.Fatal(err)
 	}
-	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeGrok, "--profile", "none", "--", "initial"))
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", providerGrok, "--profile", "none", "--", "initial"))
 	old := awaitProcessResumeRecord(t, ctx, f, first.ref, func(r *coremetadata.ProcessSessionRecord) bool { return r.ConnectionID != "" && r.TurnID == "" })
 	first.shutdown(t)
 	cleanupDetachedResume(t, f, first.ref)
@@ -268,6 +273,14 @@ func TestGrokRelaunchCLI(t *testing.T) {
 		t.Fatalf("host change: %v %s", err, out)
 	}
 	detachedResumeCLI(t, ctx, f, "agent", "stop", first.ref)
+	detachedResumeCLI(t, ctx, f, "delete", "pane", "uid:"+next.Binding.PaneUID, "--yes")
+	if out, err := exec.CommandContext(ctx, f.binary, "agent", "resume", first.ref, "--wait-for-peer").CombinedOutput(); err == nil || !bytes.Contains(out, []byte("Grok does not support --wait-for-peer")) {
+		t.Fatalf("wait for peer: %v %s", err, out)
+	}
+	reg := mustRegistry(t, f)
+	if _, ok := reg.Pane(next.Binding.PaneUID); ok {
+		t.Fatal("a refused resume restored the deleted Pane")
+	}
 }
 
 func TestGrokApprovalsCLI(t *testing.T) {
@@ -275,12 +288,12 @@ func TestGrokApprovalsCLI(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
 	client, _ := grokSDK(t, f)
-	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeGrok, "--profile", "none", "--", "ask"))
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", providerGrok, "--profile", "none", "--", "ask"))
 	for i, flag := range []string{"--allow", "--deny"} {
 		var item core.ApprovalRequest
 		processCLIUntil(t, ctx, func() bool {
 			list, err := client.ListApprovals(ctx, first.ref)
-			if err != nil || list.Provider != aiModeGrok || list.Answering != "projmux" {
+			if err != nil || list.Provider != providerGrok || list.Answering != "projmux" {
 				t.Fatal(list, err)
 			}
 			if len(list.Requests) != 1 {
@@ -313,11 +326,11 @@ func TestGrokRefusalsCLI(t *testing.T) {
 			t.Errorf("%v left a Running Agent", args)
 		}
 	}
-	create := f.args("--provider", aiModeGrok, "--profile", "none")
+	create := f.args("--provider", providerGrok, "--profile", "none")
 	refused(`grok does not offer model "grok-9"; choose one of: grok-4.6, grok-4.5`, append(slices.Clone(create), "--model", "grok-9")...)
 	refused(`grok does not offer effort "max"; choose one of: high, medium, low`, append(slices.Clone(create), "--effort", "max")...)
-	refused("use --host process", "create", "agent", "--provider", aiModeGrok, "--host", "tmux", "--project", "uid:"+f.project, "--window", "uid:"+f.window)
-	refused("use --host process", "create", "window", "--provider", aiModeGrok, "--host", "tmux", "--project", "uid:"+f.project)
+	refused("use --host process", "create", "agent", "--provider", providerGrok, "--host", "tmux", "--project", "uid:"+f.project, "--window", "uid:"+f.window)
+	refused("use --host process", "create", "window", "--provider", providerGrok, "--host", "tmux", "--project", "uid:"+f.project)
 	signedOut := f.trace + ".signed-out"
 	if err := os.WriteFile(signedOut, nil, 0600); err != nil {
 		t.Fatal(err)
@@ -354,8 +367,8 @@ func TestGrokCapabilitiesCLI(t *testing.T) {
 		}
 		return out
 	}
-	read("--provider", aiModeGrok)
-	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", aiModeGrok, "--profile", "none"))
+	read("--provider", providerGrok)
+	first := startResumeCLIInvocation(t, ctx, f, f.args("--provider", providerGrok, "--profile", "none"))
 	for _, e := range read(first.ref).Capabilities {
 		if want, ok := map[string]bool{"stop": true, "turn.start": true, "relaunch": true, "wait.idle": true, "turn.interrupt": false}[e.Action]; ok && (e.Available == nil || *e.Available != want) {
 			t.Errorf("running: %+v", e)

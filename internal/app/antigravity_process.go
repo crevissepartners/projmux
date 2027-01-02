@@ -47,8 +47,8 @@ func startProcessAntigravity(ctx context.Context, host *processhost.Host, launch
 	}
 	b := launch.Binding
 	provider, actions := aiModeAntigravity, agyForegroundActions
-	if cfg.Provider == aiModeGrok {
-		provider, actions = aiModeGrok, grokForegroundActions
+	if cfg.Provider == providerGrok {
+		provider, actions = providerGrok, grokForegroundActions
 	}
 	socket := processHostSocket(provider, path, b.Pane, b.Generation)
 	listener, release, err := listenProcessHost(socket)

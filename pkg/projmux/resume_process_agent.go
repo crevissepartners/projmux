@@ -55,8 +55,8 @@ func (c *Client) resumeProcessAgent(ctx context.Context, req core.ResumeAgentReq
 	if ambiguous || pane == nil || pane.Status.ProcessSession == nil || pane.Metadata.OwnerUID() != agent.Metadata.UID || (agent.Status.PaneRef != "" && agent.Status.PaneRef != pane.Metadata.UID) {
 		return result, &Refusal{Code: CodeResumePlanInvalid, AgentUID: agent.Metadata.UID, message: "process resume requires an exact reciprocal Agent/Pane binding"}
 	}
-	if aiprovider.IsACP(agent.Spec.Provider) && req.WaitForPeer {
-		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "agent resume: " + acpName(agent.Spec.Provider) + " does not support --wait-for-peer"}
+	if provider, _ := aiprovider.Lookup(agent.Spec.Provider); aiprovider.IsACP(agent.Spec.Provider) && req.WaitForPeer {
+		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "agent resume: " + provider.DisplayName + " does not support --wait-for-peer"}
 	}
 	if mutationruntime.RequireProcessProvider(agent.Spec.Provider) != nil {
 		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "process resume requires Claude, Codex, Antigravity or Grok"}
@@ -137,11 +137,4 @@ func restoreRecipeDetail(err error, detail json.RawMessage) error {
 		return err
 	}
 	return errors.Join(err, &recipe)
-}
-
-func acpName(provider string) string {
-	if p, ok := aiprovider.Lookup(provider); ok {
-		return p.DisplayName
-	}
-	return provider
 }

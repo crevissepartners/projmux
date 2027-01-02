@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/crevissepartners/projmux/internal/core/agentguidance"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/projectlinks"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
@@ -14,20 +15,20 @@ func (c *aiCommand) PlanProcessACPCommand(provider string, workspace coremetadat
 		return processhost.Command{}, fmt.Errorf("additional writable roots are not supported by %s ACP", acpLabel(provider))
 	}
 	path := c.findAgentBinary(provider)
-	if path == "" && provider == aiModeGrok {
+	if path == "" && provider == providerGrok {
 		return processhost.Command{}, errors.New(c.missingAgentRunnerMessage(provider) + "; install the Grok CLI so that `grok` is on PATH or in ~/.local/bin")
 	}
 	if path == "" {
 		return processhost.Command{}, errors.New(c.missingAgentRunnerMessage(provider))
 	}
-	if provider == aiModeGrok {
+	if provider == providerGrok {
 		return processhost.GrokCommand(path, workspace.CWD, c.processCreateEnvironment()), nil
 	}
 	return processhost.AntigravityCommand(path, workspace.CWD, c.processCreateEnvironment()), nil
 }
 
 func acpLabel(provider string) string {
-	if provider == aiModeGrok {
+	if provider == providerGrok {
 		return "Grok"
 	}
 	return "Antigravity"
@@ -62,7 +63,8 @@ func acpConfig(provider string, flags resourceCreateFlags, uid string) processho
 	guidance := flags.agentGuidance.shared()
 	if guidance.On() {
 		identity := fmt.Sprintf("Your projmux Agent UID is %s. Use --creator uid:%s when creating agents and --source uid:%s when sending agent messages.", uid, uid, uid)
-		if provider == aiModeGrok {
+		if provider == providerGrok {
+			guidance.Text = []byte(agentguidance.WithoutMessages(string(guidance.Text)))
 			// Agent messages are not offered for Grok, so its UID is no source.
 			identity = fmt.Sprintf("Your projmux Agent UID is %s. Use --creator uid:%s when creating agents. This provider cannot send or receive projmux agent messages.", uid, uid)
 		}

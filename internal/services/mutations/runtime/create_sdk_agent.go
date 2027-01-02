@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/receipt"
@@ -72,6 +73,10 @@ func (p *SDKAgentPlanner) SettingsService() *AgentSettings {
 	return &AgentSettings{Fields: p.Fields, Paths: func() (config.Paths, error) { return p.Paths, nil }, ProfileProject: func(_ string, f AgentSettingsFlags) (string, error) { return f.ProfileProjectUID, nil }}
 }
 func (p *SDKAgentPlanner) RequireEnabled(provider string) error {
+	// A provider without a Settings row has no switch, as in the CLI gate.
+	if known, ok := aiprovider.Lookup(provider); ok && !known.SettingsVisible {
+		return nil
+	}
 	enabled, err := config.LoadAIEnabledAgentsFile(p.Paths.AIEnabledAgentsFile())
 	if err != nil {
 		enabled = config.DefaultAIEnabledAgents

@@ -50,7 +50,7 @@ const (
 	aiModeClaude      = "claude"
 	aiModeCodex       = "codex"
 	aiModeAntigravity = "antigravity"
-	aiModeGrok        = "grok"
+	providerGrok      = "grok"
 	aiModeShell       = "shell"
 
 	aiResumeNewValue = "new"

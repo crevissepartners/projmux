@@ -60,6 +60,31 @@ const compositePrefix = "composite-"
 // snapshotFileExt is the extension of every guidance snapshot.
 const snapshotFileExt = ".md"
 
+// These parts name messages and the question tool, which not every provider has.
+const (
+	messageText  = "- When you need to send a message to another agent, use `projmux agent message send` instead of a message channel local to your provider. projmux routes the message to the agent and keeps a record of it.\n"
+	optionsText  = "- Run `projmux create agent --help` and `projmux agent message send --help` for their options.\n"
+	questionText = "- When you need the user to decide or approve something, ask with your provider's question tool (Claude `AskUserQuestion`, Codex `requestUserInput`) so it reaches the user as a question they can answer directly, instead of leaving it in your reply. Put your recommended option first and say in a few words what each option does. Ask one decision per question, and check facts yourself rather than asking.\n" +
+		"- An open question pauses your turn until it is answered, and messages other agents send you meanwhile wait and can expire. If other agents depend on you to keep working, for example because you coordinate their work or their merges, write the decision request in your reply and end your turn instead of using the question tool.\n"
+
+	processMessageText = "`projmux agent turn`, `projmux agent message send`, and `projmux describe`"
+)
+
+// WithoutMessages is assembled guidance for a provider that has neither agent
+// messages nor a question tool. It changes the built-in part, which comes
+// first, and keeps fragments and the user file as written.
+func WithoutMessages(text string) string {
+	for _, part := range [][2]string{
+		{messageText, ""},
+		{optionsText, "- Run `projmux create agent --help` for its options.\n"},
+		{questionText, "- When you need the user to decide or approve something, write it in your reply and end your turn.\n"},
+		{processMessageText, "`projmux agent turn` and `projmux describe`"},
+	} {
+		text = strings.Replace(text, part[0], part[1], 1)
+	}
+	return text
+}
+
 // defaultText is the built-in guidance. It names only projmux commands: no
 // path, host, user or machine policy, so it is the same on every machine.
 const defaultText = "# Working with other agents through projmux\n" +
@@ -68,10 +93,9 @@ const defaultText = "# Working with other agents through projmux\n" +
 	"\n" +
 	"- When you need another agent to take on work, create it with `projmux create agent` instead of starting a subagent built into your provider. An agent created this way gets its own pane, stays visible to the operator, and can be resumed and messaged.\n" +
 	"- New CLI Agents follow `projmux config agent-host`: omitted host uses tmux by default, or detached process startup when configured as process. Explicit `--host tmux|process` overrides it; explicit process is foreground unless `--detach` is given. Agent routes and provider shortcuts accept `--detach=false` to keep inferred process foreground. Process creation supports Claude/Codex/Antigravity and exact scopes; unsupported tmux topology is refused.\n" +
-	"- When you need to send a message to another agent, use `projmux agent message send` instead of a message channel local to your provider. projmux routes the message to the agent and keeps a record of it.\n" +
-	"- Run `projmux create agent --help` and `projmux agent message send --help` for their options.\n" +
-	"- When you need the user to decide or approve something, ask with your provider's question tool (Claude `AskUserQuestion`, Codex `requestUserInput`) so it reaches the user as a question they can answer directly, instead of leaving it in your reply. Put your recommended option first and say in a few words what each option does. Ask one decision per question, and check facts yourself rather than asking.\n" +
-	"- An open question pauses your turn until it is answered, and messages other agents send you meanwhile wait and can expire. If other agents depend on you to keep working, for example because you coordinate their work or their merges, write the decision request in your reply and end your turn instead of using the question tool.\n"
+	messageText +
+	optionsText +
+	questionText
 
 // Default returns a copy of the built-in guidance, the first assembly part.
 func Default() []byte {
@@ -158,7 +182,7 @@ func (s Store) LoadProcess() (Guidance, error) {
 }
 
 const processText = "\n# Process host\n\n" +
-	"This agent runs in a foreground process host without a tmux pane. Use `projmux agent turn`, `projmux agent message send`, and `projmux describe` to control and inspect it. Your identity comes from the process binding; a process ID is not a pane ID.\n"
+	"This agent runs in a foreground process host without a tmux pane. Use " + processMessageText + " to control and inspect it. Your identity comes from the process binding; a process ID is not a pane ID.\n"
 
 // Save replaces the guidance file with text, verbatim and atomically. Text of
 // only whitespace is saved as it is; it means off only without explicit

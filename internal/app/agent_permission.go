@@ -101,7 +101,7 @@ func (c *agentCommand) runPermissionApproval(args []string, stdout, stderr io.Wr
 		return MapMetadataError(err)
 	}
 	switch provider := coremetadata.NormalizeProvider(agent.Spec.Provider); provider {
-	case aiModeClaude, aiModeAntigravity, aiModeGrok:
+	case aiModeClaude, aiModeAntigravity, providerGrok:
 	case aiModeCodex:
 		if !approvals.Process(registry, agent) {
 			return c.codexPermissionApproval(request, registry, agent, refuse, stdout)

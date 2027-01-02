@@ -45,7 +45,7 @@ func preflightClient(t *testing.T) (*Client, string, string) {
 	if _, err = c.WriteInstructions(ctx, "reviewer", []byte("Review carefully.\n")); err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string]string{"claude": "provider = \"claude\"\n", "coder": "provider = \"codex\"\n", "careful": "provider = \"codex\"\n[permissions]\napproval = \"untrusted\"\n", "other": "provider = \"antigravity\"\n", "reviewing": "provider = \"claude\"\ninstructions = \"reviewer\"\n"} {
+	for name, body := range map[string]string{"claude": "provider = \"claude\"\n", "coder": "provider = \"codex\"\n", "careful": "provider = \"codex\"\n[permissions]\napproval = \"untrusted\"\n", "other": "provider = \"antigravity\"\n", "groker": "provider = \"grok\"\n", "reviewing": "provider = \"claude\"\ninstructions = \"reviewer\"\n"} {
 		if _, err = c.WriteProfile(ctx, name, []byte(body)); err != nil {
 			t.Fatal(err)
 		}
@@ -145,6 +145,8 @@ func TestPreflightCreateAgentResolvesProfileProvider(t *testing.T) {
 		{core.CreateAgentRequest{Project: "sample", Profile: "coder"}, "codex"},
 		{core.CreateAgentRequest{Project: "sample", Profile: "reviewing"}, "claude"},
 		{core.CreateAgentRequest{Project: "sample", Host: "process", Detach: true, Profile: "coder"}, "codex"},
+		{core.CreateAgentRequest{Project: "sample", Host: "process", Detach: true, Provider: "grok"}, "grok"},
+		{core.CreateAgentRequest{Project: "sample", Host: "process", Detach: true, Profile: "groker"}, "grok"},
 	} {
 		got, err := c.PreflightCreateAgent(context.Background(), tc.req)
 		if err != nil || got.Provider != tc.want {
