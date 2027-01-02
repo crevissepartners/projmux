@@ -3,12 +3,80 @@ package runtime
 import (
 	"errors"
 	m "github.com/crevissepartners/projmux/internal/core/metadata"
+	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+// A turn recorded while a relaunch is refused does not hold its cleanup up.
+// Every other difference and a live owner still leave it unconfirmed.
+func TestDetachedRelaunchCleanupIgnoresOnlyTheTurn(t *testing.T) {
+	gone := m.ProcessIdentity{PID: os.Getpid(), OwnerUID: uint32(os.Getuid()), Start: "ended-relaunch-owner"}
+	live, _, err := localipc.Process(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(change func(*m.ProcessSessionRecord)) func(*m.Registry) {
+		return func(reg *m.Registry) { change(reg.Panes[0].Status.ProcessSession) }
+	}
+	laterTurn := record(func(r *m.ProcessSessionRecord) { r.TurnID = "later" })
+	for name, tc := range map[string]struct {
+		change  func(*m.Registry)
+		owner   m.ProcessIdentity
+		settled bool
+	}{
+		"unchanged":  {func(*m.Registry) {}, gone, true},
+		"turn":       {laterTurn, gone, true},
+		"turn-ended": {record(func(r *m.ProcessSessionRecord) { r.TurnID, r.Pending = "", nil }), gone, true},
+		"pending": {record(func(r *m.ProcessSessionRecord) {
+			r.Pending = append(r.Pending, m.ProcessRecordedControl{ID: "later"})
+		}), gone, true},
+		"live-owner":     {laterTurn, live, false},
+		"generation":     {record(func(r *m.ProcessSessionRecord) { r.Binding.Generation = "later" }), gone, false},
+		"provider":       {record(func(r *m.ProcessSessionRecord) { r.Provider = "claude" }), gone, false},
+		"session":        {record(func(r *m.ProcessSessionRecord) { r.SessionID = "later" }), gone, false},
+		"thread":         {record(func(r *m.ProcessSessionRecord) { r.ThreadID = "later" }), gone, false},
+		"connection":     {record(func(r *m.ProcessSessionRecord) { r.ConnectionID = "later" }), gone, false},
+		"resume-state":   {record(func(r *m.ProcessSessionRecord) { r.ResumeState = m.ProcessResumable }), gone, false},
+		"stop-requested": {record(func(r *m.ProcessSessionRecord) { r.StopRequested = true }), gone, false},
+		"history":        {record(func(r *m.ProcessSessionRecord) { r.History = &m.ProcessResumeHistory{} }), gone, false},
+		"no-record":      {func(reg *m.Registry) { reg.Panes[0].Status.ProcessSession = nil }, gone, false},
+		"activation": {func(reg *m.Registry) {
+			laterTurn(reg)
+			reg.Panes[0].Status.Activation = m.PaneActivation{}
+		}, gone, false},
+		"phase": {func(reg *m.Registry) {
+			laterTurn(reg)
+			reg.Agents[0].Status.Phase = m.PhasePending
+		}, gone, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "metadata", "registry.json")
+			synctest.Test(t, func(t *testing.T) {
+				reg, _, _ := stopFixture()
+				reg.Panes[0].Status.ProcessSession.TurnID = "turn"
+				reg.Panes[0].Status.ProcessSession.Pending = []m.ProcessRecordedControl{{ID: "asked"}}
+				agent, pane := reg.Agents[0].Clone(), reg.Panes[0].Clone()
+				tc.change(&reg)
+				started := time.Now()
+				err := AwaitDetachedProcessRelaunchCleanup(func() (m.Registry, error) { return reg.Clone(), nil }, path, ProcessDetachedRelaunchRequest{Source: agent, Pane: &pane}, tc.owner)
+				waited := time.Since(started)
+				if tc.settled {
+					if err != nil || waited != 0 {
+						t.Fatalf("cleanup waited %s: %v", waited, err)
+					}
+				} else if err == nil || !strings.Contains(err.Error(), "process-detached-cleanup-unconfirmed") || waited != ProcessAgentStopTimeout {
+					t.Fatalf("unconfirmed cleanup not reported after %s: %v", waited, err)
+				}
+			})
+		})
+	}
+}
 
 func TestDetachedRelaunchRecoveryRequiresExactResumeWitness(t *testing.T) {
 	for _, kind := range []string{"matching-retirement", "different-owner", "missing-retirement", "different-pane", "different-Wait"} {
