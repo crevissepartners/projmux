@@ -13,10 +13,12 @@ const GrokName = "grok"
 // ErrGrokNotSignedIn is Grok's answer to a session request before sign-in.
 var ErrGrokNotSignedIn = errors.New("grok is not signed in; run `grok login` in a terminal on this machine, then try again")
 
+var grokNames = strings.NewReplacer("agy ", "grok ", "antigravity ", "grok ")
+
 // grokError shows a cause the two agents share under Grok's name.
 type grokError struct{ error }
 
-func (e grokError) Error() string { return strings.ReplaceAll(e.error.Error(), "agy ", "grok ") }
+func (e grokError) Error() string { return grokNames.Replace(e.error.Error()) }
 func (e grokError) Unwrap() error { return e.error }
 
 // grokRefusal names the provider and the next step for a refused launch. It
@@ -30,8 +32,6 @@ func grokRefusal(err error) error {
 		return fmt.Errorf("%w: %w", ErrGrokNotSignedIn, grokError{err})
 	case errors.As(err, &rpc):
 		return fmt.Errorf("grok refused the session: %w", grokError{err})
-	case errors.Is(err, ErrInvalidResumeID):
-		return fmt.Errorf("grok: %w", err)
 	}
 	return grokError{err}
 }

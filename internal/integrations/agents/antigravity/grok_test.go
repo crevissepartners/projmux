@@ -21,6 +21,7 @@ func TestGrokOpen(t *testing.T) {
 		{name: "load", loadID: testConversation, effort: "xhigh"},
 		{name: "signed out", reply: `"error":{"code":-32000,"message":"Authentication required"}`, want: ErrGrokNotSignedIn, text: "grok login"},
 		{name: "provider error", reply: `"error":{"code":-32603,"message":"private detail"}`, text: "grok refused the session"},
+		{name: "invalid id", reply: `"result":{"sessionId":"invalid"}`, want: ErrInvalidResumeID, text: "invalid grok"},
 		{name: "unoffered effort", effort: "max", want: ErrOptionUnavailable, text: `effort "max"; choose one of: xhigh, low`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
