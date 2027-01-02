@@ -107,7 +107,7 @@ type AgentProcessSnapshot struct {
 // (stream-gap, exit and the like) has no Payload. A Claude frame over the host's
 // line limit is not kept: its Payload holds only the frame's small identifying
 // fields and a "projmux_dropped" object. It never carries projmux
-// control requests. For Antigravity, a provider-event carries params.update
+// control requests. For Antigravity and Grok, a provider-event carries params.update
 // from ACP session/update; turn-result carries the prompt result or a
 // code-only error. Exit is set on a provider exit event.
 type AgentProcessEvent struct {

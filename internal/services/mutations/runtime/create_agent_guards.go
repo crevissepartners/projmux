@@ -15,7 +15,7 @@ func (c AgentInputFields) Option(name string) string {
 	if c.Prefix == "" {
 		return "--" + name
 	}
-	fields := map[string]string{"model": "Model", "effort": "Effort", "provider": "Provider", "profile": "Profile", "instructions": "Instructions", "persona": "Instructions", "label": "Labels", "interactive-only": "InteractiveOnly", "creator": "Creator"}
+	fields := map[string]string{"model": "Model", "effort": "Effort", "provider": "Provider", "profile": "Profile", "instructions": "Instructions", "persona": "Instructions", "label": "Labels", "interactive-only": "InteractiveOnly", "creator": "Creator", "host": "Host"}
 	return c.Prefix + "." + fields[name]
 }
 func (c AgentInputFields) RequireInteractiveOnlyProvider(spelling, provider string, enabled bool) error {
@@ -70,7 +70,7 @@ func (c AgentInputFields) RequirePersonaLane(spelling, provider string, flags Ag
 		option = "instructions"
 	}
 	switch {
-	case provider == "claude", provider == "antigravity" && flags.Host == "process":
+	case provider == "claude", aiprovider.IsACP(provider) && flags.Host == "process":
 		return nil
 	case provider == "codex" && flags.ResumeConversation != "":
 		return createUsage(fmt.Sprintf("%s %s cannot change a Codex conversation's instructions: Codex fixes them when the thread starts and resume replays the original developer message (%s); create a new Codex Agent with -- <prompt>; nothing was created",
@@ -108,10 +108,23 @@ func (c AgentInputFields) RequireCanonicalProvider(spelling, raw string) (string
 	}
 	return provider, nil
 }
+
+// RequireTmuxProvider refuses a provider that only the process host runs.
+func (c AgentInputFields) RequireTmuxProvider(spelling, provider string) error {
+	if p, ok := aiprovider.Lookup(provider); ok && !p.PickerEligible {
+		return createUsage(fmt.Sprintf("%s: %s %s has no tmux launch (provider-host-unsupported); use %s process; nothing was created", spelling, c.Option("provider"), provider, c.Option("host")))
+	}
+	return nil
+}
 func canonicalAgentProviders() []string {
 	var out []string
 	for _, p := range aiprovider.PickerEligible() {
 		out = append(out, string(p.ID))
+	}
+	for _, p := range aiprovider.All() {
+		if !p.PickerEligible && aiprovider.HasProcessHost(string(p.ID)) {
+			out = append(out, string(p.ID))
+		}
 	}
 	return out
 }

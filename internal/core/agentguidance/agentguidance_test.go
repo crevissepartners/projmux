@@ -269,3 +269,22 @@ func TestWriteCompositePutsTheGuidanceFirst(t *testing.T) {
 		t.Fatalf("WriteComposite of the largest tail: %v", err)
 	}
 }
+
+func TestWithoutMessages(t *testing.T) {
+	user := "\n\nMine: " + messageText
+	got := WithoutMessages(defaultText + processText + user)
+	builtin, ok := strings.CutSuffix(got, user)
+	if !ok {
+		t.Fatalf("user text changed: %s", got)
+	}
+	for _, gone := range []string{"agent message send", "AskUserQuestion", "open question"} {
+		if strings.Contains(builtin, gone) {
+			t.Errorf("kept %q", gone)
+		}
+	}
+	for _, kept := range []string{"projmux create agent --help", "projmux agent turn", "write it in your reply", "# Process host"} {
+		if !strings.Contains(builtin, kept) {
+			t.Errorf("lost %q", kept)
+		}
+	}
+}

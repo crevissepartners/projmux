@@ -16,7 +16,7 @@ const (
 	// result's Blockers name it.
 	CodeStopAgentNotIdle Code = "stop-agent-not-idle"
 	// CodeStopAgentIfIdleUnsupported means the Agent's owner cannot stop it only
-	// while idle, and it was not stopped: an Antigravity owner, or one built
+	// while idle, and it was not stopped: an Antigravity or Grok owner, or one built
 	// before this request, which a relaunch replaces.
 	CodeStopAgentIfIdleUnsupported Code = "stop-agent-if-idle-unsupported"
 )

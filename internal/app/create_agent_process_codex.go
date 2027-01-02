@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/config"
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -87,7 +88,7 @@ type processCreateControl struct {
 }
 
 func (c *createCommand) newProcessCreateControl(result processAgentCreateResult) (processCreateControl, error) {
-	if result.Provider == aiModeAntigravity {
+	if aiprovider.IsACP(result.Provider) {
 		if h, ok := result.Handle.(*processhost.AntigravityHandle); ok && (h.PermissionsEnabled() || h.QuestionsEnabled()) {
 			paths, err := c.processCreatePaths()
 			if err != nil {

@@ -5,6 +5,7 @@ const (
 	ProviderClaude      = "claude"
 	ProviderCodex       = "codex"
 	ProviderAntigravity = "antigravity"
+	ProviderGrok        = "grok"
 )
 
 // SettingsProvider is one agent provider a settings screen offers. It carries

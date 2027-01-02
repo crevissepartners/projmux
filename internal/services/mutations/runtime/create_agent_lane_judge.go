@@ -1,5 +1,7 @@
 package runtime
 
+import "github.com/crevissepartners/projmux/internal/aiprovider"
+
 // CreateAgentLaneStage names the step of the create agent lane judgment that
 // refused, so a caller can word or decorate that one refusal without owning
 // the order.
@@ -8,6 +10,8 @@ type CreateAgentLaneStage string
 const (
 	// CreateAgentLaneNone is a judgment that passed every step.
 	CreateAgentLaneNone CreateAgentLaneStage = ""
+	// CreateAgentLaneHost is a provider without a tmux launch on a tmux create.
+	CreateAgentLaneHost CreateAgentLaneStage = "host"
 	// CreateAgentLaneInteractiveOnly is --interactive-only on a provider with no
 	// native thread to opt out of.
 	CreateAgentLaneInteractiveOnly CreateAgentLaneStage = "interactive-only"
@@ -50,7 +54,7 @@ type CreateAgentLanes struct {
 }
 
 // JudgeCreateAgentLanes is the one order of the argv-only refusals of a tmux
-// create agent and of the profile resolution that follows them: interactive-only,
+// create agent and of the profile resolution that follows them: host, interactive-only,
 // launch options, persona, stateless workspace, profile resolution, and, when the profile applied a launch,
 // the launch options and the persona again over what it merged in. The first
 // refusal wins and names its stage; nothing after it is read.
@@ -61,10 +65,15 @@ func JudgeCreateAgentLanes(in CreateAgentLanes) (CreateAgentLaneStage, error) {
 	settings := in.Settings
 	fields := in.Fields
 	validate := func() error {
-		if in.Provider == "antigravity" && settings.Host == "process" {
+		if aiprovider.IsACP(in.Provider) && settings.Host == "process" {
 			return fields.RequireLaunchValues(in.Spelling, settings.Model, settings.Effort, "nothing was created")
 		}
 		return fields.RequireLaunchOptions(in.Spelling, in.Provider, settings.Model, settings.Effort, "nothing was created")
+	}
+	if settings.Host != "process" {
+		if err := fields.RequireTmuxProvider(in.Spelling, in.Provider); err != nil {
+			return CreateAgentLaneHost, err
+		}
 	}
 	if err := fields.RequireInteractiveOnlyProvider(in.Spelling, in.Provider, settings.InteractiveOnly); err != nil {
 		return CreateAgentLaneInteractiveOnly, err

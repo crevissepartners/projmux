@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	claudeadapter "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
@@ -59,7 +60,7 @@ func callProcessAgentStopAction(ctx context.Context, registryPath string, reg co
 		return processhost.ErrStale
 	}
 	name := "/host.sock"
-	if provider == "antigravity" {
+	if aiprovider.IsACP(provider) {
 		name = "/agy-host.sock"
 	}
 	if provider == "codex" {

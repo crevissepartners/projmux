@@ -76,3 +76,25 @@ func providerIDs(providers []Metadata) []ID {
 	}
 	return out
 }
+
+// Grok is a process-host provider only: every other surface leaves it out.
+func TestGrokIsProcessOnly(t *testing.T) {
+	t.Parallel()
+
+	grok, ok := Lookup("grok")
+	if !ok || grok.DisplayName != "Grok" || grok.BinaryName != "grok" {
+		t.Fatalf("Lookup(grok) = %#v, %t", grok, ok)
+	}
+	if grok.SettingsVisible || grok.PickerEligible || grok.UsageSupported || grok.CreateShortcut || grok.Integrate.Supported || grok.HookDiagnostics.Supported {
+		t.Errorf("Grok opted into a surface it does not have: %#v", grok)
+	}
+	for _, provider := range All() {
+		id := string(provider.ID)
+		if !HasProcessHost(id) || IsACP(id) != (provider.ID == Antigravity || provider.ID == Grok) {
+			t.Errorf("%s: process=%t acp=%t", id, HasProcessHost(id), IsACP(id))
+		}
+	}
+	if HasProcessHost("") || IsACP("Grok") {
+		t.Error("an unregistered spelling was accepted")
+	}
+}

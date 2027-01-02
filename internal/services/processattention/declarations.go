@@ -3,6 +3,7 @@ package processattention
 import (
 	"sort"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	runtimeservice "github.com/crevissepartners/projmux/internal/services/runtime"
@@ -33,7 +34,7 @@ func Declarations(reg coremetadata.Registry) Declared {
 		a := pane.Status.Activation.Process
 		if a == nil {
 			agent, ok := reg.Agent(pane.Metadata.OwnerUID())
-			if !ok || agent.Status.PaneRef != pane.Metadata.UID || (agent.Spec.Provider != "claude" && agent.Spec.Provider != "codex" && agent.Spec.Provider != "antigravity") {
+			if !ok || agent.Status.PaneRef != pane.Metadata.UID || !aiprovider.HasProcessHost(agent.Spec.Provider) {
 				continue
 			}
 			window, ok := reg.Window(agent.Metadata.OwnerUID())

@@ -46,7 +46,7 @@ func (a *agyAdapter) queueReply(reply agyReply) error {
 func (a *agyAdapter) rejectionLocked(reason string) {
 	raw, _ := json.Marshal(map[string]string{"reason": reason})
 	a.p.emitLocked("permission-rejected", raw, nil)
-	a.p.appendDiagnosticLocked([]byte("agy ACP " + reason + "\n"))
+	a.p.appendDiagnosticLocked([]byte(a.config.label() + " ACP " + reason + "\n"))
 }
 
 func (a *agyAdapter) receiveControlLocked(e antigravity.ACPEvent) error {
@@ -176,7 +176,18 @@ func (a *agyAdapter) parseControlLocked(e antigravity.ACPEvent, key string, ques
 		a.rejectionLocked(oversized)
 		return agyPendingControl{}, false
 	}
-	parsed, ok := antigravity.ParsePermission(e.Params, p.session)
+	session := p.session
+	if a.config.grok() {
+		// A Grok subagent can ask under its own session. This child serves one
+		// conversation, and the reply is bound to the request ID.
+		var asked struct {
+			SessionID string `json:"sessionId"`
+		}
+		if json.Unmarshal(e.Params, &asked) == nil && antigravity.IsUUIDLike(asked.SessionID) {
+			session = asked.SessionID
+		}
+	}
+	parsed, ok := antigravity.ParsePermission(e.Params, session)
 	if !ok {
 		return agyPendingControl{}, false
 	}
@@ -202,6 +213,9 @@ func (a *agyAdapter) parseControlLocked(e antigravity.ACPEvent, key string, ques
 	// base64-encoded Input. Bound only the redundant JSON display label.
 	if label, _ := json.Marshal(tool); len(label) > 1024 {
 		tool = "Antigravity tool"
+		if a.config.grok() {
+			tool = "Grok tool"
+		}
 	}
 	return agyPendingControl{key: key, tool: tool, input: input, choices: agyControl{id: e.ID, allow: allow, reject: reject}}, true
 

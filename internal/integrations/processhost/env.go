@@ -57,6 +57,16 @@ var codexEnv = envPolicy{
 	prefixes: []string{"OPENAI_"},
 }
 
+// grokEnv is the Grok CLI's state directory, config overlay, sandbox and upload
+// switches. XAI_API_KEY is left out: an inherited key would bill the API in
+// place of the signed-in account.
+var grokEnv = envPolicy{
+	keys: []string{
+		"GROK_HOME", "GROK_CONFIG", "GROK_SANDBOX", "GROK_FEEDBACK_ENABLED", "DISABLE_TELEMETRY", "GROK_DISABLE_AUTOUPDATER",
+	},
+	prefixes: []string{"GROK_TELEMETRY_"},
+}
+
 // providerEnv keeps only the inherited variables the common and provider
 // policies allow, in their original order. The result is never nil: a host
 // refuses an implicit environment. Activation identity is not inherited; the

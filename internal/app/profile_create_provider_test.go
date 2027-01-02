@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crevissepartners/projmux/internal/cli"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/profile"
 )
@@ -118,7 +117,7 @@ func TestCreateAgentWithoutProviderOrAProviderProfileKeepsTheRequiresProviderRef
 	f := newProfileFixture(t)
 	f.writeProfile(t, "neutral", "model = \"opus\"\n")
 	f.writeProfile(t, "codexer", codexProviderProfile)
-	wantText := "create agent requires --provider (" + strings.Join(cli.AgentProviders(), ", ") + "); the saved split mode is not a canonical default"
+	wantText := "create agent requires --provider (codex, claude, antigravity, grok); the saved split mode is not a canonical default"
 
 	bare := runProfileCreate(t, f, createAgentArgs()...)
 	if bare.err == nil || bare.err.Error() != wantText || !IsUsageError(bare.err) || exitCodeOf(bare.err) != 2 || bare.stdout != "" {

@@ -61,7 +61,7 @@ func (c *agentCommand) runSessionsRead(args []string, stdout, stderr io.Writer) 
 		if !ok {
 			return nil, errors.New("the Antigravity launcher is not configured")
 		}
-		command, err := ai.PlanProcessAntigravityCommand(workspace)
+		command, err := ai.PlanProcessACPCommand(aiModeAntigravity, workspace)
 		if err != nil {
 			return nil, err
 		}

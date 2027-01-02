@@ -11,6 +11,7 @@ const (
 	Claude      ID = "claude"
 	Codex       ID = "codex"
 	Antigravity ID = "antigravity"
+	Grok        ID = "grok"
 )
 
 type Metadata struct {
@@ -114,6 +115,24 @@ var registry = []Metadata{
 		SettingsOrder: 30,
 		PickerOrder:   30,
 	},
+	// Grok runs on the process host only: no tmux launch, hooks, usage or
+	// settings row, so those surfaces keep their current providers.
+	{
+		ID:            Grok,
+		DisplayName:   "Grok",
+		ShortName:     "Grok",
+		BinaryName:    "grok",
+		SettingsOrder: 40,
+		PickerOrder:   40,
+	},
+}
+
+// IsACP reports whether the process host drives provider id over ACP.
+func IsACP(id string) bool { return id == string(Antigravity) || id == string(Grok) }
+
+// HasProcessHost reports whether provider id can run on the process host.
+func HasProcessHost(id string) bool {
+	return id == string(Claude) || id == string(Codex) || IsACP(id)
 }
 
 // CreateShortcuts returns the providers that own a `projmux create <id>`

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/core/agentsettings"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/persona"
@@ -249,7 +250,7 @@ func (c *agentCommand) relaunchDetachesByDefault(registry coremetadata.Registry,
 		return false, nil
 	}
 	pane, ambiguous := processResumePane(registry, target.Metadata.UID)
-	if pane == nil || ambiguous || (target.Spec.Provider != aiModeClaude && target.Spec.Provider != aiModeCodex && target.Spec.Provider != aiModeAntigravity) {
+	if pane == nil || ambiguous || !aiprovider.HasProcessHost(target.Spec.Provider) {
 		return false, nil
 	}
 	// An unreadable journal is reported by the route judgment.
@@ -483,7 +484,7 @@ func parseAgentRelaunchArgs(args []string, stderr io.Writer) (agentRelaunchReque
 		request.profile = &name
 		return err
 	})
-	fs.Func("instructions", "named instructions the Agent runs with from now on, or none (claude or process antigravity)", func(value string) error {
+	fs.Func("instructions", "named instructions the Agent runs with from now on, or none (claude, process antigravity or grok)", func(value string) error {
 		name, err := relaunchNameFlag("--instructions", value, persona.ValidateName)
 		request.instructions = &name
 		return err
@@ -495,8 +496,8 @@ func parseAgentRelaunchArgs(args []string, stderr io.Writer) (agentRelaunchReque
 		request.host = value
 		return nil
 	})
-	fs.StringVar(&request.model, "model", "", "claude, codex or process antigravity: model name the relaunch runs; recorded on the Agent")
-	fs.StringVar(&request.effort, "effort", "", "claude, codex or process antigravity: effort level, recorded on the Agent: "+strings.Join(claudeEffortLevels, "|"))
+	fs.StringVar(&request.model, "model", "", "claude, codex, process antigravity or grok: model name the relaunch runs; recorded on the Agent")
+	fs.StringVar(&request.effort, "effort", "", "claude, codex, process antigravity or grok: effort level, recorded on the Agent: "+strings.Join(claudeEffortLevels, "|"))
 	fs.Func("reset", "remove the override of these items so they follow the profile again: "+strings.Join(agentsettings.Items(), ",")+", or all", func(value string) error {
 		items, err := parseRelaunchReset(value)
 		request.reset = items

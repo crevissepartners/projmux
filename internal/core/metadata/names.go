@@ -134,7 +134,7 @@ func (r *Registry) automaticProjectName(root string) string {
 }
 
 // NormalizeProvider maps a provider spelling onto its registered id
-// (codex, claude, antigravity) and returns "" when it is unknown.
+// (codex, claude, antigravity, grok) and returns "" when it is unknown.
 func NormalizeProvider(provider string) string {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	if provider == "" {

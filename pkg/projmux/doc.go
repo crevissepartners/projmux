@@ -206,7 +206,7 @@
 // shares allow/deny mapping, answering policy, channel validation (default cli),
 // audit-before-send, first-answer-wins and uncertain-delivery handling. Process
 // Agents retain the CLI store path; native Codex uses existing exact control.
-// For Claude and process Antigravity, a request id that does not match a projmux-minted
+// For Claude and process Antigravity or Grok, a request id that does not match a projmux-minted
 // id (malformed) is refused with permission-not-found before any effect: no store
 // lock, audit line or answering policy check. The CLI keeps its policy: it writes
 // an audit line once the request reaches the store, and for a tmux Agent with

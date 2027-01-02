@@ -231,7 +231,7 @@ func TestPreparedAgentProjectionFieldList(t *testing.T) {
 		"AgentInteraction":            {"Kind", "ObservedAt", "Source"},
 		"AgentActivation":             {"State", "ObservedAt", "Source", "Reason"},
 		"AgentProgress":               {"TurnRef", "Activity", "PlanCompleted", "PlanInProgress", "PlanTotal", "PlanTruncated", "ChangedFiles", "FilesTruncated", "ActiveItemCount", "StartedAt", "ObservedAt", "Source"},
-		"AgentSessionRef":             {"Provider", "ObservedAt", "Claude", "Codex", "Antigravity"},
+		"AgentSessionRef":             {"Provider", "ObservedAt", "Claude", "Codex", "Antigravity", "Grok"},
 		"ClaudeSessionRef":            {"SessionID", "TranscriptPath"},
 		"CodexSessionRef":             {"ThreadID", "SessionID", "HasStartedTurn", "Endpoint", "Lifecycle", "HandoverResume"},
 		"CodexEndpointRef":            {"StateDomainID", "EndpointGenerationID"},
@@ -239,6 +239,7 @@ func TestPreparedAgentProjectionFieldList(t *testing.T) {
 		"CodexGenerationOperationRef": {"ID", "Endpoint"},
 		"CodexHandoverResumeReceipt":  {"OperationID", "SuccessorEndpoint", "AgentUID", "PaneUID", "PaneRuntimeID", "PaneGeneration", "ThreadID"},
 		"AntigravitySessionRef":       {"ConversationID", "TranscriptPath"},
+		"GrokSessionRef":              {"ConversationID"},
 		"TerminationEvidence":         {"Source", "Classification", "ObservedAt", "PaneUID", "AgentUID", "Generation", "ExitCode", "Signal", "OperationID"},
 	}
 	for _, root := range []reflect.Type{reflect.TypeFor[metadata.Agent](), reflect.TypeFor[core.Agent]()} {

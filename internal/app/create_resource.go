@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/cli"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 
@@ -740,7 +741,7 @@ func (c *createCommand) runResourceWindow(args []string, stdout, stderr io.Write
 	}
 	if flags.host == "process" {
 		if flags.provider == "" {
-			return usageError("process-window-provider-required: create window --host process requires --provider claude, codex or antigravity; nothing was created")
+			return usageError("process-window-provider-required: create window --host process requires --provider claude, codex, antigravity or grok; nothing was created")
 		}
 		// Keep the shell-specific process refusal, but normalize Agent argv
 		// before checking process support and constructing the typed request.
@@ -750,8 +751,8 @@ func (c *createCommand) runResourceWindow(args []string, stdout, stderr io.Write
 				return err
 			}
 		}
-		if flags.provider != aiModeClaude && flags.provider != aiModeCodex && flags.provider != aiModeAntigravity {
-			return usageError("process-window-provider-unsupported: create window --host process requires Claude, Codex or Antigravity; nothing was created")
+		if !aiprovider.HasProcessHost(flags.provider) {
+			return usageError("process-window-provider-unsupported: create window --host process requires Claude, Codex, Antigravity or Grok; nothing was created")
 		}
 		flags.processWindow = true
 		return c.runProcessAgentCLI(flags, stdout, stderr)

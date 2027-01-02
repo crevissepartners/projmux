@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/config"
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agentcontrol"
@@ -166,9 +167,9 @@ func (c *Client) AnswerApproval(ctx context.Context, input AnswerApprovalRequest
 		return core.ApprovalReceipt{}, err
 	}
 	r := approvals.Request{Spelling: "agent approval answer", RequestID: strings.TrimSpace(input.RequestID), Allow: input.Allow, Via: via}
-	// Claude and process Antigravity use projmux-minted request IDs.
+	// Claude and process ACP Agents use projmux-minted request IDs.
 	// Refuse it before the answering policy, the store lock and the audit log.
-	if (metadata.NormalizeProvider(agent.Spec.Provider) == "claude" || agent.Spec.Provider == "antigravity") && !agentapproval.ValidID(r.RequestID) {
+	if (metadata.NormalizeProvider(agent.Spec.Provider) == "claude" || aiprovider.IsACP(agent.Spec.Provider)) && !agentapproval.ValidID(r.RequestID) {
 		return core.ApprovalReceipt{}, approvalRefusal(approvals.Refuse(r.Spelling, agent, approvals.ReasonNotFound, fmt.Sprintf("permission request %q does not exist", r.RequestID)))
 	}
 	service := c.approvalService()

@@ -206,8 +206,13 @@ func TestDeletedProcessPaneRefusalNamesTheTmuxMove(t *testing.T) {
 	if !errors.Is(err, processhost.ErrResumeRefused) || !strings.HasPrefix(err.Error(), ProcessResumeNotResumable+": ") || !strings.Contains(err.Error(), hint) {
 		t.Fatalf("refusal = %v", err)
 	}
-	// Without a recorded conversation the command would be refused too.
 	agent, _ := reg.Agent("agent-01")
+	agent.Spec.Provider = "grok"
+	if err = DeletedProcessPaneRefusal(reg, "agent-01"); strings.Contains(err.Error(), "tmux") {
+		t.Fatalf("refusal = %v", err)
+	}
+	agent.Spec.Provider = "claude"
+	// Without a recorded conversation the command would be refused too.
 	agent.Status.SessionRef = nil
 	if err = DeletedProcessPaneRefusal(reg, "agent-01"); strings.Contains(err.Error(), hint) {
 		t.Fatalf("refusal = %v", err)

@@ -360,6 +360,9 @@ func resolveInitialWindowProvider(spelling string, flags resourceCreateFlags) (s
 	if err != nil {
 		return "", err
 	}
+	if err := (mutationruntime.AgentInputFields{}).RequireTmuxProvider(spelling, provider); err != nil {
+		return "", err
+	}
 	if err := refuseWindowProviderWithoutNativeLane(spelling, provider, flags); err != nil {
 		return "", err
 	}

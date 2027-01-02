@@ -1,12 +1,12 @@
 # Operating Process-Hosted Agents
 
-`projmux create agent --host process` runs one Claude, Codex or Antigravity Agent without
+`projmux create agent --host process` runs one Claude, Codex, Antigravity or Grok Agent without
 tmux, for scripts and CI. The creating command is the Agent's **owner**: it
 stays in the foreground by default, and the Agent lives exactly as long as that command.
 Add `--detach` to create an independent owner and return after verified startup.
 Alternatively, save `projmux config agent-host --default process` and omit
 `--host` on new CLI Agent creation, provider shortcuts, or
-`create window --provider claude|codex|antigravity`. These inferred process creates use
+`create window --provider claude|codex|antigravity|grok`. These inferred process creates use
 independent owners by default. Explicit `--host` overrides the preference;
 Agent routes and shortcuts also accept `--detach=false` for foreground lifetime.
 Unsupported tmux topology is refused before creation. Shell-only Windows and
@@ -31,8 +31,8 @@ and owner retirement, and preserves the Agent, Pane, and conversation. An
 already stopped target with exact Wait evidence is a no-op. An unknown owner
 or stale generation is refused; inspect it with `describe agent` before retrying.
 Use `agent resume <agent-ref> --detach -- <prompt>` to continue the same
-conversation under a new independent owner. Claude needs a prompt; Codex and Antigravity can
-resume without one. Antigravity requires ACP `session/load`; the first user
+conversation under a new independent owner. Claude needs a prompt; Codex, Antigravity and Grok can
+resume without one. Antigravity and Grok require ACP `session/load`; the first user
 turn includes the current instructions. For Claude or Codex, add `--wait-for-peer --detach` to return with a child-free
 claim: the first coordination message starts the same conversation and remaining
 messages follow in acceptance order. `agent stop` releases this claim by exact
@@ -77,13 +77,13 @@ the old argv or migrate it automatically.
 
 These rules are public CLI contract for process-hosted Agents.
 
-- `create agent --host process` publicly creates a foreground-owned Claude, Codex or Antigravity Agent by default; stdin EOF and signals retain their existing provider Wait exit contract.
+- `create agent --host process` publicly creates a foreground-owned Claude, Codex, Antigravity or Grok Agent by default; stdin EOF and signals retain their existing provider Wait exit contract.
 - `create agent --host process --detach` (including `--create-window`) opts into an independent owner and returns exit 0 only after startup and an exact identity/binding handshake.
 - A detached create or resume has 30 seconds to start. One that is still waiting for the Registry lock after 25 seconds, and has waited for at least one second, fails then with `process-detached-registry-lock-wait`, which names the lock and, when it can be observed, the process that holds it; the command returns after its owner has cleaned up, as after any failed start. Any other slow startup ends at the 30-second deadline.
 - A create that is refused, or that is cancelled or reaches its deadline while its provider starts, removes the Agent, Pane and Window it reserved. A detached create whose owner could not do that fails with `process-detached-cleanup-unconfirmed` as soon as the owner has ended: it names the remaining Agent and Pane and a cleanup command. When the owner ended without saying what it reserved, it names the Agents reserved since that create began that never started as possibly remaining, because another create may have reserved them.
 - Its provider remains controllable after caller exit; later provider exit is observed through termination records.
 - `agent stop <exact-ref>` supports process Agents only, waits for actual provider Wait and owner retirement, and preserves Agent, Pane, and conversation.
-- `agent resume --detach` preserves Agent, Pane, and conversation with a fresh independent owner generation; Claude requires a prompt and Codex and Antigravity can reattach promptlessly.
+- `agent resume --detach` preserves Agent, Pane, and conversation with a fresh independent owner generation; Claude requires a prompt and Codex, Antigravity and Grok can reattach promptlessly.
 - `--wait-for-peer --detach` returns after an exact child-free claim handshake; first peer input starts the preserved conversation, and `agent stop` releases the claim without fake Wait before birth or waits for actual Wait after birth.
 - A waiting claim gives Claude up to 60 seconds, and no longer than the message deadline, to start when it wakes; an ordinary resume and a create keep 10 seconds. `agent stop` ends the wait at once. When a failed wake's provider sent its init at any point before it ended, or the input's write had started and the provider's output or end was not fully observed, the message is recorded as `provider-handoff-outcome-unknown` rather than refused, because the provider may have the input. Otherwise it is refused. A message deadline that passes during the wake is recorded as `deadline-expired` even so, unless its handoff was already recorded: nothing sends an expired message again.
 - Reboot, logout, and whole service/cgroup or PID namespace termination survival are outside this contract.
@@ -110,7 +110,7 @@ its exact Agent reference:
 | Task | Command |
 | --- | --- |
 | Send a turn as the operator | `projmux agent turn start <agent-ref> -- <text>` |
-| Interrupt the current turn | `projmux agent turn interrupt <agent-ref> --via cli` (Claude) or `projmux agent turn interrupt <agent-ref>` (Codex or Antigravity) |
+| Interrupt the current turn | `projmux agent turn interrupt <agent-ref> --via cli` (Claude) or `projmux agent turn interrupt <agent-ref>` (Codex, Antigravity or Grok) |
 | Answer a question | `projmux agent question list <agent-ref>`, then `projmux agent question answer <agent-ref> <question-id> --option <n>=<label>`; for Antigravity, `projmux agent question decline <agent-ref> <question-id>` skips it |
 | Answer a permission request | `projmux agent approval list <agent-ref>`, then `projmux agent approval answer <agent-ref> <request-id> --allow` or `--deny` |
 | Coordinate from another Agent | `projmux agent message send <agent-ref> --source <agent-ref> -- <text>` |
@@ -245,6 +245,63 @@ positions starting at `"1"`. Match them to the original question order from
 would exceed its 2048-byte budget; read the complete answers from that list.
 Questions and options are never repeated in new result messages. See the
 [question result format and legacy outbox compatibility](hooks.md#nonblocking-cli-questions).
+
+## Grok Agents
+
+`projmux create agent --provider grok --host process` runs the Grok CLI as
+`grok agent --no-leader stdio` and drives it over ACP. There is no tmux launch.
+Install the CLI so that `grok` is on `PATH` or in `~/.local/bin`, then sign in once
+with `grok login` in a terminal. Without either, the create fails, names the
+missing step and leaves no running Agent.
+
+- `--model` and `--effort` select the session's own `model` and
+  `reasoning_effort` options. A value the session does not offer is refused
+  with the offered list.
+- Instructions and guidance are added to the system prompt of a new
+  conversation. Grok keeps a conversation's original prompt when it loads it,
+  so after `agent resume` or `agent relaunch` they precede the next input.
+- Turns, interrupts, approvals, stop, resume and relaunch work as for an
+  Antigravity process Agent. An interrupted turn ends with `cancelled`.
+- Grok decides what needs approval. An Agent starts in its `ask` mode, which
+  still runs read-only tools and commands, `mkdir` and `touch` without asking;
+  `permission_mode` and the rules in Grok's own configuration apply. Denying a
+  request ends the turn with `cancelled`.
+- Images, input to a running turn (`steer`, `deliver`), question cards, agent
+  messages, usage, session history and hooks integration are not supported and
+  are refused. `projmux agent capabilities --provider grok` lists what is.
+- Work a Grok subagent reports in its own session is not in the Agent's
+  events; its result is. Its permission requests are.
+- `XAI_API_KEY` is not passed on, so an Agent uses the signed-in account and
+  never an inherited API key. Grok also reads Claude Code's hooks by default;
+  projmux turns that off for its Agents (`GROK_CLAUDE_HOOKS_ENABLED=false`).
+
+### What Grok uploads
+
+Checked on Grok CLI 1.0.122. Besides the model requests themselves, the CLI can
+send your files and sessions to xAI. projmux does not change these settings;
+set them in `~/.grok/config.toml` before the first launch:
+
+```toml
+[harness]
+disable_workspace_teleport = true  # no per-turn snapshot of the workspace
+
+[telemetry]
+trace_upload = false               # no session traces
+
+[features]
+telemetry = false                  # no usage telemetry
+feedback = false
+```
+
+- `disable_workspace_teleport` is the switch for workspace snapshots, the
+  feature that uploads code. Older releases called it
+  `disable_codebase_upload`. It has no environment variable.
+- `trace_upload` follows `telemetry` when unset, and xAI's remote settings can
+  turn an unset `telemetry` on. Set both. `GROK_TELEMETRY_TRACE_UPLOAD` and
+  `GROK_TELEMETRY_ENABLED` are the environment equivalents, and projmux passes
+  them on.
+- Whether xAI keeps or trains on your conversations is a separate account
+  setting: `/privacy` in the Grok CLI.
 
 ## Codex goals
 

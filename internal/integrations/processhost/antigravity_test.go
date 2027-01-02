@@ -167,9 +167,11 @@ func agyFixture() {
 				permissionFixture(in, out, text, f.ID)
 				continue
 			}
-			if text == "foreign-update" {
+			if text == "foreign-update" || text == "subagent" {
 				_ = out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "01234567-89ab-4def-8123-456789abcdef", "update": map[string]string{"sessionUpdate": "agent_message_chunk"}}})
-				continue
+				if text == "foreign-update" {
+					continue
+				}
 			}
 			if text == "profile\n\nrefuse" {
 				reply["error"] = map[string]any{"code": -32000, "message": "private"}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	m "github.com/crevissepartners/projmux/internal/core/metadata"
 	metadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
@@ -35,7 +36,7 @@ const (
 // that journal owns its recovery, so no Pane is restored or refused for it.
 func ProjectDeletedProcessPane(reg m.Registry, registryPath, agentUID string) (m.Registry, DeletedProcessPane) {
 	agent, ok := reg.Agent(agentUID)
-	if !ok || (agent.Spec.Provider != processProviderClaude && agent.Spec.Provider != processProviderCodex && agent.Spec.Provider != "antigravity") || len(reg.PanesOf(agentUID)) != 0 {
+	if !ok || !aiprovider.HasProcessHost(agent.Spec.Provider) || len(reg.PanesOf(agentUID)) != 0 {
 		return reg, DeletedProcessPaneNone
 	}
 	if agent.Spec.Provider == processProviderCodex && registryPath != "" {
@@ -91,7 +92,7 @@ func RestoreDeletedProcessPane(ctx context.Context, registryPath, agentUID strin
 // Pane was deleted and cannot be restored.
 func DeletedProcessPaneRefusal(reg m.Registry, agentUID string) error {
 	hint := ""
-	if agent, ok := reg.Agent(agentUID); ok && agent.Status.SessionRef.ConversationID() != "" &&
+	if agent, ok := reg.Agent(agentUID); ok && (AgentInputFields{}).RequireTmuxProvider("", agent.Spec.Provider) == nil && agent.Status.SessionRef.ConversationID() != "" &&
 		(agent.Status.Phase == m.PhaseOffline || agent.Status.Phase == m.PhaseFailed) {
 		hint = fmt.Sprintf("; to start it in tmux instead: projmux agent relaunch uid:%s --host tmux", agentUID)
 	}

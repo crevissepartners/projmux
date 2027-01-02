@@ -41,14 +41,14 @@ type ApprovalRequest struct {
 	ToolInput json.RawMessage `json:"toolInput"`
 	CreatedAt time.Time       `json:"createdAt,omitzero"`
 	Deadline  time.Time       `json:"deadline,omitzero"`
-	// Answers are the `agent approval answer` flags that can settle a Codex or process Antigravity
+	// Answers are the `agent approval answer` flags that can settle a Codex or process ACP (Antigravity, Grok)
 	// request: allow, deny, both, or none.
 	Answers []string `json:"answers,omitempty"`
-	// DenyDecision is reject_once for an offered Antigravity denial, or the Codex decision --deny would send: decline (deny,
+	// DenyDecision is reject_once for an offered ACP denial, or the Codex decision --deny would send: decline (deny,
 	// the turn continues) or cancel (deny and interrupt the turn). It is
 	// empty when --deny cannot answer the request.
 	DenyDecision string `json:"denyDecision,omitempty"`
-	// Answerable reports whether Antigravity offers a one-time decision.
+	// Answerable reports whether an ACP Agent offers a one-time decision.
 	// For native Codex it is false when its id is
 	// ambiguous across raw request ids or no answer flag applies, and
 	// `agent approval review` must answer it instead.

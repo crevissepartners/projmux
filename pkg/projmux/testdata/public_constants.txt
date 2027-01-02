@@ -165,6 +165,7 @@ core.ProgressWebSearch "web-search" =metadata
 core.ProviderAntigravity "antigravity"
 core.ProviderClaude "claude"
 core.ProviderCodex "codex"
+core.ProviderGrok "grok"
 core.QuestionAnswered "answered"
 core.QuestionClosed "closed"
 core.QuestionExpired "expired"

@@ -25,7 +25,12 @@ import (
 
 var agyForegroundActions = []string{"delete-stop", "interrupt", "peer-message", "stop", "turn", "user-deliver", "user-steer", "validate"}
 
+// Grok has no input to a running turn and no peer messages.
+var grokForegroundActions = []string{"delete-stop", "interrupt", "stop", "turn", "validate"}
+
+// agyOwner serves one ACP child: agy, or Grok when provider says so.
 type agyOwner struct {
+	provider    string
 	path, mode  string
 	binding     processhost.Binding
 	handle      *processhost.AntigravityHandle
@@ -41,7 +46,11 @@ func startProcessAntigravity(ctx context.Context, host *processhost.Host, launch
 		return nil, errors.New("invalid process activation registry")
 	}
 	b := launch.Binding
-	socket := processHostSocket(aiModeAntigravity, path, b.Pane, b.Generation)
+	provider, actions := aiModeAntigravity, agyForegroundActions
+	if cfg.Provider == providerGrok {
+		provider, actions = providerGrok, grokForegroundActions
+	}
+	socket := processHostSocket(provider, path, b.Pane, b.Generation)
 	listener, release, err := listenProcessHost(socket)
 	if err != nil {
 		return nil, err
@@ -57,11 +66,11 @@ func startProcessAntigravity(ctx context.Context, host *processhost.Host, launch
 	launch.TurnCompleted = processClaudeTurnCompletion()
 	// The child birth proof is independent of provider protocol.
 	launch.Spawned = processCodexCreateSpawn(path, b)
-	owner := &agyOwner{path: path, mode: processOwnerMode(ctx), binding: b, recorder: processStopRecorder(ctx),
+	owner := &agyOwner{provider: provider, path: path, mode: processOwnerMode(ctx), binding: b, recorder: processStopRecorder(ctx),
 		messages: &codexProcessMessages{store: messagestore.NewStore(filepath.Dir(filepath.Dir(path)))}}
-	owner.actions = agyForegroundActions
+	owner.actions = actions
 	if cfg.Permissions || cfg.Questions {
-		owner.actions = append(slices.Clone(agyForegroundActions), "respond")
+		owner.actions = append(slices.Clone(actions), "respond")
 		slices.Sort(owner.actions)
 	}
 	if resume == nil {
@@ -117,7 +126,7 @@ func (o *agyOwner) view(snap processhost.Snapshot, readOnly bool) (processHostOb
 		load = store.LoadDegradedReadOnlyReused
 	}
 	reg, err := load()
-	if err != nil || snap.Provider != aiModeAntigravity || snap.PID != o.child.PID || !processObservationMatches(reg, o.binding, view) {
+	if err != nil || snap.Provider != o.provider || snap.PID != o.child.PID || !processObservationMatches(reg, o.binding, view) {
 		return view, false
 	}
 	pane, ok := reg.Pane(o.binding.Pane)

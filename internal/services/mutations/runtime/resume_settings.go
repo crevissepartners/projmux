@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/config"
 	"github.com/crevissepartners/projmux/internal/core/agentsettings"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -44,7 +45,8 @@ type AgentSettingsLaunch struct {
 // (profile; "" for none). The zero value asks nothing: the launch runs what
 // the layers resolve to now.
 type AgentSettingsRequest struct {
-	ProcessAntigravity bool
+	// ProcessACP is true for a process Antigravity or Grok Agent.
+	ProcessACP bool
 	// ManagedCodexBase is true only when this lifecycle sends the managed base.
 	ManagedCodexBase bool
 	ProjectUID       string
@@ -123,7 +125,7 @@ func SettingsProfile(loaded profile.Profile, spec profile.Spec) *agentsettings.P
 // current content of the instructions its layers name, and resolves the
 // settings its next launch runs with (agentsettings.Resolve) for request.
 //
-// Claude, Codex and process Antigravity Agents are layered. A profile that is gone or invalid
+// Claude, Codex and process ACP Agents are layered. A profile that is gone or invalid
 // is the profile-resume-unavailable refusal the resume itself makes, so the
 // caller refuses the same way -- unless the request switches away from it:
 // that profile then only describes what the Agent recorded. The profile a
@@ -138,7 +140,7 @@ func ResolveAgentSettings(paths config.Paths, provider string, annotations map[s
 	return ResolveAgentSettingsWithPaths(func() (config.Paths, error) { return paths, nil }, provider, annotations, request)
 }
 func ResolveAgentSettingsWithPaths(paths func() (config.Paths, error), Provider string, Annotations map[string]string, request AgentSettingsRequest) (AgentSettingsLaunch, error) {
-	acp := Provider == aiModeAntigravity && request.ProcessAntigravity
+	acp := aiprovider.IsACP(Provider) && request.ProcessACP
 	if !acp && Provider != aiModeClaude && Provider != aiModeCodex {
 		return AgentSettingsLaunch{}, nil
 	}
@@ -150,7 +152,7 @@ func ResolveAgentSettingsWithPaths(paths func() (config.Paths, error), Provider 
 		switch {
 		case err == nil:
 			if acp && !switching {
-				if err := checkACPProfile(recordedName, spec); err != nil {
+				if err := checkACPProfile(Provider, recordedName, spec); err != nil {
 					return AgentSettingsLaunch{}, err
 				}
 			}
@@ -167,7 +169,7 @@ func ResolveAgentSettingsWithPaths(paths func() (config.Paths, error), Provider 
 				return AgentSettingsLaunch{}, err
 			}
 			if acp {
-				if err := checkACPProfile(loaded.Name, spec); err != nil {
+				if err := checkACPProfile(Provider, loaded.Name, spec); err != nil {
 					return AgentSettingsLaunch{}, err
 				}
 			}
@@ -397,12 +399,16 @@ func RegistryAgentAnnotations(registry *coremetadata.Registry, AgentUID string) 
 	return nil
 }
 
-func checkACPProfile(name string, spec profile.Spec) error {
-	if spec.Provider != "" && spec.Provider != aiModeAntigravity {
-		return &ProfileResumeError{Name: name, Reason: profileReasonProviderMismatch, Detail: "profile no longer selects Antigravity"}
+func checkACPProfile(provider, name string, spec profile.Spec) error {
+	label := provider
+	if known, ok := aiprovider.Lookup(provider); ok {
+		label = known.DisplayName
+	}
+	if spec.Provider != "" && spec.Provider != provider {
+		return &ProfileResumeError{Name: name, Reason: profileReasonProviderMismatch, Detail: "profile no longer selects " + label}
 	}
 	if spec.Permissions.HasPermissions() {
-		return &ProfileResumeError{Name: name, Reason: profileReasonPermissionsUnsupported, Detail: "Antigravity cannot apply profile permissions"}
+		return &ProfileResumeError{Name: name, Reason: profileReasonPermissionsUnsupported, Detail: label + " cannot apply profile permissions"}
 	}
 	return nil
 }

@@ -15,6 +15,10 @@ import (
 // the sole reader; callbacks run in wire order and must not wait for a Call.
 // A pending permission can be answered later, without blocking turn updates.
 type ACP struct {
+	// StrayReplies skips a response with a string ID, which is never one of
+	// this client's. Grok sends one when it reloads its skills. Set it before Run.
+	StrayReplies bool
+
 	stream      io.ReadWriteCloser
 	limit       int
 	write       sync.Mutex
@@ -98,6 +102,9 @@ func (c *ACP) Run(onEvent func(ACPEvent) error) error {
 			if err := onEvent(ACPEvent{f.Method, f.ID, f.Params}); err != nil {
 				return err
 			}
+			continue
+		}
+		if c.StrayReplies && len(f.ID) > 0 && f.ID[0] == '"' {
 			continue
 		}
 		id, err := strconv.ParseUint(string(f.ID), 10, 64)

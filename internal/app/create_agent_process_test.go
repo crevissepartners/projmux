@@ -296,12 +296,12 @@ func TestProcessAntigravityLaunch(t *testing.T) {
 
 func TestProcessAntigravityInstructions(t *testing.T) {
 	flags := resourceCreateFlags{model: "gemini-3", effort: "high", personaLaunch: personaLaunch{content: "persona-only"}}
-	if got := antigravityConfig(flags, "agent-test"); got.Instructions != "persona-only" || got.Model != flags.model || got.Effort != flags.effort {
+	if got := acpConfig(aiModeAntigravity, flags, "agent-test"); got.Instructions != "persona-only" || got.Model != flags.model || got.Effort != flags.effort {
 		t.Fatal(got)
 	}
 	flags.agentGuidance = agentGuidanceLaunch{active: true, digest: "a", text: []byte("process-help")}
 	flags.projectLinks = projectLinksLaunch{active: true, digest: "b", text: []byte("link-rules"), project: projectGuidanceLaunch{active: true, digest: "c", text: []byte("project-help")}}
-	rest := antigravityConfig(flags, "agent-test").Instructions
+	rest := acpConfig(aiModeAntigravity, flags, "agent-test").Instructions
 	for _, part := range []string{"process-help", "--creator uid:agent-test", "--source uid:agent-test", "persona-only", "project-help", "link-rules"} {
 		_, suffix, ok := strings.Cut(rest, part)
 		if !ok {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/receipt"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/localipc"
@@ -142,7 +143,7 @@ func (m *ProcessAgentMarkOffline) admit(reg coremetadata.Registry, agentUID stri
 }
 
 func processConversationRecorded(record *coremetadata.ProcessSessionRecord) bool {
-	return ((record.Provider == "claude" || record.Provider == "antigravity") && record.SessionID != "") || (record.Provider == "codex" && record.ThreadID != "")
+	return ((record.Provider == "claude" || aiprovider.IsACP(record.Provider)) && record.SessionID != "") || (record.Provider == "codex" && record.ThreadID != "")
 }
 
 // MarkOfflineReceipt records that the Agent and Pane were preserved. The

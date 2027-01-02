@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/agentcontrol"
 	claude "github.com/crevissepartners/projmux/internal/integrations/agents/claude"
@@ -55,7 +56,7 @@ func CallProcessTurn(ctx context.Context, registryPath string, load func() (meta
 	name := "/host.sock"
 	if provider == "codex" {
 		name = "/codex-host.sock"
-	} else if provider == "antigravity" {
+	} else if aiprovider.IsACP(provider) {
 		name = "/agy-host.sock"
 	}
 	socket := claude.ActivationLeaseDir(registryPath, pane.Metadata.UID, b.Generation) + name
@@ -181,7 +182,7 @@ func ProjectProcessTurn(out TurnResult, req TurnRequest, response ProcessTurnRes
 			return out, processhost.ErrStale
 		}
 		acceptance := "provider"
-		if session.Provider == "antigravity" {
+		if aiprovider.IsACP(session.Provider) {
 			expected := named
 			if expected == "" {
 				expected = out.Operation

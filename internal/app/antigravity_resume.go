@@ -8,17 +8,17 @@ import (
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 )
 
-func (ai *aiCommand) planAntigravityResume(candidate processResumeCandidate, opts processAgentResumeOptions, project coremetadata.Project, workspace coremetadata.AgentWorkspace) (processhost.Command, processResumeConfig, agentSettingsLaunch, error) {
+func (ai *aiCommand) planACPResume(candidate processResumeCandidate, opts processAgentResumeOptions, project coremetadata.Project, workspace coremetadata.AgentWorkspace) (processhost.Command, processResumeConfig, agentSettingsLaunch, error) {
 	var config processResumeConfig
 	var settings agentSettingsLaunch
 	if opts.promptPartsPrepared || opts.claim != nil || opts.Prompt.Kind == "peer" {
 		return processhost.Command{}, config, settings, processhost.ErrResumeRefused
 	}
-	command, err := ai.PlanProcessAntigravityCommand(workspace)
+	command, err := ai.PlanProcessACPCommand(candidate.Record.Provider, workspace)
 	if err != nil {
 		return processhost.Command{}, config, settings, err
 	}
-	config.acp, settings, err = ai.resolveAntigravitySettings(candidate.Agent.Metadata, project, mutationruntime.AgentSettingsRequest{Model: opts.Model, Effort: opts.Effort, Source: "resume"}, "agent resume")
+	config.acp, settings, err = ai.resolveACPSettings(candidate.Record.Provider, candidate.Agent.Metadata, project, mutationruntime.AgentSettingsRequest{Model: opts.Model, Effort: opts.Effort, Source: "resume"}, "agent resume")
 	if err != nil {
 		return processhost.Command{}, config, settings, err
 	}
@@ -27,7 +27,7 @@ func (ai *aiCommand) planAntigravityResume(candidate processResumeCandidate, opt
 }
 
 // Resolve once, but defer snapshot writes until the caller commits to launching.
-func (ai *aiCommand) resolveAntigravitySettings(a coremetadata.ObjectMeta, project coremetadata.Project, request mutationruntime.AgentSettingsRequest, spelling string) (processhost.AntigravityConfig, agentSettingsLaunch, error) {
+func (ai *aiCommand) resolveACPSettings(provider string, a coremetadata.ObjectMeta, project coremetadata.Project, request mutationruntime.AgentSettingsRequest, spelling string) (processhost.AntigravityConfig, agentSettingsLaunch, error) {
 	var config processhost.AntigravityConfig
 	var settings agentSettingsLaunch
 	guidance := ai.PlanProcessAgentGuidance()
@@ -35,9 +35,9 @@ func (ai *aiCommand) resolveAntigravitySettings(a coremetadata.ObjectMeta, proje
 	guidance.recorded = a.Annotations[coremetadata.AnnotationAgentGuidanceDigest]
 	links.recorded = a.Annotations[coremetadata.AnnotationAgentProjectLinkRulesDigest]
 	links.project.recorded = a.Annotations[coremetadata.AnnotationAgentProjectGuidanceDigest]
-	request.ProcessAntigravity, request.ProjectUID = true, project.Metadata.UID
+	request.ProcessACP, request.ProjectUID = true, project.Metadata.UID
 	request = request.WithPromptParts(guidance.shared(), links.shared())
-	resolved, err := mutationruntime.ResolveAgentSettingsWithPaths(ai.processCreatePaths, aiModeAntigravity, a.Annotations, request)
+	resolved, err := mutationruntime.ResolveAgentSettingsWithPaths(ai.processCreatePaths, provider, a.Annotations, request)
 	if err != nil {
 		return config, settings, localResumeError(err)
 	}
@@ -47,11 +47,11 @@ func (ai *aiCommand) resolveAntigravitySettings(a coremetadata.ObjectMeta, proje
 	next := resolved.Resolution.New
 	settings = localAgentSettingsLaunch(resolved)
 	settings.guidance, settings.links = guidance, links
-	config = antigravityConfig(resourceCreateFlags{agentGuidance: guidance, projectLinks: links, model: next.Model.Value, effort: next.Effort.Value, personaLaunch: personaLaunch{content: resolved.ACPInstructions}}, a.UID)
+	config = acpConfig(provider, resourceCreateFlags{agentGuidance: guidance, projectLinks: links, model: next.Model.Value, effort: next.Effort.Value, personaLaunch: personaLaunch{content: resolved.ACPInstructions}}, a.UID)
 	return config, settings, nil
 }
 
-func (r *processAgentResumeResult) startAntigravityResume(ctx context.Context, host *processhost.Host, launch processhost.Launch, cfg processhost.AntigravityConfig, old processhost.SessionRecord, frame processResumeFirstFrame) error {
+func (r *processAgentResumeResult) startACPResume(ctx context.Context, host *processhost.Host, launch processhost.Launch, cfg processhost.AntigravityConfig, old processhost.SessionRecord, frame processResumeFirstFrame) error {
 	h, err := startProcessAntigravity(ctx, host, launch, cfg, r.owner.registryPath, &old)
 	if h != nil {
 		r.Handle = h

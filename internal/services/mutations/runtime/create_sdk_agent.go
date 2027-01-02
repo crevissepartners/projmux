@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/receipt"
@@ -48,6 +49,9 @@ func (p *SDKAgentPlanner) Initialize() {
 		return ""
 	}}
 	command.ExecArgv = func(provider string, extra []string) ([]string, string, error) {
+		if err := p.Fields.RequireTmuxProvider("create agent", provider); err != nil {
+			return nil, "", err
+		}
 		bin := command.FindAgentBinary(provider)
 		if bin == "" {
 			return nil, "", fmt.Errorf("selected runner is not installed: %s", provider)
@@ -69,6 +73,10 @@ func (p *SDKAgentPlanner) SettingsService() *AgentSettings {
 	return &AgentSettings{Fields: p.Fields, Paths: func() (config.Paths, error) { return p.Paths, nil }, ProfileProject: func(_ string, f AgentSettingsFlags) (string, error) { return f.ProfileProjectUID, nil }}
 }
 func (p *SDKAgentPlanner) RequireEnabled(provider string) error {
+	// A provider without a Settings row has no switch, as in the CLI gate.
+	if known, ok := aiprovider.Lookup(provider); ok && !known.SettingsVisible {
+		return nil
+	}
 	enabled, err := config.LoadAIEnabledAgentsFile(p.Paths.AIEnabledAgentsFile())
 	if err != nil {
 		enabled = config.DefaultAIEnabledAgents

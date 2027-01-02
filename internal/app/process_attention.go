@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/config"
 	"github.com/crevissepartners/projmux/internal/core/aibadge"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -62,7 +63,7 @@ func processAttentionID(binding processhost.Binding, sequence uint64) string {
 }
 
 func processAttentionFailed(provider string, raw json.RawMessage) bool {
-	if provider == aiModeAntigravity {
+	if aiprovider.IsACP(provider) {
 		var result struct {
 			StopReason string           `json:"stopReason"`
 			Error      *json.RawMessage `json:"error"`
@@ -211,7 +212,7 @@ func processAttentionRestore(handle processAttentionHost, binding processhost.Bi
 	if err != nil {
 		return processAttentionRecord{}, err
 	}
-	if snap.Binding != binding || snap.Exit != nil || (snap.State != "starting" && snap.State != "ready") || (snap.Provider != "claude" && snap.Provider != "codex" && snap.Provider != aiModeAntigravity) {
+	if snap.Binding != binding || snap.Exit != nil || (snap.State != "starting" && snap.State != "ready") || !aiprovider.HasProcessHost(snap.Provider) {
 		return processAttentionRecord{}, processhost.ErrStale
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), processAttentionLockWaitLimit)
@@ -311,7 +312,7 @@ func (r *processAttentionRecord) reconcilePending(snap processhost.Snapshot, pus
 	// request or leave an obsolete required-action badge after an answer.
 	// A stream gap can hide the start of a new ACP turn. Its live
 	// snapshot still distinguishes a running prompt from a final result.
-	runningACP := r.Provider == aiModeAntigravity && !r.Terminal && snap.State == "ready" && snap.Failure == ""
+	runningACP := aiprovider.IsACP(r.Provider) && !r.Terminal && snap.State == "ready" && snap.Failure == ""
 	if snap.Turn != "" && (r.Badge != aibadge.ResponseComplete || runningACP) {
 		r.Badge = aibadge.InProgress
 	}

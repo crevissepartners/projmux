@@ -22,7 +22,7 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "acp":
+		case "acp", "agent": // agy, grok
 			agyFixture()
 			os.Exit(0)
 		case "processhost-supervisor":

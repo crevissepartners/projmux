@@ -299,7 +299,7 @@ the stored instructions the request or its profile names; it writes nothing,
 runs no tmux command and starts no process. `Window` may be empty, and a named
 Window or Pane is only parsed, not resolved. A process request is first refused
 as `CreateAgent` refuses its shape, and a provider its profile chooses must be
-Claude, Codex or Antigravity. Without a refusal it returns `core.CreateAgentPreflight` with
+Claude, Codex, Antigravity or Grok. Without a refusal it returns `core.CreateAgentPreflight` with
 the provider the create will run, the profile's when the request names none.
 It does not authorize the create: `CreateAgent` checks again, so settings
 changed in between decide. It cannot answer what only the create's effects
@@ -668,7 +668,7 @@ Pinned against the CLI by `TestUsageDisplaySDKCLIParity`.
 `projmux.IsClaudeApprovalRequestID(id)` reports whether `id` has the shape of a
 permission request id projmux mints for a Claude Agent: `permission-` followed
 by 16 lowercase hexadecimal digits, with nothing before or after; `id` is not
-trimmed. `AnswerApproval` trims `RequestID` for Claude and process Antigravity Agents and refuses it with
+trimmed. `AnswerApproval` trims `RequestID` for Claude and process Antigravity or Grok Agents and refuses it with
 `CodePermissionNotFound` before it is answered when this is false. A true result
 does not mean the request exists or is pending. It is the rule behind that
 refusal, not a second copy (`TestIsClaudeApprovalRequestIDEqualsInternal`).
@@ -716,7 +716,8 @@ capability flags. Pinned equal to the internal registry by
 `projmux.FindSettingsProvider(id)` returns the entry an id names and `true`,
 ignoring case and surrounding space the way the enabled-agents file is read;
 an empty or unknown id reports `false`. `core.ProviderClaude`, `ProviderCodex`
-and `ProviderAntigravity` are the three ids. `ConfigProviders` keeps its
+and `ProviderAntigravity` are the three ids. `core.ProviderGrok` is an Agent
+provider without a settings entry. `ConfigProviders` keeps its
 meaning: it reports which of these providers are enabled, not their names.
 
 Both functions read nothing and need no Client. The caller owns every returned
@@ -938,7 +939,7 @@ reports it. Supported for Claude and Codex process Agents.
 | --- | --- |
 | no error, `Stopped` | The Agent was idle and is stopped, with the same evidence as `StopAgent` |
 | `stop-agent-not-idle` | The Agent had work. Nothing was changed, and `Blockers` names the work by kind and count |
-| `stop-agent-if-idle-unsupported` | The owner does not know this request: an Antigravity owner, or one started by an older projmux, which a relaunch replaces. It was not stopped |
+| `stop-agent-if-idle-unsupported` | The owner does not know this request: an Antigravity or Grok owner, or one started by an older projmux, which a relaunch replaces. It was not stopped |
 | anything else | As in `StopAgent`, including outcomes that leave open whether the provider stopped |
 
 Idle is the judgment behind `SleepBlockers` of `describe agent`, without a quiet
@@ -1043,7 +1044,7 @@ or provider and never records a Wait.
 
 ### Read live Antigravity text and tool calls
 
-For a process Antigravity Agent, pass the binding from `ReadAgentProcess` to
+For a process Antigravity or Grok Agent, pass the binding from `ReadAgentProcess` to
 `ReadAgentProcessEvents`. Start at `After: 0` for the retained events of that
 generation. Keep the binding and advance to each batch's `Next`. A snapshot
 can be ahead of the returned events; do not use its sequence as the cursor.
@@ -1341,6 +1342,7 @@ Other providers, tmux, interrupt and older owners without the capability
 refuse image input; there is no fallback to text alone. As with text,
 inspect an unknown outcome before retrying.
 
+Grok process owners support `StartTurn` and `InterruptTurn` only.
 Antigravity process owners support all four actions. `SteerTurn` writes an
 additional ACP prompt to the running session. `DeliverTurn` starts if idle
 and steers otherwise. A change of turn during admission is refused, not
@@ -1479,6 +1481,8 @@ These methods invoke shared execution directly, without a CLI subprocess,
 provider creation, Stop, resume or daemon changes.
 
 ## Process Antigravity approvals
+
+Process Grok Agents use the same calls and fields.
 
 Use `ListApprovals` for an exact process Agent. A pending ACP request appears
 after the owner saves it. Inspect `ToolInput` (the original `toolCall` and
@@ -1853,7 +1857,7 @@ retried. Cancellation retains `errors.Is` context identity. See
 
 ### Detached process Agent creation
 
-`CreateAgentRequest{Host: "process", Detach: true}` starts one Claude, Codex or Antigravity
+`CreateAgentRequest{Host: "process", Detach: true}` starts one Claude, Codex, Antigravity or Grok
 Agent in the explicitly named Project and Window. Omitted `Host` continues to
 mean tmux; the SDK does not infer the configured default host. Foreground process
 ownership, tmux split placement, Pane anchors, and alternative launch lanes are
@@ -1933,7 +1937,8 @@ For Antigravity, `stop`, `mark-offline`, `relaunch`, the question actions and al
 process Pane. Turn identity is the operation tracked by the ACP host, not a
 Codex thread. Availability does not probe session loading or process liveness.
 `question.list` stays available on a stopped Agent; `question.enable` and
-`question.disable` are unsupported.
+`question.disable` are unsupported. Grok follows the same rules for the actions
+it supports; the question, message, steer and deliver actions are unsupported.
 
 `CurrentModel` and `CurrentEffort` are the model and effort the Agent records,
 the CLI's `currentModel` and `currentEffort`; they can differ from
@@ -2441,7 +2446,7 @@ What each command records is specified in the
 `Client.ResumeAgent(ctx, core.ResumeAgentRequest{Ref: "uid:agent-…",
 Detach: true, Prompt: "continue"})` resumes an existing process Agent through
 the same internal detached execution service as CLI `agent resume --detach`.
-Claude requires a nonempty Prompt; Codex and Antigravity permit promptless resume. Agent UID,
+Claude requires a nonempty Prompt; Codex, Antigravity and Grok permit promptless resume. Agent UID,
 Pane UID and provider conversation remain the same, with a fresh owner generation.
 The process result has no tmux PaneID. `Binding` identifies the exact generation;
 provide the last observed Binding in the request to refuse a changed generation.
@@ -2550,12 +2555,12 @@ host reads as not a candidate although a resume may recover it
 
 ### Process relaunch and execution host moves
 
-Antigravity supports same-host process relaunch only. It loads the saved ACP
+Antigravity and Grok support same-host process relaunch only. Each loads the saved ACP
 session and applies model and effort before the first prompt. Instructions
 accompany that prompt, even when it comes after the relaunch.
 
 `RelaunchAgentRequest{Ref: "uid:agent-…", Detach: true}` restarts an existing
-process Claude, Codex or Antigravity Agent through the same internal owned executor as CLI
+process Claude, Codex, Antigravity or Grok Agent through the same internal owned executor as CLI
 `agent relaunch --detach`, even when its settings are unchanged. `Prompt` supplies
 explicit first input. Promptless same-host Claude instead returns `ClaimWaiting`
 with an exact child-free claim and a frozen launch recipe. The first peer input
@@ -2676,7 +2681,7 @@ if err := projmux.ValidateProfileName(name); err != nil {
 ## Provider name normalization
 
 `projmux.NormalizeProvider(provider string) string` maps a provider spelling to
-its registered id (`codex`, `claude`, `antigravity`) the way Agent records are
+its registered id (`codex`, `claude`, `antigravity`, `grok`) the way Agent records are
 classified: it ignores case and surrounding space and returns an empty string
 for an empty or unknown provider. It needs no Client or context and reads no
 environment, file, Registry or network.
@@ -3397,7 +3402,7 @@ SDK builds the request with the code the CLI relaunch uses for that host,
 including the agent guidance and the Project's label link rules, and resolves it with
 the same resolution. `core.AgentLaunchSettings` JSON is the CLI's
 `currentSettings` JSON byte for byte, so `json.Marshal(resolution.Current)` can
-stand in for it. Only Claude, Codex and process Antigravity Agents are layered; others have
+stand in for it. Only Claude, Codex and process Antigravity or Grok Agents are layered; others have
 `Layered` false and no settings. When the settings cannot be resolved now and
 the relaunch would be refused for it, `Unavailable` holds that refusal token
 (`relaunch-no-conversation`, or the profile's own token) and the settings are

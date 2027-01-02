@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 
-	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/config"
 	coremessage "github.com/crevissepartners/projmux/internal/core/agentmessage"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -298,8 +298,8 @@ type resumeFlags struct {
 // guard can read their kind.
 func registerResumeFlags(fs *flag.FlagSet) resumeFlags {
 	var r resumeFlags
-	r.model = fs.String("model", "", "claude, codex or process antigravity: model name this resume runs; recorded on the Agent")
-	r.effort = fs.String("effort", "", "claude, codex or process antigravity: effort level, recorded on the Agent: "+strings.Join(claudeEffortLevels, "|"))
+	r.model = fs.String("model", "", "claude, codex, process antigravity or grok: model name this resume runs; recorded on the Agent")
+	r.effort = fs.String("effort", "", "claude, codex, process antigravity or grok: effort level, recorded on the Agent: "+strings.Join(claudeEffortLevels, "|"))
 	r.waitForPeer = fs.Bool("wait-for-peer", false, "process only: claim and wait for a peer first frame")
 	r.detach = fs.Bool("detach", false, "process only: resume under an independent owner")
 	r.dryRun = fs.Bool("dry-run", false, "process only: report whether this resume would be admitted, without changing anything")
@@ -424,9 +424,9 @@ func (c *agentCommand) runResume(args []string, stdout, stderr io.Writer) (retur
 	life.request()
 	notices := c.lifecycleNotices(fs, prompt)
 	notices.started = life.started
-	if *waitForPeer && agent.Spec.Provider == aiModeAntigravity {
+	if *waitForPeer && aiprovider.IsACP(agent.Spec.Provider) {
 		if pane, _ := processResumePane(registry, agent.Metadata.UID); pane != nil {
-			return usageError("agent resume: Antigravity does not support --wait-for-peer")
+			return usageError("agent resume: " + acpLabel(agent.Spec.Provider) + " does not support --wait-for-peer")
 		}
 	}
 	if *detach {
@@ -494,5 +494,5 @@ func (c *agentCommand) prepareResume(spelling string, registry coremetadata.Regi
 // only response surface, independently of tmux's question/approval opt-in.
 func processAgentAnswers(registry coremetadata.Registry, agent coremetadata.Agent) bool {
 	pane, found := registry.Pane(agent.Status.PaneRef)
-	return found && (agent.Spec.Provider == aiModeClaude || agent.Spec.Provider == aiModeCodex || agent.Spec.Provider == aiModeAntigravity) && pane.Metadata.OwnerUID() == agent.Metadata.UID && pane.Spec.Runtime.EffectiveKind() == coremetadata.RuntimeProcess
+	return found && aiprovider.HasProcessHost(agent.Spec.Provider) && pane.Metadata.OwnerUID() == agent.Metadata.UID && pane.Spec.Runtime.EffectiveKind() == coremetadata.RuntimeProcess
 }

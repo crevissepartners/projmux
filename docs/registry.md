@@ -105,10 +105,10 @@ JSON Agent resources continue to reference the Pane through `status.paneRef`.
 | `binding.hostInstanceID`, `projectUID`, `windowUID`, `agentUID`, `paneUID`, `generation`, `operationID` | Required strings, at most 256 bytes each |
 | `status.activation.process.hostProcess`, `.child` | Required process identity objects: integer `pid`, integer `ownerUID`, string `start` |
 | `status.processSession` | Optional durable resume record, independent of current host liveness |
-| `status.processSession.provider` | Required string: `claude`, `codex` or `antigravity`, matching the owning Agent |
+| `status.processSession.provider` | Required string: `claude`, `codex`, `antigravity` or `grok`, matching the owning Agent |
 | `status.processSession.binding` | Required ownership object with the fields listed above; identifies the recorded generation |
-| `status.processSession.sessionID`, `.threadID` | Optional strings; Claude and Antigravity use only `sessionID` (conversation UUID for Antigravity), Codex only `threadID` |
-| `status.processSession.connectionID`, `.turnID` | Optional strings identifying the recorded connection and turn; Antigravity connection IDs must match the binding operation ID |
+| `status.processSession.sessionID`, `.threadID` | Optional strings; Claude, Antigravity and Grok use only `sessionID` (conversation UUID for Antigravity and Grok), Codex only `threadID` |
+| `status.processSession.connectionID`, `.turnID` | Optional strings identifying the recorded connection and turn; Antigravity and Grok connection IDs must match the binding operation ID |
 | `status.processSession.resumeState` | Required string: `unknown` or `resumable`; the latter requires a recorded conversation and connection |
 | `status.processSession.pending` | Optional array of control identity objects, omitted when empty |
 | Control `id`, `kind`, `connectionID`, `sessionID`, `turnID` | Required strings; kind is `question` or `permission`; sessionID denotes the provider's conversation ID, including a Codex thread ID |
@@ -124,10 +124,11 @@ with `process-session-invalid`. These are structural state errors (exit 1).
 The record contains identities, never prompts, credentials, or control answers.
 Schema support does not enable process creation or resume commands by itself.
 
-Before recording the first Antigravity process, upgrade every Registry reader
+Before recording the first Antigravity or Grok process, upgrade every Registry reader
 and writer, including long-running process owners. Earlier v5 builds recognize
-only Claude and Codex process records and can refuse writes to the entire
-Registry once an Antigravity process record exists, even after it goes offline.
+only Claude and Codex process records, and builds before Grok support do not
+know Grok. They can refuse the entire Registry once such a record exists, even
+after it goes offline.
 
 ## Back up before upgrading
 

@@ -1,11 +1,12 @@
 package runtime
 
 import (
-	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 )
 
 type AgentCommandPlanner struct {
@@ -119,7 +120,7 @@ func (c *AgentCommandPlanner) AgentLaunchCommandForArgv(mode, pathPrepend, conte
 
 func (c *AgentCommandPlanner) FindAgentBinary(mode string) string {
 	provider, ok := aiprovider.Lookup(mode)
-	if !ok || !provider.PickerEligible || strings.TrimSpace(provider.BinaryName) == "" {
+	if !ok || !aiprovider.HasProcessHost(string(provider.ID)) || strings.TrimSpace(provider.BinaryName) == "" {
 		return ""
 	}
 	binName := provider.BinaryName

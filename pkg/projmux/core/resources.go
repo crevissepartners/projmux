@@ -66,6 +66,7 @@ type AgentSessionRef struct {
 	Claude      *ClaudeSessionRef      `json:"claude,omitempty"`
 	Codex       *CodexSessionRef       `json:"codex,omitempty"`
 	Antigravity *AntigravitySessionRef `json:"antigravity,omitempty"`
+	Grok        *GrokSessionRef        `json:"grok,omitempty"`
 }
 type AgentSpec struct {
 	Provider  string         `json:"provider,omitempty"`
@@ -92,6 +93,10 @@ func (w AgentWorkspace) IsZero() bool {
 	return w.CWD == "" && len(w.AdditionalWritableRoots) == 0
 }
 
+// GrokSessionRef is the ACP session of a process Grok Agent.
+type GrokSessionRef struct {
+	ConversationID string `json:"conversationId"`
+}
 type AntigravitySessionRef struct {
 	ConversationID string `json:"conversationId"`
 	TranscriptPath string `json:"transcriptPath,omitempty"`

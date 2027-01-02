@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/cli"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
@@ -52,8 +53,8 @@ func refuseResumeBeforeRestore(flags resourceQueryFlags, projected coremetadata.
 	if !waitForPeer && agent.Spec.Provider == aiModeClaude && strings.TrimSpace(strings.Join(prompt, " ")) == "" {
 		return usageError("agent resume: process Claude requires -- <prompt>; stream-json emits init only after the first user frame")
 	}
-	if agent.Spec.Provider == aiModeAntigravity && waitForPeer {
-		return usageError("agent resume: Antigravity does not support --wait-for-peer")
+	if aiprovider.IsACP(agent.Spec.Provider) && waitForPeer {
+		return usageError("agent resume: " + acpLabel(agent.Spec.Provider) + " does not support --wait-for-peer")
 	}
 	return (mutationruntime.AgentInputFields{}).RequireLaunchValues("agent resume", model, effort, "nothing was changed")
 }

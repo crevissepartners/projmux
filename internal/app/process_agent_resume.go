@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	"github.com/crevissepartners/projmux/internal/integrations/agents/codexappserver"
@@ -238,7 +239,7 @@ func (c *agentCommand) resumeProcessAgent(ctx context.Context, request processAg
 		}
 	}
 	result.settingsApplication = processResumeSettingsApplication(candidate, settingsPlan, plan, deferredLaunch)
-	if candidate.Record.Provider == aiModeAntigravity {
+	if aiprovider.IsACP(candidate.Record.Provider) {
 		projectACPSettings(result.settingsApplication, config.acp, result.inputHandedOff)
 	}
 	return result, nil
@@ -333,7 +334,7 @@ func (r *processAgentResumeResult) startProcessResume(ctx context.Context, creat
 	ctx, r.owner.stopRecorder = newProcessOwnerStop(ctx, r.owner.registryPath, r.Binding)
 	// Codex was checked before its reservation. Other providers may start beside a run nobody
 	// can prove ended, so it only learns which records it may drop.
-	if r.owner.Provider == aiModeClaude || r.owner.Provider == aiModeAntigravity {
+	if r.owner.Provider == aiModeClaude || aiprovider.IsACP(r.owner.Provider) {
 		r.owner.endedAttention, _ = checkResumeAttention(r.owner.registryPath, *r.previousRecord)
 	}
 	executable, err := creator.processCreateExecutable()
@@ -352,8 +353,8 @@ func (r *processAgentResumeResult) startProcessResume(ctx context.Context, creat
 	old := processResumeSessionRecord(*r.previousRecord)
 	if r.owner.Provider == aiModeClaude {
 		err = r.startClaudeResume(ctx, host, launch, old, frame)
-	} else if r.owner.Provider == aiModeAntigravity {
-		err = r.startAntigravityResume(ctx, host, launch, config.acp, old, frame)
+	} else if aiprovider.IsACP(r.owner.Provider) {
+		err = r.startACPResume(ctx, host, launch, config.acp, old, frame)
 	} else {
 		err = r.startCodexResume(ctx, host, launch, config.CodexConfig, old, frame)
 	}
@@ -562,8 +563,8 @@ func (c *agentCommand) planProcessResume(candidate processResumeCandidate, opts 
 	if err != nil {
 		return processhost.Command{}, config, settingsPlan, err
 	}
-	if provider == aiModeAntigravity {
-		return ai.planAntigravityResume(candidate, opts, *project, workspace)
+	if aiprovider.IsACP(provider) {
+		return ai.planACPResume(candidate, opts, *project, workspace)
 	}
 	var guidance agentGuidanceLaunch
 	var links projectLinksLaunch
