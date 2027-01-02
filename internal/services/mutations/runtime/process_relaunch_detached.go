@@ -26,6 +26,9 @@ type ProcessDetachedRelaunchRequest struct {
 	AllowHostLost bool
 	// Prepare asks for a frozen, ownerless recipe and its proof, never an owner.
 	Prepare bool
+	// DryRun tells the caller's side that Args ask for a preview. The owner reads
+	// Args. Searching Args here would also find a prompt or a value of that name.
+	DryRun bool `json:"-"`
 }
 type ProcessDetachedRelaunchEnvelope struct {
 	Relaunch        *ProcessDetachedRelaunchRequest
@@ -102,7 +105,7 @@ func LaunchDetachedProcessRelaunch(ctx context.Context, executable string, wire 
 		var plan struct{ DryRun bool }
 		_ = json.Unmarshal(ready.Relaunch, &plan)
 		if wire.RelaunchContext != nil {
-			if err := checkRelaunchPrepareReply(wire.Relaunch.Prepare, slices.Contains(wire.Relaunch.Args, "--dry-run"), ready.Phase, plan.DryRun, len(ready.Claim) != 0, ready.Preparation); err != nil {
+			if err := checkRelaunchPrepareReply(wire.Relaunch.Prepare, wire.Relaunch.DryRun, ready.Phase, plan.DryRun, len(ready.Claim) != 0, ready.Preparation); err != nil {
 				return err
 			}
 		}
@@ -157,20 +160,10 @@ func LaunchDetachedProcessRelaunch(ctx context.Context, executable string, wire 
 	}
 	var recovered processhost.Binding
 	l.Cleanup = func(owner m.ProcessIdentity, ready ProcessDetachedReply) error {
-		observe := load
-		if slices.Contains(wire.Relaunch.Args, "--dry-run") {
-			// A dry run planned on a deleted headless Pane names a row that is
-			// not on disk; compare with the projection its owner planned on.
-			observe = func() (m.Registry, error) {
-				reg, err := load()
-				if err != nil {
-					return reg, err
-				}
-				projected, _ := ProjectDeletedProcessPane(reg, wire.RegistryPath, wire.Relaunch.Source.Metadata.UID)
-				return projected, nil
-			}
+		if wire.Relaunch.DryRun {
+			return awaitDetachedPreviewOwnerExit(owner)
 		}
-		err := AwaitDetachedProcessRelaunchCleanup(observe, wire.RegistryPath, *wire.Relaunch, owner)
+		err := AwaitDetachedProcessRelaunchCleanup(load, wire.RegistryPath, *wire.Relaunch, owner)
 		// SDK partial results can recover a missing reply only through the
 		// exact T5 owner witness, never from the newest generation alone.
 		if wire.RelaunchContext != nil && ready.Binding == (processhost.Binding{}) {
@@ -210,6 +203,24 @@ func ExecuteDetachedProcessRelaunch(ctx context.Context, frozen ProcessCreateCon
 	ctx, cancel := context.WithTimeout(ctx, ProcessDetachedStartupTimeout)
 	defer cancel()
 	return LaunchDetachedProcessRelaunch(ctx, frozen.Executable, ProcessDetachedRelaunchEnvelope{Relaunch: &wire, Caller: caller, RegistryPath: storage.Path(), RelaunchContext: &frozen}, storage.LoadReadOnly, io.Discard, io.Discard, admit, tmuxDestination)
+}
+
+// awaitDetachedPreviewOwnerExit confirms only that a preview's owner is gone. A
+// preview writes no record and takes no claim, so there is nothing to restore,
+// and a record another writer changed meanwhile never returns to the source.
+func awaitDetachedPreviewOwnerExit(owner m.ProcessIdentity) error {
+	ctx, cancel := context.WithTimeout(context.Background(), ProcessAgentStopTimeout)
+	defer cancel()
+	ticker := time.NewTicker(ProcessAgentStopPoll)
+	defer ticker.Stop()
+	for !ProcessIdentityAbsent(owner, localipc.Process) {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("process-detached-cleanup-unconfirmed: preview owner pid %d has not exited: %w", owner.PID, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+	return nil
 }
 
 // Cleanup never stops the source owner or another claimant. Offline is accepted
