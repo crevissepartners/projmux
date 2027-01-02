@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.20.4](https://github.com/crevissepartners/projmux/compare/v0.20.3...v0.20.4) (2027-01-02)
+
+
+### Bug Fixes
+
+* **agent:** answer a refused relaunch at once when a turn was recorded ([#2023](https://github.com/crevissepartners/projmux/issues/2023)) ([a6b3c30](https://github.com/crevissepartners/projmux/commit/a6b3c30556dd379bb4cee039454526af71511ef6))
+* **agent:** let a confirmed relaunch overlap a turn record ([#2022](https://github.com/crevissepartners/projmux/issues/2022)) ([39152d9](https://github.com/crevissepartners/projmux/commit/39152d95e80f5fa220ebea01feabb2750a58beb0))
+* **sdk:** answer a relaunch preview at once when its Agent changes ([#2020](https://github.com/crevissepartners/projmux/issues/2020)) ([8346060](https://github.com/crevissepartners/projmux/commit/834606014ec71dfd37eb1eb9cd1c406b944830b3))
+
 ## [0.20.3](https://github.com/crevissepartners/projmux/compare/v0.20.2...v0.20.3) (2027-01-01)
 
 
