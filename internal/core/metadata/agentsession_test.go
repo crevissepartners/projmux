@@ -571,3 +571,30 @@ func agentFixture(t *testing.T, m Mutator, provider string) (*Registry, string) 
 	}
 	return reg, agent.Metadata.UID
 }
+
+func TestGrokSessionRef(t *testing.T) {
+	now := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+	ref, ok := NewAgentSessionRef(AgentSessionObservation{Provider: "grok", SessionID: agyConversation}, now)
+	if !ok || ref.Provider != "grok" || ref.Grok == nil || ref.ConversationID() != agyConversation || ref.Empty() {
+		t.Fatalf("ref = %+v, %t", ref, ok)
+	}
+	if _, ok := NewAgentSessionRef(AgentSessionObservation{Provider: "grok"}, now); ok {
+		t.Fatal("accepted an empty conversation")
+	}
+	clone := ref.Clone()
+	if !clone.SameConversation(ref) {
+		t.Fatal("clone is another conversation")
+	}
+	clone.Grok.ConversationID = "01234567-89ab-cdef-0123-456789abcdee"
+	if clone.SameConversation(ref) || ref.Grok.ConversationID != agyConversation {
+		t.Fatal("clone shares its conversation")
+	}
+	agent := &Agent{Spec: AgentSpec{Provider: "grok"}, Status: AgentStatus{SessionRef: ref}}
+	if err := validateSessionRef("test", *agent); err != nil {
+		t.Fatal(err)
+	}
+	ref.Antigravity = &AntigravitySessionRef{ConversationID: agyConversation}
+	if err := validateSessionRef("test", *agent); err == nil {
+		t.Fatal("accepted two populated members")
+	}
+}

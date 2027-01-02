@@ -375,11 +375,13 @@ func planTopologyAgentReplay(
 	validRef := false
 	switch decision.provider {
 	case "claude":
-		validRef = ref.Claude != nil && ref.Codex == nil && ref.Antigravity == nil
+		validRef = ref.Claude != nil && ref.Codex == nil && ref.Antigravity == nil && ref.Grok == nil
 	case "codex":
-		validRef = ref.Codex != nil && ref.Claude == nil && ref.Antigravity == nil
+		validRef = ref.Codex != nil && ref.Claude == nil && ref.Antigravity == nil && ref.Grok == nil
 	case "antigravity":
-		validRef = ref.Antigravity != nil && ref.Claude == nil && ref.Codex == nil
+		validRef = ref.Antigravity != nil && ref.Claude == nil && ref.Codex == nil && ref.Grok == nil
+	case "grok":
+		validRef = ref.Grok != nil && ref.Claude == nil && ref.Codex == nil && ref.Antigravity == nil
 	}
 	if !validRef {
 		plan.noteAgent(label, diagnostics.TopologyAgentSessionRefInvalid, "the recorded session ref has an unsupported provider or mismatched provider member")

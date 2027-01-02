@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/core/aibadge"
 	intmetadata "github.com/crevissepartners/projmux/internal/integrations/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
@@ -182,7 +183,7 @@ func (s *processAttentionStore) syncDirectory() error {
 // same Pane proven to be over. It neither needs nor changes any other run's
 // record: a late write or clear of an older run reaches only its own.
 func (s *processAttentionStore) activate(binding processhost.Binding, provider string, ended ...processhost.Binding) error {
-	if binding.Pane == "" || binding.Generation == "" || binding.Host == "" || (provider != "claude" && provider != "codex" && provider != aiModeAntigravity) {
+	if binding.Pane == "" || binding.Generation == "" || binding.Host == "" || !aiprovider.HasProcessHost(provider) {
 		return processhost.ErrStale
 	}
 	return s.update(func(records map[string]processAttentionRecord) error {

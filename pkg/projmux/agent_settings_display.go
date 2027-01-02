@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/config"
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	runtime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
@@ -143,7 +144,7 @@ func (r displaySettingsReader) resolve(agent *core.Agent) core.AgentSettingsReso
 	if i, ok := r.snapshot.panes[agent.Status.PaneRef]; ok && agent.Status.PaneRef != "" && r.snapshot.snapshot.Panes[i].Spec.Runtime.EffectiveKind() == core.RuntimeProcess {
 		out.Host = "process"
 	}
-	if out.Provider != "claude" && out.Provider != "codex" && !(out.Provider == "antigravity" && out.Host == "process") {
+	if out.Provider != "claude" && out.Provider != "codex" && !(aiprovider.IsACP(out.Provider) && out.Host == "process") {
 		out.Cacheable = true
 		return out
 	}

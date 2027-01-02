@@ -36,5 +36,9 @@ func internalSessionRef(ref *core.AgentSessionRef) *metadata.AgentSessionRef {
 		antigravity := metadata.AntigravitySessionRef(*ref.Antigravity)
 		out.Antigravity = &antigravity
 	}
+	if ref.Grok != nil {
+		grok := metadata.GrokSessionRef(*ref.Grok)
+		out.Grok = &grok
+	}
 	return out
 }

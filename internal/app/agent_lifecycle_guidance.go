@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/cli"
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
@@ -223,7 +224,7 @@ func agentSettingsPendingSuffix(provider string, a *agentSettingsApplication) st
 	if a != nil {
 		for _, e := range a.Entries {
 			if e.Status == "pending" {
-				if provider == aiModeAntigravity {
+				if aiprovider.IsACP(provider) {
 					return "; " + lifecycleText("instructions-pending")
 				}
 				return "; " + lifecycleText("pending")

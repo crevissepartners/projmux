@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/operatorclient"
@@ -32,10 +33,10 @@ const (
 	// ReasonAnsweringOff: agent-approval-answering is not projmux.
 	ReasonAnsweringOff = "permission-answering-off"
 	// ReasonProviderUnsupported: the Agent is not Claude, Codex
-	// or process Antigravity.
+	// or a process ACP Agent (Antigravity or Grok).
 	ReasonProviderUnsupported = "permission-provider-unsupported"
 	// ReasonDecisionUnavailable: the requested one-time decision is not
-	// offered by Codex or process Antigravity.
+	// offered by Codex or process ACP.
 	ReasonDecisionUnavailable = "permission-decision-unavailable"
 )
 
@@ -49,7 +50,7 @@ func (e *AnswerDeliveryUncertain) Unwrap() error { return errors.Unwrap(e.error)
 
 type List struct {
 	ReadMode string `json:"readMode,omitempty"`
-	// Provider is claude, codex or antigravity; it tells which fields a record carries.
+	// Provider is claude, codex, antigravity or grok; it tells which fields a record carries.
 	Provider  string   `json:"provider"`
 	AgentUID  string   `json:"agentUID"`
 	AgentName string   `json:"agentName"`
@@ -65,14 +66,14 @@ type Record struct {
 	ToolInput json.RawMessage     `json:"toolInput"`
 	CreatedAt time.Time           `json:"createdAt,omitzero"`
 	Deadline  time.Time           `json:"deadline,omitzero"`
-	// Answers are the `agent approval answer` flags that can settle a Codex or process Antigravity
+	// Answers are the `agent approval answer` flags that can settle a Codex or process ACP
 	// request: allow, deny, both, or none.
 	Answers []string `json:"answers,omitempty"`
-	// DenyDecision is reject_once for an offered Antigravity denial, or the Codex decision --deny would send: decline (deny,
+	// DenyDecision is reject_once for an offered ACP denial, or the Codex decision --deny would send: decline (deny,
 	// the turn continues) or cancel (deny and interrupt the turn). It is
 	// empty when --deny cannot answer the request.
 	DenyDecision string `json:"denyDecision,omitempty"`
-	// Answerable reports whether Antigravity offers a one-time decision.
+	// Answerable reports whether an ACP Agent offers a one-time decision.
 	// For native Codex it is false when its id is
 	// ambiguous across raw request ids or no answer flag applies, and
 	// `agent approval review` must answer it instead.
@@ -203,14 +204,14 @@ func Refuse(spelling string, agent coremetadata.Agent, reason, detail string) er
 // Process reports whether the Agent owns the process Pane that handles approvals.
 func Process(reg coremetadata.Registry, agent coremetadata.Agent) bool {
 	pane, ok := reg.Pane(agent.Status.PaneRef)
-	return (agent.Spec.Provider == "claude" || agent.Spec.Provider == "codex" || agent.Spec.Provider == "antigravity") && ok && pane.Metadata.OwnerUID() == agent.Metadata.UID && pane.Spec.Runtime.EffectiveKind() == coremetadata.RuntimeProcess
+	return aiprovider.HasProcessHost(agent.Spec.Provider) && ok && pane.Metadata.OwnerUID() == agent.Metadata.UID && pane.Spec.Runtime.EffectiveKind() == coremetadata.RuntimeProcess
 }
 
 func ValidateProvider(spelling string, reg coremetadata.Registry, agent coremetadata.Agent) error {
 	switch coremetadata.NormalizeProvider(agent.Spec.Provider) {
-	case "antigravity":
+	case "antigravity", "grok":
 		if !Process(reg, agent) {
-			return Refuse(spelling, agent, ReasonProviderUnsupported, "requires an owned process Pane for Antigravity approvals")
+			return Refuse(spelling, agent, ReasonProviderUnsupported, "requires an owned process Pane for Antigravity and Grok approvals")
 		}
 		return nil
 	case "claude", "codex":
@@ -313,13 +314,13 @@ func (c Service) listStore(agent coremetadata.Agent, store *agentapproval.Store)
 		return List{}, fmt.Errorf("agent approval list: %w", err)
 	}
 	out := List{Provider: coremetadata.NormalizeProvider(agent.Spec.Provider), AgentUID: agent.Metadata.UID, AgentName: agent.Metadata.Name, Answering: string(c.Answering()), Requests: []Record{}}
-	if out.Provider == "antigravity" {
+	if aiprovider.IsACP(out.Provider) {
 		out.Answering = string(config.AgentApprovalAnsweringProjmux)
 	}
 	for _, v := range records {
 		if v.State == agentapproval.StateWaiting {
 			item := Record{ID: v.ID, State: v.State, ToolName: v.ToolName, AgentType: v.AgentType, ToolInput: v.ToolInput, CreatedAt: v.CreatedAt, Deadline: v.Deadline}
-			if out.Provider == "antigravity" {
+			if aiprovider.IsACP(out.Provider) {
 				allow, reject := agyChoices(v.ToolInput)
 				if allow {
 					item.Answers = append(item.Answers, "allow")
@@ -377,7 +378,7 @@ func (c Service) AnswerStore(ctx context.Context, r Request, agent coremetadata.
 		return AnswerResult{}, err
 	}
 	var offered func(json.RawMessage, bool) bool
-	if coremetadata.NormalizeProvider(agent.Spec.Provider) == "antigravity" {
+	if aiprovider.IsACP(coremetadata.NormalizeProvider(agent.Spec.Provider)) {
 		offered = agyOffered
 	}
 	answered, err := store.AnswerIfOffered(r.RequestID, agent.Metadata.UID, r.Allow, r.Via, offered)
@@ -387,7 +388,7 @@ func (c Service) AnswerStore(ctx context.Context, r Request, agent coremetadata.
 	}
 	if err != nil {
 		if reason, detail := c.storeRefusal(err); reason != "" {
-			if coremetadata.NormalizeProvider(agent.Spec.Provider) == "antigravity" {
+			if aiprovider.IsACP(coremetadata.NormalizeProvider(agent.Spec.Provider)) {
 				switch {
 				case errors.Is(err, agentapproval.ErrExpired):
 					detail = "expired; no option can be selected"

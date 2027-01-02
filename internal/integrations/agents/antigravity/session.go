@@ -52,6 +52,16 @@ type SessionConfig struct {
 	Directory, LoadID, Model, Effort, Instructions string
 	// Questions offers form elicitation. Set it only when an owner answers.
 	Questions bool
+	// Grok selects the Grok CLI's option names, rules metadata and errors.
+	Grok bool
+}
+
+// effortOption is the session option the provider keeps reasoning effort in.
+func (cfg SessionConfig) effortOption() string {
+	if cfg.Grok {
+		return "reasoning_effort"
+	}
+	return "thought_level"
 }
 
 type Session struct {
@@ -91,6 +101,14 @@ type sessionResult struct {
 // Open owns the handshake on a fresh stream. A failed load must never
 // silently start a different conversation. Discard the stream on any error.
 func (c *ACP) Open(ctx context.Context, cfg SessionConfig) (Session, error) {
+	session, err := c.open(ctx, cfg)
+	if cfg.Grok {
+		err = grokRefusal(err)
+	}
+	return session, err
+}
+
+func (c *ACP) open(ctx context.Context, cfg SessionConfig) (Session, error) {
 	if !filepath.IsAbs(cfg.Directory) {
 		return Session{}, errProtocol
 	}
@@ -114,6 +132,13 @@ func (c *ACP) Open(ctx context.Context, cfg SessionConfig) (Session, error) {
 		params["sessionId"] = cfg.LoadID
 		method = "session/load"
 	}
+	// Grok appends rules to the system prompt of a new session only. A loaded
+	// session keeps its first prompt, so there they precede the first input.
+	instructions := cfg.Instructions
+	if cfg.Grok && cfg.LoadID == "" && instructions != "" {
+		params["_meta"] = map[string]any{"rules": instructions}
+		instructions = ""
+	}
 	var result sessionResult
 	if err := c.Call(ctx, method, params, &result); err != nil {
 		return Session{}, err
@@ -130,18 +155,21 @@ func (c *ACP) Open(ctx context.Context, cfg SessionConfig) (Session, error) {
 	if err := c.configure(ctx, result, cfg); err != nil {
 		return Session{}, err
 	}
-	return Session{ID: result.ID, Server: server, instructions: cfg.Instructions}, nil
+	return Session{ID: result.ID, Server: server, instructions: instructions}, nil
 }
 
 // The server returns a replacement list after each change. A model change
 // can add or remove thought levels, so never reuse the initial list.
 func (c *ACP) configure(ctx context.Context, result sessionResult, cfg SessionConfig) error {
-	requested := []struct{ id, want string }{{"model", cfg.Model}, {"thought_level", cfg.Effort}}
+	requested := []struct{ id, want string }{{"model", cfg.Model}, {cfg.effortOption(), cfg.Effort}}
 	for _, r := range requested {
 		if r.want == "" {
 			continue
 		}
 		value, current, err := result.choice(r.id, r.want)
+		if err != nil && cfg.Grok {
+			return result.unoffered(r.id, r.want)
+		}
 		if err != nil {
 			return err
 		}

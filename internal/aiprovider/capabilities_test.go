@@ -10,7 +10,7 @@ func TestAgentCapabilityCatalogIsClosedCartesianMatrix(t *testing.T) {
 	t.Parallel()
 
 	providers := AgentProviders()
-	wantProviders := []ID{Codex, Claude, Antigravity}
+	wantProviders := []ID{Codex, Claude, Antigravity, Grok}
 	if !reflect.DeepEqual(providers, wantProviders) {
 		t.Fatalf("providers = %v, want %v", providers, wantProviders)
 	}
@@ -66,7 +66,7 @@ func TestAgentCapabilityCatalogPinsCurrentGroupsAndDeferredVocabulary(t *testing
 		}
 	}
 	for _, provider := range AgentProviders() {
-		if _, send, _ := LookupAgentCapability("message.send", provider); send.Mode == SupportUnsupported {
+		if _, send, _ := LookupAgentCapability("message.send", provider); (send.Mode == SupportUnsupported) != (provider == Grok) {
 			t.Errorf("%s message.send=%#v", provider, send)
 		}
 	}
@@ -82,7 +82,7 @@ func TestQuestionCapabilitiesAreNativeExceptTheClaudeHook(t *testing.T) {
 		{"question.list", CompletionRegistryRead},
 		{"question.answer", CompletionLocalConfigCommit},
 	} {
-		for _, provider := range []ID{Codex, Claude, Antigravity} {
+		for _, provider := range AgentProviders() {
 			_, cell, ok := LookupAgentCapability(tc.action, provider)
 			if !ok {
 				t.Fatalf("missing %s/%s", tc.action, provider)
@@ -114,6 +114,7 @@ func TestSessionListCapabilitiesAreNativeExceptTheClaudeHook(t *testing.T) {
 		{Codex, SupportNativeExact, CompletionRegistryRead},
 		{Claude, SupportProviderHook, CompletionRegistryRead},
 		{Antigravity, SupportNativeExact, CompletionRegistryRead},
+		{Grok, SupportUnsupported, CompletionNone},
 	} {
 		_, cell, ok := LookupAgentCapability("sessions.list", tc.provider)
 		if !ok || cell.Mode != tc.mode || cell.CompletionPrecision != tc.precision {
@@ -134,7 +135,8 @@ func TestAgentCapabilityCatalogPinsCodexNativeAndSharedFamilies(t *testing.T) {
 				t.Fatalf("missing %s/%s", id, provider)
 			}
 			want := SupportUnsupported
-			if provider == Codex || (provider == Antigravity && (id == "turn.start" || id == "turn.steer" || id == "turn.deliver" || id == "turn.interrupt")) {
+			if provider == Codex || (provider == Antigravity && (id == "turn.start" || id == "turn.steer" || id == "turn.deliver" || id == "turn.interrupt")) ||
+				(provider == Grok && (id == "turn.start" || id == "turn.interrupt")) {
 				want = SupportNativeExact
 			}
 			if cell.Mode != want {
@@ -153,7 +155,7 @@ func TestAgentCapabilityCatalogPinsCodexNativeAndSharedFamilies(t *testing.T) {
 	for _, id := range []string{"integrate.install", "integrate.remove", "integrate.dry-run"} {
 		for _, provider := range AgentProviders() {
 			_, cell, _ := LookupAgentCapability(id, provider)
-			if cell.Mode != SupportProviderHook {
+			if want := map[bool]AgentSupportMode{true: SupportUnsupported, false: SupportProviderHook}[provider == Grok]; cell.Mode != want {
 				t.Errorf("%s/%s mode=%s", id, provider, cell.Mode)
 			}
 		}

@@ -5,11 +5,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/integrations/agentcontrol"
 	"io"
 	"strings"
 
-	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
@@ -28,7 +28,7 @@ func (c *agentCommand) runCapabilities(args []string, stdout, stderr io.Writer) 
 	setRouteUsage(fs)
 	var provider, output string
 	var jsonOutput bool
-	fs.StringVar(&provider, "provider", "", "provider id: codex, claude, or antigravity")
+	fs.StringVar(&provider, "provider", "", "provider id: codex, claude, antigravity, or grok")
 	fs.StringVar(&output, "o", "", "output mode: json")
 	fs.BoolVar(&jsonOutput, "json", false, "emit JSON")
 	refs, err := parseWithPositionals(fs, args)

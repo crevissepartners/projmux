@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/services/approvals"
 	"io"
 	"slices"
@@ -36,10 +37,10 @@ const (
 	// permissionReasonAnsweringOff: agent-approval-answering is not projmux.
 	permissionReasonAnsweringOff = "permission-answering-off"
 	// permissionReasonProviderUnsupported: the Agent is not Claude, Codex
-	// or process Antigravity.
+	// or a process ACP Agent (Antigravity or Grok).
 	permissionReasonProviderUnsupported = "permission-provider-unsupported"
 	// permissionReasonDecisionUnavailable: the requested one-time decision is not
-	// offered by Codex or process Antigravity.
+	// offered by Codex or the process ACP Agent.
 	permissionReasonDecisionUnavailable = "permission-decision-unavailable"
 )
 
@@ -74,7 +75,7 @@ type agentPermissionRequest struct {
 // `projmux` and sends exactly one decision: accept for --allow, and for --deny
 // decline when offered, otherwise cancel, which also interrupts the turn.
 // grant-turn and exec-policy amendments are never sent; they stay with review.
-// Process Antigravity uses the saved one-time options of the owning host.
+// A process ACP Agent uses the saved one-time options of the owning host.
 func (c *agentCommand) runPermissionApproval(args []string, stdout, stderr io.Writer) error {
 	request, err := parseAgentPermissionArgs(args, stderr)
 	if err != nil {
@@ -100,7 +101,7 @@ func (c *agentCommand) runPermissionApproval(args []string, stdout, stderr io.Wr
 		return MapMetadataError(err)
 	}
 	switch provider := coremetadata.NormalizeProvider(agent.Spec.Provider); provider {
-	case aiModeClaude, aiModeAntigravity:
+	case aiModeClaude, aiModeAntigravity, aiModeGrok:
 	case aiModeCodex:
 		if !approvals.Process(registry, agent) {
 			return c.codexPermissionApproval(request, registry, agent, refuse, stdout)
@@ -194,7 +195,7 @@ func (c *agentCommand) permissionAnswering() config.AgentApprovalAnswering {
 
 // agentPermissionList is the `agent approval list -o json` projection.
 type agentPermissionList struct {
-	// Provider is claude, codex or antigravity; it tells which fields a record carries.
+	// Provider is claude, codex, antigravity or grok; it tells which fields a record carries.
 	Provider  string                  `json:"provider"`
 	AgentUID  string                  `json:"agentUID"`
 	AgentName string                  `json:"agentName"`
@@ -216,14 +217,14 @@ type agentPermissionRecord struct {
 	ToolInput json.RawMessage     `json:"toolInput"`
 	CreatedAt time.Time           `json:"createdAt,omitzero"`
 	Deadline  time.Time           `json:"deadline,omitzero"`
-	// Answers are the `agent approval answer` flags that can settle a Codex or process Antigravity
+	// Answers are the `agent approval answer` flags that can settle a Codex or process ACP
 	// request: allow, deny, both, or none.
 	Answers []string `json:"answers,omitempty"`
-	// DenyDecision is reject_once for an offered Antigravity denial, or the Codex decision --deny would send: decline (deny,
+	// DenyDecision is reject_once for an offered ACP denial, or the Codex decision --deny would send: decline (deny,
 	// the turn continues) or cancel (deny and interrupt the turn). It is
 	// empty when --deny cannot answer the request.
 	DenyDecision string `json:"denyDecision,omitempty"`
-	// Answerable reports whether Antigravity offers a one-time decision.
+	// Answerable reports whether an ACP Agent offers a one-time decision.
 	// For native Codex it is false when its id is
 	// ambiguous across raw request ids or no answer flag applies, and
 	// `agent approval review` must answer it instead.
@@ -251,14 +252,14 @@ func writeAgentPermissionList(out io.Writer, result agentPermissionList, now tim
 	}
 	for _, view := range result.Requests {
 		tool := view.ToolName
-		if result.Provider == aiModeAntigravity {
+		if aiprovider.IsACP(result.Provider) {
 			tool = fmt.Sprintf("%q", tool)
 		}
 		fmt.Fprintf(&b, "%s\t%s\ttool %s", view.ID, view.State, tool)
 		if view.AgentType != "" {
 			fmt.Fprintf(&b, "\tsubagent %s", view.AgentType)
 		}
-		if result.Provider == aiModeAntigravity {
+		if aiprovider.IsACP(result.Provider) {
 			if len(view.Answers) == 0 {
 				b.WriteString("\tno one-time decision available")
 			} else {
@@ -274,7 +275,7 @@ func writeAgentPermissionList(out io.Writer, result agentPermissionList, now tim
 			fmt.Fprintf(&b, "\tcreated %s\tdeadline %s (%s left)", view.CreatedAt.UTC().Format(time.RFC3339),
 				view.Deadline.UTC().Format(time.RFC3339), view.Deadline.Sub(now).Round(time.Second))
 		}
-		if result.Provider == aiModeAntigravity {
+		if aiprovider.IsACP(result.Provider) {
 			b.WriteString("\n  input: ")
 			writeAntigravityInput(&b, view.ToolInput)
 			b.WriteByte('\n')
@@ -282,7 +283,7 @@ func writeAgentPermissionList(out io.Writer, result agentPermissionList, now tim
 			fmt.Fprintf(&b, "\n  input: %s\n", view.ToolInput)
 		}
 	}
-	if result.Provider == aiModeAntigravity {
+	if aiprovider.IsACP(result.Provider) {
 		b.WriteString("note: only offered one-time decisions are accepted; the first saved answer wins\n")
 	} else if result.Provider == aiModeCodex {
 		b.WriteString(codexPermissionListNote)

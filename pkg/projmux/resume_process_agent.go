@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	m "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/integrations/processhost"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
@@ -54,11 +55,11 @@ func (c *Client) resumeProcessAgent(ctx context.Context, req core.ResumeAgentReq
 	if ambiguous || pane == nil || pane.Status.ProcessSession == nil || pane.Metadata.OwnerUID() != agent.Metadata.UID || (agent.Status.PaneRef != "" && agent.Status.PaneRef != pane.Metadata.UID) {
 		return result, &Refusal{Code: CodeResumePlanInvalid, AgentUID: agent.Metadata.UID, message: "process resume requires an exact reciprocal Agent/Pane binding"}
 	}
-	if agent.Spec.Provider == "antigravity" && req.WaitForPeer {
-		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "agent resume: Antigravity does not support --wait-for-peer"}
+	if aiprovider.IsACP(agent.Spec.Provider) && req.WaitForPeer {
+		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "agent resume: " + acpName(agent.Spec.Provider) + " does not support --wait-for-peer"}
 	}
 	if mutationruntime.RequireProcessProvider(agent.Spec.Provider) != nil {
-		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "process resume requires Claude, Codex or Antigravity"}
+		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "process resume requires Claude, Codex, Antigravity or Grok"}
 	}
 	if agent.Spec.Provider == "claude" && !req.WaitForPeer && strings.TrimSpace(req.Prompt) == "" {
 		return result, &Refusal{Code: CodeResumeRequestInvalid, message: "agent resume: process Claude requires -- <prompt>; stream-json emits init only after the first user frame"}
@@ -136,4 +137,11 @@ func restoreRecipeDetail(err error, detail json.RawMessage) error {
 		return err
 	}
 	return errors.Join(err, &recipe)
+}
+
+func acpName(provider string) string {
+	if p, ok := aiprovider.Lookup(provider); ok {
+		return p.DisplayName
+	}
+	return provider
 }

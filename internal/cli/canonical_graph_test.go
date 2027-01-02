@@ -126,7 +126,7 @@ func TestCanonicalCommandGraphProjectionMatchesBaseline(t *testing.T) {
 	// Antigravity. Includes the skill list, show, preview, set and delete rows,
 	// and the config agent-idle-sleep row. It has no agent message qualify row:
 	// that command served only the removed reply-only Claude mode.
-	const want = "3284b0c246dae18736c293499b4cf063fab802565fa8ce74469a1b87113d2bd0"
+	const want = "cf69677c697da3381c8d22b136048c61e6e74dec658f92d3ca0f3111b1e5eadb"
 	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(baseline.String()))); got != want {
 		t.Fatalf("canonical command projection digest = %s, want %s\n%s", got, want, baseline.String())
 	}

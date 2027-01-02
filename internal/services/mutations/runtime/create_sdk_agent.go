@@ -48,6 +48,9 @@ func (p *SDKAgentPlanner) Initialize() {
 		return ""
 	}}
 	command.ExecArgv = func(provider string, extra []string) ([]string, string, error) {
+		if err := p.Fields.RequireTmuxProvider("create agent", provider); err != nil {
+			return nil, "", err
+		}
 		bin := command.FindAgentBinary(provider)
 		if bin == "" {
 			return nil, "", fmt.Errorf("selected runner is not installed: %s", provider)

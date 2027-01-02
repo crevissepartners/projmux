@@ -184,11 +184,11 @@ func ActionEligibility(registry coremetadata.Registry, agent coremetadata.Agent,
 	if mode == aiprovider.SupportUnsupported {
 		return false, "unsupported by provider"
 	}
-	if agent.Spec.Provider == string(aiprovider.Antigravity) {
+	if aiprovider.IsACP(agent.Spec.Provider) {
 		switch action {
 		case "stop", "mark-offline", "relaunch", "turn.start", "turn.steer", "turn.deliver", "turn.interrupt",
 			"question.list", "question.answer", "message.send", "message.status":
-			return antigravityProcessEligibility(registry, agent, action)
+			return acpProcessEligibility(registry, agent, action)
 		case "sessions.list":
 			return true, "recorded conversations need no live Agent"
 		}
@@ -249,12 +249,19 @@ func ActionEligibility(registry coremetadata.Registry, agent coremetadata.Agent,
 	return true, "eligible from current Registry evidence"
 }
 
+func providerLabel(a coremetadata.Agent) string {
+	if provider, ok := aiprovider.Lookup(a.Spec.Provider); ok {
+		return provider.DisplayName
+	}
+	return a.Spec.Provider
+}
+
 // The ACP host owns a generation and a session, not a Codex broker epoch.
 // This reports only Registry evidence; commands still check the live owner.
-func antigravityProcessEligibility(reg coremetadata.Registry, a coremetadata.Agent, action string) (bool, string) {
+func acpProcessEligibility(reg coremetadata.Registry, a coremetadata.Agent, action string) (bool, string) {
 	pane, ambiguous := mutationruntime.ProcessAgentPane(reg, a.Metadata.UID)
 	if ambiguous || pane == nil || pane.Metadata.UID != a.Status.PaneRef || pane.Status.ProcessSession == nil {
-		return false, "requires an exact Antigravity process Pane"
+		return false, "requires an exact " + providerLabel(a) + " process Pane"
 	}
 	record := pane.Status.ProcessSession
 	b := record.Binding
@@ -293,7 +300,7 @@ func antigravityProcessEligibility(reg coremetadata.Registry, a coremetadata.Age
 		return true, "recorded ACP session can be loaded by a new owner"
 	}
 	if !current {
-		return false, "requires a current Antigravity process generation"
+		return false, "requires a current " + providerLabel(a) + " process generation"
 	}
 	if (action == "turn.interrupt" || action == "turn.steer") && record.TurnID == "" {
 		return false, "requires an active process turn"

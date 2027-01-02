@@ -3,6 +3,7 @@ package runtime
 import (
 	"errors"
 	"fmt"
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/profile"
@@ -305,7 +306,7 @@ func (c *AgentSettings) ResolveCreateProfile(spelling, provider string, flags *A
 			spelling, Option, Name, Spec.Provider, provider, profileReasonProviderMismatch, Spec.Provider))
 	}
 	claude := provider == "claude"
-	supportsOptions := claude || provider == "codex" || (provider == "antigravity" && flags.Host == "process")
+	supportsOptions := claude || provider == "codex" || (aiprovider.IsACP(provider) && flags.Host == "process")
 	codexNative := NativeCodexFreshCreateRequired(provider, flags.InteractiveOnly, flags.Payload, flags.Host, flags.ResumeConversation)
 	switch {
 	case claude, provider == "codex", !Spec.Permissions.HasPermissions():

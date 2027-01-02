@@ -20,9 +20,9 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 
-	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/app/initcmd"
 	"github.com/crevissepartners/projmux/internal/app/keybinding"
 	"github.com/crevissepartners/projmux/internal/cli"
@@ -50,6 +50,7 @@ const (
 	aiModeClaude      = "claude"
 	aiModeCodex       = "codex"
 	aiModeAntigravity = "antigravity"
+	aiModeGrok        = "grok"
 	aiModeShell       = "shell"
 
 	aiResumeNewValue = "new"
@@ -2394,6 +2395,9 @@ func (c *aiCommand) agentExecArgv(mode string, extraArgs []string) ([]string, st
 			return nil, "", errors.New("ai split --agent shell cannot use extra args")
 		}
 		return loginShellCommand(defaultInteractiveShell(c.lookupEnv)), "", nil
+	}
+	if err := (mutationruntime.AgentInputFields{}).RequireTmuxProvider(canonicalCreateAgent, mode); err != nil {
+		return nil, "", err
 	}
 	agentBin := c.findAgentBinary(mode)
 	if agentBin == "" {

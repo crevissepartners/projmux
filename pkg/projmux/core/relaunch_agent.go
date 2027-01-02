@@ -1,6 +1,6 @@
 package core
 
-// RelaunchAgentRequest restarts one exact Claude, Codex or process Antigravity Agent in its
+// RelaunchAgentRequest restarts one exact Claude, Codex, process Antigravity or process Grok Agent in its
 // recorded conversation. Nil Profile/Instructions preserve the layer; a pointer
 // to an empty string selects none. SocketName is a tmux socket name, as CLI
 // --socket; SocketPath is an absolute socket path, as CLI --socket-path. Setting

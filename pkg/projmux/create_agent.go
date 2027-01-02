@@ -300,13 +300,13 @@ func createFirstResult(rows []mutationruntime.ShellCreateResource) (mutationrunt
 
 // processCreateShape refuses a process request the process creator never
 // takes, whatever the settings: no Detach, tmux placement, a Pane, an
-// alternate launch lane, or a provider other than Claude, Codex or Antigravity.
+// alternate launch lane, or a provider other than Claude, Codex, Antigravity or Grok.
 func processCreateShape(req core.CreateAgentRequest) error {
 	if !req.Detach || req.Pane != "" || req.Placement != "" || (req.CwdFrom != "" && req.CwdFrom != "project") || req.InteractiveOnly {
 		return &Refusal{Code: CodeCreateRequestInvalid, message: "CreateAgentRequest process requires Detach and does not support tmux placement, Pane, or alternate launch lanes"}
 	}
 	if req.Provider != "" && mutationruntime.RequireProcessProvider(req.Provider) != nil {
-		return &Refusal{Code: CodeCreateRequestInvalid, message: "CreateAgentRequest process supports Claude, Codex or Antigravity"}
+		return &Refusal{Code: CodeCreateRequestInvalid, message: "CreateAgentRequest process supports Claude, Codex, Antigravity or Grok"}
 	}
 	return nil
 }

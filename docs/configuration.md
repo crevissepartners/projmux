@@ -844,7 +844,7 @@ process-hosted Agent with detached startup, even when the saved default is
 does not change the host. An explicit `--host tmux` wins, and a tmux Agent or a
 person in a terminal follows the saved default.
 
-Process creation requires Claude, Codex or Antigravity and an exact Project or Window.
+Process creation requires Claude, Codex, Antigravity or Grok and an exact Project or Window.
 Promptless Claude keeps the existing explicit process/detached behavior.
 Unsupported providers, fan-out, Pane anchors, placement, interactive modes, and `-o pane-id` fail before creation, with no tmux
 fallback. Use `--host tmux` for tmux topology. Saving the preference does not
@@ -1500,7 +1500,7 @@ booleans, and inline tables. The file limit is 64 KiB.
 | Key | Value |
 | --- | --- |
 | `project` | Project UID (`proj-` followed by 26 lowercase base32 characters). Omitted, the profile is global |
-| `provider` | the Agent provider the profile is for: one of the ids `create agent --provider` accepts (`claude`, `codex`, `antigravity`), spelled exactly. Omitted, the profile is provider-neutral |
+| `provider` | the Agent provider the profile is for: one of the ids `create agent --provider` accepts (`claude`, `codex`, `antigravity`, `grok`), spelled exactly. Omitted, the profile is provider-neutral |
 | `instructions` | the name of stored instructions (`projmux instructions list`); the file must exist |
 | `model` | a Claude model alias or name, the same shape `create --model` accepts; `projmux agent models` lists suggestions, and names outside that list are accepted too |
 | `effort` | `low`, `medium`, `high`, `xhigh`, or `max` |

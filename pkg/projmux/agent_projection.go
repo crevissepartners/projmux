@@ -186,6 +186,9 @@ func publicAgentSessionRef(r *metadata.AgentSessionRef) *core.AgentSessionRef {
 	if g := r.Antigravity; g != nil {
 		out.Antigravity = &core.AntigravitySessionRef{ConversationID: g.ConversationID, TranscriptPath: g.TranscriptPath}
 	}
+	if g := r.Grok; g != nil {
+		out.Grok = &core.GrokSessionRef{ConversationID: g.ConversationID}
+	}
 	return out
 }
 

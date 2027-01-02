@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 )
 
@@ -38,7 +39,7 @@ type RelaunchSettingsTarget struct {
 // settings read share:
 //
 //   - a process launch passes the process agent guidance, and the Claude
-//     label link rules or the ones shared by Codex and Antigravity;
+//     label link rules or the ones shared by Codex and the ACP providers;
 //   - a tmux Codex launch passes the Codex guidance and link rules;
 //   - a tmux Claude launch passes the Claude guidance and link rules.
 //
@@ -49,10 +50,10 @@ func RelaunchSettingsRequest(q AgentSettingsRequest, target RelaunchSettingsTarg
 	var links ProjectLinksLaunch
 	switch {
 	case target.Host == "process":
-		q.ProcessAntigravity = target.Provider == aiModeAntigravity
+		q.ProcessACP = aiprovider.IsACP(target.Provider)
 		guidance = planner.PlanProcessAgentGuidance()
 		guidance.Recorded = target.Annotations[coremetadata.AnnotationAgentGuidanceDigest]
-		if target.Provider == aiModeCodex || q.ProcessAntigravity {
+		if target.Provider == aiModeCodex || q.ProcessACP {
 			links = planner.PlanCodexProjectLinks(target.Project)
 		} else {
 			links = planner.PlanProjectLinks(target.Provider, target.Project, target.Annotations)

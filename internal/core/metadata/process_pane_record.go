@@ -85,6 +85,9 @@ func (m Mutator) RestoreProcessPane(reg *Registry, binding ProcessBinding, name 
 		if ref.Provider == "antigravity" && ref.Antigravity != nil && aiprovider.ValidAntigravityConversationID(ref.Antigravity.ConversationID) {
 			record.SessionID = ref.Antigravity.ConversationID
 		}
+		if ref.Provider == "grok" && ref.Grok != nil && aiprovider.ValidAntigravityConversationID(ref.Grok.ConversationID) {
+			record.SessionID = ref.Grok.ConversationID
+		}
 		if ref.Provider == "codex" && ref.Codex != nil {
 			record.ThreadID = strings.TrimSpace(ref.Codex.ThreadID)
 		}

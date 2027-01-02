@@ -715,10 +715,10 @@ Agent provider session ref:
   it. `status.sessionRef` answers "which conversation is this Agent" and must
   outlive the Pane. Ingest writes both.
 - The shape is a **per-provider discriminated union**, not one flat string:
-  `provider` is the discriminator and exactly one of `claude`, `codex`, or
-  `antigravity` is populated. Providers disagree on what identifies a
+  `provider` is the discriminator and exactly one of `claude`, `codex`,
+  `antigravity`, or `grok` is populated. Providers disagree on what identifies a
   conversation — Claude reports a session id plus a transcript path, Codex a
-  thread id and a session id, Antigravity a single conversation id — and
+  thread id and a session id, Antigravity and Grok a single conversation id — and
   flattening them would assert a false equivalence between a Codex thread id and
   a Claude session id.
 - Codex's turn id is deliberately **not** stored. A turn addresses one turn

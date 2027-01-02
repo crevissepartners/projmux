@@ -61,7 +61,7 @@ type AgentAction struct {
 	Cells    []AgentCapabilityCell `json:"-"`
 }
 
-var providerOrder = []ID{Codex, Claude, Antigravity}
+var providerOrder = []ID{Codex, Claude, Antigravity, Grok}
 
 func cells(mode AgentSupportMode, precision CompletionPrecision) []AgentCapabilityCell {
 	out := make([]AgentCapabilityCell, 0, len(providerOrder))
@@ -99,10 +99,24 @@ func claudeOnly(mode AgentSupportMode, precision CompletionPrecision) []AgentCap
 	return out
 }
 
-func codexAndACPTurnCells() []AgentCapabilityCell {
+// integrationCells follows the registry: a provider without managed hooks is an
+// explicit unsupported cell.
+func integrationCells(precision CompletionPrecision) []AgentCapabilityCell {
+	out := cells(SupportProviderHook, precision)
+	for i := range out {
+		if metadata, ok := Lookup(string(out[i].Provider)); !ok || !metadata.Integrate.Supported {
+			out[i].Mode, out[i].CompletionPrecision = SupportUnsupported, CompletionNone
+		}
+	}
+	return out
+}
+
+// codexAndACPTurnCells adds the ACP providers named to Codex. Grok is left out
+// of input to a running turn.
+func codexAndACPTurnCells(acp ...ID) []AgentCapabilityCell {
 	out := codexOnly(CompletionExactTurn)
 	for i := range out {
-		if out[i].Provider == Antigravity {
+		if slices.Contains(acp, out[i].Provider) {
 			out[i].Mode = SupportNativeExact
 			out[i].CompletionPrecision = CompletionExactTurn
 		}
@@ -136,7 +150,7 @@ func questionSettingCells() []AgentCapabilityCell {
 func sessionListCells() []AgentCapabilityCell {
 	out := claudeOnly(SupportProviderHook, CompletionRegistryRead)
 	for i := range out {
-		if out[i].Provider != Claude {
+		if out[i].Provider == Codex || out[i].Provider == Antigravity {
 			out[i].Mode = SupportNativeExact
 			out[i].CompletionPrecision = CompletionRegistryRead
 		}
@@ -190,15 +204,15 @@ var agentActions = []AgentAction{
 	{ID: "instructions.detach", Group: "instructions", Route: "agent instructions detach", Callable: true, Cells: claudeOnly(SupportProviderResume, CompletionProviderLaunch)},
 	{ID: "persona.attach", Group: "persona", Route: "agent instructions attach", Callable: true, Cells: claudeOnly(SupportProviderResume, CompletionProviderLaunch)},
 	{ID: "persona.detach", Group: "persona", Route: "agent instructions detach", Callable: true, Cells: claudeOnly(SupportProviderResume, CompletionProviderLaunch)},
-	{ID: "turn.start", Group: "turn", Route: "agent turn start", Callable: true, Cells: codexAndACPTurnCells()},
-	{ID: "turn.steer", Group: "turn", Route: "agent turn steer", Callable: true, Cells: codexAndACPTurnCells()},
-	{ID: "turn.deliver", Group: "turn", Route: "agent turn deliver", Callable: true, Cells: codexAndACPTurnCells()},
-	{ID: "turn.interrupt", Group: "turn", Route: "agent turn interrupt", Callable: true, Cells: codexAndACPTurnCells()},
+	{ID: "turn.start", Group: "turn", Route: "agent turn start", Callable: true, Cells: codexAndACPTurnCells(Antigravity, Grok)},
+	{ID: "turn.steer", Group: "turn", Route: "agent turn steer", Callable: true, Cells: codexAndACPTurnCells(Antigravity)},
+	{ID: "turn.deliver", Group: "turn", Route: "agent turn deliver", Callable: true, Cells: codexAndACPTurnCells(Antigravity)},
+	{ID: "turn.interrupt", Group: "turn", Route: "agent turn interrupt", Callable: true, Cells: codexAndACPTurnCells(Antigravity, Grok)},
 	{ID: "approval.review", Group: "approval", Route: "agent approval review", Callable: true, Cells: codexOnly(CompletionExactApproval)},
 	{ID: "review", Group: "review", Route: "agent review", Callable: true, Cells: codexOnly(CompletionExactTurn)},
-	{ID: "integrate.install", Group: "integrate", Route: "agent integrate", Callable: true, Cells: cells(SupportProviderHook, CompletionLocalConfigCommit)},
-	{ID: "integrate.remove", Group: "integrate", Route: "agent integrate", Callable: true, Cells: cells(SupportProviderHook, CompletionLocalConfigCommit)},
-	{ID: "integrate.dry-run", Group: "integrate", Route: "agent integrate", Callable: true, Cells: cells(SupportProviderHook, CompletionPlanPreview)},
+	{ID: "integrate.install", Group: "integrate", Route: "agent integrate", Callable: true, Cells: integrationCells(CompletionLocalConfigCommit)},
+	{ID: "integrate.remove", Group: "integrate", Route: "agent integrate", Callable: true, Cells: integrationCells(CompletionLocalConfigCommit)},
+	{ID: "integrate.dry-run", Group: "integrate", Route: "agent integrate", Callable: true, Cells: integrationCells(CompletionPlanPreview)},
 	{ID: "usage", Group: "usage", Route: "agent usage", Callable: true, Cells: usageAdapters(CompletionProviderSnapshot)},
 	{ID: "message.send", Group: "message", Route: "agent message send", Callable: true, Cells: coordination(CompletionBrokerAccepted, Codex, Claude, Antigravity)},
 	{ID: "message.status", Group: "message", Route: "agent message status", Callable: true, Cells: coordination(CompletionDeliveryReceipt, Codex, Claude, Antigravity)},

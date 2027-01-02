@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	mutationruntime "github.com/crevissepartners/projmux/internal/services/mutations/runtime"
 	"io"
 	"os"
@@ -163,8 +164,8 @@ func (c *createCommand) startProcessAgent(ctx context.Context, request processAg
 		return result, err
 	}
 	launch := processhost.Launch{Binding: result.Binding, Command: plan.command}
-	if result.Provider == aiModeAntigravity {
-		cfg := antigravityConfig(plan.flags, result.Binding.Agent)
+	if aiprovider.IsACP(result.Provider) {
+		cfg := acpConfig(result.Provider, plan.flags, result.Binding.Agent)
 		var handle *processhost.AntigravityHandle
 		handle, err = startProcessAntigravity(ctx, host, launch, cfg, path, nil)
 		if handle != nil {
@@ -265,7 +266,7 @@ func processCreateFlags(opts processAgentCreateOptions) resourceCreateFlags {
 
 func (c *createCommand) prepareProcessCreateLaunch(plan *processAgentCreatePlan, provider string) error {
 	flags := &plan.flags
-	if provider == aiModeAntigravity {
+	if aiprovider.IsACP(provider) {
 		if err := (mutationruntime.AgentInputFields{}).RequireLaunchValues(canonicalCreateAgent, flags.model, flags.effort, "nothing was created"); err != nil {
 			return err
 		}
@@ -282,8 +283,8 @@ func (c *createCommand) prepareProcessCreateLaunch(plan *processAgentCreatePlan,
 	if err := c.prepareProfileSettings(canonicalCreateAgent, provider, flags); err != nil {
 		return err
 	}
-	if provider == aiModeAntigravity {
-		return c.prepareAntigravityLaunch(plan)
+	if aiprovider.IsACP(provider) {
+		return c.prepareACPLaunch(plan, provider)
 	}
 	c.prepareProjectLinks(provider, plan.project, flags)
 	c.prepareProcessAgentGuidance(flags)
@@ -757,8 +758,8 @@ func (r *processAgentCreateResult) recordProcessSnapshot(snapshot processhost.Sn
 		return nil
 	}
 	record := coremetadata.ProcessSessionRecord{Provider: aiModeClaude, Binding: metadataProcessBinding(r.Binding), SessionID: snapshot.Session, ConnectionID: snapshot.Connection, TurnID: snapshot.Turn, ResumeState: coremetadata.ProcessResumeUnknown}
-	if r.Provider == aiModeAntigravity {
-		record.Provider = aiModeAntigravity
+	if aiprovider.IsACP(r.Provider) {
+		record.Provider = r.Provider
 	}
 	if r.Provider == aiModeCodex {
 		record.Provider, record.SessionID, record.ThreadID = aiModeCodex, "", snapshot.Session

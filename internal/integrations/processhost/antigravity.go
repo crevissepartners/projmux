@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -21,6 +23,16 @@ func AntigravityCommand(path, dir string, env []string) Command {
 	return Command{Path: path, Dir: dir, Args: []string{"acp"}, Env: providerEnv(env, envPolicy{})}
 }
 
+// GrokCommand runs the Grok CLI's ACP agent with its cached sign-in. A leader
+// is a shared daemon no host owns, and remote settings can turn it on, so it is
+// refused here. Hooks Grok imports from Claude Code would report this Agent as
+// a Claude one.
+func GrokCommand(path, dir string, env []string) Command {
+	return Command{Path: path, Dir: dir, Args: slices.Clone(grokArgs), Env: append(providerEnv(env, grokEnv), "GROK_CLAUDE_HOOKS_ENABLED=false")}
+}
+
+var grokArgs = []string{"agent", "--no-leader", "stdio"}
+
 // Exec is the command outside a host, for a short read that owns its child.
 func (c Command) Exec() *exec.Cmd {
 	// #nosec G204 -- the caller supplies a resolved executable and argv; no shell.
@@ -30,10 +42,22 @@ func (c Command) Exec() *exec.Cmd {
 }
 
 type AntigravityConfig struct {
+	// Provider is empty for Antigravity, or grok: the same ACP host drives both.
+	Provider                    string
 	Model, Effort, Instructions string
 	// Enable only when an owner can present and answer requests.
 	Permissions bool
 	Questions   bool
+}
+
+func (cfg AntigravityConfig) grok() bool { return cfg.Provider == antigravity.GrokName }
+
+// label names the provider in host text.
+func (cfg AntigravityConfig) label() string {
+	if cfg.grok() {
+		return "grok"
+	}
+	return "agy"
 }
 
 func (cfg AntigravityConfig) clone() adapterConfig { return cfg }
@@ -69,10 +93,16 @@ func (h *AntigravityHandle) ProviderStartRejected(b Binding) bool {
 }
 
 func (h *Host) StartAntigravity(ctx context.Context, launch Launch, cfg AntigravityConfig) (*AntigravityHandle, error) {
-	if !filepath.IsAbs(launch.Command.Dir) || len(launch.Command.Args) != 1 || launch.Command.Args[0] != "acp" {
-		return nil, errors.New("expected agy acp with absolute working directory")
+	provider, args := antigravity.AgentName, []string{"acp"}
+	if cfg.grok() {
+		provider, args = antigravity.GrokName, grokArgs
+	} else if cfg.Provider != "" && cfg.Provider != provider {
+		return nil, errors.New("unknown ACP provider")
 	}
-	launch.provider, launch.adapter = antigravity.AgentName, cfg
+	if !filepath.IsAbs(launch.Command.Dir) || !slices.Equal(launch.Command.Args, args) {
+		return nil, fmt.Errorf("expected %s %s with absolute working directory", cfg.label(), strings.Join(args, " "))
+	}
+	launch.provider, launch.adapter = provider, cfg
 	p, err := h.Start(ctx, launch)
 	if p == nil {
 		return nil, err
@@ -81,7 +111,11 @@ func (h *Host) StartAntigravity(ctx context.Context, launch Launch, cfg Antigrav
 }
 
 func (h *Host) ResumeAntigravity(ctx context.Context, launch Launch, cfg AntigravityConfig, record SessionRecord) (*AntigravityHandle, error) {
-	launch, err := h.prepareResume(launch, record, antigravity.AgentName)
+	provider := antigravity.AgentName
+	if cfg.grok() {
+		provider = antigravity.GrokName
+	}
+	launch, err := h.prepareResume(launch, record, provider)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +219,7 @@ func (a *agyAdapter) initialize(ctx context.Context) (err error) {
 	p := a.p
 	ctx, cancel := context.WithTimeout(ctx, p.host.limits.Startup)
 	defer cancel()
-	cfg := antigravity.SessionConfig{Directory: p.launch.Command.Dir, Model: a.config.Model, Effort: a.config.Effort, Instructions: a.config.Instructions, Questions: a.config.Questions}
+	cfg := antigravity.SessionConfig{Directory: p.launch.Command.Dir, Model: a.config.Model, Effort: a.config.Effort, Instructions: a.config.Instructions, Questions: a.config.Questions, Grok: a.config.grok()}
 	if record := p.launch.resume; record != nil {
 		cfg.LoadID = record.Session
 	}
@@ -263,7 +297,7 @@ func (a *agyAdapter) readOutput() {
 		} else if errors.Is(err, errAgyReplyOverflow) {
 			p.protocolFailure(errAgyReplyOverflow)
 		} else {
-			p.protocolFailure(errors.New("agy ACP connection lost"))
+			p.protocolFailure(errors.New(a.config.label() + " ACP connection lost"))
 		}
 	}
 }
@@ -301,7 +335,7 @@ func (h *AntigravityHandle) SupportsImages() bool {
 	a := h.adapter
 	a.p.mu.Lock()
 	defer a.p.mu.Unlock()
-	return a.session.Server.Capabilities.Prompt.Image
+	return !a.config.grok() && a.session.Server.Capabilities.Prompt.Image
 }
 
 // ImageTurn uses the same admission fence as Turn and Deliver. An empty
@@ -327,6 +361,14 @@ func (h *AntigravityHandle) submit(ctx context.Context, authority Authority, ope
 	}
 	if p.state != "ready" || p.session == "" {
 		return d, ErrClosed
+	}
+	// Grok takes one prompt at a time here: no images and no input to a
+	// running turn.
+	if a.config.grok() && len(images) > 0 {
+		return d, antigravity.ErrImagesUnsupported
+	}
+	if a.config.grok() && mode != UserTurnStart {
+		return d, ErrStale
 	}
 	if len(images) > 0 && !a.session.Server.Capabilities.Prompt.Image {
 		return d, antigravity.ErrImagesUnsupported
@@ -539,6 +581,11 @@ func (a *agyAdapter) onEvent(e antigravity.ACPEvent) error {
 		return nil
 	}
 	if params.SessionID != p.session {
+		// Grok reports its subagents' own sessions on the same stream. Their
+		// result returns in the parent's tool call, so they are not shown.
+		if a.config.grok() {
+			return nil
+		}
 		return ErrStale
 	}
 	if p.turn == "" {

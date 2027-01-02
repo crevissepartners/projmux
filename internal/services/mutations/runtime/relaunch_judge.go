@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	metadata "github.com/crevissepartners/projmux/internal/core/metadata"
 )
 
@@ -140,7 +141,7 @@ func judgeCLIRelaunchRoute(in RelaunchRouteRequest) (RelaunchRouteVerdict, error
 	if in.Host != "" && in.Host != current {
 		return RelaunchRouteVerdict{Route: RelaunchRouteHostChange}, nil
 	}
-	if pane, ambiguous := ProcessAgentPane(in.Registry, uid); pane != nil && !ambiguous && (in.Target.Spec.Provider == "claude" || in.Target.Spec.Provider == "codex" || in.Target.Spec.Provider == "antigravity") {
+	if pane, ambiguous := ProcessAgentPane(in.Registry, uid); pane != nil && !ambiguous && aiprovider.HasProcessHost(in.Target.Spec.Provider) {
 		return RelaunchRouteVerdict{Route: RelaunchRouteProcess, ProcessSource: true}, nil
 	}
 	if in.Admit != nil {

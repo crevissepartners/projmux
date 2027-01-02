@@ -8,12 +8,18 @@ import (
 
 const agyConversation = "01234567-89ab-cdef-0123-456789abcdef"
 
-func TestAntigravityProcessRegistry(t *testing.T) {
+func TestACPProcessRegistry(t *testing.T) {
+	for _, provider := range []string{"antigravity", "grok"} {
+		t.Run(provider, func(t *testing.T) { testACPProcessRegistry(t, provider) })
+	}
+}
+
+func testACPProcessRegistry(t *testing.T, acp string) {
 	reg, act, wait := resumableWriterFixture(t)
 	b := act.Binding
 	pane, _ := reg.Pane(b.PaneUID)
 	agent, _ := reg.Agent(b.AgentUID)
-	agent.Spec.Provider = "antigravity"
+	agent.Spec.Provider = acp
 	agent.Status.Phase = PhasePending
 	agent.Status.LastTermination = nil
 	pane.Spec.Runtime.Kind = RuntimeTmux
@@ -26,7 +32,7 @@ func TestAntigravityProcessRegistry(t *testing.T) {
 	if err := m.RecordProcessChild(&reg, act); err != nil {
 		t.Fatal(err)
 	}
-	if cur, provider, ok := reg.CurrentProcessActivation(b); !ok || provider != "antigravity" || cur != act {
+	if cur, provider, ok := reg.CurrentProcessActivation(b); !ok || provider != acp || cur != act {
 		t.Fatalf("wrong activation %v %s", cur, provider)
 	}
 	before := reg.Clone()
@@ -115,7 +121,18 @@ func TestAntigravityProcessRegistry(t *testing.T) {
 	}
 }
 
-func TestAntigravityRestoreProcessPane(t *testing.T) {
+func TestACPRestoreProcessPane(t *testing.T) {
+	for provider, ref := range map[string]func(string) *AgentSessionRef{
+		"antigravity": func(id string) *AgentSessionRef {
+			return &AgentSessionRef{Antigravity: &AntigravitySessionRef{ConversationID: id}}
+		},
+		"grok": func(id string) *AgentSessionRef { return &AgentSessionRef{Grok: &GrokSessionRef{ConversationID: id}} },
+	} {
+		t.Run(provider, func(t *testing.T) { testACPRestoreProcessPane(t, provider, ref) })
+	}
+}
+
+func testACPRestoreProcessPane(t *testing.T, provider string, ref func(string) *AgentSessionRef) {
 	for _, id := range []string{agyConversation, "invalid"} {
 		reg, b := retiredProcessPane(t)
 		m := testMutator(dirSet{"/srv/alpha": true})
@@ -123,8 +140,9 @@ func TestAntigravityRestoreProcessPane(t *testing.T) {
 			t.Fatal(err)
 		}
 		agent, _ := reg.Agent(b.AgentUID)
-		agent.Spec.Provider = "antigravity"
-		agent.Status.SessionRef = &AgentSessionRef{Provider: "antigravity", ObservedAt: agent.Status.LastTermination.ObservedAt, Antigravity: &AntigravitySessionRef{ConversationID: id}}
+		agent.Spec.Provider = provider
+		agent.Status.SessionRef = ref(id)
+		agent.Status.SessionRef.Provider, agent.Status.SessionRef.ObservedAt = provider, agent.Status.LastTermination.ObservedAt
 		if err := m.RestoreProcessPane(&reg, b, "restored"); err != nil {
 			t.Fatal(err)
 		}

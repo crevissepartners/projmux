@@ -3,6 +3,7 @@ package runtime
 import (
 	"errors"
 	"fmt"
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	"github.com/crevissepartners/projmux/internal/config"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/operatorclient"
@@ -28,8 +29,8 @@ func processCreateUsage(message string) error { return &createUsageError{message
 // cannot host. The detached child and the SDK preflight both ask it once the
 // provider, a profile's included, is resolved.
 func RequireProcessProvider(provider string) error {
-	if provider != "claude" && provider != "codex" && provider != "antigravity" {
-		return errors.New("process-provider-unsupported: this process creator requires Claude, Codex or Antigravity")
+	if !aiprovider.HasProcessHost(provider) {
+		return errors.New("process-provider-unsupported: this process creator requires Claude, Codex, Antigravity or Grok")
 	}
 	return nil
 }
@@ -86,7 +87,7 @@ func NewProcessAgentCreateRequest(opts ProcessAgentCreateOptions) (ProcessAgentC
 	if opts.Instructions != "" && opts.Persona != "" {
 		return ProcessAgentCreateRequest{}, processCreateUsage("create agent accepts only one of --instructions and --persona")
 	}
-	if opts.Provider != "" && !slices.Contains([]string{"claude", "codex", "antigravity"}, opts.Provider) {
+	if opts.Provider != "" && !aiprovider.HasProcessHost(opts.Provider) {
 		return ProcessAgentCreateRequest{}, processCreateUsage("create agent: unknown Agent provider")
 	}
 	// This typed seam receives a normalized UID, not argv syntax. Reject an

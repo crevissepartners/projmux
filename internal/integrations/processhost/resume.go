@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 )
 
 // ErrResumeRefused never authorizes creating a replacement conversation.
@@ -38,7 +40,7 @@ func RecordSession(provider string, snapshot Snapshot) SessionRecord {
 // Availability distinguishes a recorded candidate from an unknown identity.
 // Actual provider acceptance is witnessed separately on the new connection.
 func (r SessionRecord) Availability() string {
-	if (r.Provider == "claude" || r.Provider == "codex" || r.Provider == "antigravity") && r.Session != "" {
+	if aiprovider.HasProcessHost(r.Provider) && r.Session != "" {
 		return "resumable"
 	}
 	return "unknown"

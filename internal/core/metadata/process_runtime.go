@@ -9,7 +9,7 @@ import (
 )
 
 func processProvider(id string) bool {
-	return id == "claude" || id == "codex" || id == "antigravity"
+	return aiprovider.HasProcessHost(id)
 }
 
 // ReserveProcessBinding records an exact new foreground generation before
@@ -278,7 +278,7 @@ type ProcessResumeHistory struct {
 
 // ProcessSessionRecord is durable resume evidence, independent of host liveness.
 // Resumable means a recorded candidate, not proof the provider accepts resume.
-// Claude and Antigravity use sessionID; Codex uses threadID exclusively.
+// Claude, Antigravity and Grok use sessionID; Codex uses threadID exclusively.
 type ProcessSessionRecord struct {
 	Provider     string             `json:"provider"`
 	Binding      ProcessBinding     `json:"binding"`
@@ -417,7 +417,7 @@ func (r Registry) validateProcessSession(pane Pane) error {
 	if !r.validProcessBinding(pane, s.Binding) {
 		return stateErr(op, ErrInvalidRegistry, "process-session-invalid: durable binding has incomplete or foreign ownership evidence")
 	}
-	if s.Provider == "antigravity" && ((session != "" && !aiprovider.ValidAntigravityConversationID(session)) || (s.ConnectionID != "" && s.ConnectionID != s.Binding.OperationID)) {
+	if aiprovider.IsACP(s.Provider) && ((session != "" && !aiprovider.ValidAntigravityConversationID(session)) || (s.ConnectionID != "" && s.ConnectionID != s.Binding.OperationID)) {
 		return stateErr(op, ErrInvalidRegistry, "process-session-invalid: invalid ACP conversation or connection")
 	}
 	if (s.Provider == "codex" && s.SessionID != "") || (s.Provider != "codex" && s.ThreadID != "") || (session != "" && !processIdentityToken(session)) || (s.ConnectionID != "" && !processIdentityToken(s.ConnectionID)) || (s.TurnID != "" && !processIdentityToken(s.TurnID)) {
@@ -487,7 +487,7 @@ func processActivationSessionMatches(record *ProcessSessionRecord, binding Proce
 	if provider == "claude" {
 		return processClaudeSessionMatches(record, binding, session, allowReserved)
 	}
-	if provider == "antigravity" {
+	if aiprovider.IsACP(provider) {
 		return record != nil && record.Provider == provider && record.Binding == binding && record.ThreadID == "" && aiprovider.ValidAntigravityConversationID(session) &&
 			(record.SessionID == session || (allowReserved && record.SessionID == "")) && (record.ConnectionID == binding.OperationID || (allowReserved && record.ConnectionID == ""))
 	}

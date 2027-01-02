@@ -143,7 +143,7 @@ projmux agent guidance delete {--project <ref> | -p <ref>} --if-match <revision>
 projmux agent guidance enable [fragment.md]
 projmux agent guidance disable [fragment.md]
 projmux agent usage [--model <codex|claude|antigravity|all>] [--window <name>] [--json] [--force]
-projmux agent capabilities [<agent-ref> | --provider <codex|claude|antigravity>] [-o json] [--json]
+projmux agent capabilities [<agent-ref> | --provider <codex|claude|antigravity|grok>] [-o json] [--json]
 projmux agent models [--provider <claude|codex>] [-o json]
 projmux agent message send <agent-ref> [--source <agent-ref>] [--message-ref <ref>] [--reply-to <ref>] [--ttl <duration>] -- <text>
 projmux agent message send <agent-ref> --operator [--ttl <duration>] [--wait <duration>] -- <text>
@@ -172,9 +172,9 @@ Subcommands:
 | [`projmux agent stop`](#projmux-agent-stop) | Stop one exact process Agent after its provider Wait; preserve the Agent, Pane, and conversation |
 | [`projmux agent mark-offline`](#projmux-agent-mark-offline) | Mark one process Agent whose host died Offline without starting its provider; preserve the Agent, Pane, and conversation |
 | [`projmux agent resume`](#projmux-agent-resume) | Resume one retired process Agent with optional detached ownership, or rebind an Offline or Failed tmux Agent |
-| [`projmux agent relaunch`](#projmux-agent-relaunch) | Restart one exact Claude, Codex or process Antigravity Agent on the same conversation with another profile, instructions, model, or effort |
+| [`projmux agent relaunch`](#projmux-agent-relaunch) | Restart one exact Claude, Codex, process Antigravity or process Grok Agent on the same conversation with another profile, instructions, model, or effort |
 | [`projmux agent turn`](#projmux-agent-turn) | Send, steer, deliver or interrupt a turn on one exact Agent |
-| [`projmux agent approval`](#projmux-agent-approval) | Review one exact pending native Codex approval, or list and answer Claude, Codex and process Antigravity permission requests |
+| [`projmux agent approval`](#projmux-agent-approval) | Review one exact pending native Codex approval, or list and answer Claude, Codex, process Antigravity and process Grok permission requests |
 | [`projmux agent review`](#projmux-agent-review) | Start a native review on an exact-bound Codex Agent |
 | [`projmux agent integrate`](#projmux-agent-integrate) | Install, remove, or preview provider hooks and tmux-bell integration |
 | [`projmux agent usage`](#projmux-agent-usage) | Read provider account usage quota snapshots |
@@ -587,7 +587,7 @@ Output modes (`-o`): `uid`, `name`, `ref`, `metadata`, `json`, `pane-id`, `none`
 
 ### `projmux agent relaunch`
 
-Restart one exact Claude, Codex or process Antigravity Agent on the same conversation with another profile, instructions, model, or effort
+Restart one exact Claude, Codex, process Antigravity or process Grok Agent on the same conversation with another profile, instructions, model, or effort
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -630,7 +630,7 @@ Claude and Codex execution host changes use --host tmux|process; omitted keeps t
 
 Recorded process resume recipe changes refuse before launch with safe recorded-to-current details. Use the exact UID command in the refusal: projmux agent relaunch uid:<agent> --detach (Claude adds -- <prompt>). Explicit relaunch preserves Agent UID, Pane UID, and the recorded conversation; relaunch-no-conversation remains the resume refusal token and does not mean conversation loss.
 
-The process relaunch for Claude, Codex and Antigravity preserves the Agent UID, Pane UID, and recorded conversation. It stops the old owned child, waits for its durable supervisor Wait and host retirement, then starts a fresh generation, foreground-owned unless the relaunch detaches. If the recorded owner and child kernel identities are both absent, explicit same-host relaunch skips Stop and rechecks their absence with the exact record when reserving a fresh generation. Missing endpoints alone grant no recovery. Lost-host Claude execution requires a nonempty -- <prompt>; an omitted or blank prompt is refused before effects with an exact detached relaunch command. Dry-run accepts an omitted or blank prompt without effects and reports the execution requirement and exact command; JSON adds promptRequired and relaunchCommand only for this preview. Existing promptless claims for live or normally retired Claude hosts are unchanged. The lost generation retains unknown termination evidence, without an invented Wait or exit status. In the foreground, on the same process host, an omitted or whitespace-only Claude prompt stops the old provider and waits with foreground=claimed and no child, even when settings are unchanged. It durably freezes the new launch configuration until the first peer message or user agent turn start; the peer retains its coordination envelope and user text is raw. EOF before input releases the claim with exit 0 and preserves the configuration; SIGKILL permits exact reclaim via agent resume --wait-for-peer. A changed snapshot or conflicting resume override is refused. Other output modes put the claim on stderr. Codex and Antigravity can reattach without a prompt; dry-run requires no prompt. A prompt explicitly restarts a Running Agent even with unchanged settings; use agent turn start to keep the current provider. In foreground mode keep stdin open: EOF, INT, or TERM stops the new owned provider. A process self-target is refused before Stop. Codex resumes through a new dedicated app server after the old writer has an exact Wait; no settings probe is sent to the old writer. The existing resume barrier checks the new writer and uses thread/settings/update followed by another thread/resume when requested settings differ. An active-writer (-32600) refusal retains the recorded conversation and previous settings and prints an exact recovery command.
+The process relaunch for Claude, Codex, Antigravity and Grok preserves the Agent UID, Pane UID, and recorded conversation. It stops the old owned child, waits for its durable supervisor Wait and host retirement, then starts a fresh generation, foreground-owned unless the relaunch detaches. If the recorded owner and child kernel identities are both absent, explicit same-host relaunch skips Stop and rechecks their absence with the exact record when reserving a fresh generation. Missing endpoints alone grant no recovery. Lost-host Claude execution requires a nonempty -- <prompt>; an omitted or blank prompt is refused before effects with an exact detached relaunch command. Dry-run accepts an omitted or blank prompt without effects and reports the execution requirement and exact command; JSON adds promptRequired and relaunchCommand only for this preview. Existing promptless claims for live or normally retired Claude hosts are unchanged. The lost generation retains unknown termination evidence, without an invented Wait or exit status. In the foreground, on the same process host, an omitted or whitespace-only Claude prompt stops the old provider and waits with foreground=claimed and no child, even when settings are unchanged. It durably freezes the new launch configuration until the first peer message or user agent turn start; the peer retains its coordination envelope and user text is raw. EOF before input releases the claim with exit 0 and preserves the configuration; SIGKILL permits exact reclaim via agent resume --wait-for-peer. A changed snapshot or conflicting resume override is refused. Other output modes put the claim on stderr. Codex and Antigravity can reattach without a prompt; dry-run requires no prompt. A prompt explicitly restarts a Running Agent even with unchanged settings; use agent turn start to keep the current provider. In foreground mode keep stdin open: EOF, INT, or TERM stops the new owned provider. A process self-target is refused before Stop. Codex resumes through a new dedicated app server after the old writer has an exact Wait; no settings probe is sent to the old writer. The existing resume barrier checks the new writer and uses thread/settings/update followed by another thread/resume when requested settings differ. An active-writer (-32600) refusal retains the recorded conversation and previous settings and prints an exact recovery command.
 
 `--reason <text>` records why this was done: one line of UTF-8, 1 to 200 bytes after trimming, without control characters; anything else is a usage error before the command changes or records anything, and `--dry-run` only checks it. It is kept as written in the record of this command and nothing reads it to decide anything. It is the caller's claim, not a verified fact; do not put secrets in it.
 
@@ -666,7 +666,7 @@ Subcommands:
 | [`projmux agent turn start`](#projmux-agent-turn-start) | Send a new turn to one exact idle Agent |
 | [`projmux agent turn steer`](#projmux-agent-turn-steer) | Steer an active Codex or process Antigravity turn; delivery remains unconfirmed |
 | [`projmux agent turn deliver`](#projmux-agent-turn-deliver) | Deliver one input as a new or steered turn to one exact Codex or process Antigravity Agent |
-| [`projmux agent turn interrupt`](#projmux-agent-turn-interrupt) | Request interruption of a Codex, Claude or process Antigravity turn |
+| [`projmux agent turn interrupt`](#projmux-agent-turn-interrupt) | Request interruption of a Codex, Claude, process Antigravity or process Grok turn |
 
 Canonical spelling: `projmux agent turn start`, `projmux agent turn steer`, `projmux agent turn deliver`, `projmux agent turn interrupt`
 
@@ -693,7 +693,7 @@ projmux agent turn start <agent-ref> [--image <path>]... -- <text>
 
 Only an image-capable Antigravity process accepts --image. Repeat it before -- to send local PNG, JPEG, GIF or WebP files with the text (64 files, 20 MiB each, 30 MiB total).
 
-An idle Antigravity process Agent accepts text through its existing ACP session.
+An idle Antigravity or Grok process Agent accepts text through its existing ACP session.
 
 For an Offline, resumable Claude Agent with a live claimant, the claimant starts its owned provider using the exact raw text as the first frame. Success requires verified same-session init; concurrent pending input returns busy. The internal deadline is 30 seconds; expired or cancelled pending input is not submitted, and an uncertain handoff is never automatically replayed. Live Claude turns retain their existing behavior.
 
@@ -745,11 +745,11 @@ projmux agent turn deliver <agent-ref> [--image <path>]... -- <text>
 
 Only an image-capable Antigravity process accepts --image. Repeat it before -- to send local PNG, JPEG, GIF or WebP files with the text (64 files, 20 MiB each, 30 MiB total).
 
-The control epoch (tmux) or owned process host chooses start or steer from one lifecycle read. The receipt includes mode=start or mode=steer; steer confirms provider acceptance for Codex or a host write for Antigravity and keeps delivery=unconfirmed. Only an older tmux observer's invalid-operation refusal allows the legacy start-then-steer path. Other failures are never resent. Claude is unsupported. Quote the text as one argument after --; flag-shaped text stays input.
+The control epoch (tmux) or owned process host chooses start or steer from one lifecycle read. The receipt includes mode=start or mode=steer; steer confirms provider acceptance for Codex or a host write for Antigravity and keeps delivery=unconfirmed. Only an older tmux observer's invalid-operation refusal allows the legacy start-then-steer path. Other failures are never resent. Claude and Grok are unsupported. Quote the text as one argument after --; flag-shaped text stays input.
 
 #### `projmux agent turn interrupt`
 
-Request interruption of a Codex, Claude or process Antigravity turn
+Request interruption of a Codex, Claude, process Antigravity or process Grok turn
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -768,13 +768,13 @@ Allowed effects:
 projmux agent turn interrupt <agent-ref> [--via <client>]
 ```
 
-Antigravity process owners send session/cancel for the recorded active turn. Acceptance is not cancellation confirmation; wait for the prompt result before starting another turn.
+Antigravity and Grok process owners send session/cancel for the recorded active turn. Acceptance is not cancellation confirmation; wait for the prompt result before starting another turn.
 
 Claude requires explicit --via <client>: cli, popup, or an operator client name of 1-32 lowercase ASCII letters, digits, and '-', starting with a letter; another name is refused as operator-client-invalid. The source is reported by the caller and does not prove which client was used or who the user is. A sent Esc confirms tmux delivery, not Claude cancellation. The private state file agent-turn-interrupt-audit.jsonl records the exact Agent and Pane UIDs, time, source, and delivery outcome.
 
 ### `projmux agent approval`
 
-Review one exact pending native Codex approval, or list and answer Claude, Codex and process Antigravity permission requests
+Review one exact pending native Codex approval, or list and answer Claude, Codex, process Antigravity and process Grok permission requests
 
 Selectorless authority: `explicit-target` — the route or caller must name the exact target.
 
@@ -847,7 +847,7 @@ Allowed effects:
 projmux agent approval list <agent-ref> [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]... [-o json]
 ```
 
-Process Antigravity lists saved ACP requests with only the offered one-time answers. There is no tmux or review fallback.
+Process Antigravity and Grok list saved ACP requests with only the offered one-time answers. There is no tmux or review fallback.
 
 A Claude Agent lists the permission requests captured while `config agent-approvals --answering projmux` is set.
 
@@ -878,7 +878,7 @@ Allowed effects:
 projmux agent approval answer <agent-ref> <request-id> (--allow | --deny) [--via <popup|cli|client>] [--project <ref> | -p <ref>] [--window <ref> | -w <ref>]... [--selector key=value]...
 ```
 
-For process Antigravity, --allow records allow_once and --deny records reject_once only when offered. The owner delivers the saved decision; it never selects a persistent grant.
+For process Antigravity and Grok, --allow records allow_once and --deny records reject_once only when offered. The owner delivers the saved decision; it never selects a persistent grant.
 
 --allow runs that one tool call as requested; it never changes a permission rule or the tool input. --deny blocks it. Exactly one of them is required.
 
@@ -970,7 +970,7 @@ Allowed effects:
 - `domain-effect=null`
 
 ```
-projmux agent capabilities [<agent-ref> | --provider <codex|claude|antigravity>] [-o json] [--json]
+projmux agent capabilities [<agent-ref> | --provider <codex|claude|antigravity|grok>] [-o json] [--json]
 ```
 
 Output modes (`-o`): `json`
@@ -2203,7 +2203,7 @@ projmux create window [--host tmux|process] [--project <ref> | -p <ref>] [--prov
 
 `--creator uid:<agent>` declares the Agent that created this one. It is recorded as `projmux.io/creator-basis=explicit` with `projmux.io/creator-agent` only when no pane or process chain is observed; a valid pane chain wins over process-chain, which wins over a declaration, and a different declaration is reported on stderr. A value that names no Agent refuses the create before anything changes. The record is provenance, never authentication.
 
-With an Agent --provider, omitted --host follows config agent-host; process selects detached startup. Without --host, a create run by a process-hosted Agent (observed from its process chain, never from --creator) is process-hosted with detached startup, whatever the saved default is. Shell-only Windows remain tmux. Explicit --host overrides the setting. --host process creates a virtual Window with one foreground-owned Claude, Codex or Antigravity Agent, no shell, and no tmux calls. It requires an explicit Project and --provider claude|codex|antigravity; missing providers fail with process-window-provider-required and other providers (including shell) with process-window-provider-unsupported before any write. Keep stdin open; EOF stops the owned provider. The payload is the Agent initial task.
+With an Agent --provider, omitted --host follows config agent-host; process selects detached startup. Without --host, a create run by a process-hosted Agent (observed from its process chain, never from --creator) is process-hosted with detached startup, whatever the saved default is. Shell-only Windows remain tmux. Explicit --host overrides the setting. --host process creates a virtual Window with one foreground-owned Claude, Codex, Antigravity or Grok Agent, no shell, and no tmux calls. It requires an explicit Project and --provider claude|codex|antigravity|grok; missing providers fail with process-window-provider-required and other providers (including shell) with process-window-provider-unsupported before any write. Keep stdin open; EOF stops the owned provider. The payload is the Agent initial task.
 
 A virtual Window materializes when it needs tmux. create agent, create pane, and agent relaunch --host tmux use the requested Pane as its first tmux Pane without adding a shell. focus window uid:<ref> opens one shell. open and attach use an existing terminal Window, or materialize the primary Window with one shell when all Windows are virtual. Project picker and sidebar selection retain the virtual-primary-window refusal until virtual navigation is supported. Process Pane actions retain their process capability refusals.
 
@@ -2253,7 +2253,7 @@ Allowed effects:
 projmux create agent [--host tmux|process] [--detach] [--provider <provider>] [--project <ref> | -p <ref>] [--cwd <path>] [--add-dir <path>]... [--interactive-only] [--model <model>] [--effort <level>] [--instructions <name>] [--profile <name>] [--window <ref> | -w <ref>]... [--pane <ref>]... [--selector key=value]... [--create-window] [--all-windows | --primary-window] [--creator uid:<agent>] [--name <name>] [--label key=value]... [--placement right|down] [--cwd-from project|pane] [-o <mode>] [-- <payload>]
 ```
 
-Omitted --host follows config agent-host --default tmux|process (unset: tmux). Without --host, a create run by a process-hosted Agent (observed from its process chain, never from --creator) is process-hosted with detached startup, whatever the saved default is. Inferred process returns after detached startup, regardless of tty or stdin; explicit --host overrides the setting, and explicit --host process owns one foreground Claude, Codex or Antigravity Agent without tmux. Antigravity uses agy acp and prefixes launch instructions to the first user prompt. Only text input is supported; reverse requests are rejected. It requires an exact Project or Window, and accepts --create-window --window <exact name> to ensure a virtual Window when absent (an existing name is reused). It refuses fan-out, Pane anchors, placement, interactive modes, and -o pane-id before creation.
+Omitted --host follows config agent-host --default tmux|process (unset: tmux). Without --host, a create run by a process-hosted Agent (observed from its process chain, never from --creator) is process-hosted with detached startup, whatever the saved default is. Inferred process returns after detached startup, regardless of tty or stdin; explicit --host overrides the setting, and explicit --host process owns one foreground Claude, Codex, Antigravity or Grok Agent without tmux. Antigravity uses agy acp and prefixes launch instructions to the first user prompt. Only text input is supported; reverse requests are rejected. Grok runs only on the process host, through grok agent stdio with the sign-in of grok login; it takes text turns, interrupts and approvals, and refuses images, input to a running turn, questions and agent messages. Without the grok CLI or its sign-in the create fails and names the missing step. It requires an exact Project or Window, and accepts --create-window --window <exact name> to ensure a virtual Window when absent (an existing name is reused). It refuses fan-out, Pane anchors, placement, interactive modes, and -o pane-id before creation.
 
 Agent provider shortcuts accept the same host/detach policy. Explicit --detach=true or --detach=false overrides inferred lifetime; detach requires selected process. create agent --host process --detach returns exit 0 after verified startup and ownership; its Agent stays alive after stdin EOF, caller exit, terminal HUP, or caller provider group termination. Ownership reports foreground=detached; provider exit is read through existing termination records. agent stop stops one exact process generation after actual Wait and preserves its conversation. Direct create window --detach and tmux detach are unsupported. Reboot, logout, and whole service/cgroup or PID namespace termination survival are not guaranteed. An owner may reparent to the nearest subreaper; detachment does not escape its cgroup or PID namespace. Codex sandbox native tools may use a temporary PID namespace that ends with the tool, so detached Agents launched there may die after success.
 

@@ -247,7 +247,7 @@ func TestCreateRefusesInvalidArgvBeforeConsultingTheRuntime(t *testing.T) {
 		{
 			name: "an unknown provider lists the enum",
 			args: []string{"agent", "--provider", "gpt"},
-			want: "accepted providers: codex, claude, antigravity",
+			want: "accepted providers: codex, claude, antigravity, grok",
 		},
 		{
 			name: "a shortcut may not respell the provider it already names",

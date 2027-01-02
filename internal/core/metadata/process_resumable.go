@@ -1,6 +1,10 @@
 package metadata
 
-import "reflect"
+import (
+	"reflect"
+
+	"github.com/crevissepartners/projmux/internal/aiprovider"
+)
 
 // RecordProcessResumable promotes a conversation only after the owner has
 // durably recorded this exact child Wait and retired its activation. The caller
@@ -45,7 +49,7 @@ func (m Mutator) RecordProcessResumable(reg *Registry, b ProcessBinding, receipt
 }
 
 func processResumableConversation(s *ProcessSessionRecord) bool {
-	return ((s.Provider == "claude" || s.Provider == "antigravity") && processIdentityToken(s.SessionID)) || (s.Provider == "codex" && processIdentityToken(s.ThreadID))
+	return ((s.Provider == "claude" || aiprovider.IsACP(s.Provider)) && processIdentityToken(s.SessionID)) || (s.Provider == "codex" && processIdentityToken(s.ThreadID))
 }
 
 // A child that never established a conversation still has a valid Wait, but

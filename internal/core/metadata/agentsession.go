@@ -27,7 +27,7 @@ import (
 // The shape is a per-provider discriminated union rather than one flat string
 // or one shared bag of ids. Providers do not agree on what identifies a
 // conversation: Claude reports a session id plus a transcript path, Codex
-// reports a thread id and a session id, Antigravity reports a conversation id.
+// reports a thread id and a session id, Antigravity and Grok each report a conversation id.
 // Flattening them would either assert a false equivalence between a Codex
 // thread id and a Claude session id, or leave a reader holding an opaque
 // string with no way to tell which spelling it has. Provider is the
@@ -43,6 +43,7 @@ type AgentSessionRef struct {
 	Claude      *ClaudeSessionRef      `json:"claude,omitempty"`
 	Codex       *CodexSessionRef       `json:"codex,omitempty"`
 	Antigravity *AntigravitySessionRef `json:"antigravity,omitempty"`
+	Grok        *GrokSessionRef        `json:"grok,omitempty"`
 }
 
 // ClaudeSessionRef is Claude's conversation identity as its hook reports it.
@@ -200,6 +201,11 @@ type AntigravitySessionRef struct {
 	TranscriptPath string `json:"transcriptPath,omitempty"`
 }
 
+// GrokSessionRef is the ACP session a process Grok Agent opened.
+type GrokSessionRef struct {
+	ConversationID string `json:"conversationId"`
+}
+
 // AgentSessionObservation is the raw identifier set one provider hook handed
 // over. It is the ingest-side input shape; folding it onto the right union
 // member is this package's job so the app layer never encodes provider shape
@@ -254,6 +260,11 @@ func NewAgentSessionRef(obs AgentSessionObservation, observedAt time.Time) (*Age
 			return nil, false
 		}
 		ref.Antigravity = &AntigravitySessionRef{ConversationID: conversationID, TranscriptPath: transcript}
+	case aiprovider.Grok:
+		if sessionID == "" {
+			return nil, false
+		}
+		ref.Grok = &GrokSessionRef{ConversationID: sessionID}
 	default:
 		return nil, false
 	}
@@ -295,12 +306,16 @@ func (r *AgentSessionRef) Clone() *AgentSessionRef {
 		antigravity := *r.Antigravity
 		out.Antigravity = &antigravity
 	}
+	if r.Grok != nil {
+		grok := *r.Grok
+		out.Grok = &grok
+	}
 	return &out
 }
 
 // Empty reports whether the ref points at no conversation at all.
 func (r *AgentSessionRef) Empty() bool {
-	return r == nil || (r.Claude == nil && r.Codex == nil && r.Antigravity == nil)
+	return r == nil || (r.Claude == nil && r.Codex == nil && r.Antigravity == nil && r.Grok == nil)
 }
 
 // SameConversation reports whether two refs point at the same conversation.
@@ -321,6 +336,8 @@ func (r *AgentSessionRef) SameConversation(other *AgentSessionRef) bool {
 		return sameCodexSessionRef(r.Codex, other.Codex)
 	case r.Antigravity != nil || other.Antigravity != nil:
 		return r.Antigravity != nil && other.Antigravity != nil && *r.Antigravity == *other.Antigravity
+	case r.Grok != nil || other.Grok != nil:
+		return r.Grok != nil && other.Grok != nil && *r.Grok == *other.Grok
 	default:
 		return true
 	}
@@ -355,6 +372,8 @@ func (r *AgentSessionRef) ConversationID() string {
 		return r.Codex.SessionID
 	case r.Antigravity != nil:
 		return r.Antigravity.ConversationID
+	case r.Grok != nil:
+		return r.Grok.ConversationID
 	default:
 		return ""
 	}
@@ -396,6 +415,8 @@ func (r *AgentSessionRef) Fields() [][2]string {
 	case r.Antigravity != nil:
 		add("ConversationID", r.Antigravity.ConversationID)
 		add("TranscriptPath", r.Antigravity.TranscriptPath)
+	case r.Grok != nil:
+		add("ConversationID", r.Grok.ConversationID)
 	}
 	return rows
 }
@@ -541,6 +562,9 @@ func validateSessionRef(op string, agent Agent) error {
 	if ref.Antigravity != nil {
 		populated++
 	}
+	if ref.Grok != nil {
+		populated++
+	}
 	if populated != 1 {
 		return stateErr(op, ErrInvalidRegistry, "agent %q sessionRef must populate exactly one provider member; got %d", agent.Metadata.Name, populated)
 	}
@@ -552,6 +576,8 @@ func validateSessionRef(op string, agent Agent) error {
 		member = string(aiprovider.Codex)
 	case ref.Antigravity != nil:
 		member = string(aiprovider.Antigravity)
+	case ref.Grok != nil:
+		member = string(aiprovider.Grok)
 	}
 	if member != ref.Provider {
 		return stateErr(op, ErrInvalidRegistry, "agent %q sessionRef provider %q does not match its populated %q member", agent.Metadata.Name, ref.Provider, member)

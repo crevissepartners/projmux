@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crevissepartners/projmux/internal/aiprovider"
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"github.com/crevissepartners/projmux/internal/core/selector"
 	"github.com/crevissepartners/projmux/internal/core/terminaltext"
@@ -134,7 +135,7 @@ func (c *agentCommand) validateProcessRelaunch(reg coremetadata.Registry, target
 	if request.socket.socket != "" || request.socket.socketPath != "" {
 		return usageError("agent relaunch: process agents do not use a tmux socket; nothing was changed")
 	}
-	if provider == aiModeAntigravity {
+	if aiprovider.IsACP(provider) {
 		if err := (mutationruntime.AgentInputFields{}).RequireLaunchValues(agentRelaunchSpelling, request.model, request.effort, "nothing was changed"); err != nil {
 			return err
 		}
@@ -195,8 +196,8 @@ func (c *agentCommand) planProcessRelaunchRecipe(reg coremetadata.Registry, targ
 	var links projectLinksLaunch
 	var err error
 	settingsRequest := request.settings()
-	if provider == aiModeAntigravity {
-		acp, restart.settings, err = ai.resolveAntigravitySettings(target.Metadata, *project, settingsRequest.shared(), agentRelaunchSpelling)
+	if aiprovider.IsACP(provider) {
+		acp, restart.settings, err = ai.resolveACPSettings(provider, target.Metadata, *project, settingsRequest.shared(), agentRelaunchSpelling)
 		// Relaunch records prompt layers separately in the reservation.
 		guidance, links = restart.settings.guidance, restart.settings.links
 		restart.settings.guidance, restart.settings.links = agentGuidanceLaunch{}, projectLinksLaunch{}
@@ -284,12 +285,12 @@ func (c *agentCommand) planProcessRelaunchLaunch(target coremetadata.Agent, pane
 	if r.restart.provider != aiModeCodex && launchSettings.snapshotErr != nil {
 		return processRelaunchLaunch{}, launchSettings.snapshotErr
 	}
-	if r.restart.provider == aiModeAntigravity {
+	if aiprovider.IsACP(r.restart.provider) {
 		ai, ok := c.ai.(*aiCommand)
 		if !ok {
 			return processRelaunchLaunch{}, processhost.ErrResumeRefused
 		}
-		command, err := ai.PlanProcessAntigravityCommand(r.workspace)
+		command, err := ai.PlanProcessACPCommand(r.restart.provider, r.workspace)
 		return processRelaunchLaunch{settings: launchSettings, applicationSettings: launchSettings, command: command, config: processResumeConfig{acp: r.acp}, prompt: prompt}, err
 	}
 	planned := processResumeCandidate{Agent: target.Clone(), Pane: pane.Clone(), Record: *pane.Status.ProcessSession.Clone()}
@@ -418,7 +419,7 @@ func (c *agentCommand) startProcessRelaunch(ctx context.Context, cancel context.
 		if request.detach {
 			ownerHint = " (retry the detached relaunch explicitly)"
 		}
-		if candidate.Agent.Spec.Provider == aiModeAntigravity {
+		if aiprovider.IsACP(candidate.Agent.Spec.Provider) {
 			ownerHint = ""
 		}
 		recovery := processRelaunchRecovery(reg, candidate.Agent, request)
@@ -457,7 +458,7 @@ func (c *agentCommand) startProcessRelaunch(ctx context.Context, cancel context.
 		}
 	}
 	result.SettingsApplication = preparedAgentSettingsApplication(agentApplicationSource{provider: recipe.restart.provider, host: "process", settings: launch.applicationSettings, guidance: recipe.guidance, links: recipe.links, workspace: coremetadata.AgentWorkspace{CWD: launch.command.Dir}, annotations: recipe.annotations})
-	if recipe.restart.provider == aiModeAntigravity {
+	if aiprovider.IsACP(recipe.restart.provider) {
 		projectACPSettings(result.SettingsApplication, launch.config.acp, owned.inputHandedOff)
 	}
 	owned.settingsApplication = result.SettingsApplication
@@ -536,7 +537,7 @@ func (c *agentCommand) processRelaunchFailureRecovery(reg coremetadata.Registry,
 		command = recovery[0]
 	}
 	// A rejected ACP configuration must not be replayed in recovery.
-	if target.Spec.Provider == aiModeAntigravity {
+	if aiprovider.IsACP(target.Spec.Provider) {
 		command = "projmux agent resume uid:" + target.Metadata.UID + " --detach"
 	}
 	latest, err := c.loadRegistry()
