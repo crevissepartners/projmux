@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.20.3](https://github.com/crevissepartners/projmux/compare/v0.20.2...v0.20.3) (2027-01-01)
+
+
+### Features
+
+* **agent:** record who sent the message that woke an Agent ([#2017](https://github.com/crevissepartners/projmux/issues/2017)) ([0176dbf](https://github.com/crevissepartners/projmux/commit/0176dbfc7daed760350219048486137df1764471))
+* **sdk:** stop a process Agent only while it is idle ([#2018](https://github.com/crevissepartners/projmux/issues/2018)) ([b24ee42](https://github.com/crevissepartners/projmux/commit/b24ee42af30c5e4f86960ae5ce6d0403538f5cf3))
+
+
+### Bug Fixes
+
+* **agent:** deliver an input sent while a relaunch commits its launch ([#2012](https://github.com/crevissepartners/projmux/issues/2012)) ([67f3f5e](https://github.com/crevissepartners/projmux/commit/67f3f5e5f937e21f9848f15a60cdbcf79f885d17))
+* **agent:** deliver input to an Antigravity turn not yet recorded ([#2015](https://github.com/crevissepartners/projmux/issues/2015)) ([5271e91](https://github.com/crevissepartners/projmux/commit/5271e910747a1159868b06164497e5f6eb23386b))
+* **agent:** deliver input to an Antigravity turn the Registry has not recorded yet ([5271e91](https://github.com/crevissepartners/projmux/commit/5271e910747a1159868b06164497e5f6eb23386b))
+* **agent:** interrupt a turn the Registry has not recorded yet ([#2014](https://github.com/crevissepartners/projmux/issues/2014)) ([ed1e74d](https://github.com/crevissepartners/projmux/commit/ed1e74dbcffa77129712a7e80c760afe1adc1022))
+* **agent:** keep delivered messages from blocking every send ([#2019](https://github.com/crevissepartners/projmux/issues/2019)) ([d32f7d2](https://github.com/crevissepartners/projmux/commit/d32f7d21ac7f9c0ec9e9afbf9669ab5cb1f2aed7))
+* **agent:** start a turn when a deliver meets one that just ended ([#2016](https://github.com/crevissepartners/projmux/issues/2016)) ([72c0961](https://github.com/crevissepartners/projmux/commit/72c09616b4e54f01b542be6138928293432623f8))
+
 ## [0.20.2](https://github.com/crevissepartners/projmux/compare/v0.20.1...v0.20.2) (2027-01-01)
 
 
