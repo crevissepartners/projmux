@@ -240,7 +240,7 @@ func AwaitDetachedProcessRelaunchCleanup(load func() (m.Registry, error), regist
 				settled = DetachedRelaunchSourceEqual(a, &source)
 				if settled && request.Pane != nil {
 					p, present := reg.Pane(request.Pane.Metadata.UID)
-					settled = present && reflect.DeepEqual(p.Status.Activation, request.Pane.Status.Activation) && reflect.DeepEqual(p.Status.ProcessSession, request.Pane.Status.ProcessSession)
+					settled = present && reflect.DeepEqual(p.Status.Activation, request.Pane.Status.Activation) && relaunchCleanupRecordEqual(p.Status.ProcessSession, request.Pane.Status.ProcessSession)
 				}
 				p, ambiguous := ProcessAgentPane(reg, source.Metadata.UID)
 				if p != nil && !ambiguous && p.Status.ProcessSession != nil && a.Status.Phase == m.PhaseOffline && p.Status.Activation.IsZero() {
@@ -262,6 +262,19 @@ func AwaitDetachedProcessRelaunchCleanup(load func() (m.Registry, error), regist
 		case <-ticker.C:
 		}
 	}
+}
+
+// relaunchCleanupRecordEqual ignores the current turn and its pending controls.
+// Only a host that is still running and not being stopped records them, so a
+// change there says nothing about what the relaunch owner left behind.
+func relaunchCleanupRecordEqual(current, source *m.ProcessSessionRecord) bool {
+	if current == nil || source == nil {
+		return current == source
+	}
+	left, right := current.Clone(), source.Clone()
+	left.TurnID, right.TurnID = "", ""
+	left.Pending, right.Pending = nil, nil
+	return reflect.DeepEqual(left, right)
 }
 
 func sameRelaunchSpec(a, b m.AgentSpec) bool {
