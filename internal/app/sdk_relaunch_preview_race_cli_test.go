@@ -30,43 +30,16 @@ func TestSDKRelaunchPreviewAnswersWhileRecordChanges(t *testing.T) {
 	awaitDetachedRelaunchInitialConversation(t, ctx, f, first.ref)
 	uid := strings.TrimPrefix(first.ref, "uid:")
 
-	product, err := os.ReadFile(f.binary)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gated := filepath.Join(f.root, "gated-projmux")
-	reached, release, real := gated+".reached", gated+".release", gated+".real"
-	if err := os.WriteFile(gated, []byte("#!/bin/sh\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	gated, during := heldRelaunchOwner(t, ctx, f)
 	c, err := projmux.NewClient(projmux.Options{HomeDir: f.root, ConfigDir: f.root + "/config/projmux", StateDir: f.root + "/state/projmux", ProjmuxExecutable: gated})
 	if err != nil {
 		t.Fatal(err)
 	}
 	attempt := 0
-	// The SDK has read the record once it starts its executable. That one holds
-	// the real owner back until the record has changed, then takes its place.
 	overlap := func(request core.RelaunchAgentRequest) (time.Duration, error) {
 		t.Helper()
 		attempt++
-		for _, path := range []string{reached, release, gated} {
-			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				t.Fatal(err)
-			}
-		}
-		script := fmt.Sprintf("#!/bin/sh\n: > '%s'\nwhile [ ! -e '%s' ]; do sleep 0.01; done\nmv '%s' '%s'\nexec '%s' \"$@\"\n", reached, release, real, gated, gated)
-		for path, body := range map[string][]byte{real: product, gated: []byte(script)} {
-			if err := os.WriteFile(path, body, 0700); err != nil {
-				t.Fatal(err)
-			}
-		}
-		answered := make(chan error, 1)
-		go func() {
-			_, err := c.RelaunchAgent(ctx, request)
-			answered <- err
-		}()
-		processCLIUntil(t, ctx, func() bool { _, err := os.Stat(reached); return err == nil })
-		if _, err := f.store.Update(func(reg *m.Registry) error {
+		elapsed, err := during(func(reg *m.Registry) error {
 			agent, ok := reg.Agent(uid)
 			if !ok {
 				return errors.New("agent missing")
@@ -76,15 +49,10 @@ func TestSDKRelaunchPreviewAnswersWhileRecordChanges(t *testing.T) {
 			}
 			agent.Metadata.Annotations["test/preview-race"] = fmt.Sprint(attempt)
 			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		changed := time.Now()
-		if err := os.WriteFile(release, nil, 0600); err != nil {
-			t.Fatal(err)
-		}
-		err := <-answered
-		elapsed := time.Since(changed)
+		}, func() error {
+			_, err := c.RelaunchAgent(ctx, request)
+			return err
+		})
 		t.Logf("attempt %d dryRun=%t answered in %s: %v", attempt, request.DryRun, elapsed, err)
 		requireSDKCode(t, err, projmux.CodeRelaunchSourceStale, uid)
 		return elapsed, err
@@ -105,5 +73,48 @@ func TestSDKRelaunchPreviewAnswersWhileRecordChanges(t *testing.T) {
 	elapsed, err := overlap(core.RelaunchAgentRequest{Ref: first.ref, Detach: true, Confirm: true, Prompt: "--dry-run"})
 	if elapsed < mutationruntime.ProcessAgentStopTimeout || !strings.Contains(err.Error(), "cleanup-unconfirmed") {
 		t.Errorf("relaunch no longer waits for its source to settle: %s %v", elapsed, err)
+	}
+}
+
+// heldRelaunchOwner returns an executable for a relaunch caller and a function
+// that changes the record between that caller's read and its owner's. The caller
+// has read the record once it starts its executable. That one holds the real
+// owner back until the record has changed, then takes its place.
+func heldRelaunchOwner(t *testing.T, ctx context.Context, f processCreateCLI) (string, func(change func(*m.Registry) error, relaunch func() error) (time.Duration, error)) {
+	t.Helper()
+	product, err := os.ReadFile(f.binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gated := filepath.Join(f.root, "gated-projmux")
+	reached, release, real := gated+".reached", gated+".release", gated+".real"
+	if err := os.WriteFile(gated, []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return gated, func(change func(*m.Registry) error, relaunch func() error) (time.Duration, error) {
+		t.Helper()
+		for _, path := range []string{reached, release, gated} {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+		}
+		script := fmt.Sprintf("#!/bin/sh\n: > '%s'\nwhile [ ! -e '%s' ]; do sleep 0.01; done\nmv '%s' '%s'\nexec '%s' \"$@\"\n", reached, release, real, gated, gated)
+		for path, body := range map[string][]byte{real: product, gated: []byte(script)} {
+			if err := os.WriteFile(path, body, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		answered := make(chan error, 1)
+		go func() { answered <- relaunch() }()
+		processCLIUntil(t, ctx, func() bool { _, err := os.Stat(reached); return err == nil })
+		if _, err := f.store.Update(change); err != nil {
+			t.Fatal(err)
+		}
+		changed := time.Now()
+		if err := os.WriteFile(release, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		err := <-answered
+		return time.Since(changed), err
 	}
 }
