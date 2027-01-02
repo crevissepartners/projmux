@@ -262,6 +262,10 @@ missing step and leaves no running Agent.
   so after `agent resume` or `agent relaunch` they precede the next input.
 - Turns, interrupts, approvals, stop, resume and relaunch work as for an
   Antigravity process Agent. An interrupted turn ends with `cancelled`.
+- Grok decides what needs approval. An Agent starts in its `ask` mode, which
+  still runs read-only tools and commands, `mkdir` and `touch` without asking;
+  `permission_mode` and the rules in Grok's own configuration apply. Denying a
+  request ends the turn with `cancelled`.
 - Images, input to a running turn (`steer`, `deliver`), question cards, agent
   messages, usage, session history and hooks integration are not supported and
   are refused. `projmux agent capabilities --provider grok` lists what is.
