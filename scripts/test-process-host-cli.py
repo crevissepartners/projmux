@@ -36,6 +36,7 @@ FILES = (
     "sdk_relaunch_process_cli_test.go",
     "sdk_relaunch_host_lost_cli_test.go",
     "sdk_relaunch_host_lost_pin_cli_test.go",
+    "sdk_relaunch_preview_race_cli_test.go",
     "sdk_relaunch_prepared_cli_test.go",
     "sdk_relaunch_prepared_pin_cli_test.go",
     "sdk_labels_kept_test.go",

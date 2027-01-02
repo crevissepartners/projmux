@@ -145,7 +145,7 @@ func (c *Client) relaunchProcessAgent(ctx context.Context, q core.RelaunchAgentR
 	if q.Prompt != "" {
 		args = append(args, "--", q.Prompt)
 	}
-	wire := runtime.ProcessDetachedRelaunchRequest{Args: args, Source: target.Clone(), AllowHostLost: q.AllowHostLost, Prepare: q.Prepare}
+	wire := runtime.ProcessDetachedRelaunchRequest{Args: args, Source: target.Clone(), AllowHostLost: q.AllowHostLost, Prepare: q.Prepare, DryRun: q.DryRun}
 	if p, ok := reg.Pane(target.Status.PaneRef); ok {
 		clone := p.Clone()
 		wire.Pane = &clone
