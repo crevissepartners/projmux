@@ -89,12 +89,18 @@ func TestSDKRelaunchPreviewAnswersWhileRecordChanges(t *testing.T) {
 		requireSDKCode(t, err, projmux.CodeRelaunchSourceStale, uid)
 		return elapsed, err
 	}
+	fastest := mutationruntime.ProcessAgentStopTimeout
 	for range 5 {
 		elapsed, err := overlap(core.RelaunchAgentRequest{Ref: first.ref, Detach: true, DryRun: true, Confirm: true, Prompt: "continue"})
 		// The cleanup limit is 10 seconds; the margin absorbs a loaded runner.
 		if elapsed > mutationruntime.ProcessAgentStopTimeout/2 || strings.Contains(err.Error(), "cleanup-unconfirmed") {
 			t.Errorf("preview waited %s for a record that had already changed: %v", elapsed, err)
 		}
+		fastest = min(fastest, elapsed)
+	}
+	// One loaded moment may slow an attempt, not all of them.
+	if fastest > time.Second {
+		t.Errorf("every preview took over a second; fastest %s", fastest)
 	}
 	elapsed, err := overlap(core.RelaunchAgentRequest{Ref: first.ref, Detach: true, Confirm: true, Prompt: "--dry-run"})
 	if elapsed < mutationruntime.ProcessAgentStopTimeout || !strings.Contains(err.Error(), "cleanup-unconfirmed") {
