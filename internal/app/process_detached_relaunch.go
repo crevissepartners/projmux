@@ -181,7 +181,7 @@ func runProcessDetachedRelaunchOwner(conn net.Conn, encoder *json.Encoder, decod
 	}
 	if wire.Pane != nil {
 		pane, present := reg.Pane(wire.Pane.Metadata.UID)
-		if !present || !reflect.DeepEqual(pane.Status.Activation, wire.Pane.Status.Activation) || !processResumeRecordEqual(pane.Status.ProcessSession, wire.Pane.Status.ProcessSession) {
+		if !present || !reflect.DeepEqual(pane.Status.Activation, wire.Pane.Status.Activation) || !relaunchSourceRecordEqual(pane.Status.ProcessSession, wire.Pane.Status.ProcessSession, request.yes) {
 			return encodeDetachedRelaunchError(encoder, identity, processhost.Binding{}, nil, processhost.ErrStale)
 		}
 	}
@@ -205,6 +205,19 @@ func runProcessDetachedRelaunchOwner(conn net.Conn, encoder *json.Encoder, decod
 		_ = encoder.Encode(processDetachedReply{Owner: identity, Error: err.Error()})
 	}
 	return err
+}
+
+// relaunchSourceRecordEqual compares the session record the owner reads with the
+// one its caller read. A confirmed relaunch may cut the current turn, so the
+// turn and its pending controls may have moved on. Without confirmation they may
+// not: a turn can be recorded before the Agent's interaction says it is busy.
+func relaunchSourceRecordEqual(current, planned *coremetadata.ProcessSessionRecord, confirmed bool) bool {
+	if confirmed && current != nil && planned != nil {
+		current, planned = current.Clone(), planned.Clone()
+		current.TurnID, planned.TurnID = "", ""
+		current.Pending, planned.Pending = nil, nil
+	}
+	return processResumeRecordEqual(current, planned)
 }
 
 func detachedRelaunchSourceEqual(a, b *coremetadata.Agent) bool {

@@ -4,6 +4,7 @@ import (
 	coremetadata "github.com/crevissepartners/projmux/internal/core/metadata"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -67,5 +68,55 @@ func TestDetachedRelaunchRecoveryPreservesDestinationContract(t *testing.T) {
 	retry := relaunchRecoveryCommand(reg, target, request)
 	if !strings.Contains(retry, "agent relaunch") || !strings.Contains(retry, "--detach") || !strings.Contains(retry, "--host process") {
 		t.Fatal("detached retry lost lifetime/destination", retry)
+	}
+}
+
+// Only a confirmed relaunch may overlap a turn record, and nothing but the turn
+// and its pending controls may differ.
+func TestRelaunchSourceRecordEqualIgnoresOnlyAConfirmedTurn(t *testing.T) {
+	candidates := listResumableProcessAgents(processResumeQueryFixture(t), processResumeFilter{})
+	if len(candidates) != 1 {
+		t.Fatal("fixture candidate missing")
+	}
+	base := candidates[0].Record.Clone()
+	base.History = &coremetadata.ProcessResumeHistory{Binding: base.Binding, SessionID: base.SessionID}
+	for _, tc := range []struct {
+		name      string
+		change    func(*coremetadata.ProcessSessionRecord)
+		confirmed bool
+	}{
+		{"turn", func(r *coremetadata.ProcessSessionRecord) { r.TurnID += "-later" }, true},
+		{"turn-ended", func(r *coremetadata.ProcessSessionRecord) { r.TurnID, r.Pending = "", nil }, true},
+		{"pending", func(r *coremetadata.ProcessSessionRecord) {
+			r.Pending = append(r.Pending, coremetadata.ProcessRecordedControl{ID: "later"})
+		}, true},
+		{"generation", func(r *coremetadata.ProcessSessionRecord) { r.Binding.Generation += "-later" }, false},
+		{"operation", func(r *coremetadata.ProcessSessionRecord) { r.Binding.OperationID += "-later" }, false},
+		{"provider", func(r *coremetadata.ProcessSessionRecord) { r.Provider = "codex" }, false},
+		{"session", func(r *coremetadata.ProcessSessionRecord) { r.SessionID += "-later" }, false},
+		{"thread", func(r *coremetadata.ProcessSessionRecord) { r.ThreadID = "later" }, false},
+		{"connection", func(r *coremetadata.ProcessSessionRecord) { r.ConnectionID += "-later" }, false},
+		{"resume-state", func(r *coremetadata.ProcessSessionRecord) { r.ResumeState = coremetadata.ProcessResumeUnknown }, false},
+		{"history", func(r *coremetadata.ProcessSessionRecord) { r.History.InterruptedTurnID = "later" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current, planned := base.Clone(), base.Clone()
+			tc.change(current)
+			changed := current.Clone()
+			if relaunchSourceRecordEqual(current, planned, false) {
+				t.Fatal("unconfirmed relaunch accepted a changed record")
+			}
+			if got := relaunchSourceRecordEqual(current, planned, true); got != tc.confirmed {
+				t.Fatalf("confirmed relaunch accepted=%t, want %t", got, tc.confirmed)
+			}
+			if !reflect.DeepEqual(current, changed) || !reflect.DeepEqual(planned, base) {
+				t.Fatal("comparison mutated a record")
+			}
+		})
+	}
+	for _, confirmed := range []bool{false, true} {
+		if !relaunchSourceRecordEqual(base, base.Clone(), confirmed) || !relaunchSourceRecordEqual(nil, nil, confirmed) || relaunchSourceRecordEqual(nil, base, confirmed) || relaunchSourceRecordEqual(base, nil, confirmed) {
+			t.Fatal("equivalence of unchanged or absent records changed")
+		}
 	}
 }

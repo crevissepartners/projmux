@@ -2620,6 +2620,11 @@ refuses the execution of a lost-host Claude relaunch with an empty `Prompt`; thi
 applies only to a Claude Agent that is actually host-lost, and a `DryRun` of it is
 not refused.
 
+The owner that relaunches a process Agent compares its record with the one the
+caller read. With `Confirm`, a turn or pending control recorded in between does
+not make the source stale; without `Confirm` it still does. `--yes` of
+`agent relaunch --detach` works the same way.
+
 `CodeRelaunchSourceStale` refuses a stale `Binding`. It also refuses a
 host-lost source that changed after planning; that classification is limited to
 the `host-lost preparation source changed` refusal.
