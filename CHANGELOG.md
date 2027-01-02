@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.5](https://github.com/crevissepartners/projmux/compare/v0.20.4...v0.20.5) (2027-01-02)
+
+
+### Features
+
+* **agent:** run Grok as a process Agent ([#2024](https://github.com/crevissepartners/projmux/issues/2024)) ([102e631](https://github.com/crevissepartners/projmux/commit/102e63182953e20366e85ea299b453e67f4e7a81))
+
 ## [0.20.4](https://github.com/crevissepartners/projmux/compare/v0.20.3...v0.20.4) (2027-01-02)
 
 
